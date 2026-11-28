@@ -626,8 +626,7 @@ struct CarStateBP @0xb057204d7deadf3f {
   brakeLightStatus @2 :BrakeLightStatus;
   gps @3 :Gps;
 
-  # The car's own GPS (Ford SYNC APIM, APIMGPS_Data_Nav_1/2/3_FD1, 1 Hz), decoded by opendbc's Ford car code;
-  # ubloxd publishes it as gpsLocationExternal (source car) while the u-blox has no fix (bluepilot/system/car_gps_bp.py).
+  # The car's own GPS (Ford SYNC); fallback for the comma's GPS (bluepilot/system/car_gps_bp.py)
   struct Gps {
     hasFix @0 :Bool;                  # a real, non-inferred fix with valid position and clock
     frameMonoTime @1 :UInt64;         # CAN receive time of the newest Nav_1 frame (logMonoTime clock, ns); 0 = never

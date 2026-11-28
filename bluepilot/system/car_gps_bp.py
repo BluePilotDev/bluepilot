@@ -1,17 +1,8 @@
 """
-BluePilot: the car's own GPS as the comma's fallback gpsLocationExternal (BPCarGps).
+BluePilot: the car's GPS (Ford SYNC, via carStateBP.gps) stands in while the comma's receiver has no fix (BPCarGps).
 
-The comma four's u-blox often has no fix (see the GPS outage notes: 0 satellites on most drives since October),
-which leaves the clock at its boot floor, mapd without a position and routes without a location. The Ford's SYNC
-APIM broadcasts a GPS fix on CAN (decoded into carStateBP.gps by opendbc/sunnypilot/car/ford/gps_ext.py).
-
-Each receiver daemon stays the only publisher of its service: ubloxd's gpsLocationExternal (comma four, 10 Hz) and
-qcomgpsd's gpsLocation (comma 3X, 1 Hz). While the receiver has had no fix for UBLOX_HOLD_NS, each of its no-fix
-messages is replaced by the car's fix (source = car), and a silent receiver is covered at the service's rate. The
-car fix arrives at 1 Hz, so every message is moved forward along the car's velocity, with the accuracy loosened by
-EXTRAPOLATION_ACCURACY_PER_S for each second of age and the clock advanced to match. The message is stamped now, and
-sunnypilot's gps_fuser takes a fix on that service to be GPS_LATENCY old, so the fix is moved to now plus that
-latency. On route 4a3 the APIM position had no measurable lag against the u-blox.
+The receiver's no-fix messages are replaced with the car's fix, extrapolated to now plus gps_fuser's latency for
+that service. A silent receiver is covered at its own rate.
 """
 import math
 import time
@@ -95,7 +86,7 @@ class CarGpsFallback:
 
 
 def read_enabled(params) -> bool:
-  """BPCarGps, tolerating a params library that predates the key (see param_flag_bp)."""
+  """BPCarGps; False if the key is missing."""
   try:
     return bool(params.get_bool(PARAM))
   except Exception:
