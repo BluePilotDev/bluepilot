@@ -93,7 +93,7 @@ class FFmpegProcess:
         if current_count >= self.max_concurrent:
             raise RuntimeError(
                 f"Too many FFmpeg processes ({current_count}/{self.max_concurrent}). "
-                "Please wait and try again."
+                + "Please wait and try again."
             )
         return self
 
@@ -141,7 +141,7 @@ class FFmpegProcess:
                 # Replace -loglevel error with verbose logging for debugging
                 modified_cmd = []
                 skip_next = False
-                for i, arg in enumerate(cmd):
+                for arg in cmd:
                     if skip_next:
                         skip_next = False
                         continue

@@ -24,6 +24,7 @@ import time
 import signal
 import atexit
 from pathlib import Path
+from typing import override
 from datetime import datetime, timedelta, UTC
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
@@ -391,6 +392,7 @@ class ReuseAddressHTTPServer(ThreadingHTTPServer):
 class WebRoutesHandler(BaseHTTPRequestHandler):
     """HTTP request handler for web routes server"""
 
+    @override
     def log_message(self, format, *args):
         """Override to use logger - log at DEBUG level to reduce verbosity"""
         # logger.debug(f"{self.address_string()} - {format % args}")
@@ -2179,7 +2181,8 @@ class WebRoutesHandler(BaseHTTPRequestHandler):
                     cached_stats = None
                     try:
                         cached_stats_data = params.get("ApiCache_DriveStats")
-                        logger.info(f"ApiCache_DriveStats: type={type(cached_stats_data)}, exists={cached_stats_data is not None}, len={len(cached_stats_data) if cached_stats_data else 0}")
+                        logger.info(f"ApiCache_DriveStats: type={type(cached_stats_data)}, exists={cached_stats_data is not None}, "
+                                    + f"len={len(cached_stats_data) if cached_stats_data else 0}")
 
                         # Handle both cases: bytes (fallback Params) and dict (openpilot Params with auto-deserialization)
                         if isinstance(cached_stats_data, dict):
@@ -2418,8 +2421,8 @@ class WebRoutesHandler(BaseHTTPRequestHandler):
                         week_stats_formatted = convert_calculated_stats(week_stats)
 
                         logger.info(f"Calculated aggregate stats: {all_time_stats['routes']} routes, "
-                                  f"{round(all_time_stats['distance'], 1)} miles, "
-                                  f"{round(all_time_stats['duration'] / 3600, 1)} hours")
+                                  + f"{round(all_time_stats['distance'], 1)} miles, "
+                                  + f"{round(all_time_stats['duration'] / 3600, 1)} hours")
 
                         result = {
                             'success': True,

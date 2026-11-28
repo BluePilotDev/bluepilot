@@ -657,7 +657,7 @@ def decode_bytes_param(key: str, raw_bytes: bytes) -> dict[str, Any] | None:
         stripped = None
 
     if stripped:
-        if stripped.startswith('{') or stripped.startswith('['):
+        if stripped.startswith(('{', '[')):
             try:
                 parsed = json.loads(stripped)
                 preview = "JSON object" if isinstance(parsed, dict) else "JSON array"

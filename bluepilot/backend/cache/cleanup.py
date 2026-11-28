@@ -120,7 +120,7 @@ def cleanup_old_cache():
     # Remove expired files first (excluding starred routes)
     if expired_files:
         logger.info(f"Removing {len(expired_files)} expired cache files (>{CACHE_EXPIRATION_HOURS}h old, non-starred)")
-        for filepath, size, route_base in expired_files:
+        for filepath, size, _route_base in expired_files:
             try:
                 os.remove(filepath)
                 current_size -= size

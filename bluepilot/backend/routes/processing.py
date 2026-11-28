@@ -61,8 +61,10 @@ def atomic_json_write(filepath, data):
 ROUTES_DIR = "/data/media/0/realdata" if os.path.exists("/data/media/0/realdata") else os.path.expanduser("~/comma_data/media/0/realdata")
 METRICS_CACHE = "/data/bluepilot/routes/metrics_cache" if os.path.exists("/data") else os.path.expanduser("~/comma_data/bluepilot/routes/metrics_cache")
 THUMBNAIL_CACHE = "/data/bluepilot/routes/thumbs_cache" if os.path.exists("/data") else os.path.expanduser("~/comma_data/bluepilot/routes/thumbs_cache")
-FINGERPRINT_CACHE = "/data/bluepilot/routes/fingerprint_cache" if os.path.exists("/data") else os.path.expanduser("~/comma_data/bluepilot/routes/fingerprint_cache")
-DRIVE_STATS_CACHE = "/data/bluepilot/routes/drive_stats_cache" if os.path.exists("/data") else os.path.expanduser("~/comma_data/bluepilot/routes/drive_stats_cache")
+FINGERPRINT_CACHE = ("/data/bluepilot/routes/fingerprint_cache" if os.path.exists("/data")
+                     else os.path.expanduser("~/comma_data/bluepilot/routes/fingerprint_cache"))
+DRIVE_STATS_CACHE = ("/data/bluepilot/routes/drive_stats_cache" if os.path.exists("/data")
+                     else os.path.expanduser("~/comma_data/bluepilot/routes/drive_stats_cache"))
 
 # Ensure cache directories exist
 os.makedirs(METRICS_CACHE, exist_ok=True)
@@ -426,8 +428,7 @@ def generate_thumbnail(route_base):
         # Run FFmpeg with 15 second timeout (same as Qt version)
         result = subprocess.run(
             cmd,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+            capture_output=True,
             timeout=15,
             check=False
         )

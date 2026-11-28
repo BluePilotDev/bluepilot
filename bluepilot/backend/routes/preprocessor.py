@@ -258,7 +258,7 @@ def main():
     check_interval = 30
 
     # Track known routes
-    known_routes = set(r['baseName'] for r in scan_routes())
+    known_routes = {r['baseName'] for r in scan_routes()}
     logger.info(f"Initial route count: {len(known_routes)}")
 
     while True:
