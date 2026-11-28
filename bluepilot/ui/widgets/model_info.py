@@ -208,9 +208,7 @@ class ModelInfoWidget(Widget):
     name_size = NAME_SIZE
     while name_size > NAME_MIN_SIZE and measure_text_cached(name_font, name, name_size).x > inner_w:
       name_size -= 2
-    facts = [f for f in tile.facts if not (compact and f.label == "Source")]
-    # compact keeps only why it cannot run: the chip carries the progress's percentage
-    notes = [n for n in tile.notes if n.tone == driving_models.ERROR][:1] if compact else tile.notes
+    facts, notes = driving_models.card_rows(tile, compact)
     label_w = max((measure_text_cached(text_font, f.label, LABEL_SIZE).x for f in facts), default=0) + 28
 
     # compact, the on-device model's name takes its role's place: one row with the chip
@@ -255,7 +253,7 @@ class ModelInfoWidget(Widget):
       text_h = measure_text_cached(name_font, text, INLINE_NAME_SIZE).y
       rl.draw_text_ex(name_font, text, rl.Vector2(inner_x, cy + (CHIP_H - text_h) / 2), INLINE_NAME_SIZE, 0, name_color)
       return h
-    role = _fit(role_font, tile.role, ROLE_SIZE, inner_w - chip_w - 20)
+    role = _fit(role_font, driving_models.ROLE_LABELS[tile.role], ROLE_SIZE, inner_w - chip_w - 20)
     role_h = measure_text_cached(role_font, role, ROLE_SIZE).y
     rl.draw_text_ex(role_font, role, rl.Vector2(inner_x, cy + (CHIP_H - role_h) / 2), ROLE_SIZE, 0, DIM_COLOR)
     cy += CHIP_H + 10

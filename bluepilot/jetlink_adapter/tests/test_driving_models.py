@@ -35,7 +35,8 @@ class TestView(unittest.TestCase):
     v = dm.view("Small One", s, 'high-speed')
     self.assertEqual(v.big.role, dm.BIG)
     self.assertEqual((v.big.name, v.big.tag, v.big.tone), ("Light Speed 2", "Ready", dm.READY))
-    self.assertEqual(v.big.facts, (dm.Fact("Source", "JetLink iOS"), dm.Fact("Link", "iOS over USB")))
+    self.assertEqual(v.big.facts, (dm.Fact(dm.SOURCE, "JetLink iOS"), dm.Fact(dm.LINK, "iOS over USB")))
+    self.assertEqual([f.label for f in v.big.facts], ["Source", "Link"])
     self.assertEqual((v.big.badge, v.big.badge_tone), ("USB2", dm.WORK))
     self.assertEqual(v.big.notes, ())
     self.assertFalse(v.big.driving)
@@ -62,7 +63,7 @@ class TestView(unittest.TestCase):
     v = dm.view(None, status(phase='prepared', model='Next', port_state='empty'))
     self.assertEqual(texts(v.big), ["Nothing on the USB port", dm.NOT_BUILT])
     self.assertIsNone(v.big.progress)
-    self.assertEqual([f.label for f in v.big.facts], ["Source"])
+    self.assertEqual([f.kind for f in v.big.facts], [dm.SOURCE])
 
   def test_failed_and_unavailable(self):
     v = dm.view(None, status(phase='failed', model='Big'))
@@ -77,7 +78,7 @@ class TestView(unittest.TestCase):
 
   def test_chestnut(self):
     v = dm.view(None, chestnut_state='ready', chestnut_name='Nutty')
-    self.assertEqual((v.big.name, v.big.tag, v.big.facts), ("Nutty", "Ready", (dm.Fact("Source", "chestnut"),)))
+    self.assertEqual((v.big.name, v.big.tag, v.big.facts), ("Nutty", "Ready", (dm.Fact(dm.SOURCE, "chestnut"),)))
     self.assertTrue(dm.view(None, chestnut_state='active').big.driving)
     self.assertIsNone(dm.view(None, chestnut_state='disconnected').big)
 
@@ -91,13 +92,75 @@ class TestView(unittest.TestCase):
       self.assertIn(phase, dm.JETLINK_TAGS)
 
 
+# (view() arguments, the big tile's fact kinds, its link text, its badge and the badge's tone); None: no big model
+STATES = {
+  "no big model": (("S",), None),
+  "usb, driving": (("S", status(phase='active', port_state='connected', active_model='B'), 'super-speed'),
+                   ([dm.SOURCE, dm.LINK], "JetLink, USB", "USB3", dm.DRIVE)),
+  "ios, ready on usb 2": (("S", status(phase='prepared', mode='ios', port_state='connected', model='B',
+                                       transport='iOS over USB (192.168.60.12)'), 'high-speed'),
+                          ([dm.SOURCE, dm.LINK], "JetLink, iOS over USB", "USB2", dm.WORK)),
+  # the setting moved to iOS, the live link is still USB until the next boot: the source keeps its iOS
+  "ios setting, usb link": (("S", status(phase='prepared', mode='ios', port_state='connected', model='B'), 'super-speed'),
+                            ([dm.SOURCE, dm.LINK], "JetLink iOS, USB", "USB3", dm.DRIVE)),
+  "usb 1": (("S", status(phase='prepared', port_state='connected', model='B'), 'full-speed'),
+            ([dm.SOURCE, dm.LINK], "JetLink, USB", "USB1", dm.WORK)),
+  "port empty": (("S", status(phase='prepared', port_state='empty', model='B')), ([dm.SOURCE], "JetLink", "", dm.IDLE)),
+  "failed": (("S", status(phase='failed', reason='Phone app not running', model='B')), ([dm.SOURCE], "JetLink", "", dm.IDLE)),
+  "chestnut": (("S", None, None, 'ready', 'Nutty'), ([dm.SOURCE], "chestnut", "", dm.IDLE)),
+}
+
+
+class TestFieldsNotText(unittest.TestCase):
+  """What the surfaces decide on is data on the view (a fact's kind, a tile's role, its link text, the USB speed's
+  tone), never the words drawn: renaming a label changes no decision."""
+
+  def test_each_state(self):
+    for name, (args, big) in STATES.items():
+      with self.subTest(name):
+        v = dm.view(*args)
+        self.assertEqual((v.small.role, v.small.facts, v.small.link_text), (dm.SMALL, (), None))
+        if big is None:
+          self.assertIsNone(v.big)
+          continue
+        kinds, link_text, badge, badge_tone = big
+        self.assertEqual(v.big.role, dm.BIG)
+        self.assertEqual([f.kind for f in v.big.facts], kinds)
+        self.assertEqual((v.big.link_text, v.big.badge, v.big.badge_tone), (link_text, badge, badge_tone))
+
+  def test_compact_card_drops_the_source_row_and_keeps_why_it_cannot_run(self):
+    tile = dm.view(*STATES["ios, ready on usb 2"][0]).big
+    self.assertEqual(dm.card_rows(tile, compact=False), (tile.facts, tile.notes))
+    self.assertEqual(dm.card_rows(tile, compact=True), ((dm.Fact(dm.LINK, "iOS over USB"),), ()))
+    s = status(phase='preparing', reason='Phone app not running', model='B',
+               progress={'stage': 'compile', 'frac': 0.5, 'msg': 'Compiling B'})
+    failed = dm.view("S", s).big
+    self.assertEqual(dm.card_rows(failed, compact=True), ((), (dm.Note('Phone app not running', dm.ERROR),)))
+
+  def test_renaming_the_labels_changes_nothing(self):
+    def decisions():
+      out = []
+      for args, _ in STATES.values():
+        v = dm.view(*args)
+        for tile in (v.small, v.big):
+          if tile is not None:
+            out.append((tile, dm.compact_detail(tile), dm.card_rows(tile, True), dm.card_rows(tile, False)))
+      return out
+    before = decisions()
+    with mock.patch.dict(dm.FACT_LABELS, {dm.SOURCE: "Runs on", dm.LINK: "Via"}), \
+         mock.patch.dict(dm.ROLE_LABELS, {dm.BIG: "Large", dm.SMALL: "Local"}):
+      self.assertEqual(decisions(), before)
+      self.assertEqual(dm.Fact(dm.SOURCE, "JetLink").label, "Runs on")
+
+
 class TestSpeed(unittest.TestCase):
-  def test_labels(self):
-    self.assertEqual(jetlink_status.speed_label('super-speed-plus'), "USB 3")
-    self.assertEqual(jetlink_status.speed_label('super-speed'), "USB 3")
-    self.assertEqual(jetlink_status.speed_label('high-speed'), "USB 2")
-    self.assertIsNone(jetlink_status.speed_label(None))
-    self.assertIsNone(jetlink_status.speed_label('UNKNOWN'))
+  def test_generations(self):
+    self.assertEqual(jetlink_status.usb_generation('super-speed-plus'), 3)
+    self.assertEqual(jetlink_status.usb_generation('super-speed'), 3)
+    self.assertEqual(jetlink_status.usb_generation('high-speed'), 2)
+    self.assertEqual(jetlink_status.usb_generation('low-speed'), 1)
+    self.assertIsNone(jetlink_status.usb_generation(None))
+    self.assertIsNone(jetlink_status.usb_generation('UNKNOWN'))
 
   def test_reader_reads_speed_only_when_asked_and_with_status(self):
     calls = []
@@ -125,12 +188,12 @@ class TestCompactTile(unittest.TestCase):
 
   def test_link_text(self):
     usb = dm.view("S", status(phase='active', port_state='connected', transport='USB', active_model='B')).big
-    self.assertEqual(dm.link_text(usb), "JetLink, USB")
+    self.assertEqual(usb.link_text, "JetLink, USB")
     ios = dm.view("S", status(phase='prepared', mode='ios', port_state='connected',
                               transport='iOS over USB (192.168.60.12)', active_model='B')).big
-    self.assertEqual(dm.link_text(ios), "JetLink, iOS over USB")
-    self.assertEqual(dm.link_text(dm.view("S", None, None, 'ready', 'C').big), "chestnut")
-    self.assertIsNone(dm.link_text(dm.view("S").small))
+    self.assertEqual(ios.link_text, "JetLink, iOS over USB")
+    self.assertEqual(dm.view("S", None, None, 'ready', 'C').big.link_text, "chestnut")
+    self.assertIsNone(dm.view("S").small.link_text)
 
   def test_detail_order(self):
     # why it cannot run beats the build's progress

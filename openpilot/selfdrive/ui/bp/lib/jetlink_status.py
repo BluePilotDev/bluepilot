@@ -35,9 +35,8 @@ PORT_LINES = {'empty': "Nothing on the USB port.", 'device': "A device is on the
 ADB_NOTE = "ADB over USB is unavailable while JetLink holds the port; the BluePilot portal over WiFi still works."
 
 
-# the USB speed the host negotiated (jetlink_adapter.usb_speed), as the UI names it
-SPEED_LABELS = {'super-speed-plus': "USB 3", 'super-speed': "USB 3", 'high-speed': "USB 2", 'full-speed': "USB 1",
-                'low-speed': "USB 1"}
+# the USB speed the host negotiated (jetlink_adapter.usb_speed) -> its USB generation
+USB_GENERATIONS = {'super-speed-plus': 3, 'super-speed': 3, 'high-speed': 2, 'full-speed': 1, 'low-speed': 1}
 
 
 class StatusReader:
@@ -116,9 +115,9 @@ def port_line(status) -> str:
   return PORT_LINES.get(port, "")
 
 
-def speed_label(speed: str | None) -> str | None:
-  """"USB 3", "USB 2" or "USB 1" for the link's speed, None where it is not known."""
-  return SPEED_LABELS.get(speed) if speed else None
+def usb_generation(speed: str | None) -> int | None:
+  """3, 2 or 1 for the link's speed, None where it is not known."""
+  return USB_GENERATIONS.get(speed) if speed else None
 
 
 def chip(status) -> str:
