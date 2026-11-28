@@ -56,4 +56,5 @@ openpilot/system/ui/lib/wifi_manager.py                                         
 openpilot/system/ui/spinner.py                                                         # loads BluePilot's spinner logo (#255)
 openpilot/system/ui/sunnypilot/widgets/screen_saver.py                                 # screensaver text is BluePilot (#255)
 pyproject.toml                                                                         # lint and spelling skip bluepilot/vendor
+scripts/lint/lint.sh                                                                   # ruff also lints bluepilot/ (#306)
 tools/test_runner.py                                                                   # also collects bluepilot/ (#238)
