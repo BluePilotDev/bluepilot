@@ -317,8 +317,8 @@ def main() -> None:
       except Exception:
         results[name] = {"error": traceback.format_exc(), "calls": dict(calls)}
 
-    def draw(widget, n: int, before=None, last_frame=None) -> None:
-      rect = rl.Rectangle(0, 0, gui_app.width, gui_app.height)
+    def draw(widget, n: int, before=None, last_frame=None, rect=None) -> None:
+      rect = rect or rl.Rectangle(0, 0, gui_app.width, gui_app.height)
       for i in range(n):
         if before:
           before()
@@ -500,6 +500,7 @@ def main() -> None:
         put(k, v)
     reset_theme_caches()
     draw(layout, 5)
+    draw_driving_models(layout, draw, attempt, calls, wrap, feed)
     if FAMILY == "tici":
       draw_tici_settings(layout, draw, attempt, calls)
     else:
@@ -509,6 +510,75 @@ def main() -> None:
   # and raylib's close_window log (flushed C stdout) would land on the same line
   print("RESULTS " + json.dumps(results), flush=True)
   rl.close_window()
+
+
+def jetlink_status(phase: str, **fields):
+  """A JetLink status() with the link on and a host on the port (jetlink.openpilot.status.Status's fields)."""
+  import types
+  name = "Fairy Tale v1.1 (November 04, 2026)"
+  base = {'phase': phase, 'progress': None, 'mode': 'usb', 'port_state': 'connected', 'transport': 'USB',
+          'reason': None, 'enabled': True, 'active_model': name, 'model': name, 'holds_port': True, 'shown': True,
+          'default_model': None}
+  return types.SimpleNamespace(**{**base, **fields})
+
+
+# the big model's states on both surfaces: (JetLink status(), the link's USB speed, chestnut fitted)
+BIG_MODEL_STATES = {
+  "no big model": (None, None, False),
+  "preparing": (jetlink_status('preparing', active_model=None,
+                               progress={'stage': 'compile', 'frac': 0.42, 'msg': 'about 2 min left'}), 'high-speed', False),
+  "ready": (jetlink_status('prepared'), 'super-speed', False),
+  "driving": (jetlink_status('active'), 'super-speed', False),
+  "failed": (jetlink_status('failed', active_model=None), 'high-speed', False),
+  "chestnut": (None, None, True),
+}
+
+
+def draw_driving_models(layout, draw, attempt, calls, wrap, feed) -> None:
+  """The comma four's Driving Models page and the 3X's home card in each state they can show, offroad. The page is
+  in the main scroller only with a big model."""
+  from openpilot.bluepilot import jetlink_adapter
+  from openpilot.selfdrive.ui.bp.lib.driving_models_reader import ViewReader
+  if FAMILY == "mici":
+    from openpilot.selfdrive.ui.bp.mici.layouts.driving_models_page import DrivingModelsPageMici as Surface
+    chip = Surface._chip
+
+    def counted_chip(text, *a, **k):  # a staticmethod: the generic wrap would bind it
+      calls[f"chip {text}"] += 1
+      return chip(text, *a, **k)
+    Surface._chip = staticmethod(counted_chip)  # ty: ignore[invalid-assignment]  # counts the calls
+    rects = {"": None}
+  else:
+    from bluepilot.ui.widgets.model_info import ModelInfoWidget as Surface
+    wrap("bluepilot.ui.widgets.model_info", "ModelInfoWidget", "_no_big")
+    rects = {", roomy": rl.Rectangle(0, 0, 1000, 860), ", compact": rl.Rectangle(0, 0, 1000, 420)}
+  wrap(Surface.__module__, Surface.__name__, "_tile")
+  real_status, real_speed = jetlink_adapter.status, jetlink_adapter.usb_speed
+
+  for state, (status, speed, chestnut) in BIG_MODEL_STATES.items():
+    for size, rect in rects.items():
+      def run(status=status, speed=speed, chestnut=chestnut, rect=rect, state=state, size=size):
+        jetlink_adapter.status = lambda *a: status
+        jetlink_adapter.usb_speed = lambda: speed  # ty: ignore[invalid-assignment]  # a synthetic link
+        feed(build_messages({"started": False, "chestnut": chestnut}))
+        try:
+          surface = Surface()
+          draw(surface, 3, rect=rect)
+          big = status is not None or chestnut
+          tiles = calls[f"{Surface.__name__}._tile"]
+          if FAMILY == "mici":
+            if surface.is_visible != big or bool(tiles) != big:
+              raise AssertionError(f"page visible {surface.is_visible}, {tiles} tiles drawn, with a big model {big}")
+            layout._models_page._reader = ViewReader()  # the main layout's own page, past its reader's rate limit
+            visible = [type(i).__name__ for i in layout._scroller.items if i.is_visible]
+            if ("DrivingModelsPageMici" in visible) != big:
+              raise AssertionError(f"main scroller pages {visible} with a big model {big}")
+          elif not tiles or (state == "no big model" and size == ", roomy" and not calls["ModelInfoWidget._no_big"]):
+            raise AssertionError(f"{tiles} tiles drawn; the empty big-model slot {calls['ModelInfoWidget._no_big']} times")
+        finally:
+          jetlink_adapter.status, jetlink_adapter.usb_speed = real_status, real_speed
+          feed(build_messages({"started": False}))
+      attempt(f"home/driving models, {state}{size}", run)
 
 
 def draw_tici_settings(layout, draw, attempt, calls) -> None:

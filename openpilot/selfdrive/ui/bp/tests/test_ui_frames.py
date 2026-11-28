@@ -68,7 +68,11 @@ class TestUiFrames(unittest.TestCase):
     self._check("mici", "settings/", 50)
 
   def test_mici_home_pages(self):
-    self._check("mici", "home/", 1)
+    # the page order, then the Driving Models page in each state
+    self._check("mici", "home/", 1 + 6)
+
+  def test_tici_driving_models_card(self):
+    self._check("tici", "home/driving models", 2 * 6)
 
   def test_tici_bluepilot_settings_page_drawn_with_sections_open(self):
     calls = self._results("tici")["settings/BLUEPILOT"]["calls"]
