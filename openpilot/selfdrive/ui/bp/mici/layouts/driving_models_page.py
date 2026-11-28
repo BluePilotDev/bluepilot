@@ -1,9 +1,10 @@
 """
 BluePilot MICI: the Driving Models page, the comma four's counterpart of TICI's home card
-(bluepilot/ui/widgets/model_info.py). A page of the main scroller, right of home, offroad only.
+(bluepilot/ui/widgets/model_info.py). A page of the main scroller, right of home, shown only offroad and only while a
+big model is in play: without one the swipe order is stock.
 
-Two tiles side by side on the 536x240 screen: the big model on the left (JetLink's or a chestnut's, or an empty slot
-saying how to add one) and the on-device model on the right, an arrow between them because the on-device model
+Two tiles side by side on the 536x240 screen: the big model on the left (JetLink's or a chestnut's) and the on-device
+model on the right, an arrow between them because the on-device model
 drives whenever the big one cannot. Each tile has its role, the model's name, its state as a chip, the link's USB speed
 as a badge, the one line that matters (why it cannot run, else the build's progress, else the link) and the build's
 progress bar. The tile of the model that drives is outlined and tinted in its tone; the standby one is dimmed.
@@ -15,6 +16,7 @@ import pyray as rl
 
 from openpilot.selfdrive.ui.bp.lib import driving_models as dm
 from openpilot.selfdrive.ui.bp.lib.driving_models_reader import ViewReader
+from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.lib.application import gui_app, FontWeight
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.lib.wrap_text import wrap_text
@@ -36,12 +38,9 @@ PROGRESS_H = 8
 RADIUS = 0.12
 
 ROLES = {dm.BIG: "big model", dm.SMALL: "on-device"}
-NO_BIG_NAME = "not set up"
-NO_BIG_HINT = "turn on jetlink in bluepilot settings"
 
 TILE_BG = rl.Color(255, 255, 255, 18)
 TILE_BORDER = rl.Color(255, 255, 255, 40)
-EMPTY_BORDER = rl.Color(255, 255, 255, 50)
 NAME_COLOR = rl.Color(255, 255, 255, 230)
 DIM_COLOR = rl.Color(255, 255, 255, 120)
 STANDBY_COLOR = rl.Color(255, 255, 255, 110)
@@ -86,24 +85,31 @@ def name_lines(font, name: str, width: float) -> tuple[int, list[str]]:
 
 
 class DrivingModelsPageMici(Widget):
-  def __init__(self):
+  def __init__(self, reader: ViewReader | None = None):
     super().__init__()
-    self._reader = ViewReader()
+    self._reader = reader if reader is not None else ViewReader()
     self._view = self._reader.view
+    self.set_visible(self._shown)
 
-  def _update_state(self):
+  def _shown(self) -> bool:
+    """Offroad with a big model in play (JetLink's or a chestnut's, as TICI's card shows one); else the page is not in
+    the swipe order and everyone else's pages are as stock. The view is read here rather than in _update_state: the
+    scroller renders only visible pages, so a hidden page must still see a big model arrive. Asked several times a
+    frame, which is safe: the reader holds its reads to their own rates."""
+    if ui_state.started:
+      return False
     self._view = self._reader.update()
+    return self._view.big is not None
 
   def _render(self, rect: rl.Rectangle):
+    if (big := self._view.big) is None:
+      return  # hidden: render() asks _shown first
     tile_w = (rect.width - 2 * PAD - GAP) / 2
     tile_h = rect.height - 2 * PAD
     left = rl.Rectangle(rect.x + PAD, rect.y + PAD, tile_w, tile_h)
     right = rl.Rectangle(left.x + tile_w + GAP, left.y, tile_w, tile_h)
 
-    if self._view.big is None:
-      self._empty(left)
-    else:
-      self._tile(self._view.big, left)
+    self._tile(big, left)
     self._arrow(left.x + tile_w, rect.y + rect.height / 2)
     self._tile(self._view.small, right)
 
@@ -113,22 +119,6 @@ class DrivingModelsPageMici(Widget):
     x0, x1, head = x + 6, x + GAP - 6, 9
     rl.draw_line_ex(rl.Vector2(x0, cy), rl.Vector2(x1 - 2, cy), 3, ARROW_COLOR)
     rl.draw_triangle(rl.Vector2(x1 - head, cy - head), rl.Vector2(x1 - head, cy + head), rl.Vector2(x1, cy), ARROW_COLOR)
-
-  @staticmethod
-  def _empty(rect: rl.Rectangle):
-    """The slot where a big model would be."""
-    rl.draw_rectangle_rounded_lines_ex(rect, RADIUS, 10, 2, EMPTY_BORDER)
-    x, w = rect.x + TILE_PAD, rect.width - 2 * TILE_PAD
-    role_font = gui_app.font(FontWeight.SEMI_BOLD)
-    font = gui_app.font(FontWeight.ROMAN)
-    y = rect.y + TILE_PAD
-    rl.draw_text_ex(role_font, ROLES[dm.BIG], rl.Vector2(x, y), ROLE_SIZE, 0, DIM_COLOR)
-    y += ROLE_SIZE + 8
-    rl.draw_text_ex(role_font, NO_BIG_NAME, rl.Vector2(x, y), NAME_WRAP_SIZE, 0, DIM_COLOR)
-    y += NAME_WRAP_SIZE + 10
-    for line in wrap_text(font, NO_BIG_HINT, LINE_SIZE, int(w))[:3]:
-      rl.draw_text_ex(font, line, rl.Vector2(x, y), LINE_SIZE, 0, DIM_COLOR)
-      y += LINE_SIZE + 4
 
   @staticmethod
   def _chip(text: str, tone: rl.Color, x: float, y: float, max_w: float, outline: bool = False) -> float:
