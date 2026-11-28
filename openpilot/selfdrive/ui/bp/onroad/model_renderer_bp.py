@@ -31,6 +31,8 @@ LEAD_RADAR_GLOW = rl.Color(0, 134, 233, 255)
 LEAD_RADAR_CHEVRON_BASE = rl.Color(0, 100, 200, 255)
 LEAD_VISION_GLOW = rl.Color(218, 202, 37, 255)
 LEAD_VISION_CHEVRON_BASE = rl.Color(201, 34, 49, 255)
+LEAD_LATERAL_SMOOTHING_S = 0.5
+VISION_OVERLAY_LATERAL_SMOOTHING_S = 0.2
 
 # BluePilot: Overlay size scale factors (Small=0, Medium=1, Large=2)
 OVERLAY_SCALE_FACTORS = {0: 0.6, 1: 1.0, 2: 1.5}
@@ -89,8 +91,8 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
     dt = 1 / gui_app.target_fps
     self._lead_d_filters = [FirstOrderFilter(0, 0.4, dt, initialized=False),
                             FirstOrderFilter(0, 0.4, dt, initialized=False)]
-    self._lead_y_filters = [FirstOrderFilter(0, 0.5, dt, initialized=False),
-                            FirstOrderFilter(0, 0.5, dt, initialized=False)]
+    self._lead_y_filters = [FirstOrderFilter(0, LEAD_LATERAL_SMOOTHING_S, dt, initialized=False),
+                            FirstOrderFilter(0, LEAD_LATERAL_SMOOTHING_S, dt, initialized=False)]
     self._lead_v_filters = [FirstOrderFilter(0, 0.3, dt, initialized=False),
                             FirstOrderFilter(0, 0.3, dt, initialized=False)]
     self._lead_was_active = [False, False]
@@ -219,20 +221,23 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
         self._lead_is_radar[i] = False
 
   def _update_leads(self, radar_state, path_x_array):
-    """Update lead positions with temporal smoothing to reduce radar jitter."""
+    """Update projected lead positions with visual smoothing."""
     self._lead_vehicles = [LeadVehicle(), LeadVehicle()]
     leads = [radar_state.leadOne, radar_state.leadTwo]
 
     dt = 1 / gui_app.target_fps
+    boxed_overlay = self.ford_overlay_enabled and not self._rad_racer
     for i, lead_data in enumerate(leads):
       if lead_data and lead_data.present:
         # Reset filters when a lead first appears so we don't lerp from stale data
         if not self._lead_was_active[i]:
           self._lead_d_filters[i] = FirstOrderFilter(lead_data.dRel, 0.4, dt)
-          self._lead_y_filters[i] = FirstOrderFilter(lead_data.yRel, 0.5, dt)
+          self._lead_y_filters[i] = FirstOrderFilter(lead_data.yRel, LEAD_LATERAL_SMOOTHING_S, dt)
           self._lead_v_filters[i] = FirstOrderFilter(lead_data.vRel, 0.3, dt)
 
-        # Smooth the raw radar values
+        # Let vision chevrons follow lateral motion with less lag while retaining radar damping.
+        lateral_smoothing = VISION_OVERLAY_LATERAL_SMOOTHING_S if boxed_overlay and not lead_data.radar else LEAD_LATERAL_SMOOTHING_S
+        self._lead_y_filters[i].update_alpha(lateral_smoothing)
         d_rel = self._lead_d_filters[i].update(lead_data.dRel)
         y_rel = self._lead_y_filters[i].update(lead_data.yRel)
         v_rel = self._lead_v_filters[i].update(lead_data.vRel)
