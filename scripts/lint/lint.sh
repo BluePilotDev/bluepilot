@@ -42,8 +42,9 @@ function run() {
 }
 
 function run_tests() {
-  # BluePilot: also lint bluepilot/ (#306)
-  run "ruff" ruff check openpilot bluepilot --quiet
+  run "ruff" ruff check openpilot --quiet
+  # BluePilot: also lint bluepilot/ (#306); same name, so "op lint ruff" and "--skip ruff" cover both
+  run "ruff" ruff check bluepilot --quiet
   # End BluePilot
   run "check_shell" python3 "$DIR/check_shell.py" "${SHELL_FILES[@]}"
   run "check_dependencies" python3 "$DIR/check_dependencies.py"

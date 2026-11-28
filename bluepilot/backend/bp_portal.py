@@ -564,7 +564,7 @@ class WebRoutesHandler(BaseHTTPRequestHandler):
                     self.wfile.write(chunk)
                     remaining -= len(chunk)
         except OSError as e:
-            logger.error(f"Error sending file {filepath}: {e}")  # noqa: TRY400 - expected failure: the client disconnected mid-download
+            logger.error(f"Error sending file {filepath}: {e}")  # noqa: TRY400 - expected failure: client disconnect or unreadable file
             # Connection might be broken, don't try to send error response
             return
         except Exception:
