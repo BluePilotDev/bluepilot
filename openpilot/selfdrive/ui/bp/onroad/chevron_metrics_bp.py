@@ -127,7 +127,7 @@ class ChevronMetricsBP(ChevronMetrics):
       box_height = text_height + (padding * 2)
 
       if inverted:
-        current_x = max(margin, (rect.width - total_width) / 2)
+        current_x = rect.x + max(margin, (rect.width - total_width) / 2)
       else:
         # Keep the speed box and its triangle on the lead when the outer labels differ in width.
         start_x = chevron_x - box_widths[0] - box_spacing - box_widths[1] / 2

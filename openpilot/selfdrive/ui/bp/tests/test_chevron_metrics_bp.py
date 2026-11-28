@@ -126,12 +126,15 @@ class TestChevronMetricsBP(unittest.TestCase):
         self.assertAlmostEqual(triangle[0].x, boxes[1].x + boxes[1].width / 2)
         self.assertAlmostEqual(texture[2].x, triangle[0].x)
 
-  def test_close_lead_keeps_its_existing_screen_center(self):
-    _, (triangle,), (texture,), _ = self._render_overlay(
-      1.0, is_radar=False, inverted=True, lead_x=700, screen_x=30,
-    )
-    self.assertEqual(triangle[0].x, 960)
-    self.assertEqual(texture[2].x, 960)
+  def test_close_lead_is_centered_in_the_camera_view_not_the_screen(self):
+    # the camera view starts right of the border, and right of the sidebar when it is open
+    for screen_x in (0, 30, 330):
+      with self.subTest(screen_x=screen_x):
+        _, (triangle,), (texture,), _ = self._render_overlay(
+          1.0, is_radar=False, inverted=True, lead_x=700, screen_x=screen_x,
+        )
+        self.assertEqual(triangle[0].x, screen_x + 960)
+        self.assertEqual(texture[2].x, screen_x + 960)
 
 
 if __name__ == "__main__":

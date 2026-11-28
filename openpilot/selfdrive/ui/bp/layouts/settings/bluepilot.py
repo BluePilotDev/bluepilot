@@ -299,12 +299,6 @@ class BluePilotLayout(Widget):
       overlay_size_idx = int(self._safe_get(self._params, "FordPrefRadarOverlaySize", 1))
     except (TypeError, ValueError):
       overlay_size_idx = 1
-    # Ensure default is persisted so consumers read the correct value on first load
-    try:
-      if self._safe_get(self._params, "FordPrefRadarOverlaySize") is None:
-        self._params.put("FordPrefRadarOverlaySize", str(overlay_size_idx))
-    except UnknownKeyName:
-      pass
     self._radar_overlay_size_btn = multiple_button_item(
       lambda: tr("Radar Overlay Size"),
       lambda: tr("Set the size of the radar lead overlay chevron and info boxes."),
