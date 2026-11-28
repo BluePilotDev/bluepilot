@@ -536,7 +536,7 @@ BIG_MODEL_STATES = {
 
 def draw_driving_models(layout, draw, attempt, calls, wrap, feed) -> None:
   """The comma four's Driving Models page and the 3X's home card in each state they can show, offroad. The page is
-  in the main scroller only with a big model."""
+  in the main scroller only with a big model; its USB speed badge is drawn whenever there is one."""
   from openpilot.bluepilot import jetlink_adapter
   from openpilot.selfdrive.ui.bp.lib.driving_models_reader import ViewReader
   if FAMILY == "mici":
@@ -573,6 +573,8 @@ def draw_driving_models(layout, draw, attempt, calls, wrap, feed) -> None:
             visible = [type(i).__name__ for i in layout._scroller.items if i.is_visible]
             if ("DrivingModelsPageMici" in visible) != big:
               raise AssertionError(f"main scroller pages {visible} with a big model {big}")
+            if speed and not calls["chip USB2" if speed == 'high-speed' else "chip USB3"]:
+              raise AssertionError("the USB speed badge was not drawn")
           elif not tiles or (state == "no big model" and size == ", roomy" and not calls["ModelInfoWidget._no_big"]):
             raise AssertionError(f"{tiles} tiles drawn; the empty big-model slot {calls['ModelInfoWidget._no_big']} times")
         finally:

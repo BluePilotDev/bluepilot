@@ -4,10 +4,10 @@ BluePilot MICI: the Driving Models page, the comma four's counterpart of TICI's 
 big model is in play: without one the swipe order is stock.
 
 Two tiles side by side on the 536x240 screen: the big model on the left (JetLink's or a chestnut's) and the on-device
-model on the right, an arrow between them because the on-device model
-drives whenever the big one cannot. Each tile has its role, the model's name, its state as a chip, the link's USB speed
-as a badge, the one line that matters (why it cannot run, else the build's progress, else the link) and the build's
-progress bar. The tile of the model that drives is outlined and tinted in its tone; the standby one is dimmed.
+model on the right, an arrow between them because the on-device model drives whenever the big one cannot. Each tile
+has its role (with the link's USB speed as a badge at its right), the model's name, its state as a chip, the one line
+that matters (why it cannot run, else the build's progress, else the link) and the build's progress bar. The tile of
+the model that drives is outlined and tinted in its tone; the standby one is dimmed.
 
 What it shows is driving_models.view (selfdrive/ui/bp/lib/driving_models.py), the same view TICI's card draws, read
 by driving_models_reader.ViewReader. Tapping the page opens the Models settings panel.
@@ -32,6 +32,8 @@ NAME_WRAP_SIZE = 30  # two lines, when one at NAME_SIZE does not fit
 CHIP_SIZE = 26
 CHIP_H = 38
 CHIP_PAD_X = 12
+BADGE_SIZE = 22     # the USB speed, at the top right on the role's line
+BADGE_H = 30
 LINE_SIZE = 24
 LINE_GAP = 4
 PROGRESS_H = 8
@@ -121,17 +123,18 @@ class DrivingModelsPageMici(Widget):
     rl.draw_triangle(rl.Vector2(x1 - head, cy - head), rl.Vector2(x1 - head, cy + head), rl.Vector2(x1, cy), ARROW_COLOR)
 
   @staticmethod
-  def _chip(text: str, tone: rl.Color, x: float, y: float, max_w: float, outline: bool = False) -> float:
+  def _chip(text: str, tone: rl.Color, x: float, y: float, max_w: float, outline: bool = False,
+            text_size: int = CHIP_SIZE, h: float = CHIP_H) -> float:
     """A rounded chip at (x, y); returns its width."""
     font = gui_app.font(FontWeight.BOLD)
-    text = _fit(font, text, CHIP_SIZE, max_w - 2 * CHIP_PAD_X)
-    size = measure_text_cached(font, text, CHIP_SIZE)
+    text = _fit(font, text, text_size, max_w - 2 * CHIP_PAD_X)
+    size = measure_text_cached(font, text, text_size)
     w = size.x + 2 * CHIP_PAD_X
-    chip = rl.Rectangle(x, y, w, CHIP_H)
+    chip = rl.Rectangle(x, y, w, h)
     rl.draw_rectangle_rounded(chip, 1.0, 12, _tint(tone, 45))
     if outline:
       rl.draw_rectangle_rounded_lines_ex(chip, 1.0, 12, 2, _tint(tone, 150))
-    rl.draw_text_ex(font, text, rl.Vector2(x + CHIP_PAD_X, y + (CHIP_H - size.y) / 2), CHIP_SIZE, 0, tone)
+    rl.draw_text_ex(font, text, rl.Vector2(x + CHIP_PAD_X, y + (h - size.y) / 2), text_size, 0, tone)
     return w
 
   def _tile(self, tile: dm.Tile, rect: rl.Rectangle):
@@ -150,6 +153,10 @@ class DrivingModelsPageMici(Widget):
     y = rect.y + TILE_PAD
 
     rl.draw_text_ex(role_font, ROLES[tile.role], rl.Vector2(x, y), ROLE_SIZE, 0, DIM_COLOR)
+    if tile.badge:  # the link's USB speed, right-aligned on the role's line: always room for it there
+      badge_w = measure_text_cached(gui_app.font(FontWeight.BOLD), tile.badge, BADGE_SIZE).x + 2 * CHIP_PAD_X
+      self._chip(tile.badge, TONE_COLORS[tile.badge_tone], x + w - badge_w, y + (ROLE_SIZE - BADGE_H) / 2, w,
+                 outline=True, text_size=BADGE_SIZE, h=BADGE_H)
     y += ROLE_SIZE + 6
 
     size, lines = name_lines(role_font, tile.name, w)
@@ -159,11 +166,7 @@ class DrivingModelsPageMici(Widget):
     y += 8
 
     if tile.tag:
-      chip_w = self._chip(tile.tag.lower(), tone, x, y, w)
-      if tile.badge:
-        badge_x = x + chip_w + 8
-        if badge_x + measure_text_cached(gui_app.font(FontWeight.BOLD), tile.badge, CHIP_SIZE).x + 2 * CHIP_PAD_X <= x + w:
-          self._chip(tile.badge, TONE_COLORS[tile.badge_tone], badge_x, y, x + w - badge_x, outline=True)
+      self._chip(tile.tag.lower(), tone, x, y, w)
       y += CHIP_H + 8
 
     bottom = rect.y + rect.height - TILE_PAD
