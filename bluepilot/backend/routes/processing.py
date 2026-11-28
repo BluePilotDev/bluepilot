@@ -53,8 +53,8 @@ def atomic_json_write(filepath, data):
                 os.remove(temp_path)
             raise e
 
-    except Exception as e:
-        logger.exception(f"Atomic JSON write failed for {filepath}: {e}")
+    except Exception:
+        logger.exception(f"Atomic JSON write failed for {filepath}")
         return False
 
 # Configuration paths
@@ -444,8 +444,8 @@ def generate_thumbnail(route_base):
     except subprocess.TimeoutExpired:
         logger.warning(f"FFmpeg timeout while generating thumbnail for {route_base}")
         return None
-    except Exception as e:
-        logger.exception(f"Error generating thumbnail for {route_base}: {e}")
+    except Exception:
+        logger.exception(f"Error generating thumbnail for {route_base}")
         return None
 
 

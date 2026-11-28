@@ -111,8 +111,8 @@ class FFmpegProcess:
                         logger.warning(f"FFmpeg process {self.pid} did not terminate gracefully, force killing")
                         self.process.kill()
                         self.process.wait()
-            except Exception as e:
-                logger.exception(f"Error cleaning up FFmpeg process {self.pid}: {e}")
+            except Exception:
+                logger.exception(f"Error cleaning up FFmpeg process {self.pid}")
             finally:
                 # Wait for log streaming thread to finish
                 if self.log_thread and self.log_thread.is_alive():
@@ -181,6 +181,6 @@ class FFmpegProcess:
 
             return self.process
 
-        except Exception as e:
-            logger.exception(f"Failed to start FFmpeg: {e}")
+        except Exception:
+            logger.exception("Failed to start FFmpeg")
             raise

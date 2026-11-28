@@ -66,7 +66,7 @@ try:
 
     logger = logging.getLogger(__name__)
     logger.info(f"Logging configured - file: {log_file}")
-except Exception as e:
+except Exception:
     # Fallback to basic config if file logging fails
     logging.basicConfig(
         level=logging.INFO,
@@ -74,7 +74,7 @@ except Exception as e:
         force=True
     )
     logger = logging.getLogger(__name__)
-    logger.exception(f"Failed to configure file logging: {e}")
+    logger.exception("Failed to configure file logging")
 
 # ============================================================================
 # Import All Modular Components
@@ -212,8 +212,8 @@ def broadcast_websocket_event(event_type, data=None):
     if broadcaster:
         try:
             broadcaster.broadcast(event_type, data)
-        except Exception as e:
-            logger.exception(f"Error broadcasting WebSocket event {event_type}: {e}")
+        except Exception:
+            logger.exception(f"Error broadcasting WebSocket event {event_type}")
 
 
 async def websocket_handler(websocket):
@@ -565,8 +565,8 @@ class WebRoutesHandler(BaseHTTPRequestHandler):
             logger.error(f"Error sending file {filepath}: {e}")  # noqa: TRY400 - expected failure: the client disconnected mid-download
             # Connection might be broken, don't try to send error response
             return
-        except Exception as e:
-            logger.exception(f"Unexpected error sending file {filepath}: {e}")
+        except Exception:
+            logger.exception(f"Unexpected error sending file {filepath}")
             return
 
     def send_remuxed_hevc(self, hevc_path, route_base, segment_num, camera, debug_mode=False):
@@ -780,7 +780,7 @@ class WebRoutesHandler(BaseHTTPRequestHandler):
                 self.send_file_response(hevc_path, 'video/mp4; codecs="hev1"')
                 return
             except Exception as fallback_error:
-                logger.exception(f"Fallback to raw HEVC also failed: {fallback_error}")
+                logger.exception("Fallback to raw HEVC also failed")
                 self.send_json_response({
                     'error': 'Video conversion failed',
                     'details': str(e),
@@ -2286,8 +2286,8 @@ class WebRoutesHandler(BaseHTTPRequestHandler):
                                         try:
                                             params.put("ApiCache_DriveStats", json.dumps(api_data))
                                             logger.info(f"Successfully cached drive stats (as JSON string): {api_data.get('all', {}).get('routes', 0)} routes")
-                                        except Exception as cache_error2:
-                                            logger.exception(f"Failed to cache drive stats: {cache_error2}")
+                                        except Exception:
+                                            logger.exception("Failed to cache drive stats")
                                     logger.info(f"Successfully fetched drive stats from Comma API: {api_data.get('all', {}).get('routes', 0)} routes")
 
                                     # Parse and return the data
@@ -2821,8 +2821,8 @@ class WebRoutesHandler(BaseHTTPRequestHandler):
                     try:
                         os.remove(export_path)
                         logger.info(f"Cleaned up cancelled export: {export_path}")
-                    except Exception as e:
-                        logger.exception(f"Failed to clean up export file: {e}")
+                    except Exception:
+                        logger.exception("Failed to clean up export file")
 
                 self.send_json_response({'status': 'cancelled', 'message': 'Export cancelled'})
                 return
@@ -3596,8 +3596,8 @@ def main():
                 'source': 'external'  # Indicates change came from outside the web interface
             })
             logger.debug(f"Broadcasted external param change: {key} = {value}")
-        except Exception as e:
-            logger.exception(f"Error broadcasting param change: {e}")
+        except Exception:
+            logger.exception("Error broadcasting param change")
 
     params_watcher = ParamsWatcher(params, broadcast_callback=on_param_change)
     params_watcher.start()
@@ -3667,8 +3667,8 @@ def main():
                         server.timeout = 30
                         logger.info(f"Successfully bound to {bind_address}:{port} after force cleanup")
                         break
-                    except Exception as final_error:
-                        logger.exception(f"Failed to start server even after force cleanup: {final_error}")
+                    except Exception:
+                        logger.exception("Failed to start server even after force cleanup")
                         logger.error("Manual intervention required. Try: sudo reboot")  # noqa: TRY400 - second line of a two-line message; the first carries the traceback
                         return
             else:
@@ -3694,8 +3694,8 @@ def main():
                 logger.info(f"Device status changed to: {status_str}")
 
             last_onroad_status[0] = current_onroad
-        except Exception as e:
-            logger.exception(f"Error in status monitor: {e}")
+        except Exception:
+            logger.exception("Error in status monitor")
 
     # Start background dependency installation if needed (after server is ready to start)
     # This ensures the server is responsive immediately while packages install in background
@@ -3730,8 +3730,8 @@ def main():
                     logger.warning(f"Error during server shutdown: {e}")
                 try:
                     lifecycle.trigger_restart()
-                except Exception as e:
-                    logger.exception(f"Failed to trigger restart: {e}")
+                except Exception:
+                    logger.exception("Failed to trigger restart")
                     # Server will continue running, retry on next timeout
                 return  # Don't call original handler if restarting
 
@@ -3744,8 +3744,8 @@ def main():
     except KeyboardInterrupt:
         logger.info("Server stopped by user")
         server.shutdown()
-    except Exception as e:
-        logger.exception(f"Server error: {e}")
+    except Exception:
+        logger.exception("Server error")
         logger.info("Server continuing despite error...")
         # Don't shutdown or re-raise - keep server running
 

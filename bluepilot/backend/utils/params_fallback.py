@@ -18,8 +18,8 @@ def get_params_with_defaults(defaults: dict[str, Any] | None = None):
         return Params()
     except ImportError:
         logger.debug("openpilot Params unavailable, using fallback")
-    except Exception as exc:  # pragma: no cover - defensive
-        logger.exception(f"Unexpected Params import error: {exc}")
+    except Exception:  # pragma: no cover - defensive
+        logger.exception("Unexpected Params import error")
 
     class Params:
         def __init__(self, initial: dict[str, Any] | None = None):

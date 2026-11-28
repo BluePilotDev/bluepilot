@@ -285,8 +285,8 @@ def main():
         except KeyboardInterrupt:
             logger.info("Preprocessor stopped by user")
             break
-        except Exception as e:
-            logger.exception(f"Error in main loop: {e}")
+        except Exception:
+            logger.exception("Error in main loop")
 
         # Wait before next check
         time.sleep(check_interval)
