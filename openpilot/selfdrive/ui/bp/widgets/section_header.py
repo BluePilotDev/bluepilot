@@ -87,7 +87,7 @@ class CollapsibleSectionHeader(Widget):
     self._expanded = initially_expanded
     self._managed_items: list[Widget] = []
     self._item_visible: dict[int, bool] = {}
-    # Nested CollapsibleSectionHeaders: a header's own managed_items only cover its direct
+    # Nested CollapsibleSectionHeaders: a header's own managed items only cover its direct
     # children, so collapsing it hides those children's *header lines* but not their
     # grandchildren (which the nested header manages independently). Cascade collapse to fix.
     self._nested_headers: list[CollapsibleSectionHeader] = []
@@ -101,10 +101,6 @@ class CollapsibleSectionHeader(Widget):
   @property
   def expanded(self) -> bool:
     return self._expanded
-
-  @property
-  def managed_items(self) -> list[Widget]:
-    return self._managed_items
 
   def set_parent_rect(self, parent_rect: rl.Rectangle) -> None:
     # Full width of the list: the whole row is the touch target, not just the title
