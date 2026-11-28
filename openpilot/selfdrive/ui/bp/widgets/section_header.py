@@ -289,6 +289,12 @@ class SectionScroller(Scroller):
         return
 
   def _render(self, _):
+    # Draws by itself, without super()._render: the stock render lays every item out at the scroller's left edge in
+    # one pass, with its separators as list items of their own, and draws each item as it places it. Here an item's x
+    # and parent rect depend on the section that owns it, the open sections' cards are drawn under their items first,
+    # and separators fall only between items of one section, so there is no step of the stock render to add to.
+    # It keeps the stock contract: scroll_panel.update over the content height, a scissor on the rect, then
+    # set_position, set_parent_rect and render for each visible item.
     layout, content_height = self._layout_items()
     scroll = self.scroll_panel.update(self._rect, rl.Rectangle(0, 0, self._rect.width, content_height))
     inset_rect = rl.Rectangle(self._rect.x + SECTION_ITEM_INSET, self._rect.y,
