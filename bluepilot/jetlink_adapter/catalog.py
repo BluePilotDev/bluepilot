@@ -120,3 +120,5 @@ class PickCarryOver:
     params.put(DOWNLOAD_REF, listed)
     cloudlog.warning(f"jetlink: carrying the big-model pick {pick.displayName} over to {listed} ({ACTIVE_BUNDLE_KEYS[SOURCE]})")
     return listed
+
+import os
