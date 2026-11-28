@@ -9,7 +9,8 @@ import time
 import logging
 import threading
 from pathlib import Path
-from typing import Any, Optional, Callable
+from typing import Any
+from collections.abc import Callable
 
 logger = logging.getLogger(__name__)
 
@@ -17,7 +18,7 @@ logger = logging.getLogger(__name__)
 class ParamsWatcher:
     """Watch params directory for changes and broadcast updates"""
 
-    def __init__(self, params, broadcast_callback: Optional[Callable] = None):
+    def __init__(self, params, broadcast_callback: Callable | None = None):
         """
         Initialize params watcher
 

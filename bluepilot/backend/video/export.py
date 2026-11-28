@@ -9,7 +9,7 @@ import re
 import json
 import tempfile
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from functools import lru_cache
 
 from bluepilot.backend.config import (
@@ -147,7 +147,7 @@ def format_route_export_status(route_base, camera, info, export_path=None):
         if not ts:
             return None
         try:
-            return datetime.fromtimestamp(ts, tz=timezone.utc).isoformat()
+            return datetime.fromtimestamp(ts, tz=UTC).isoformat()
         except (TypeError, ValueError, OSError):
             return None
 
