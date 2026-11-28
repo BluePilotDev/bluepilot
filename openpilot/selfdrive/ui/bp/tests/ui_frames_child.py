@@ -482,6 +482,15 @@ def main() -> None:
       wrap("bluepilot.ui.widgets.debug.other_debug_panel", "DebugDataCard", "_render")
       attempt("onroad/controls debug panel", debug_panel)
 
+    if FAMILY == "mici":  # the main scroller's pages: BluePilot's Driving Models page right of home, home still second
+      def page_order():
+        names = [type(item).__name__ for item in layout._scroller.items]
+        expected = [type(w).__name__ for w in (layout._alerts_layout, layout._home_layout, layout._models_page,
+                                               layout._car_onroad_layout, layout._body_onroad_layout)]
+        if names != expected:
+          raise AssertionError(f"pages {names}, expected {expected}")
+      attempt("home/page order", page_order)
+
     # Settings pages (offroad)
     feed(build_messages({"started": False}))
     for k, v in defaults.items():

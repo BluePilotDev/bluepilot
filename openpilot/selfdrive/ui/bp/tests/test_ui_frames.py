@@ -67,6 +67,9 @@ class TestUiFrames(unittest.TestCase):
   def test_mici_settings(self):
     self._check("mici", "settings/", 50)
 
+  def test_mici_home_pages(self):
+    self._check("mici", "home/", 1)
+
   def test_tici_bluepilot_settings_page_drawn_with_sections_open(self):
     calls = self._results("tici")["settings/BLUEPILOT"]["calls"]
     for drawn in ("sections expanded", "CollapsibleSectionHeader._render", "FloatControlAction._render"):

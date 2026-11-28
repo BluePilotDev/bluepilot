@@ -49,14 +49,15 @@ class MiciMainLayout(Scroller):
       # TODO: set parent rect and use it if never passed rect from render (like in Scroller)
       widget.set_rect(rl.Rectangle(0, 0, gui_app.width, gui_app.height))
 
-    pages = [
+    self._scroller.add_widgets([
       self._alerts_layout,
       self._home_layout,
       self._car_onroad_layout,
       self._body_onroad_layout,
-    ]
+    ])
     # BluePilot: the Driving Models page (TICI's home card), right of home and offroad only; tapping it opens the
-    # Models settings panel. Home stays the second page, where _render's first scroll expects it.
+    # Models settings panel. Added like the others (add_widget wraps its touch callback), then moved from the end to
+    # just after home: home stays the second page, where _render's first scroll expects it.
     if is_bluepilot():
       from openpilot.selfdrive.ui.bp.mici.layouts.driving_models_page import DrivingModelsPageMici
       self._models_page = DrivingModelsPageMici()
@@ -65,9 +66,10 @@ class MiciMainLayout(Scroller):
       models_panel = getattr(self._settings_layout, 'models_panel', None)
       if models_panel is not None:
         self._models_page.set_click_callback(lambda: gui_app.push_widget(models_panel))
-      pages.insert(pages.index(self._home_layout) + 1, self._models_page)
+      self._scroller.add_widget(self._models_page)
+      pages = self._scroller.items
+      pages.insert(pages.index(self._home_layout) + 1, pages.pop())
     # End BluePilot
-    self._scroller.add_widgets(pages)
     self._scroller.set_reset_scroll_at_show(False)
 
     # Disable scrolling when onroad is interacting with bookmark
