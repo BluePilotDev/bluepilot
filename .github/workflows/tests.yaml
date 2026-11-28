@@ -183,6 +183,11 @@ jobs:
       timeout-minutes: ${{ contains(runner.name, 'nsc') && 2 || 20 }}
       # BluePilot: a merge into the integration branch (or full BluePilot's work branch) publishes new refs whatever the diff
       continue-on-error: ${{ github.ref == 'refs/heads/master' || github.ref == 'refs/heads/bp-sunnypilot' || (github.repository == 'BluePilotDev/bluepilot' && github.event_name == 'push' && (github.ref == 'refs/heads/bp-7.1-dev' || github.ref == 'refs/heads/bp-dev')) || steps.accepted.outputs.label == 'true' }}
+      env:  # BluePilot: bp_refs.py reads these (with GITHUB_HEAD_REF) to tell a sync PR and the source commit it merges
+        BP_PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+        BP_PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        BP_PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        GH_TOKEN: ${{ github.token }}  # the compare API, for the merge base with the source's mirror
       run: openpilot/selfdrive/test/process_replay/test_processes.py -j$(nproc)
     - name: Print diff
       id: print-diff
@@ -238,16 +243,16 @@ jobs:
       with:
         app-id: ${{ secrets.SYNC_APP_ID }}
         private-key: ${{ secrets.SYNC_APP_PRIVATE_KEY }}
-    - name: Publish BluePilot refs  # BluePilot: test_processes.py's BP_REF_CARS compare against this branch
+    - name: Publish BluePilot refs  # BluePilot: test_processes.py compares against this branch (bp_refs.py)
       if: >-
         (github.repository == 'ford-op/bp-sunnypilot' && github.ref == 'refs/heads/bp-sunnypilot') ||
         (github.repository == 'BluePilotDev/bluepilot' && github.event_name == 'push' &&
          (github.ref == 'refs/heads/bp-7.1-dev' || github.ref == 'refs/heads/bp-dev'))
       env:
         GH_TOKEN: ${{ steps.publish-token.outputs.token || github.token }}
+        SHA: ${{ github.sha }}
       run: |
         fakedata=${{ github.workspace }}/openpilot/selfdrive/test/process_replay/fakedata
-        segs=$(python3 -c "from openpilot.selfdrive.test.process_replay.test_processes import segments, BP_REF_CARS; print(' '.join(s.replace('|', '_') for c, s in segments if c in BP_REF_CARS))")
         repo="https://github.com/${{ github.repository }}.git"
         # a later merge publishes its own refs; this one's would overwrite them
         [ "$(git ls-remote "$repo" ${{ github.ref }} | cut -f1)" = "${{ github.sha }}" ] || { echo "not the branch head, skipping"; exit 0; }
@@ -263,7 +268,7 @@ jobs:
             grep -qx "${c%.zst}" <<<"$keep" || rm -f "$f"
           done
         fi
-        for seg in $segs; do cp "$fakedata/${seg}"_*_${{ github.sha }}.zst .; done
+        cp "$fakedata"/*_"$SHA".zst .  # every segment's output from this run
         { if [ -n "$keep" ]; then echo "$keep"; fi; echo "${{ github.sha }}"; } > ref_commits
         echo "${{ github.sha }}" > ref_commit
         git add -A
