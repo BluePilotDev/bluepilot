@@ -515,8 +515,32 @@ def main():
   params = Params()
   last_position_save = float('-inf')
 
+  # BluePilot: the car's own GPS stands in while the u-blox has no fix (bluepilot/system/car_gps_bp.py)
+  from openpilot.common.bluepilot import is_bluepilot
+  from openpilot.bluepilot.system.car_gps_bp import CarGpsFallback, read_enabled, now_ns
+  car_gps = CarGpsFallback()
+  car_gps_sock = messaging.sub_sock('carStateBP', conflate=True)
+  car_gps_param_read = float('-inf')
+  # End BluePilot
+
   while True:
     msg = messaging.recv_one(sock)
+
+    # BluePilot: car GPS fallback, also covering a silent u-blox at 10 Hz
+    if time.monotonic() - car_gps_param_read > 5.0:
+      car_gps.enabled = is_bluepilot() and read_enabled(params)
+      car_gps_param_read = time.monotonic()
+    car_msg = messaging.recv_one_or_none(car_gps_sock)
+    if car_msg is not None:
+      car_gps.update_car(car_msg.carStateBP.gps)
+    idle = car_gps.on_idle(now_ns())
+    if idle is not None:
+      pm.send('gpsLocationExternal', idle)
+      if time.monotonic() - last_position_save > 60:
+        params.put("LastGPSPosition", idle.to_bytes())
+        last_position_save = time.monotonic()
+    # End BluePilot
+
     if msg is None:
       continue
 
@@ -531,6 +555,10 @@ def main():
       if not res:
         continue
       service, dat = res
+      # BluePilot: car GPS fallback replaces a no-fix u-blox position
+      if service == 'gpsLocationExternal':
+        dat = car_gps.on_receiver(dat, now_ns())
+      # End BluePilot
       pm.send(service, dat)
 
       if service == 'gpsLocationExternal' and dat.gpsLocationExternal.hasFix and time.monotonic() - last_position_save > 60:

@@ -248,6 +248,16 @@ def main() -> NoReturn:
 
   pm = messaging.PubMaster(['qcomGnss', 'gpsLocation'])
 
+  # BluePilot: the car's own GPS stands in while the modem has no fix (bluepilot/system/car_gps_bp.py)
+  from openpilot.common.bluepilot import is_bluepilot
+  from openpilot.common.params import Params
+  from openpilot.bluepilot.system.car_gps_bp import CarGpsFallback, read_enabled, now_ns
+  params = Params()
+  car_gps = CarGpsFallback('gpsLocation')
+  car_gps_sock = messaging.sub_sock('carStateBP', conflate=True)
+  car_gps_param_read = float('-inf')
+  # End BluePilot
+
   while 1:
     # BluePilot: the diag port (/dev/ttyUSB0) can drop out from under us if the modem
     # resets/re-enumerates (e.g. the new modem.py daemon dialing/redialing PPP, or its
@@ -273,6 +283,19 @@ def main() -> NoReturn:
         time.sleep(1.0)
       continue
     # End BluePilot
+
+    # BluePilot: car GPS fallback, covering the 1 Hz position while the modem sends no position report
+    if time.monotonic() - car_gps_param_read > 5.0:
+      car_gps.enabled = is_bluepilot() and read_enabled(params)
+      car_gps_param_read = time.monotonic()
+    car_msg = messaging.recv_one_or_none(car_gps_sock)
+    if car_msg is not None:
+      car_gps.update_car(car_msg.carStateBP.gps)
+    idle = car_gps.on_idle(now_ns())
+    if idle is not None:
+      pm.send('gpsLocation', idle)
+    # End BluePilot
+
     if opcode != DIAG_LOG_F:
       cloudlog.error(f"Unhandled opcode: {opcode}")
       continue
@@ -364,6 +387,9 @@ def main() -> NoReturn:
       gps.speedAccuracy = math.sqrt(sum([x**2 for x in vNEDsigma]))
       # quectel gps verticalAccuracy is clipped to 500, set invalid if so
       gps.hasFix = gps.verticalAccuracy != 500
+      # BluePilot: car GPS fallback replaces a no-fix modem position
+      msg = car_gps.on_receiver(msg, now_ns())
+      # End BluePilot
       pm.send('gpsLocation', msg)
 
     elif log_type == LOG_GNSS_OEMDRE_SVPOLY_REPORT:
