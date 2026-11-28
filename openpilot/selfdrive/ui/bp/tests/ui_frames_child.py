@@ -454,6 +454,72 @@ def main() -> None:
           raise AssertionError(f"draw methods never called: {missing}; called but shouldn't be: {unexpected}")
       attempt(f"onroad/{name}", run)
 
+    if FAMILY == "tici":
+      def lead_overlay_tracks_lateral_motion():
+        frames_after_shift = gui_app.target_fps * 3 // 10
+
+        def glyph_motion(is_radar):
+          messages = build_messages({})
+          radar_state = messages["radarState"].radarState
+          lead = radar_state.leadOne
+          lead.dRel, lead.yRel, lead.radar = 60.0, 0.0, is_radar
+          radar_state.leadTwo.present = False
+          feed(messages)
+          view = view_cls()
+          metrics = view.model_renderer.chevron_metrics
+          glyph = metrics._radar_source_icon if is_radar else metrics._vision_source_icon
+          original_draw = rl.draw_texture_pro
+          positions = []
+
+          def capture(texture, source, dest, origin, rotation, tint):
+            if texture.id == glyph.id:
+              positions.append(dest.x)
+            return original_draw(texture, source, dest, origin, rotation, tint)
+
+          def sample_position(frames):
+            def before_frame():
+              positions.clear()
+              send_frame()
+
+            draw(view, frames, before_frame)
+            assert len(positions) == 1, "expected one far-lead glyph on the sampled frame"
+            return positions[0]
+
+          view.show_event()
+          rl.draw_texture_pro = capture
+          try:
+            start_x = sample_position(FRAMES)
+            lead.yRel = -2.0
+            first_step = sample_position(1) - start_x
+            return first_step, sample_position(frames_after_shift - 1) - start_x
+          finally:
+            rl.draw_texture_pro = original_draw
+            view.hide_event()
+
+        case_params = {"FordPrefShowRadarLeadOverlay": True, "BPThemePack": "", "BPThemeAutoSeasonal": False}
+        previous = {key: params.get(key) for key in case_params}
+        try:
+          for key, value in case_params.items():
+            put(key, value)
+          reset_theme_caches()
+          ui_state.update_params()
+          first_vision_step, vision_motion = glyph_motion(False)
+          _, radar_motion = glyph_motion(True)
+        finally:
+          for key, value in previous.items():
+            if value is None:
+              params.remove(key)
+            else:
+              put(key, value)
+          reset_theme_caches()
+          ui_state.update_params()
+
+        assert 0 < first_vision_step < vision_motion / 2, (first_vision_step, vision_motion)
+        assert 35 <= radar_motion <= 50, radar_motion
+        assert vision_motion > radar_motion + 15, (vision_motion, radar_motion)
+
+      attempt("onroad/vision overlay follows lateral movement faster than radar", lead_overlay_tracks_lateral_motion)
+
     # The main layout itself, onroad
     def main_layout_onroad():
       feed(build_messages({}))

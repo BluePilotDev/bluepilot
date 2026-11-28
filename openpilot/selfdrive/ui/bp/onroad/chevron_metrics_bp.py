@@ -119,32 +119,21 @@ class ChevronMetricsBP(ChevronMetrics):
       box_color = rl.Color(40, 40, 40, int(220 * self._lead_status_alpha))
 
       # Measure all text sizes
-      text_sizes = []
-      total_width = 0
-      for line in text_lines:
-        text_size = measure_text_cached(self._font, line, font_size, 0)
-        text_sizes.append(text_size)
-        total_width += text_size.x + (padding * 2)
-      total_width += box_spacing * (len(text_lines) - 1)
+      text_sizes = [measure_text_cached(self._font, line, font_size, 0) for line in text_lines]
+      box_widths = [text_size.x + padding * 2 for text_size in text_sizes]
+      total_width = sum(box_widths) + box_spacing * (len(box_widths) - 1)
 
       text_height = text_sizes[0].y if text_sizes else font_size
       box_height = text_height + (padding * 2)
 
-      # Inverted: center on screen; normal: center on chevron
       if inverted:
-        center_x = rect.width / 2
+        current_x = max(margin, (rect.width - total_width) / 2)
       else:
-        center_x = chevron_x
-      start_x = center_x - total_width / 2
-      current_x = start_x
-
-      # Clamp to screen bounds
-      if start_x < margin:
-        start_x = margin
-        current_x = margin
-      elif start_x + total_width > rect.width - margin:
-        start_x = rect.width - margin - total_width
-        current_x = start_x
+        # Keep the speed box and its triangle on the lead when the outer labels differ in width.
+        start_x = chevron_x - box_widths[0] - box_spacing - box_widths[1] / 2
+        left = rect.x + margin
+        right = rect.x + rect.width - margin
+        current_x = max(left, min(start_x, right - total_width))
 
       # Inverted: boxes below HUD/speed area (INVERTED_TOP_OFFSET from top); normal: boxes below chevron
       if inverted:
@@ -171,9 +160,7 @@ class ChevronMetricsBP(ChevronMetrics):
       tri_gap = border_thickness / 2 + 1
 
       box_rects = []
-      for line, text_size in zip(text_lines, text_sizes, strict=True):
-        box_width = text_size.x + (padding * 2)
-
+      for line, box_width in zip(text_lines, box_widths, strict=True):
         # Dark grey box
         box_rect = rl.Rectangle(int(current_x), int(y), box_width, box_height)
         box_rects.append(box_rect)

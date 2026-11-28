@@ -16,12 +16,15 @@ def _texture(texture_id: int, width: int = 64, height: int = 64) -> rl.Texture:
 
 
 class TestChevronMetricsBP(unittest.TestCase):
-  def _render_overlay(self, scale: float, is_radar: bool, inverted: bool):
+  def _render_overlay(self, scale: float, is_radar: bool, inverted: bool, *, lead_x: float = 960.0,
+                      label_widths: tuple[int, int, int] = (100, 100, 100), screen_x: int = 0):
     renderer = ChevronMetricsBP.__new__(ChevronMetricsBP)
     renderer._font = rl.Font()
     renderer._lead_status_alpha = 1.0
     renderer.ford_overlay_enabled = True
     renderer.overlay_scale = scale
+    renderer.lead_is_radar = [is_radar, False]
+    renderer._inverted_mode = False
     renderer._radar_source_icon = _texture(11, 128, 128)
     renderer._vision_source_icon = _texture(12, 128, 128)
 
@@ -36,12 +39,15 @@ class TestChevronMetricsBP(unittest.TestCase):
       texture_calls.append((texture, source, dest, rotation))
 
     lead_vehicle = SimpleNamespace(
-      chevron=[(850.0, 600.0), (960.0, 550.0), (1070.0, 600.0)],
+      chevron=[(lead_x - 110, 600.0), (lead_x, 550.0), (lead_x + 110, 600.0)],
       glow=[],
     )
+    radar_state = SimpleNamespace(leadOne=SimpleNamespace(present=True, dRel=25.0 if inverted else 60.0, vRel=0.0),
+                                  leadTwo=None)
+    sm = {"carState": SimpleNamespace(vEgo=20.0)}
 
     with (mock.patch("openpilot.selfdrive.ui.bp.onroad.chevron_metrics_bp.measure_text_cached",
-                     return_value=rl.Vector2(100 * scale, 60 * scale)),
+                     side_effect=[rl.Vector2(width * scale, 60 * scale) for width in label_widths]),
           mock.patch.object(rl, "draw_rectangle_rounded", side_effect=lambda rect, *_: box_calls.append(rect)),
           mock.patch.object(rl, "draw_rectangle_rounded_lines_ex"),
           mock.patch.object(rl, "draw_text_ex"),
@@ -49,14 +55,11 @@ class TestChevronMetricsBP(unittest.TestCase):
           mock.patch.object(rl, "draw_line_ex"),
           mock.patch.object(rl, "draw_circle_v"),
           mock.patch.object(rl, "draw_texture_pro", side_effect=capture_texture)):
-      renderer._render_text_lines_bp(
-        ["30 m", "50 km/h", "1.2 s"], lead_vehicle, 0.0,
-        rl.Rectangle(0, 0, 1920, 1080), is_radar=is_radar, inverted=inverted,
-      )
+      renderer.draw_lead_status(sm, radar_state, rl.Rectangle(screen_x, 0, 1920, 1080), [lead_vehicle])
 
     return renderer, triangle_calls, texture_calls, box_calls
 
-  def test_source_icons_load_at_native_large_overlay_resolution(self):
+  def test_source_icons_request_large_overlay_texture_size(self):
     with (mock.patch("openpilot.selfdrive.ui.bp.onroad.chevron_metrics_bp.ChevronMetrics.__init__", return_value=None),
           mock.patch("openpilot.selfdrive.ui.bp.onroad.chevron_metrics_bp.Params"),
           mock.patch("openpilot.selfdrive.ui.bp.onroad.chevron_metrics_bp.gui_app.texture", side_effect=[_texture(11), _texture(12)]) as texture):
@@ -95,6 +98,40 @@ class TestChevronMetricsBP(unittest.TestCase):
             self.assertEqual(len(box_calls), 3)
             self.assertTrue(all(box.y == expected_box_y for box in box_calls))
             self.assertTrue(all(0 <= box.y and box.y + box.height <= 1080 for box in box_calls))
+
+  def test_far_lead_glyph_stays_centered_when_metric_label_widths_differ(self):
+    for scale in (0.6, 1.0, 1.5):
+      for is_radar in (False, True):
+        for label_widths in ((160, 120, 80), (80, 120, 160)):
+          with self.subTest(scale=scale, is_radar=is_radar, label_widths=label_widths):
+            _, (triangle,), (texture,), boxes = self._render_overlay(
+              scale, is_radar, inverted=False, lead_x=700, label_widths=label_widths,
+            )
+            self.assertAlmostEqual(triangle[0].x, 700, delta=1)
+            self.assertAlmostEqual(texture[2].x, 700, delta=1)
+            self.assertAlmostEqual(boxes[1].x + boxes[1].width / 2, 700, delta=1)
+
+  def test_far_lead_boxes_fit_inside_the_camera_view_at_either_edge(self):
+    for lead_x, side in ((40, "left"), (1940, "right")):
+      with self.subTest(side=side):
+        _, (triangle,), (texture,), boxes = self._render_overlay(
+          1.5, is_radar=False, inverted=False, lead_x=lead_x, label_widths=(160, 120, 80), screen_x=30,
+        )
+        self.assertGreaterEqual(boxes[0].x, 50)
+        self.assertLessEqual(boxes[-1].x + boxes[-1].width, 1930)
+        if side == "left":
+          self.assertAlmostEqual(boxes[0].x, 50, delta=1)
+        else:
+          self.assertAlmostEqual(boxes[-1].x + boxes[-1].width, 1930, delta=1)
+        self.assertAlmostEqual(triangle[0].x, boxes[1].x + boxes[1].width / 2)
+        self.assertAlmostEqual(texture[2].x, triangle[0].x)
+
+  def test_close_lead_keeps_its_existing_screen_center(self):
+    _, (triangle,), (texture,), _ = self._render_overlay(
+      1.0, is_radar=False, inverted=True, lead_x=700, screen_x=30,
+    )
+    self.assertEqual(triangle[0].x, 960)
+    self.assertEqual(texture[2].x, 960)
 
 
 if __name__ == "__main__":
