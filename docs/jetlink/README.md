@@ -50,8 +50,8 @@ BluePilot menu on the comma four. Both change **offroad only**.
 The **Driving Models** card shows the on-device model and, with the link on, JetLink's big model: its state, how it
 is linked, the link's USB speed (USB3 green, USB2 yellow: JetLink wants USB 3), the build's progress, and which model
 drives. The on-device model drives whenever the big one cannot. On the comma 3X the card is in the home screen's right
-column on a paired device; on the comma four it is its own page, a swipe left from home, offroad. Tap it for the
-Models settings.
+column on a paired device; on the comma four it is its own page, a swipe left from home, offroad, and
+only there while a big model is in play (JetLink usable, or a chestnut connected). Tap it for the Models settings.
 
 With the link on, the driving-model picker lists JetLink's big models in place of the comma's own big models, as long
 as no chestnut is fitted. The model that runs when you have not picked one is JetLink's default, shown in the picker.

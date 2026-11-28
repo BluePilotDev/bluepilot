@@ -84,6 +84,54 @@ class TestDrivingModelsPageMici(OpenpilotTestCase):
     tap(page, 100, 100)
     self.assertEqual(opened.call_count, 1)
 
+  def test_one_tap_one_callback_on_the_3x_card(self):
+    from bluepilot.ui.widgets.model_info import ModelInfoWidget
+    card = ModelInfoWidget()
+    card.set_rect(rl.Rectangle(0, 0, 1000, 860))
+    opened = mock.Mock()
+    card.set_click_callback(opened)
+    tap(card, 100, 100)
+    self.assertEqual(opened.call_count, 1)
+
+
+class TestUnknownUsbWarning(OpenpilotTestCase):
+  """ui_state's unknown-USB-device warning with JetLink: not for a JetLink host, including one that shows up after
+  upstream's single check 10 s after the cable goes in."""
+
+  def test_a_late_jetlink_host_clears_the_warning(self):
+    from openpilot.selfdrive.ui import ui_state as module
+    ui_state = module.ui_state
+    now, host = [0.0], [False]
+    with mock.patch.object(module, 'cable_connected', return_value=True), \
+         mock.patch.object(module, 'get_usb_state', return_value=[]), \
+         mock.patch.object(module.time, 'monotonic', side_effect=lambda: now[0]), \
+         mock.patch.object(jetlink_adapter, 'host_present', side_effect=lambda: host[0]), \
+         mock.patch.object(ui_state, 'usb_connected', False), mock.patch.object(ui_state, 'usb_unknown', False), \
+         mock.patch.object(ui_state, 'usb_connected_ts', None):
+      ui_state.update_params()  # the cable goes in
+      now[0] = 11.0
+      ui_state.update_params()  # upstream's check: nothing it knows, and no JetLink host yet
+      self.assertTrue(ui_state.usb_unknown)
+      host[0] = True
+      now[0] = 16.0
+      ui_state.update_params()  # the host configured JetLink's gadget
+      self.assertFalse(ui_state.usb_unknown)
+
+  def test_a_jetlink_host_at_the_check_never_warns(self):
+    from openpilot.selfdrive.ui import ui_state as module
+    ui_state = module.ui_state
+    now = [0.0]
+    with mock.patch.object(module, 'cable_connected', return_value=True), \
+         mock.patch.object(module, 'get_usb_state', return_value=[]), \
+         mock.patch.object(module.time, 'monotonic', side_effect=lambda: now[0]), \
+         mock.patch.object(jetlink_adapter, 'host_present', return_value=True), \
+         mock.patch.object(ui_state, 'usb_connected', False), mock.patch.object(ui_state, 'usb_unknown', False), \
+         mock.patch.object(ui_state, 'usb_connected_ts', None):
+      ui_state.update_params()
+      now[0] = 11.0
+      ui_state.update_params()
+      self.assertFalse(ui_state.usb_unknown)
+
 
 if __name__ == "__main__":
   unittest.main()

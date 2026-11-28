@@ -10,13 +10,12 @@ Clickable to open the Models settings panel.
 """
 
 import re
-from collections.abc import Callable
 
 import pyray as rl
 
 from openpilot.selfdrive.ui.bp.lib import driving_models
 from openpilot.selfdrive.ui.bp.lib.driving_models_reader import ViewReader
-from openpilot.system.ui.lib.application import gui_app, FontWeight, MousePos
+from openpilot.system.ui.lib.application import gui_app, FontWeight
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.lib.wrap_text import wrap_text
 from openpilot.system.ui.widgets import Widget
@@ -97,12 +96,8 @@ def _tint(color: rl.Color, alpha: int) -> rl.Color:
 class ModelInfoWidget(Widget):
   def __init__(self):
     super().__init__()
-    self._click_callback: Callable[[], None] | None = None
     self._reader = ViewReader()
     self._view = self._reader.view
-
-  def set_click_callback(self, callback: Callable[[], None]):
-    self._click_callback = callback
 
   @property
   def has_big_model(self) -> bool:
@@ -110,11 +105,6 @@ class ModelInfoWidget(Widget):
 
   def _update_state(self):
     self._view = self._reader.update()
-
-  def _handle_mouse_release(self, mouse_pos: MousePos):
-    super()._handle_mouse_release(mouse_pos)
-    if self._click_callback and rl.check_collision_point_rec(mouse_pos, self._rect):
-      self._click_callback()
 
   # -- drawing ------------------------------------------------------------------
   # Each block is laid out by one function that measures (draw=False) or draws, so the card can pick its compact
