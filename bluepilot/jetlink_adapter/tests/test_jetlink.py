@@ -218,6 +218,30 @@ class TestJetlinkAbsent(ParamsStoreTest):
 
 # -- the big model's action path ------------------------------------------------------
 
+class TestHostPresent(ParamsStoreTest):
+  """host_present(): a JetLink host on the port, for the UI's unknown-USB-device warning."""
+
+  def present(self, link: int, status) -> bool:
+    self.set_link(link)
+    with mock.patch.object(jetlink_adapter, 'status', status):
+      return jetlink_adapter.host_present()
+
+  def test_a_host_on_the_link(self):
+    self.assertTrue(self.present(1, lambda: types.SimpleNamespace(present=True)))
+
+  def test_the_link_on_with_nothing_there(self):
+    self.assertFalse(self.present(1, lambda: types.SimpleNamespace(present=False)))
+
+  def test_the_link_off(self):
+    self.assertFalse(self.present(0, lambda: types.SimpleNamespace(present=True)))
+
+  def test_no_usable_jetlink(self):
+    self.assertFalse(self.present(1, lambda: None))
+
+  def test_a_failing_status_is_no_host(self):
+    self.assertFalse(self.present(1, mock.Mock(side_effect=OSError)))
+
+
 class TestWithBlendful(unittest.TestCase):
   """with_blendful() must give the big model the curvature law modeld_v2 gives the small model: Blendful's
   correction on the raw curvature, before smoothing, above the minimum speed."""
