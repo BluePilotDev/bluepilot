@@ -17,6 +17,7 @@ from collections.abc import Callable
 import pyray as rl
 
 from openpilot.selfdrive.ui.bp.lib import driving_models as dm
+from openpilot.selfdrive.ui.bp.lib.driving_models_draw import TONE_COLORS, draw_progress, draw_tile_frame, fit, tint
 from openpilot.selfdrive.ui.bp.lib.driving_models_reader import ViewReader
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.lib.application import gui_app, FontWeight
@@ -51,30 +52,6 @@ STANDBY_COLOR = rl.Color(255, 255, 255, 110)
 ARROW_COLOR = rl.Color(255, 255, 255, 90)
 PROGRESS_TRACK = rl.Color(255, 255, 255, 36)
 
-TONE_COLORS = {
-  dm.DRIVE: rl.Color(80, 211, 50, 255),
-  dm.READY: rl.Color(24, 144, 255, 255),
-  dm.WORK: rl.Color(255, 176, 32, 255),
-  dm.ERROR: rl.Color(234, 70, 70, 255),
-  dm.IDLE: rl.Color(170, 170, 170, 255),
-  dm.PLAIN: rl.WHITE,
-}
-
-ELLIPSIS = "..."  # the UI fonts have no U+2026
-
-
-def _tint(color: rl.Color, alpha: int) -> rl.Color:
-  return rl.Color(color.r, color.g, color.b, alpha)
-
-
-def _fit(font, text: str, size: int, width: float) -> str:
-  """`text`, cut with an ellipsis to fit `width`."""
-  if measure_text_cached(font, text, size).x <= width:
-    return text
-  while text and measure_text_cached(font, text + ELLIPSIS, size).x > width:
-    text = text[:-1]
-  return text.rstrip() + ELLIPSIS
-
 
 def name_lines(font, name: str, width: float) -> tuple[int, list[str]]:
   """The model's name as drawn: (size, lines). One line at NAME_SIZE where it fits, else two at NAME_WRAP_SIZE, the
@@ -84,8 +61,8 @@ def name_lines(font, name: str, width: float) -> tuple[int, list[str]]:
     return NAME_SIZE, [name]
   lines = wrap_text(font, name, NAME_WRAP_SIZE, int(width))
   if len(lines) <= 2:
-    return NAME_WRAP_SIZE, [_fit(font, line, NAME_WRAP_SIZE, width) for line in lines]
-  return NAME_WRAP_SIZE, [_fit(font, lines[0], NAME_WRAP_SIZE, width), _fit(font, " ".join(lines[1:]), NAME_WRAP_SIZE, width)]
+    return NAME_WRAP_SIZE, [fit(font, line, NAME_WRAP_SIZE, width) for line in lines]
+  return NAME_WRAP_SIZE, [fit(font, lines[0], NAME_WRAP_SIZE, width), fit(font, " ".join(lines[1:]), NAME_WRAP_SIZE, width)]
 
 
 class DrivingModelsPageMici(Widget):
@@ -151,25 +128,19 @@ class DrivingModelsPageMici(Widget):
             text_size: int = CHIP_SIZE, h: float = CHIP_H) -> float:
     """A rounded chip at (x, y); returns its width."""
     font = gui_app.font(FontWeight.BOLD)
-    text = _fit(font, text, text_size, max_w - 2 * CHIP_PAD_X)
+    text = fit(font, text, text_size, max_w - 2 * CHIP_PAD_X)
     size = measure_text_cached(font, text, text_size)
     w = size.x + 2 * CHIP_PAD_X
     chip = rl.Rectangle(x, y, w, h)
-    rl.draw_rectangle_rounded(chip, 1.0, 12, _tint(tone, 45))
+    rl.draw_rectangle_rounded(chip, 1.0, 12, tint(tone, 45))
     if outline:
-      rl.draw_rectangle_rounded_lines_ex(chip, 1.0, 12, 2, _tint(tone, 150))
+      rl.draw_rectangle_rounded_lines_ex(chip, 1.0, 12, 2, tint(tone, 150))
     rl.draw_text_ex(font, text, rl.Vector2(x + CHIP_PAD_X, y + (h - size.y) / 2), text_size, 0, tone)
     return w
 
   def _tile(self, tile: dm.Tile, rect: rl.Rectangle):
     tone = TONE_COLORS[tile.tone]
-    if tile.driving:
-      rl.draw_rectangle_rounded(rect, RADIUS, 10, _tint(tone, 34))
-      rl.draw_rectangle_rounded_lines_ex(rect, RADIUS, 10, 3, tone)
-    else:
-      rl.draw_rectangle_rounded(rect, RADIUS, 10, TILE_BG)
-      border = _tint(tone, 120) if tile.role == dm.BIG and tile.tag else TILE_BORDER
-      rl.draw_rectangle_rounded_lines_ex(rect, RADIUS, 10, 2, border)
+    draw_tile_frame(tile, rect, RADIUS, TILE_BG, TILE_BORDER, fill_alpha=34, border_alpha=120)
 
     x, w = rect.x + TILE_PAD, rect.width - 2 * TILE_PAD
     role_font = gui_app.font(FontWeight.SEMI_BOLD)
@@ -203,13 +174,10 @@ class DrivingModelsPageMici(Widget):
       lines = wrap_text(font, text, LINE_SIZE, int(w))
       if room > 0 and lines:
         if len(lines) > room:
-          lines = lines[:room - 1] + [_fit(font, " ".join(lines[room - 1:]), LINE_SIZE, w)]
+          lines = lines[:room - 1] + [fit(font, " ".join(lines[room - 1:]), LINE_SIZE, w)]
         for text_line in lines:
           rl.draw_text_ex(font, text_line, rl.Vector2(x, y), LINE_SIZE, 0, color)
           y += LINE_SIZE + LINE_GAP
 
     if tile.progress is not None:
-      bar = rl.Rectangle(x, bottom - PROGRESS_H, w, PROGRESS_H)
-      rl.draw_rectangle_rounded(bar, 1.0, 8, PROGRESS_TRACK)
-      fill = rl.Rectangle(bar.x, bar.y, max(bar.height, bar.width * min(max(tile.progress, 0.0), 1.0)), bar.height)
-      rl.draw_rectangle_rounded(fill, 1.0, 8, tone)
+      draw_progress(rl.Rectangle(x, bottom - PROGRESS_H, w, PROGRESS_H), tile.progress, tone, PROGRESS_TRACK)

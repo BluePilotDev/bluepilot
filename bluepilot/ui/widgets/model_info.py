@@ -14,12 +14,12 @@ import re
 import pyray as rl
 
 from openpilot.selfdrive.ui.bp.lib import driving_models
+from openpilot.selfdrive.ui.bp.lib.driving_models_draw import TONE_COLORS, draw_progress, draw_tile_frame, fit, tint
 from openpilot.selfdrive.ui.bp.lib.driving_models_reader import ViewReader
 from openpilot.system.ui.lib.application import gui_app, FontWeight
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.lib.wrap_text import wrap_text
 from openpilot.system.ui.widgets import Widget
-from bluepilot.ui.lib.colors import BPColors
 
 
 # Card styling (matching DriveStats). Text is 40 or larger: the comma 3X's 5" 2160x1080 screen.
@@ -32,15 +32,6 @@ DIM_COLOR = rl.Color(150, 150, 150, 255)
 MUTED_COLOR = rl.Color(170, 170, 170, 255)
 LINE_COLOR = rl.Color(255, 255, 255, 60)
 PROGRESS_TRACK = rl.Color(255, 255, 255, 30)
-
-TONE_COLORS = {
-  driving_models.DRIVE: rl.Color(80, 211, 50, 255),
-  driving_models.READY: BPColors.ACCENT,
-  driving_models.WORK: rl.Color(255, 176, 32, 255),
-  driving_models.ERROR: rl.Color(234, 70, 70, 255),
-  driving_models.IDLE: MUTED_COLOR,
-  driving_models.PLAIN: rl.WHITE,
-}
 
 # "Name (November 04, 2026)": the date goes on a line of its own, smaller
 DATE_PATTERN = re.compile(r'^(.*?)\s*\(([A-Za-z]+\s+\d{1,2},\s+\d{4})\)\s*$')
@@ -71,26 +62,11 @@ LINK_TEXT = "Falls back to"
 NO_BIG_TITLE = "No big model"
 NO_BIG_HINT = "Turn on JetLink in BluePilot settings to add one."
 
-ELLIPSIS = "..."  # the UI fonts have no U+2026
-
-
-def _fit(font, text: str, size: int, width: float) -> str:
-  """`text`, cut with an ellipsis to fit `width`."""
-  if measure_text_cached(font, text, size).x <= width:
-    return text
-  while text and measure_text_cached(font, text + ELLIPSIS, size).x > width:
-    text = text[:-1]
-  return text.rstrip() + ELLIPSIS
-
 
 def _split_name(name: str) -> tuple[str, str]:
   """(the name, its date or "")."""
   m = DATE_PATTERN.match(name)
   return (m.group(1), m.group(2)) if m and m.group(1) else (name, "")
-
-
-def _tint(color: rl.Color, alpha: int) -> rl.Color:
-  return rl.Color(color.r, color.g, color.b, alpha)
 
 
 class ModelInfoWidget(Widget):
@@ -190,8 +166,8 @@ class ModelInfoWidget(Widget):
     text = measure_text_cached(font, tile.badge, BADGE_SIZE)
     w = text.x + 2 * CHIP_PAD_X
     rect = rl.Rectangle(right - w, y + (VALUE_SIZE - CHIP_H) / 2, w, CHIP_H)
-    rl.draw_rectangle_rounded(rect, 1.0, 12, _tint(color, 45))
-    rl.draw_rectangle_rounded_lines_ex(rect, 1.0, 12, 2, _tint(color, 150))
+    rl.draw_rectangle_rounded(rect, 1.0, 12, tint(color, 45))
+    rl.draw_rectangle_rounded_lines_ex(rect, 1.0, 12, 2, tint(color, 150))
     rl.draw_text_ex(font, tile.badge, rl.Vector2(rect.x + CHIP_PAD_X, rect.y + (CHIP_H - text.y) / 2), BADGE_SIZE, 0, color)
     return w + 16
 
@@ -228,37 +204,30 @@ class ModelInfoWidget(Widget):
     if not draw:
       return h
 
-    rect = rl.Rectangle(x, y, w, h)
-    if tile.driving:
-      rl.draw_rectangle_rounded(rect, 0.1, 10, _tint(tone, 30))
-      rl.draw_rectangle_rounded_lines_ex(rect, 0.1, 10, 3, tone)
-    else:
-      rl.draw_rectangle_rounded(rect, 0.1, 10, TILE_BG)
-      border = _tint(tone, 110) if tile.role == driving_models.BIG and tile.tag else TILE_BORDER
-      rl.draw_rectangle_rounded_lines_ex(rect, 0.1, 10, 2, border)
+    draw_tile_frame(tile, rl.Rectangle(x, y, w, h), 0.1, TILE_BG, TILE_BORDER, fill_alpha=30, border_alpha=110)
 
     # the role on the left, the state as a chip on the right
     cy = y + pad
     chip_w = 0.0
     if tile.tag:
-      tag = _fit(chip_font, tile.tag, CHIP_SIZE, inner_w * 0.6)
+      tag = fit(chip_font, tile.tag, CHIP_SIZE, inner_w * 0.6)
       text = measure_text_cached(chip_font, tag, CHIP_SIZE)
       chip_w = text.x + 2 * CHIP_PAD_X
       chip = rl.Rectangle(inner_x + inner_w - chip_w, cy, chip_w, CHIP_H)
-      rl.draw_rectangle_rounded(chip, 1.0, 12, _tint(tone, 45))
+      rl.draw_rectangle_rounded(chip, 1.0, 12, tint(tone, 45))
       rl.draw_text_ex(chip_font, tag, rl.Vector2(chip.x + CHIP_PAD_X, cy + (CHIP_H - text.y) / 2), CHIP_SIZE, 0, tone)
     name_color = DIM_COLOR if tile.standby else NAME_COLOR
     if inline:
-      text = _fit(name_font, name, INLINE_NAME_SIZE, inner_w - chip_w - 20)
+      text = fit(name_font, name, INLINE_NAME_SIZE, inner_w - chip_w - 20)
       text_h = measure_text_cached(name_font, text, INLINE_NAME_SIZE).y
       rl.draw_text_ex(name_font, text, rl.Vector2(inner_x, cy + (CHIP_H - text_h) / 2), INLINE_NAME_SIZE, 0, name_color)
       return h
-    role = _fit(role_font, driving_models.ROLE_LABELS[tile.role], ROLE_SIZE, inner_w - chip_w - 20)
+    role = fit(role_font, driving_models.ROLE_LABELS[tile.role], ROLE_SIZE, inner_w - chip_w - 20)
     role_h = measure_text_cached(role_font, role, ROLE_SIZE).y
     rl.draw_text_ex(role_font, role, rl.Vector2(inner_x, cy + (CHIP_H - role_h) / 2), ROLE_SIZE, 0, DIM_COLOR)
     cy += CHIP_H + 10
 
-    rl.draw_text_ex(name_font, _fit(name_font, name, name_size, inner_w), rl.Vector2(inner_x, cy), name_size, 0, name_color)
+    rl.draw_text_ex(name_font, fit(name_font, name, name_size, inner_w), rl.Vector2(inner_x, cy), name_size, 0, name_color)
     cy += name_size
     if date and not compact:
       cy += DATE_GAP
@@ -272,7 +241,7 @@ class ModelInfoWidget(Widget):
         rl.draw_text_ex(text_font, fact.label, rl.Vector2(inner_x, ty + (VALUE_SIZE - LABEL_SIZE) / 2), LABEL_SIZE, 0,
                         DIM_COLOR)
         badge_w = self._badge(tile, inner_x + inner_w, ty) if i == len(facts) - 1 else 0.0
-        value = _fit(role_font, fact.value, VALUE_SIZE, inner_w - label_w - badge_w)
+        value = fit(role_font, fact.value, VALUE_SIZE, inner_w - label_w - badge_w)
         rl.draw_text_ex(role_font, value, rl.Vector2(inner_x + label_w, ty), VALUE_SIZE, 0, TONE_COLORS[fact.tone])
         cy += ROW_H + ROW_GAP
       cy -= ROW_GAP
@@ -280,14 +249,11 @@ class ModelInfoWidget(Widget):
     if notes:
       cy += 14
       for note in notes:
-        rl.draw_text_ex(text_font, _fit(text_font, note.text, NOTE_SIZE, inner_w), rl.Vector2(inner_x, cy), NOTE_SIZE, 0,
+        rl.draw_text_ex(text_font, fit(text_font, note.text, NOTE_SIZE, inner_w), rl.Vector2(inner_x, cy), NOTE_SIZE, 0,
                         TONE_COLORS[note.tone])
         cy += NOTE_SIZE + ROW_GAP
       cy -= ROW_GAP
 
     if tile.progress is not None:
-      bar = rl.Rectangle(inner_x, cy + 18, inner_w, PROGRESS_H)
-      rl.draw_rectangle_rounded(bar, 1.0, 8, PROGRESS_TRACK)
-      fill = rl.Rectangle(bar.x, bar.y, max(bar.height, bar.width * min(max(tile.progress, 0.0), 1.0)), bar.height)
-      rl.draw_rectangle_rounded(fill, 1.0, 8, tone)
+      draw_progress(rl.Rectangle(inner_x, cy + 18, inner_w, PROGRESS_H), tile.progress, tone, PROGRESS_TRACK)
     return h
