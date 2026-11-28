@@ -17,6 +17,10 @@ from openpilot.selfdrive.modeld.helpers import chestnut_compiled
 from openpilot.selfdrive.selfdrived.alertmanager import OFFROAD_ALERTS
 
 from openpilot.common.bluepilot import is_bluepilot
+# BluePilot: JetLink's host on the port is neither a chestnut nor an unknown USB device
+if is_bluepilot():
+  from openpilot.bluepilot import jetlink_adapter
+# End BluePilot
 from openpilot.selfdrive.ui.sunnypilot.ui_state import UIStateSP, DeviceSP
 
 BACKLIGHT_OFFROAD = 65 if HARDWARE.get_device_type() == "mici" else 50
@@ -218,6 +222,13 @@ class UIState(UIStateSP):
         self.started_frame = self.sm.frame
         self.started_time = time.monotonic()
         self.chestnut_present = self.sm["deviceState"].chestnutPresent or (self.chestnut_compiled and self.usb_connected)
+        # BluePilot: a JetLink host (phone, Jetson) on the port is a cable too; it is a chestnut only while the link is
+        # off, as modeld decides (jetlink_adapter.chestnut_cable). Else the UI shows a chestnut loading, then failed,
+        # while JetLink's big model drives.
+        if is_bluepilot():
+          self.chestnut_present = self.sm["deviceState"].chestnutPresent or \
+            (self.chestnut_compiled and jetlink_adapter.chestnut_cable(self.usb_connected))
+        # End BluePilot
 
       for callback in self._offroad_transition_callbacks:
         callback()
@@ -277,6 +288,13 @@ class UIState(UIStateSP):
       elif self.usb_connected_ts is not None and now - self.usb_connected_ts > 10.:
         self.usb_unknown = not any(is_chestnut_usb_id(d["vendorId"], d["productId"], True) for d in get_usb_state())
         self.usb_connected_ts = None
+      # BluePilot: a JetLink host on the port (a Jetson, Mac, PC or phone on JetLink's gadget) is not an unknown
+      # device (the Driving Models card says what is on it); anything else with the link on still is. Asked while the
+      # warning is up, not only at upstream's one check: a host can take longer than its 10 s (a cold boot, a
+      # sleeping Mac, a phone before its app opens)
+      if is_bluepilot() and self.usb_unknown and jetlink_adapter.host_present():
+        self.usb_unknown = False
+      # End BluePilot
     elif self.usb_connected:
       if self.usb_disconnected_ts is None:
         self.usb_disconnected_ts = now
