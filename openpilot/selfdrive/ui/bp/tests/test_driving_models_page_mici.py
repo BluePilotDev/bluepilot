@@ -56,8 +56,8 @@ class TestDrivingModelsPageMici(OpenpilotTestCase):
     self.assertTrue(self.page().is_visible)
 
   def test_shown_with_a_chestnut(self):
-    self.ui_state.chestnut_state = types.SimpleNamespace(value='ready')
-    self.assertTrue(self.page().is_visible)
+    with mock.patch.object(self.ui_state, 'chestnut_state', types.SimpleNamespace(value='ready')):
+      self.assertTrue(self.page().is_visible)
 
   def test_hidden_onroad(self):
     self.status.return_value = jetlink(phase='active')
