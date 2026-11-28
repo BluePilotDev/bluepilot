@@ -2566,6 +2566,43 @@
           ]
         },
         {
+          "key": "JetlinkLink",
+          "widget": "multiple_button",
+          "needs_onroad_cycle": true,
+          "title": "[JetLink] Big Model Link",
+          "description": "Run the big driving model on a device running JetLink on the comma's USB-C port. USB: a Jetson, Mac or PC, or an Android phone through a USB 3 hub. iOS: an iPhone or iPad. Phones are experimental. The comma must be powered from the car harness, not that port. While the link holds the port, ADB over USB is unavailable; the BluePilot portal over WiFi still works. Change offroad only, then reboot.",
+          "options": [
+            {
+              "value": 0,
+              "label": "Off"
+            },
+            {
+              "value": 1,
+              "label": "USB"
+            },
+            {
+              "value": 2,
+              "label": "iOS"
+            }
+          ],
+          "enablement": [
+            {
+              "type": "offroad_only"
+            }
+          ]
+        },
+        {
+          "key": "JetlinkChargePhone",
+          "widget": "toggle",
+          "title": "[JetLink] Charge Phone",
+          "description": "Let a phone running JetLink charge from the comma's USB-C port. Change offroad only.",
+          "enablement": [
+            {
+              "type": "offroad_only"
+            }
+          ]
+        },
+        {
           "key": "send_hands_free_cluster_msg",
           "widget": "toggle",
           "title": "[Vehicle] Show BlueCruise UI on Cluster",
