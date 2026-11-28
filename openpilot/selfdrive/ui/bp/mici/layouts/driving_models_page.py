@@ -12,6 +12,8 @@ the model that drives is outlined and tinted in its tone; the standby one is dim
 What it shows is driving_models.view (selfdrive/ui/bp/lib/driving_models.py), the same view TICI's card draws, read
 by driving_models_reader.ViewReader. Tapping the page opens the Models settings panel.
 """
+from collections.abc import Callable
+
 import pyray as rl
 
 from openpilot.selfdrive.ui.bp.lib import driving_models as dm
@@ -91,15 +93,32 @@ class DrivingModelsPageMici(Widget):
     super().__init__()
     self._reader = reader if reader is not None else ViewReader()
     self._view = self._reader.view
+    self._was_shown = False
+    self._hidden_callback: Callable[[], None] | None = None
     self.set_visible(self._shown)
+
+  def set_hidden_callback(self, callback: Callable[[], None] | None) -> None:
+    """Called when the page leaves the swipe order offroad while it is the page in view: the scroller would otherwise
+    snap to the next page. Onroad the main layout scrolls where it wants."""
+    self._hidden_callback = callback
+
+  def _in_view(self) -> bool:
+    """Is the page, where the scroller last put it, the one in its viewport?"""
+    parent = self._parent_rect
+    return parent is not None and abs(self._rect.x - parent.x) < self._rect.width / 2
 
   def _shown(self) -> bool:
     """Offroad with a big model in play (JetLink's or a chestnut's, as TICI's card shows one); else the page is not in
     the swipe order and everyone else's pages are as stock. The view is read here rather than in _update_state: the
     scroller renders only visible pages, so a hidden page must still see a big model arrive. Asked several times a
     frame, which is safe: the reader holds its reads to their own rates."""
-    if ui_state.started:
-      return False
+    shown = not ui_state.started and self._read()
+    if self._was_shown and not shown and not ui_state.started and self._in_view() and self._hidden_callback:
+      self._hidden_callback()
+    self._was_shown = shown
+    return shown
+
+  def _read(self) -> bool:
     self._view = self._reader.update()
     return self._view.big is not None
 

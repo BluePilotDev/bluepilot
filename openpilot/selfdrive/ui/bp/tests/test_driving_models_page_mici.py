@@ -77,6 +77,32 @@ class TestDrivingModelsPageMici(OpenpilotTestCase):
       page.is_visible  # noqa: B018  # the scroller asks several times a frame
     self.assertEqual(self.status.call_count, 1)
 
+  def hide(self, x: float, started: bool = False) -> mock.Mock:
+    """The page shown at x in the main scroller's 536 px viewport, then its big model gone (or the car started):
+    returns the hidden callback."""
+    page = self.page()
+    page.set_parent_rect(rl.Rectangle(0, 0, 536, 240))
+    page.set_position(x, 0)
+    hidden = mock.Mock()
+    page.set_hidden_callback(hidden)
+    self.status.return_value = jetlink()
+    self.assertTrue(page.is_visible)
+    self.status.return_value = None
+    self.ui_state.started = started
+    self.now[0] += 1.0
+    self.assertFalse(page.is_visible)
+    return hidden
+
+  def test_hidden_while_in_view_calls_back_once(self):
+    hidden = self.hide(0)
+    self.assertEqual(hidden.call_count, 1)
+
+  def test_hidden_onroad_leaves_the_scroll_to_upstream(self):
+    self.hide(0, started=True).assert_not_called()
+
+  def test_hidden_while_another_page_is_in_view_does_nothing(self):
+    self.hide(536).assert_not_called()
+
   def test_one_tap_one_callback(self):
     page = self.page()
     opened = mock.Mock()

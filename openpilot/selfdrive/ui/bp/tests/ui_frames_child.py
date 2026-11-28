@@ -582,6 +582,28 @@ def draw_driving_models(layout, draw, attempt, calls, wrap, feed) -> None:
           feed(build_messages({"started": False}))
       attempt(f"home/driving models, {state}{size}", run)
 
+  if FAMILY == "mici":
+    def gone_while_in_view():
+      """The page in view loses its big model offroad: the main layout goes home, not to the next page."""
+      page, home = layout._models_page, layout._home_layout
+      try:
+        jetlink_adapter.status = lambda *a: jetlink_status('prepared')
+        page._reader = ViewReader()
+        draw(layout, 3)
+        layout._scroller.scroll_to(page.rect.x)
+        draw(layout, 3)
+        if abs(page.rect.x) >= 1:
+          raise AssertionError(f"the Driving Models page is not in view: x {page.rect.x}")
+        jetlink_adapter.status = lambda *a: None
+        page._reader = ViewReader()
+        draw(layout, 120)  # the smooth scroll and its settle
+        if abs(home.rect.x) >= 1:
+          raise AssertionError(f"home at x {home.rect.x} after the page went, not in view")
+      finally:
+        jetlink_adapter.status = real_status
+        page._reader = ViewReader()
+    attempt("home/driving models page gone while in view", gone_while_in_view)
+
 
 def draw_tici_settings(layout, draw, attempt, calls) -> None:
   from openpilot.selfdrive.ui.layouts.main import MainState
