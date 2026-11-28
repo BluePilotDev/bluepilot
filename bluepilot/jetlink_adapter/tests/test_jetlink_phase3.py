@@ -82,6 +82,13 @@ class TestModelDataV2BP(unittest.TestCase):
         self.assertIn('pub_socks += [jetlink_telemetry.SERVICE]', source)
         self.assertEqual(len(re.findall(r'pm\.send\(jetlink_telemetry\.SERVICE, jetlink_telemetry\.message\(HOOKS, model,', source)), 1)
 
+  def test_modeld_v2_always_gives_action_t(self):
+    # the big model reads inputs['action_t'] whatever the small model takes (WMI V12 has no action_t input)
+    source = (Path(BASEDIR) / MODELDS[1]).read_text()
+    given = source.find("inputs.setdefault('action_t', np.array([lat_action_t, long_action_t], dtype=np.float32))")
+    self.assertNotEqual(given, -1)
+    self.assertLess(given, source.find('model_output = model.run(bufs, transforms, inputs'))
+
 
 if __name__ == '__main__':
   unittest.main()

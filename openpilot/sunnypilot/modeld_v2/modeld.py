@@ -486,6 +486,8 @@ def main(demo=False):
 
     # BluePilot: JetLink hands a lagging big model back on the share of dropped camera frames
     model.frame_drop_ratio = frame_drop_ratio  # ty: ignore[invalid-assignment]  # read by JetLink's joined model
+    # the big model reads action_t whatever the small model takes; the small model's run skips keys it has no input for
+    inputs.setdefault('action_t', np.array([lat_action_t, long_action_t], dtype=np.float32))
     # End BluePilot
     mt1 = time.perf_counter()
     try:
