@@ -287,9 +287,9 @@ class UIState(UIStateSP):
         self.usb_unknown = False
       elif self.usb_connected_ts is not None and now - self.usb_connected_ts > 10.:
         self.usb_unknown = not any(is_chestnut_usb_id(d["vendorId"], d["productId"], True) for d in get_usb_state())
-        # BluePilot: while JetLink is on, the port is its host's, not an unknown device's (the Driving Models card
-        # says what is on it)
-        if is_bluepilot() and jetlink_adapter.link_on():
+        # BluePilot: a JetLink host on the port (a Jetson, Mac, PC or phone on JetLink's gadget) is not an unknown
+        # device (the Driving Models card says what is on it); anything else with the link on still is
+        if is_bluepilot() and jetlink_adapter.host_present():
           self.usb_unknown = False
         # End BluePilot
         self.usb_connected_ts = None

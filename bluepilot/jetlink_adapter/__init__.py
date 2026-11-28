@@ -250,6 +250,18 @@ def usb_speed() -> str | None:
     return None
 
 
+def host_present() -> bool:
+  """Is a JetLink host on the port: the link on and JetLink's status() saying a host is on its gadget (or asleep and
+  known to be there, Status.present). False with the link off or without a usable JetLink. File reads, as status();
+  never raises."""
+  if not link_on():
+    return False
+  try:
+    return bool(getattr(status(), 'present', False))
+  except Exception:
+    return False
+
+
 def _hook(name: str):
   def call(*args):
     return getattr(hooks(), name)(*args)
