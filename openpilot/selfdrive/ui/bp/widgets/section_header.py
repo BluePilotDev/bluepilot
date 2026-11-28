@@ -147,8 +147,10 @@ class CollapsibleSectionHeader(Widget):
     for item in self._managed_items:
       item.set_visible(self._expanded and self._item_visible.get(id(item), True))
 
-  def _item_count(self) -> int:
-    return sum(1 for item in self._managed_items if self._item_visible.get(id(item), True))
+  def item_count(self) -> int:
+    """The count on the card: the items it can show, a nested sub-section counted by what is inside it."""
+    return sum(item.item_count() if isinstance(item, CollapsibleSectionHeader) else 1
+               for item in self._managed_items if self._item_visible.get(id(item), True))
 
   def collapse(self) -> None:
     self._expanded = False
@@ -215,7 +217,7 @@ class CollapsibleSectionHeader(Widget):
     self._draw_chevron(chevron_cx, cy)
     right = chevron_cx - COLLAPSIBLE_CHEVRON_SIZE - 32
 
-    count_text = str(self._item_count())
+    count_text = str(self.item_count())
     count_size = measure_text_cached(self._text_font, count_text, COLLAPSIBLE_COUNT_FONT_SIZE)
     pill_h = COLLAPSIBLE_COUNT_FONT_SIZE + 24
     pill_w = max(pill_h, count_size.x + 40)
