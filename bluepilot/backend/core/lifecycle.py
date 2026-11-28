@@ -147,7 +147,7 @@ def install_dependencies_background(on_complete_callback=None):
                     on_complete_callback(False)
 
         except subprocess.TimeoutExpired:
-            logger.error("Package installation timed out (120s)")
+            logger.error("Package installation timed out (120s)")  # noqa: TRY400 - expected failure: install timed out, the message says it all
             logger.info("Network may not be available. WebSocket features will remain disabled")
             if on_complete_callback:
                 on_complete_callback(False)
@@ -210,7 +210,7 @@ def ensure_dependencies():
                 return False
 
         except subprocess.TimeoutExpired:
-            logger.error("Package installation timed out (60s)")
+            logger.error("Package installation timed out (60s)")  # noqa: TRY400 - expected failure: install timed out, the message says it all
             logger.info("Network may not be available yet. WebSocket features will remain disabled")
             return False
         except Exception as e:

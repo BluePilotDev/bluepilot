@@ -80,7 +80,7 @@ def cleanup_old_cache():
     max_bytes = MAX_CACHE_SIZE_GB * 1024 * 1024 * 1024
     current_size = get_cache_size()
     expiration_seconds = CACHE_EXPIRATION_HOURS * 60 * 60
-    current_time = time.time()
+    current_time = time.time()  # noqa: TID251 - file ages are compared with mtimes
 
     # Get all cache files
     cache_files = []
@@ -160,6 +160,6 @@ def cleanup_old_cache():
             prefix = "starred" if is_from_starred else "old"
             logger.info(f"Removed {prefix} cached file: {os.path.basename(filepath)}")
         except OSError as e:
-            logger.error(f"Error removing cache file {filepath}: {e}")
+            logger.error(f"Error removing cache file {filepath}: {e}")  # noqa: TRY400 - expected failure: a cache file that can't be removed
 
     logger.info(f"Cache cleanup complete: {current_size / 1024 / 1024 / 1024:.2f}GB remaining")

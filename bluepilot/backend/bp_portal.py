@@ -331,7 +331,7 @@ async def start_websocket_server():
                         retry_count += 1
                         await asyncio.sleep(1)
                     else:
-                        logger.error(f"Failed to free port {WEBSOCKET_PORT}")
+                        logger.error(f"Failed to free port {WEBSOCKET_PORT}")  # noqa: TRY400 - expected failure: port in use, the message says it all
                         raise
                 else:
                     raise
@@ -562,7 +562,7 @@ class WebRoutesHandler(BaseHTTPRequestHandler):
                     self.wfile.write(chunk)
                     remaining -= len(chunk)
         except OSError as e:
-            logger.error(f"Error sending file {filepath}: {e}")
+            logger.error(f"Error sending file {filepath}: {e}")  # noqa: TRY400 - expected failure: the client disconnected mid-download
             # Connection might be broken, don't try to send error response
             return
         except Exception as e:
@@ -756,7 +756,7 @@ class WebRoutesHandler(BaseHTTPRequestHandler):
             return
 
         except FileNotFoundError:
-            logger.error("FFmpeg not found - install with: apt-get install ffmpeg")
+            logger.error("FFmpeg not found - install with: apt-get install ffmpeg")  # noqa: TRY400 - expected failure: ffmpeg is not installed
             self.send_json_response({
                 'error': 'FFmpeg not installed on server',
                 'details': 'Video conversion tool is not available',
@@ -1098,7 +1098,7 @@ class WebRoutesHandler(BaseHTTPRequestHandler):
                     try:
                         import psutil
                         process = psutil.Process(os.getpid())
-                        uptime_seconds = time.time() - process.create_time()
+                        uptime_seconds = time.time() - process.create_time()  # noqa: TID251 - compared with psutil's wall-clock create_time()
                     except Exception as e:
                         logger.debug(f"Could not get uptime: {e}")
                         uptime_seconds = int(server_state.get_server_uptime())
@@ -2161,7 +2161,7 @@ class WebRoutesHandler(BaseHTTPRequestHandler):
                             'favorites': []
                         })
                 except json.JSONDecodeError as e:
-                    logger.error(f"Error parsing favorites file: {e}")
+                    logger.error(f"Error parsing favorites file: {e}")  # noqa: TRY400 - expected failure: bad JSON in the favorites file
                     self.send_json_response({
                         'success': True,
                         'favorites': []
@@ -2617,7 +2617,7 @@ class WebRoutesHandler(BaseHTTPRequestHandler):
 
         if info is None:
             thread_active = server_state.get_route_export_thread(key) is not None
-            now = time.time()
+            now = time.time()  # noqa: TID251 - wall-clock timestamp, not elapsed time
             info = {
                 'status': 'processing' if thread_active else 'idle',
                 'message': 'Preparing video' if thread_active else 'Ready to generate video',
@@ -3657,7 +3657,7 @@ def main():
                     time.sleep(2)
                     continue
                 else:
-                    logger.error(f"Port {port} is still in use after retries. Forcing cleanup...")
+                    logger.error(f"Port {port} is still in use after retries. Forcing cleanup...")  # noqa: TRY400 - expected failure: port in use, the message says it all
                     # Last resort: kill all python processes with web_routes_server
                     try:
                         subprocess.run(['pkill', '-9', '-f', 'web_routes_server.py'], timeout=2)
@@ -3669,7 +3669,7 @@ def main():
                         break
                     except Exception as final_error:
                         logger.exception(f"Failed to start server even after force cleanup: {final_error}")
-                        logger.error("Manual intervention required. Try: sudo reboot")
+                        logger.error("Manual intervention required. Try: sudo reboot")  # noqa: TRY400 - second line of a two-line message; the first carries the traceback
                         return
             else:
                 raise
