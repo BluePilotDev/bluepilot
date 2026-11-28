@@ -11,13 +11,11 @@ progress bar. The tile of the model that drives is outlined and tinted in its to
 What it shows is driving_models.view (selfdrive/ui/bp/lib/driving_models.py), the same view TICI's card draws, read
 by driving_models_reader.ViewReader. Tapping the page opens the Models settings panel.
 """
-from collections.abc import Callable
-
 import pyray as rl
 
 from openpilot.selfdrive.ui.bp.lib import driving_models as dm
 from openpilot.selfdrive.ui.bp.lib.driving_models_reader import ViewReader
-from openpilot.system.ui.lib.application import gui_app, FontWeight, MousePos
+from openpilot.system.ui.lib.application import gui_app, FontWeight
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.lib.wrap_text import wrap_text
 from openpilot.system.ui.widgets import Widget
@@ -90,20 +88,11 @@ def name_lines(font, name: str, width: float) -> tuple[int, list[str]]:
 class DrivingModelsPageMici(Widget):
   def __init__(self):
     super().__init__()
-    self._click_callback: Callable[[], None] | None = None
     self._reader = ViewReader()
     self._view = self._reader.view
 
-  def set_click_callback(self, callback: Callable[[], None]):
-    self._click_callback = callback
-
   def _update_state(self):
     self._view = self._reader.update()
-
-  def _handle_mouse_release(self, mouse_pos: MousePos):
-    super()._handle_mouse_release(mouse_pos)
-    if self._click_callback and rl.check_collision_point_rec(mouse_pos, self._rect):
-      self._click_callback()
 
   def _render(self, rect: rl.Rectangle):
     tile_w = (rect.width - 2 * PAD - GAP) / 2
