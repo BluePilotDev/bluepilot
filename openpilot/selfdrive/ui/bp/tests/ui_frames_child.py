@@ -606,6 +606,23 @@ def draw_driving_models(layout, draw, attempt, calls, wrap, feed) -> None:
         page._reader = ViewReader()
     attempt("home/driving models page gone while in view", gone_while_in_view)
 
+    def tap_opens_models():
+      """A tap on the page opens sunnypilot's Models panel: main.py finds it on the settings layout by a BluePilot line
+      an upstream sync could drop, and the page then has no tap at all."""
+      from openpilot.selfdrive.ui.sunnypilot.mici.layouts.models import ModelsLayoutMici
+      from openpilot.system.ui.lib.application import gui_app
+      callback = layout._models_page._click_callback
+      if callback is None:
+        raise AssertionError("the Driving Models page has no tap action")
+      try:
+        callback()
+        top = gui_app._nav_stack[-1]
+        if not isinstance(top, ModelsLayoutMici):
+          raise AssertionError(f"a tap pushed {type(top).__name__}, not the Models panel")
+      finally:
+        gui_app.pop_widgets_to(layout, instant=True)
+    attempt("home/driving models page tap opens the Models panel", tap_opens_models)
+
 
 def draw_tici_settings(layout, draw, attempt, calls) -> None:
   from openpilot.selfdrive.ui.layouts.main import MainState
