@@ -231,7 +231,7 @@ def main():
     venv_site_packages = "/usr/local/venv/lib/python3.12/site-packages"
     if os.path.exists(venv_site_packages) and venv_site_packages not in sys.path:
         sys.path.insert(0, venv_site_packages)
-        logger.info(f"Added venv site-packages to sys.path for LogReader support")
+        logger.info("Added venv site-packages to sys.path for LogReader support")
 
     logger.info("BluePilot Route Preprocessor starting...")
     logger.info(f"Routes directory: {ROUTES_DIR}")

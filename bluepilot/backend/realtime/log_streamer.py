@@ -7,7 +7,6 @@ Streams manager logs in real-time via WebSocket
 
 import logging
 import threading
-from typing import Optional
 
 from bluepilot.backend.logs import parse_manager_log_line
 
@@ -25,7 +24,7 @@ class LogStreamer:
             websocket_broadcaster: WebSocketBroadcaster instance
         """
         self.broadcaster = websocket_broadcaster
-        self.thread: Optional[threading.Thread] = None
+        self.thread: threading.Thread | None = None
         self.running = False
         self._lock = threading.Lock()
         self._stop_event = threading.Event()
@@ -140,7 +139,7 @@ class LogStreamer:
 
 
 # Global log streamer instance
-_log_streamer: Optional[LogStreamer] = None
+_log_streamer: LogStreamer | None = None
 
 
 def get_log_streamer(websocket_broadcaster=None):

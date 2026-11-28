@@ -115,7 +115,7 @@ def load_geocoding_cache():
 def save_geocoding_cache():
     """Save geocoding cache to disk atomically"""
     if not atomic_json_write(GEOCODE_CACHE_FILE, _geocoding_cache):
-        logger.warning(f"Error saving geocoding cache")
+        logger.warning("Error saving geocoding cache")
 
 
 # Load cache on module import
@@ -1199,7 +1199,7 @@ def process_route(route_base, segments, check_idle_fn=None):
                 try:
                     # Reload existing cache and add location data
                     if os.path.exists(cache_file):
-                        with open(cache_file, 'r') as f:
+                        with open(cache_file) as f:
                             cached_data = json.load(f)
                     else:
                         cached_data = {}

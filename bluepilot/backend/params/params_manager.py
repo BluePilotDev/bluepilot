@@ -11,15 +11,15 @@ import os
 import re
 from datetime import datetime
 from pathlib import Path
-from typing import Dict, List, Optional, Any, Union, Tuple
+from typing import Any, Union
 
 logger = logging.getLogger(__name__)
 
 # Import Params with fallback for direct file reading
 PARAMS_DIR = "/data/params/d"
 USE_DIRECT_FILE_READING = False
-_PARAM_TYPE_CACHE: Optional[Dict[str, str]] = None
-_PARAM_ATTRIBUTES_CACHE: Optional[Dict[str, List[str]]] = None
+_PARAM_TYPE_CACHE: dict[str, str] | None = None
+_PARAM_ATTRIBUTES_CACHE: dict[str, list[str]] | None = None
 PARAMS_KEYS_H = Path(__file__).resolve().parents[3] / "openpilot" / "common" / "params_keys.h"
 
 CAR_PARAM_KEYS = {
@@ -135,7 +135,7 @@ CRITICAL_PARAMS = {
 
 # BluePilot's params are the ones declared from this comment in params_keys.h to the end of the list
 BLUEPILOT_PARAMS_START = "// BluePilot Ford lateral control:"
-_BLUEPILOT_PARAMS_CACHE: Optional[set] = None
+_BLUEPILOT_PARAMS_CACHE: set | None = None
 
 
 def _load_bluepilot_params() -> set:
@@ -156,13 +156,13 @@ def _load_bluepilot_params() -> set:
     return bp_params
 
 
-def _load_param_type_cache() -> Dict[str, str]:
+def _load_param_type_cache() -> dict[str, str]:
     """Parse openpilot/common/params_keys.h to know declared types."""
     global _PARAM_TYPE_CACHE
     if _PARAM_TYPE_CACHE is not None:
         return _PARAM_TYPE_CACHE
 
-    cache: Dict[str, str] = {}
+    cache: dict[str, str] = {}
 
     try:
         if PARAMS_KEYS_H.exists():
@@ -178,7 +178,7 @@ def _load_param_type_cache() -> Dict[str, str]:
     return cache
 
 
-def _load_param_attributes_cache() -> Dict[str, List[str]]:
+def _load_param_attributes_cache() -> dict[str, list[str]]:
     """Parse openpilot/common/params_keys.h to extract ParamKeyAttributes flags.
 
     Returns a dict mapping param key to list of attribute flags like:
@@ -188,7 +188,7 @@ def _load_param_attributes_cache() -> Dict[str, List[str]]:
     if _PARAM_ATTRIBUTES_CACHE is not None:
         return _PARAM_ATTRIBUTES_CACHE
 
-    cache: Dict[str, List[str]] = {}
+    cache: dict[str, list[str]] = {}
     try:
         if PARAMS_KEYS_H.exists():
             contents = PARAMS_KEYS_H.read_text()
@@ -218,7 +218,7 @@ def _load_param_attributes_cache() -> Dict[str, List[str]]:
     return cache
 
 
-def write_param_direct(key: str, value: Any) -> Tuple[bool, Optional[str]]:
+def write_param_direct(key: str, value: Any) -> tuple[bool, str | None]:
     """Directly write a parameter file when Params API rejects the key."""
     try:
         os.makedirs(PARAMS_DIR, exist_ok=True)
@@ -258,7 +258,7 @@ def categorize_param(key: str) -> str:
     return "System"
 
 
-def get_all_params(params: Optional[Params] = None) -> Dict[str, Any]:
+def get_all_params(params: Params | None = None) -> dict[str, Any]:
     """Get all readable parameters
 
     Args:
@@ -292,7 +292,7 @@ def get_all_params(params: Optional[Params] = None) -> Dict[str, Any]:
     return result
 
 
-def get_param_value(key: str, params: Optional[Params] = None) -> Union[str, bool, int, float, None]:
+def get_param_value(key: str, params: Params | None = None) -> Union[str, bool, int, float, None]:
     """Get a single parameter value with best-effort decoding."""
     entry = _build_param_entry(key, params)
     return entry.get("value")
@@ -317,7 +317,7 @@ def determine_param_type(value: Any) -> str:
     return "string"
 
 
-def _get_param_type_name(params: Params, key: str) -> Optional[str]:
+def _get_param_type_name(params: Params, key: str) -> str | None:
     getter = getattr(params, 'get_type', None)
     if callable(getter):
         try:
@@ -333,7 +333,7 @@ def _get_param_type_name(params: Params, key: str) -> Optional[str]:
     return _load_param_type_cache().get(key)
 
 
-def _normalize_param_value(value: Any, target_type: Optional[str] = None) -> Any:
+def _normalize_param_value(value: Any, target_type: str | None = None) -> Any:
     """Attempt to coerce common string representations into bool or numeric values."""
     if isinstance(value, str):
         stripped = value.strip()
@@ -360,7 +360,7 @@ def _normalize_param_value(value: Any, target_type: Optional[str] = None) -> Any
     return value
 
 
-def set_param_value(key: str, value: Any, params: Optional[Params] = None) -> Dict[str, Any]:
+def set_param_value(key: str, value: Any, params: Params | None = None) -> dict[str, Any]:
     """Set a parameter value with validation
 
     Args:
@@ -498,7 +498,7 @@ def restore_backup_params(backup: dict[str, Any], params: Params, onroad: bool) 
     return {'success': not failed, 'restored': restored, 'failed': failed, 'skipped': skipped, 'count': len(restored)}
 
 
-def _build_param_entry(key: str, params: Optional[Params], params_dir: Optional[str] = None) -> Dict[str, Any]:
+def _build_param_entry(key: str, params: Params | None, params_dir: str | None = None) -> dict[str, Any]:
     if params is None:
         params = Params()
 
@@ -509,7 +509,7 @@ def _build_param_entry(key: str, params: Optional[Params], params_dir: Optional[
     attributes_cache = _load_param_attributes_cache()
     param_attributes = attributes_cache.get(key, [])
 
-    entry: Dict[str, Any] = {
+    entry: dict[str, Any] = {
         "key": key,
         "category": categorize_param(key),
         "readonly": key in READONLY_PARAMS,
@@ -537,7 +537,7 @@ def _build_param_entry(key: str, params: Optional[Params], params_dir: Optional[
     return entry
 
 
-def _read_param_value(params: Params, key: str, param_type: Optional[str]) -> Any:
+def _read_param_value(params: Params, key: str, param_type: str | None) -> Any:
     """Read a parameter using the most appropriate getter based on its declared type."""
     if param_type == "bool":
         return params.get_bool(key)
@@ -580,9 +580,9 @@ def _read_param_value(params: Params, key: str, param_type: Optional[str]) -> An
     return value
 
 
-def _format_value_for_response(key: str, value: Any, param_type: Optional[str]) -> Tuple[Any, Dict[str, Any]]:
+def _format_value_for_response(key: str, value: Any, param_type: str | None) -> tuple[Any, dict[str, Any]]:
     """Prepare a JSON-serializable value plus extra metadata for UI consumption."""
-    metadata: Dict[str, Any] = {}
+    metadata: dict[str, Any] = {}
 
     if value is None:
         return None, metadata
@@ -619,7 +619,7 @@ def _format_value_for_response(key: str, value: Any, param_type: Optional[str]) 
     return value, metadata
 
 
-def decode_bytes_param(key: str, raw_bytes: bytes) -> Optional[Dict[str, Any]]:
+def decode_bytes_param(key: str, raw_bytes: bytes) -> dict[str, Any] | None:
     """Decode known byte-encoded params into structured data for UI consumption."""
     if not raw_bytes:
         return None
@@ -685,7 +685,7 @@ def decode_bytes_param(key: str, raw_bytes: bytes) -> Optional[Dict[str, Any]]:
     return None
 
 
-def _get_param_mtime(params_dir: Optional[str], key: str) -> Optional[float]:
+def _get_param_mtime(params_dir: str | None, key: str) -> float | None:
     if not params_dir:
         return None
     try:
@@ -697,7 +697,7 @@ def _get_param_mtime(params_dir: Optional[str], key: str) -> Optional[float]:
     return None
 
 
-def search_params(query: str, params: Optional[Params] = None) -> List[Dict[str, Any]]:
+def search_params(query: str, params: Params | None = None) -> list[dict[str, Any]]:
     """Search parameters by key or value
 
     Args:
