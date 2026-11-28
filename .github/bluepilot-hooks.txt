@@ -23,16 +23,16 @@ openpilot/selfdrive/controls/lib/desire_helper.py                               
 openpilot/selfdrive/modeld/modeld.py                                                   # JetLink: the big model on a USB host
 openpilot/selfdrive/selfdrived/alerts_offroad.json                                     # JetLink's offroad alert
 openpilot/selfdrive/selfdrived/selfdrived.py                                           # commIssue debounce
-openpilot/selfdrive/ui/layouts/main.py                                                 # BluePilot sidebar, home, onroad view, debug panel
-openpilot/selfdrive/ui/mici/layouts/main.py                                            # BluePilot home and onroad view (comma four)
+openpilot/selfdrive/ui/layouts/main.py                                                 # BluePilot sidebar (debug, network, BluePilot settings buttons), home, onroad view, debug panel; Driving Models card opens Models
+openpilot/selfdrive/ui/mici/layouts/main.py                                            # BluePilot home and onroad view; Driving Models page right of home while a big model is in play (comma four)
 openpilot/selfdrive/ui/mici/layouts/settings/device/prime.py                           # pairing on the selected connect backend
 openpilot/selfdrive/ui/sunnypilot/layouts/settings/settings.py                         # BluePilot and portal settings panels
 openpilot/selfdrive/ui/sunnypilot/layouts/settings/vehicle/__init__.py                 # BluePilot platform selector
-openpilot/selfdrive/ui/sunnypilot/mici/layouts/settings.py                             # BluePilot settings button (comma four)
+openpilot/selfdrive/ui/sunnypilot/mici/layouts/settings.py                             # BluePilot settings button; Models panel shared with the Driving Models page (comma four)
 openpilot/selfdrive/ui/sunnypilot/model_info.py                                        # JetLink's default big model in the pickers
 openpilot/selfdrive/ui/sunnypilot/ui_state.py                                          # subscribes to controllerStateBP
 openpilot/selfdrive/ui/ui.py                                                           # UI at CTRL_LOW priority (reverts comma #37984)
-openpilot/selfdrive/ui/ui_state.py                                                     # subscribes to carStateBP
+openpilot/selfdrive/ui/ui_state.py                                                     # subscribes to carStateBP; a JetLink host on the port is not a chestnut nor an unknown USB device
 openpilot/selfdrive/ui/widgets/pairing_dialog.py                                       # pairing on the selected connect backend
 openpilot/sunnypilot/mads/state.py                                                     # MADS pauses, not refuses, in JetLink's second after a model swap
 openpilot/sunnypilot/mapd/mapd_installer.py                                            # crash reporting
