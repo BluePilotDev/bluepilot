@@ -280,7 +280,7 @@ class ModelInfoWidget(Widget):
     if facts:
       cy += 14
       for i, fact in enumerate(facts):
-        ty = cy + (ROW_H - VALUE_SIZE) / 2  # the value's top, centred in the row
+        ty = cy + (ROW_H - VALUE_SIZE) / 2  # the value's top, centered in the row
         rl.draw_text_ex(text_font, fact.label, rl.Vector2(inner_x, ty + (VALUE_SIZE - LABEL_SIZE) / 2), LABEL_SIZE, 0,
                         DIM_COLOR)
         badge_w = self._badge(tile, inner_x + inner_w, ty) if i == len(facts) - 1 else 0.0

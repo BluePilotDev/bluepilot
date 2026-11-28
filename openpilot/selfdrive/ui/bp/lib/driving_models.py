@@ -12,7 +12,7 @@ from dataclasses import dataclass
 
 from openpilot.selfdrive.ui.bp.lib import jetlink_status
 
-# tones: what a tag, a fact or a note says, and the card's colour for it. PLAIN is a value with nothing to flag.
+# tones: what a tag, a fact or a note says, and the card's color for it. PLAIN is a value with nothing to flag.
 DRIVE, READY, WORK, ERROR, IDLE, PLAIN = 'drive', 'ready', 'work', 'error', 'idle', 'plain'
 
 # JetLink's phase -> the big model's tag and tone
