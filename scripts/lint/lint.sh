@@ -43,6 +43,9 @@ function run() {
 
 function run_tests() {
   run "ruff" ruff check openpilot --quiet
+  # BluePilot: also lint bluepilot/ (#306); same name, so "op lint ruff" and "--skip ruff" cover both
+  run "ruff" ruff check bluepilot --quiet
+  # End BluePilot
   run "check_shell" python3 "$DIR/check_shell.py" "${SHELL_FILES[@]}"
   run "check_dependencies" python3 "$DIR/check_dependencies.py"
   run "check_indentation" "$DIR/check_indentation.py" "${PYTHON_FILES[@]}"

@@ -312,7 +312,7 @@ def get_cached_deletion_data():
     """
     global _deletion_data_cache, _deletion_data_cache_time
 
-    current_time = time.time()
+    current_time = time.monotonic()
 
     # Check if cache is still valid
     if _deletion_data_cache is not None and (current_time - _deletion_data_cache_time) < DELETION_DATA_CACHE_TTL:

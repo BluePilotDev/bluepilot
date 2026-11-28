@@ -77,9 +77,9 @@ def trigger_restart():
     logger.info("Restarting server process...")
     try:
         os.execv(sys.executable, [sys.executable] + sys.argv)
-    except Exception as e:
+    except Exception:
         # If execv fails, reset the triggered flag so it can be retried
-        logger.exception(f"Failed to restart server: {e}")
+        logger.exception("Failed to restart server")
         with _restart_lock:
             _restart_triggered = False
         raise
@@ -147,12 +147,12 @@ def install_dependencies_background(on_complete_callback=None):
                     on_complete_callback(False)
 
         except subprocess.TimeoutExpired:
-            logger.error("Package installation timed out (120s)")
+            logger.error("Package installation timed out (120s)")  # noqa: TRY400 - expected failure: install timed out, the message says it all
             logger.info("Network may not be available. WebSocket features will remain disabled")
             if on_complete_callback:
                 on_complete_callback(False)
-        except Exception as e:
-            logger.exception(f"Error during background package installation: {e}")
+        except Exception:
+            logger.exception("Error during background package installation")
             if on_complete_callback:
                 on_complete_callback(False)
 
@@ -210,11 +210,11 @@ def ensure_dependencies():
                 return False
 
         except subprocess.TimeoutExpired:
-            logger.error("Package installation timed out (60s)")
+            logger.error("Package installation timed out (60s)")  # noqa: TRY400 - expected failure: install timed out, the message says it all
             logger.info("Network may not be available yet. WebSocket features will remain disabled")
             return False
-        except Exception as e:
-            logger.exception(f"Error during package installation: {e}")
+        except Exception:
+            logger.exception("Error during package installation")
             return False
 
     except Exception as e:

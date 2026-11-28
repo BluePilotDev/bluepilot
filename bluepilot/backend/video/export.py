@@ -204,8 +204,8 @@ def broadcast_route_export_update(route_base, camera, info, export_path=None, se
         if broadcaster:
             try:
                 broadcaster.broadcast(WebSocketEvent.ROUTE_EXPORT_UPDATE, payload)
-            except Exception as e:
-                logger.exception(f"Error broadcasting WebSocket event: {e}")
+            except Exception:
+                logger.exception("Error broadcasting WebSocket event")
 
 
 # ============================================================================

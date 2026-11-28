@@ -93,8 +93,8 @@ except ImportError as e:
                 with open(param_path, 'wb') as f:
                     f.write(value)
                 return 0
-            except Exception as e:
-                logger.exception(f"Error writing param {key}: {e}")
+            except Exception:
+                logger.exception(f"Error writing param {key}")
                 return -1
 
         def put_bool(self, key, value):
@@ -236,7 +236,7 @@ def write_param_direct(key: str, value: Any) -> tuple[bool, str | None]:
         return True, None
 
     except Exception as e:
-        logger.exception(f"Direct param write failed for {key}: {e}")
+        logger.exception(f"Direct param write failed for {key}")
         return False, str(e)
 
 
@@ -279,8 +279,8 @@ def get_all_params(params: Params | None = None) -> dict[str, Any]:
         # List all param files
         try:
             param_keys = os.listdir(params_dir)
-        except Exception as e:
-            logger.exception(f"Error listing params directory: {e}")
+        except Exception:
+            logger.exception("Error listing params directory")
             param_keys = []
     else:
         # no params directory (not on a device): nothing to list
@@ -420,7 +420,7 @@ def set_param_value(key: str, value: Any, params: Params | None = None) -> dict[
         }
 
     except Exception as e:
-        logger.exception(f"Error setting param {key}: {e}")
+        logger.exception(f"Error setting param {key}")
         return {
             "success": False,
             "error": f"Failed to update parameter: {str(e)}"
@@ -657,7 +657,7 @@ def decode_bytes_param(key: str, raw_bytes: bytes) -> dict[str, Any] | None:
         stripped = None
 
     if stripped:
-        if stripped.startswith('{') or stripped.startswith('['):
+        if stripped.startswith(('{', '[')):
             try:
                 parsed = json.loads(stripped)
                 preview = "JSON object" if isinstance(parsed, dict) else "JSON array"
