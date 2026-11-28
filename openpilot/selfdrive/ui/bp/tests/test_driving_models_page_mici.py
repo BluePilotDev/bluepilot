@@ -33,7 +33,10 @@ class TestDrivingModelsPageMici(OpenpilotTestCase):
     from openpilot.selfdrive.ui.ui_state import ui_state  # inside the test's params prefix: building it writes params
     self.now = [0.0]
     self.status = mock.Mock(return_value=None)
+    self.link = mock.Mock(return_value=False)  # the JetLink setting
     for patcher in (mock.patch.object(jetlink_adapter, 'status', self.status),
+                    mock.patch.object(jetlink_adapter, 'link_on', self.link),
+                    mock.patch.object(ui_state.sm, 'frame', 0),
                     mock.patch.object(jetlink_adapter, 'usb_speed', return_value=None),
                     mock.patch.object(ui_state, 'started', False),
                     mock.patch.object(ui_state, 'chestnut_state', types.SimpleNamespace(value='disconnected'))):
@@ -48,11 +51,21 @@ class TestDrivingModelsPageMici(OpenpilotTestCase):
     page.set_rect(rl.Rectangle(0, 0, 536, 240))
     return page
 
+  def frame(self, seconds: float = 1 / 60):
+    """The next UI frame, `seconds` later."""
+    self.ui_state.sm.frame += 1
+    self.now[0] += seconds
+
+  def link_up(self, **fields):
+    """The link on with a host there."""
+    self.link.return_value = True
+    self.status.return_value = jetlink(**fields)
+
   def test_hidden_with_the_link_off_and_no_chestnut(self):
     self.assertFalse(self.page().is_visible)
 
   def test_shown_with_jetlink(self):
-    self.status.return_value = jetlink()
+    self.link_up()
     self.assertTrue(self.page().is_visible)
 
   def test_shown_with_a_chestnut(self):
@@ -60,18 +73,19 @@ class TestDrivingModelsPageMici(OpenpilotTestCase):
       self.assertTrue(self.page().is_visible)
 
   def test_hidden_onroad(self):
-    self.status.return_value = jetlink(phase='active')
+    self.link_up(phase='active')
     self.ui_state.started = True
     self.assertFalse(self.page().is_visible)
 
   def test_a_hidden_page_sees_a_big_model_arrive(self):
     page = self.page()
     self.assertFalse(page.is_visible)
-    self.status.return_value = jetlink()
-    self.now[0] = 1.0
+    self.link_up()
+    self.frame(1.0)
     self.assertTrue(page.is_visible)
 
   def test_asked_every_frame_reads_jetlink_at_its_rate(self):
+    self.link.return_value = True
     page = self.page()
     for _ in range(10):
       page.is_visible  # noqa: B018  # the scroller asks several times a frame
@@ -85,11 +99,11 @@ class TestDrivingModelsPageMici(OpenpilotTestCase):
     page.set_position(x, 0)
     hidden = mock.Mock()
     page.set_hidden_callback(hidden)
-    self.status.return_value = jetlink()
+    self.link_up()
     self.assertTrue(page.is_visible)
     self.status.return_value = None
     self.ui_state.started = started
-    self.now[0] += 1.0
+    self.frame(1.0)
     self.assertFalse(page.is_visible)
     return hidden
 
@@ -102,6 +116,29 @@ class TestDrivingModelsPageMici(OpenpilotTestCase):
 
   def test_hidden_while_another_page_is_in_view_does_nothing(self):
     self.hide(536).assert_not_called()
+
+  def test_no_big_model_skips_jetlink_and_the_view(self):
+    # the link off and no chestnut: what most users have, every frame on the home screen
+    from openpilot.selfdrive.ui.bp.lib import driving_models
+    page = self.page()
+    with mock.patch.object(driving_models, 'view', wraps=driving_models.view) as view:
+      for _ in range(600):  # 10 s of frames, each asking twice
+        self.frame()
+        self.assertFalse(page.is_visible)
+        self.assertFalse(page.is_visible)
+    self.assertEqual(self.status.call_count, 0)
+    self.assertEqual(view.call_count, 0)
+    self.assertLessEqual(self.link.call_count, 11)  # the setting, once a second
+
+  def test_a_shown_page_reads_once_a_frame(self):
+    from openpilot.selfdrive.ui.bp.lib import driving_models
+    self.link_up()
+    page = self.page()
+    with mock.patch.object(driving_models, 'view', wraps=driving_models.view) as view:
+      self.frame()
+      self.assertTrue(page.is_visible)  # the scroller's layout
+      self.assertTrue(page.is_visible)  # render()
+    self.assertEqual(view.call_count, 1)
 
   def test_one_tap_one_callback(self):
     page = self.page()

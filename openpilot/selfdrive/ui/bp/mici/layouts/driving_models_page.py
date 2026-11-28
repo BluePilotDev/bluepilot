@@ -94,6 +94,7 @@ class DrivingModelsPageMici(Widget):
     self._reader = reader if reader is not None else ViewReader()
     self._view = self._reader.view
     self._was_shown = False
+    self._shown_frame: int | None = None
     self._hidden_callback: Callable[[], None] | None = None
     self.set_visible(self._shown)
 
@@ -110,9 +111,13 @@ class DrivingModelsPageMici(Widget):
   def _shown(self) -> bool:
     """Offroad with a big model in play (JetLink's or a chestnut's, as TICI's card shows one); else the page is not in
     the swipe order and everyone else's pages are as stock. The view is read here rather than in _update_state: the
-    scroller renders only visible pages, so a hidden page must still see a big model arrive. Asked several times a
-    frame, which is safe: the reader holds its reads to their own rates."""
-    shown = not ui_state.started and self._read()
+    scroller renders only visible pages, so a hidden page must still see a big model arrive. Decided once a UI frame
+    (the scroller and render() both ask), and with the link off and no chestnut by the reader's cheap check alone:
+    no JetLink status, no view."""
+    if self._shown_frame == ui_state.sm.frame:
+      return self._was_shown
+    self._shown_frame = ui_state.sm.frame
+    shown = not ui_state.started and self._reader.big_in_play() and self._read()
     if self._was_shown and not shown and not ui_state.started and self._in_view() and self._hidden_callback:
       self._hidden_callback()
     self._was_shown = shown

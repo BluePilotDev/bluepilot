@@ -553,13 +553,14 @@ def draw_driving_models(layout, draw, attempt, calls, wrap, feed) -> None:
     wrap("bluepilot.ui.widgets.model_info", "ModelInfoWidget", "_no_big")
     rects = {", roomy": rl.Rectangle(0, 0, 1000, 860), ", compact": rl.Rectangle(0, 0, 1000, 420)}
   wrap(Surface.__module__, Surface.__name__, "_tile")
-  real_status, real_speed = jetlink_adapter.status, jetlink_adapter.usb_speed
+  real_status, real_speed, real_link = jetlink_adapter.status, jetlink_adapter.usb_speed, jetlink_adapter.link_on
 
   for state, (status, speed, chestnut) in BIG_MODEL_STATES.items():
     for size, rect in rects.items():
       def run(status=status, speed=speed, chestnut=chestnut, rect=rect, state=state, size=size):
         jetlink_adapter.status = lambda *a: status
         jetlink_adapter.usb_speed = lambda: speed  # ty: ignore[invalid-assignment]  # a synthetic link
+        jetlink_adapter.link_on = lambda: status is not None  # ty: ignore[invalid-assignment]  # on with a status
         feed(build_messages({"started": False, "chestnut": chestnut}))
         try:
           surface = Surface()
@@ -578,7 +579,7 @@ def draw_driving_models(layout, draw, attempt, calls, wrap, feed) -> None:
           elif not tiles or (state == "no big model" and size == ", roomy" and not calls["ModelInfoWidget._no_big"]):
             raise AssertionError(f"{tiles} tiles drawn; the empty big-model slot {calls['ModelInfoWidget._no_big']} times")
         finally:
-          jetlink_adapter.status, jetlink_adapter.usb_speed = real_status, real_speed
+          jetlink_adapter.status, jetlink_adapter.usb_speed, jetlink_adapter.link_on = real_status, real_speed, real_link
           feed(build_messages({"started": False}))
       attempt(f"home/driving models, {state}{size}", run)
 
@@ -588,6 +589,7 @@ def draw_driving_models(layout, draw, attempt, calls, wrap, feed) -> None:
       page, home = layout._models_page, layout._home_layout
       try:
         jetlink_adapter.status = lambda *a: jetlink_status('prepared')
+        jetlink_adapter.link_on = lambda: True  # ty: ignore[invalid-assignment]  # the setting on
         page._reader = ViewReader()
         draw(layout, 3)
         layout._scroller.scroll_to(page.rect.x)
@@ -600,7 +602,7 @@ def draw_driving_models(layout, draw, attempt, calls, wrap, feed) -> None:
         if abs(home.rect.x) >= 1:
           raise AssertionError(f"home at x {home.rect.x} after the page went, not in view")
       finally:
-        jetlink_adapter.status = real_status
+        jetlink_adapter.status, jetlink_adapter.link_on = real_status, real_link
         page._reader = ViewReader()
     attempt("home/driving models page gone while in view", gone_while_in_view)
 
