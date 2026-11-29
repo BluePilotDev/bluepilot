@@ -8,7 +8,7 @@ from openpilot.system.loggerd.deleter import PRESERVE_ATTR_NAME, PRESERVE_ATTR_V
 from openpilot.system.loggerd import xattr_cache
 from openpilot.system.loggerd.xattr_cache import setxattr
 
-from bluepilot.backend.routes import segments  # before storage: the two packages import each other
+from bluepilot.backend.routes import segments
 from bluepilot.backend import storage
 from bluepilot.backend.storage import preservation
 
