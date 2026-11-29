@@ -2644,7 +2644,7 @@
           "key": "JetlinkChargePhone",
           "widget": "toggle",
           "title": "[JetLink] Charge Phone",
-          "description": "Let a phone running JetLink charge from the comma's USB-C port. Change offroad only.",
+          "description": "Let a phone running JetLink charge from the comma's USB-C port. Charging the phone draws extra power through the comma, and a supply that can't carry it restarts the comma. Use it only on harness power. Change offroad only.",
           "enablement": [
             {
               "type": "offroad_only"

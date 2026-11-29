@@ -34,6 +34,9 @@ class TestJetlinkOnSunnylink(unittest.TestCase):
     item = self.items[jetlink_settings.CHARGE_PHONE_PARAM]
     self.assertEqual(item["widget"], "toggle")
     self.assertEqual(item["description"], jetlink_settings.CHARGE_PHONE_DESCRIPTION)
+    # the warning (#327): a supply that can't carry the phone restarts the comma
+    self.assertTrue(jetlink_settings.CHARGE_PHONE_DESCRIPTION.endswith(
+      "a supply that can't carry it restarts the comma. Use it only on harness power. Change offroad only."))
     self.assertFalse(item.get("needs_onroad_cycle", False))
     self.assertNotIn("visibility", item)  # shown whatever the link is set to
 

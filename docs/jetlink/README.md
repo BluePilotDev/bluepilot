@@ -43,7 +43,7 @@ BluePilot menu on the comma four. Both change **offroad only**.
 |---|---|---|
 | Big Model Link (JetLink) | selector: Off / USB / iOS | Run the big driving model on a device on the comma's USB-C port: **USB** for a Jetson, Mac, PC or Android phone, **iOS** for an iPhone or iPad. A change applies right away while parked, no reboot; a drive uses the setting it starts with. |
 | JetLink Status | read-only | What the link is doing (below). On the comma 3X, tap it for the details: progress, the USB port, the big model and the ADB note. On the comma four it shows the one line that matters. |
-| JetLink: Charge Phone | toggle | Let a phone running JetLink charge from the comma's USB-C port. |
+| JetLink: Charge Phone | toggle | Let a phone running JetLink charge from the comma's USB-C port. Charging the phone draws extra power through the comma, and a supply that can't carry it restarts the comma. Use it only on harness power. If the comma restarts twice in a row within 3 minutes of starting with it on (iOS link), BluePilot turns it off and an offroad alert says so until the next boot: the supply probably can't carry the phone, or those were only short drives, in which case turn it back on. |
 
 ### On the home screen
 
@@ -101,6 +101,7 @@ as no chestnut is fitted. The model that runs when you have not picked one is Je
 | jetlinkd, JetLink's owner process, restarted with backoff | `bluepilot/system/manager/restarting_process.py`, added with `procs +=` in `openpilot/system/manager/process_config.py` |
 | The swap events and their alerts | `bluepilot/selfdrive/selfdrived/jetlink_events.py`, `events_bp.py` |
 | The power-off wait and the offroad alert | `bluepilot/system/hardware/jetlink_shutdown.py`, wired in `hardwared.py` |
+| The Charge Phone guard: two short boots in a row turn Charge Phone off | `bluepilot/jetlink_adapter/charge_guard.py`, run by the adapter's `main()` before JetLink's owner |
 | The modeld seams | `openpilot/selfdrive/modeld/modeld.py`, `openpilot/sunnypilot/modeld_v2/modeld.py` |
 | Settings and status | `openpilot/selfdrive/ui/bp/lib/jetlink_settings.py`, `jetlink_status.py`; the comma four's screen is `openpilot/selfdrive/ui/bp/mici/layouts/settings/jetlink_mici.py` |
 | Licenses and credits | `bluepilot/jetlink_adapter/THIRD_PARTY_NOTICES.md` |
@@ -117,6 +118,8 @@ JetLink's porting contract is `jetlink_repo/docs/porting.md`. Every change to an
 | `JetlinkProgress` | JetLink's offroad progress: stage, fraction, message, drops. |
 | `JetlinkSpec` | JetLink's record of the host and its models. |
 | `Offroad_JetlinkUnavailable` | The offroad alert, with JetLink's reason. |
+| `JetlinkChargeBoots` | The Charge Phone guard's count of short boots in a row, and the boot it last counted. |
+| `Offroad_JetlinkChargeOff` | The offroad alert after the guard turned Charge Phone off. |
 
 ### Logs
 

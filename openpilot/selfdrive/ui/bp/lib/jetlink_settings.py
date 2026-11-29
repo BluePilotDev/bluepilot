@@ -23,7 +23,11 @@ DESCRIPTION = " ".join((
   "Change offroad only.",
 ))
 CHARGE_PHONE_TITLE = "JetLink: Charge Phone"
-CHARGE_PHONE_DESCRIPTION = "Let a phone running JetLink charge from the comma's USB-C port. Change offroad only."
+CHARGE_PHONE_DESCRIPTION = " ".join((
+  "Let a phone running JetLink charge from the comma's USB-C port.",
+  "Charging the phone draws extra power through the comma, and a supply that can't carry it restarts the comma.",
+  "Use it only on harness power. Change offroad only.",
+))
 
 
 def read_link(params) -> int:
