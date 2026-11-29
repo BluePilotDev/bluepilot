@@ -87,7 +87,7 @@ jobs:
         private-key: ${{ secrets.SYNC_APP_PRIVATE_KEY }}
         owner: BluePilotDev
         repositories: bluepilot
-        permission-contents: write  # the push; nothing else
+        permission-contents: write  # the push and the draft release; nothing else
     # the dispatched ref (the default branch) is the code; the tag is only read as data. History and trees only, no LFS,
     # and the working tree is just .github. Pushes use the App token's URL.
     - uses: actions/checkout@v7
@@ -107,3 +107,25 @@ jobs:
         GH_TOKEN: ${{ github.token }}
         BP_TOKEN: ${{ steps.bp.outputs.token }}  # empty on a dry run
       run: python3 .github/bp_release.py
+    # A draft GitHub release for the tag, with GitHub's list of the pull requests merged since the release before it. The
+    # maintainer writes the top of the notes and publishes it (docs/RELEASING.md); a draft notifies nobody. Runs only after
+    # bp_release.py accepted the tag. A rerun leaves an existing release alone.
+    - name: Draft the GitHub release
+      if: inputs.dry_run != true
+      env:
+        TAG: ${{ inputs.tag }}  # checked by bp_release.py in the step above
+        TAG_PREFIX: ${{ inputs.tag_prefix }}
+        GH_TOKEN: ${{ steps.bp.outputs.token }}
+      run: |
+        if gh release view "$TAG" -R "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+          echo "a release for $TAG already exists: left as it is"
+          exit 0
+        fi
+        # the list starts at the nearest tag before this one (the previous release, or the baseline tag for the first one);
+        # the job's throwaway test tags never count
+        since=()
+        if prev=$(git describe --tags --abbrev=0 --exclude 'bpx-test/*' "refs/tags/$TAG^" 2> /dev/null); then
+          since=(--notes-start-tag "$prev")
+        fi
+        gh release create "$TAG" -R "$GITHUB_REPOSITORY" --draft --verify-tag --title "BluePilot ${TAG#"$TAG_PREFIX"}" \
+          --generate-notes "${since[@]}"
