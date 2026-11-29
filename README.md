@@ -36,14 +36,14 @@ Every BluePilot install is a branch name in the installer URL (the URL is case s
 
 | I want | Branch | Short link | Install URL |
 |---|---|---|---|
-| The latest release, kept current by the built-in updater | `bp-stable` | `bit.ly/bp-stable` | `installer.comma.ai/BluePilotDev/bp-stable` |
+| The latest release, kept current by the built-in updater | `bp-current` | `bit.ly/bp-current` | `installer.comma.ai/BluePilotDev/bp-current` |
 | One specific version, which stays put until I choose to move | `bp-X.Y` (today: `bp-7.1`) | `bit.ly/bp-71` | `installer.comma.ai/BluePilotDev/bp-7.1` |
 | sunnypilot with BluePilot's Ford lateral control only | `bp-sunnypilot` | `bit.ly/bp-sp` | `installer.comma.ai/BluePilotDev/bp-sunnypilot` |
 | The integration branch, to test what is coming | `bp-dev` | `bit.ly/bp-dev` | `installer.comma.ai/BluePilotDev/bp-dev` |
 
 Type either the short link or the install URL on the device; they go to the same place.
 
-* **`bp-stable`** always points at the newest release. Install it once and the on-device updater brings each new release; there is no branch name to retype.
+* **`bp-current`** always points at the newest release. Install it once and the on-device updater brings each new release; there is no branch name to retype.
 * **`bp-X.Y`** (`bp-7.1`, `bp-7.2`, …) is one branch per version. A device on `bp-7.1` gets fixes for 7.1 and nothing else: how the car drives does not change until you pick the next version yourself. BluePilot never forces an update.
 * **`bp-sunnypilot`** is sunnypilot with BluePilot's Ford lateral control and none of the other BluePilot features (no BluePilot UI, portal or Ford longitudinal extras). It is published automatically and has no version branches.
 * **`bp-dev`** is the integration branch, where every change lands first. It is for testers and contributors: it changes daily and is not driven before each change lands.
@@ -198,7 +198,7 @@ The harness plugs in-line with the **IPMA** (Ford's camera module); it only fits
 * bluepilot not installed
   1. [Factory reset/uninstall](https://github.com/commaai/openpilot/wiki/FAQ#how-can-i-reset-the-device) the previous software if you have another software/fork installed. On a brand-new device (or after flash.comma.ai) install stock openpilot once first, then reinstall with the fork URL.
   2. After factory reset/uninstall and upon reboot, select `Custom Software` when given the option. (If you connect to WiFi first, swipe down to get back to the installation menu.)
-  3. Input the installation URL based on the desired branch. Example: ```installer.comma.ai/BluePilotDev/bp-stable``` (note: `https://` is not required on the comma device; the URL is case sensitive)
+  3. Input the installation URL based on the desired branch. Example: ```installer.comma.ai/BluePilotDev/bp-current``` (note: `https://` is not required on the comma device; the URL is case sensitive)
   4. Complete the rest of the installation following the onscreen instructions. The download takes 10–20 minutes with several restarts.
 
 * bluepilot already installed
@@ -208,7 +208,7 @@ The harness plugs in-line with the **IPMA** (Ford's camera module); it only fits
   4. Scroll to select the desired branch
 
 ⚠️ **Moving from bp-7.0 to 7.1:**
-* **comma 3X:** pick `bp-stable` or `bp-7.1` in the Target Branch selector as above.
+* **comma 3X:** pick `bp-current` or `bp-7.1` in the Target Branch selector as above.
 * **comma 4:** bp-7.0 has no branch selector on the comma 4. Uninstall (`Settings` ▶️ `Device`) and install again from the URL.
 * 7.1 runs AGNOS 19.9 (bp-7.0 runs 18.5); the device updates AGNOS during the install.
 
@@ -216,11 +216,11 @@ The harness plugs in-line with the **IPMA** (Ford's camera module); it only fits
 
 | Device | Version | Install URL |
 |---|---|---|
-| comma 4 | bp-stable | `installer.comma.ai/BluePilotDev/bp-stable` |
-| comma 3X | bp-stable | `installer.comma.ai/BluePilotDev/bp-stable` |
+| comma 4 | bp-current | `installer.comma.ai/BluePilotDev/bp-current` |
+| comma 3X | bp-current | `installer.comma.ai/BluePilotDev/bp-current` |
 | comma 3 | bp-2.1 | `installer.comma.ai/BluePilotDev/bp-2.1` |
 
-To stay on one version, install `bp-7.1` instead of `bp-stable`. See [Which Branch to Install](#-which-branch-to-install).
+To stay on one version, install `bp-7.1` instead of `bp-current`. See [Which Branch to Install](#-which-branch-to-install).
 
 ### 4. First-time setup
 
@@ -568,7 +568,7 @@ Common questions, known quirks, and their fixes.
 
 **"Unable to identify your car" / device stuck in dashcam mode.** Auto-fingerprinting fails occasionally — a Ford OTA update changing module firmware versions is a common cause. Fix: manually select your vehicle (`Settings` ▶️ `Vehicle`, or via sunnylink), then restart. The device will not calibrate — and cruise won't engage — until it knows what vehicle it's in.
 
-**How do I update between versions?** On `bp-stable`, each new release arrives through the on-device updater. On a version branch (`bp-7.1`), only fixes for that version arrive; to move to the next version, pick its branch (or `bp-stable`) in `Settings` ▶️ `Software` ▶️ `Target Branch`. Coming from bp-7.0 or older: on a comma 3X pick the branch in the same selector; on a comma 4 those versions have no selector, so uninstall and install again from the URL. Updates arrive the same way whether you installed by URL or SSH clone. If the updater won't download: go offroad, then `Settings` ▶️ `Software` ▶️ `Check`, and explicitly press Download.
+**How do I update between versions?** On `bp-current`, each new release arrives through the on-device updater. On a version branch (`bp-7.1`), only fixes for that version arrive; to move to the next version, pick its branch (or `bp-current`) in `Settings` ▶️ `Software` ▶️ `Target Branch`. Coming from bp-7.0 or older: on a comma 3X pick the branch in the same selector; on a comma 4 those versions have no selector, so uninstall and install again from the URL. Updates arrive the same way whether you installed by URL or SSH clone. If the updater won't download: go offroad, then `Settings` ▶️ `Software` ▶️ `Check`, and explicitly press Download.
 
 #### Settings
 
@@ -626,7 +626,7 @@ More: [BluePilot FAQ](https://bluepilot.dev/FAQ/) · [Release Notes and Announce
 
 BluePilot is volunteer-run — help us help you. When reporting a problem in the [BluePilot Discord](https://discord.gg/z8KAQ4qrkW):
 
-1. **State which BluePilot branch and version you are on** (e.g. bp-stable, 7.1.0).
+1. **State which BluePilot branch and version you are on** (e.g. bp-current, 7.1.0).
 2. **Photograph your menus** (especially the BluePilot menus) or type out all of your values.
 3. **Upload logs of the problem drive:**
    1. Make sure the device is on WiFi and the car is off (not in accessory mode).
