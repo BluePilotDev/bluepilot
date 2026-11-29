@@ -34,12 +34,14 @@ Every BluePilot install is a branch name in the installer URL (the URL is case s
 
 `installer.comma.ai/BluePilotDev/<branch>`
 
-| I want | Branch | Install URL |
-|---|---|---|
-| The latest release, kept current by the built-in updater | `bp-stable` | `installer.comma.ai/BluePilotDev/bp-stable` |
-| One specific version, which stays put until I choose to move | `bp-X.Y` (today: `bp-7.1`) | `installer.comma.ai/BluePilotDev/bp-7.1` |
-| sunnypilot with BluePilot's Ford lateral control only | `bp-sunnypilot` | `bit.ly/bp-sp` (`installer.comma.ai/BluePilotDev/bp-sunnypilot`) |
-| The integration branch, to test what is coming | `bp-dev` | `installer.comma.ai/BluePilotDev/bp-dev` |
+| I want | Branch | Short link | Install URL |
+|---|---|---|---|
+| The latest release, kept current by the built-in updater | `bp-stable` | `bit.ly/bp-stable` | `installer.comma.ai/BluePilotDev/bp-stable` |
+| One specific version, which stays put until I choose to move | `bp-X.Y` (today: `bp-7.1`) | `bit.ly/bp-71` | `installer.comma.ai/BluePilotDev/bp-7.1` |
+| sunnypilot with BluePilot's Ford lateral control only | `bp-sunnypilot` | `bit.ly/bp-sp` | `installer.comma.ai/BluePilotDev/bp-sunnypilot` |
+| The integration branch, to test what is coming | `bp-dev` | `bit.ly/bp-dev` | `installer.comma.ai/BluePilotDev/bp-dev` |
+
+Type either the short link or the install URL on the device; they go to the same place.
 
 * **`bp-stable`** always points at the newest release. Install it once and the on-device updater brings each new release; there is no branch name to retype.
 * **`bp-X.Y`** (`bp-7.1`, `bp-7.2`, …) is one branch per version. A device on `bp-7.1` gets fixes for 7.1 and nothing else: how the car drives does not change until you pick the next version yourself. BluePilot never forces an update.
