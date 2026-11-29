@@ -158,7 +158,11 @@ def owner_config():
 
 
 def main() -> None:
-  """jetlinkd: hold the USB gadget until manager stops this process."""
+  """jetlinkd: hold the USB gadget until manager stops this process. First, on a comma, the Charge Phone guard
+  (charge_guard.py), which never raises."""
+  if _AGNOS:
+    from openpilot.bluepilot.jetlink_adapter import charge_guard
+    charge_guard.run()
   _adapter_class().main()
 
 
