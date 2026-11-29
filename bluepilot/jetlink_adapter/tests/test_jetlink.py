@@ -422,16 +422,20 @@ class TestJetlinkShutdown(unittest.TestCase):
                              (('Offroad_JetlinkUnavailable', True), {'extra_text': 'no gadget'})])
 
 
+def sync_params():
+  """Params whose put lands before it returns: the UI's put is asynchronous and the tests read straight back."""
+  from openpilot.common.params import Params
+
+  class SyncParams(Params):
+    def put(self, key, dat, block=False):
+      super().put(key, dat, block=True)
+  return SyncParams()
+
+
 class TestJetlinkSettings(ParamsStoreTest):
   def test_offroad_only(self):
-    from openpilot.common.params import Params
     from openpilot.selfdrive.ui.bp.lib import jetlink_settings as js
-
-    class SyncParams(Params):
-      # the UI's put is asynchronous; the test reads straight back
-      def put(self, key, dat, block=False):
-        super().put(key, dat, block=True)
-    params = SyncParams()
+    params = sync_params()
     self.assertEqual(js.selected_index(params), 0)
     self.assertFalse(js.write_link(params, 1, offroad=False))
     self.assertEqual(js.read_link(params), 0)
@@ -452,6 +456,24 @@ class TestJetlinkSettings(ParamsStoreTest):
     self.assertEqual(js.selected_index(params), -1)
     self.assertTrue(js.write_link(params, 0, offroad=True))
     self.assertFalse(jetlink_adapter.link_on())
+
+  def test_a_new_link_clears_the_old_runs_progress(self):
+    # a failure from the old mode says nothing about the new one (#314)
+    from openpilot.selfdrive.ui.bp.lib import jetlink_settings as js
+    params = sync_params()
+    progress = jetlink_adapter.KEYS.progress
+    params.put(progress, {"phase": "failed"})
+    self.assertTrue(js.write_link(params, 0, offroad=True))  # unset reads Off: the same value, kept
+    self.assertEqual(params.get(progress), {"phase": "failed"})
+    self.assertFalse(js.write_link(params, 2, offroad=False))  # onroad: refused, kept
+    self.assertEqual(params.get(progress), {"phase": "failed"})
+    self.assertEqual(js.read_link(params), 0)
+    self.assertTrue(js.write_link(params, 2, offroad=True))
+    self.assertEqual(js.read_link(params), 2)
+    self.assertIsNone(params.get(progress))
+    params.put(progress, {"phase": "failed"})
+    self.assertTrue(js.write_link(params, 2, offroad=True))  # iOS again: kept
+    self.assertEqual(params.get(progress), {"phase": "failed"})
 
 
 if __name__ == '__main__':
