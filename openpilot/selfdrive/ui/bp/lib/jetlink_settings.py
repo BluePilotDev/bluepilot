@@ -20,7 +20,7 @@ DESCRIPTION = " ".join((
   "USB: a Jetson, Mac or PC, or an Android phone through a USB 3 hub. iOS: an iPhone or iPad. Phones are experimental.",
   "The comma must be powered from the car harness, not that port.",
   "While the link holds the port, ADB over USB is unavailable; the BluePilot portal over WiFi still works.",
-  "Change offroad only, then reboot.",
+  "Change offroad only.",
 ))
 CHARGE_PHONE_TITLE = "JetLink: Charge Phone"
 CHARGE_PHONE_DESCRIPTION = "Let a phone running JetLink charge from the comma's USB-C port. Change offroad only."

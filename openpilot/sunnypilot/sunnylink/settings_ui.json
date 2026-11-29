@@ -2618,9 +2618,8 @@
         {
           "key": "JetlinkLink",
           "widget": "multiple_button",
-          "needs_onroad_cycle": true,
           "title": "[JetLink] Big Model Link",
-          "description": "Run the big driving model on a device running JetLink on the comma's USB-C port. USB: a Jetson, Mac or PC, or an Android phone through a USB 3 hub. iOS: an iPhone or iPad. Phones are experimental. The comma must be powered from the car harness, not that port. While the link holds the port, ADB over USB is unavailable; the BluePilot portal over WiFi still works. Change offroad only, then reboot.",
+          "description": "Run the big driving model on a device running JetLink on the comma's USB-C port. USB: a Jetson, Mac or PC, or an Android phone through a USB 3 hub. iOS: an iPhone or iPad. Phones are experimental. The comma must be powered from the car harness, not that port. While the link holds the port, ADB over USB is unavailable; the BluePilot portal over WiFi still works. Change offroad only.",
           "options": [
             {
               "value": 0,

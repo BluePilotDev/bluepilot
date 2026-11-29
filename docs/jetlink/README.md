@@ -41,8 +41,8 @@ BluePilot menu on the comma four. Both change **offroad only**.
 
 | Setting | Type | Description |
 |---|---|---|
-| Big Model Link (JetLink) | selector: Off / USB / iOS | Run the big driving model on a device on the comma's USB-C port: **USB** for a Jetson, Mac, PC or Android phone, **iOS** for an iPhone or iPad. Reboot after changing it. |
-| JetLink Status | read-only | What the link is doing (below). On the comma 3X, tap it for the details: progress, the USB port, the big model and the ADB note. On the comma four it shows the one line that matters, and "reboot to apply the new link setting" after you change the link until you reboot. |
+| Big Model Link (JetLink) | selector: Off / USB / iOS | Run the big driving model on a device on the comma's USB-C port: **USB** for a Jetson, Mac, PC or Android phone, **iOS** for an iPhone or iPad. A change applies right away while parked, no reboot; a drive uses the setting it starts with. |
+| JetLink Status | read-only | What the link is doing (below). On the comma 3X, tap it for the details: progress, the USB port, the big model and the ADB note. On the comma four it shows the one line that matters. |
 | JetLink: Charge Phone | toggle | Let a phone running JetLink charge from the comma's USB-C port. |
 
 ### On the home screen

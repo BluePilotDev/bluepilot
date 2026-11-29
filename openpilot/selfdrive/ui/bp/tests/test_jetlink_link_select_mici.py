@@ -141,3 +141,12 @@ class TestJetlinkLinkSelectMici(OpenpilotTestCase):
     self.assertEqual(Params().get(LINK), 5)
     _tap(self._options(self._open_list(layout))["Off"])  # Off is a real choice from an unoffered value
     self.assertEqual([w for w in self.writes if w[0] == LINK], [(LINK, 0)])
+
+  def test_status_card_never_asks_for_a_reboot(self):
+    from openpilot.selfdrive.ui.bp.lib import jetlink_status
+    self._store(0)
+    layout = self._layout()
+    _tap(self._options(self._open_list(layout))["USB"])
+    layout.status._update_state()
+    self.assertEqual(layout.status.value, jetlink_status.headline(None))
+    self.assertFalse("reboot" in layout.status.value.lower())
