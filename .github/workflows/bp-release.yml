@@ -1,8 +1,9 @@
 # BluePilot: the release job (spec: #227). A pushed release tag (v7.2.0, v7.2.1) creates the version's branch (bp-7.2) for a
-# new version and moves bp-stable when it's the highest version released. The rules are in .github/bp_release.py; any
-# failed rule writes nothing. Full BluePilot only: this file doesn't exist in ford-op/bp-sunnypilot.
+# new version and moves bp-stable when it's the highest version released, then leaves a draft GitHub release for the tag.
+# The rules are in .github/bp_release.py; any failed rule writes nothing. Full BluePilot only: this file doesn't exist in ford-op/bp-sunnypilot.
 #
-# The App token can push to bp-stable, so only the default branch's reviewed workflow file may hold it. A tag push runs the
+# The App token can push to bp-stable (and creates the draft release), so only the default branch's reviewed workflow file
+# may hold it. A tag push runs the
 # tagged commit's copy of this file: there, `dispatch` only checks the tag's form and starts a workflow_dispatch run on the
 # default branch with the built-in token (one of the two events that token can start a run with). `release` runs only on
 # workflow_dispatch, in the bpx-sync environment, whose single rule (the default branch) needs no tag rule. A ruleset
@@ -107,9 +108,10 @@ jobs:
         GH_TOKEN: ${{ github.token }}
         BP_TOKEN: ${{ steps.bp.outputs.token }}  # empty on a dry run
       run: python3 .github/bp_release.py
-    # A draft GitHub release for the tag, with GitHub's list of the pull requests merged since the release before it. The
-    # maintainer writes the top of the notes and publishes it (docs/RELEASING.md); a draft notifies nobody. Runs only after
-    # bp_release.py accepted the tag. A rerun leaves an existing release alone.
+    # A draft GitHub release for the tag, with GitHub's list of the pull requests merged since the nearest earlier tag in
+    # its history. The maintainer writes the top of the notes and publishes it (docs/RELEASING.md); a draft notifies nobody.
+    # Runs only after bp_release.py accepted the tag, so the branches are already written: if this step fails, run the job
+    # again (bp_release.py then has nothing to do and the draft is made). A rerun leaves an existing release alone.
     - name: Draft the GitHub release
       if: inputs.dry_run != true
       env:
@@ -117,7 +119,10 @@ jobs:
         TAG_PREFIX: ${{ inputs.tag_prefix }}
         GH_TOKEN: ${{ steps.bp.outputs.token }}
       run: |
-        if gh release view "$TAG" -R "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+        # every release, drafts included. A listing that fails stops the step here: guessing "none yet" could leave a
+        # second draft for the same tag
+        releases=$(gh release list -R "$GITHUB_REPOSITORY" --limit 1000 --json tagName --jq '.[].tagName')
+        if grep -qxF -- "$TAG" <<< "$releases"; then
           echo "a release for $TAG already exists: left as it is"
           exit 0
         fi
@@ -127,5 +132,9 @@ jobs:
         if prev=$(git describe --tags --abbrev=0 --exclude 'bpx-test/*' "refs/tags/$TAG^" 2> /dev/null); then
           since=(--notes-start-tag "$prev")
         fi
-        gh release create "$TAG" -R "$GITHUB_REPOSITORY" --draft --verify-tag --title "BluePilot ${TAG#"$TAG_PREFIX"}" \
-          --generate-notes "${since[@]}"
+        # a test run's draft (docs/RELEASING.md, "Testing the release job") must not read as the real one
+        title="BluePilot ${TAG#"$TAG_PREFIX"}"
+        case "$TAG" in
+          bpx-test/*) title="TEST $TAG: not a release, delete this draft" ;;
+        esac
+        gh release create "$TAG" -R "$GITHUB_REPOSITORY" --draft --verify-tag --title "$title" --generate-notes "${since[@]}"

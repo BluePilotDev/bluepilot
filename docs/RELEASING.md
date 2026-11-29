@@ -26,10 +26,17 @@ A version number is `MAJOR.MINOR.PATCH`. `7.2.0` is a **new version**; `7.2.1` i
    git tag v7.2.0 <commit> && git push origin v7.2.0
    ```
 4. **Watch the `bpx release` run** in the Actions tab. It creates `bp-7.2` at the tagged commit and moves
-   `bp-stable` to it, then leaves a **draft** GitHub release for the tag.
+   `bp-stable` to it, then leaves a **draft** GitHub release for the tag. If the run goes red at the draft step,
+   the branches have already moved: run it again. It leaves them alone and makes the draft.
 5. **Write the release notes and publish the draft** (Releases page). The draft already lists the pull requests
-   merged since the release before it. Add a section above that list, written for owners: what is new, what was
-   not driven, and any warning. Nobody is notified until it is published.
+   merged since the nearest earlier tag in the tag's history, which for a new version is the previous version's
+   first release (`v7.1.0` for `v7.2.0`). Fixes that also went out in a patch (`v7.1.1`) are listed again: remove
+   them. Add a section above the list, written for owners: what is new, what was not driven, and any warning.
+   Nobody is notified until it is published.
+
+   For `v7.1.0`, the first release made this way, the list starts at the tag `bp-7.0-base` (where `bp-dev` and
+   `bp-7.0` last shared a commit), so it includes the fixes `bp-dev` got that `bp-7.0` users never did. It also
+   lists #220, which `bp-7.0` already has: remove that line.
 6. **Update the flasher** if this version runs a different AGNOS (see below).
 7. **Tell people:** the install links in `README.md`, the short links, and the announcement on Discord.
 
@@ -101,11 +108,13 @@ throwaway names, all under `bpx-test/`:
 | `dry_run` | on prints what it would do; off does it |
 
 Push CI runs on `bpx-test/**` branches, so a test commit can get the green checks the job looks for. Delete the test
-branches and tags afterward, and the draft release a real (not dry) test run leaves.
+branches and tags afterward, and the draft release a real (not dry) test run leaves. That draft is titled
+"TEST ..." and carries the real list, since test tags are never a starting point.
 
 ## Why it works this way
 
-- **Only the default branch's copy of the workflow holds the key** that can move `bp-stable`. A tag push runs the
+- **Only the default branch's copy of the workflow holds the key** that can move `bp-stable` and create the draft
+  release. A tag push runs the
   tagged commit's copy, which can only ask the default branch's copy to run.
 - **Branch rules back the job up:** `v*` tags are admin-only, `bp-stable` accepts only the release job, and version
   branches can't be deleted or force-pushed.
