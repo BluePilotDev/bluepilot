@@ -5,29 +5,38 @@ Placed as its own sub-panel until the MICI menu redesign settles where it lives.
 import time
 from collections.abc import Callable
 
+from openpilot.bluepilot import jetlink_adapter
 from openpilot.selfdrive.ui.bp.lib import jetlink_settings, jetlink_status
-from openpilot.selfdrive.ui.bp.mici.widgets.button_bp import BigMultiParamToggleBP, BigParamControlBP
-from openpilot.selfdrive.ui.mici.widgets.button import BigMultiToggle, GreyBigButton
+from openpilot.selfdrive.ui.bp.mici.widgets.button_bp import BigButtonBP, BigParamControlBP
+from openpilot.selfdrive.ui.mici.widgets.button import GreyBigButton
 from openpilot.selfdrive.ui.ui_state import ui_state
+from openpilot.system.ui.lib.application import gui_app
 from openpilot.system.ui.widgets.scroller import NavScroller
 
 
-class JetlinkLinkToggle(BigMultiParamToggleBP):
-  """JetlinkLink as Off / USB / iOS. A value the selector does not offer shows Off; tapping writes only the modes
-  offered, and only offroad."""
+class JetlinkLinkSelect(NavScroller):
+  """Off / USB / iOS as a list, like ConnectBackendSelectMici. Choosing one stores it once and goes back, so JetLink
+  never sees an in-between mode. The current value, back and anything onroad write nothing.
 
-  def _load_value(self):
-    index = jetlink_settings.selected_index(self._params)
-    self.set_value(self._options[max(index, 0)])
+  `on_done` gets the button index now stored (-1: a value the list does not offer). The UI's put is asynchronous, so
+  the caller shows this rather than reading the param straight back."""
 
-  def _handle_mouse_release(self, mouse_pos):
-    if not ui_state.is_offroad():
-      return
-    # advance the option on screen (BigMultiToggle), but store through the offroad-only writer, not
-    # BigMultiParamToggle's put of the raw index
-    BigMultiToggle._handle_mouse_release(self, mouse_pos)
-    if not jetlink_settings.write_link(self._params, self._options.index(self.value), ui_state.is_offroad()):
-      self._load_value()
+  def __init__(self, on_done: Callable[[int], None]):
+    super().__init__()
+    self._on_done = on_done
+    # a swipe down: NavWidget has already popped the list
+    self.set_back_callback(lambda: on_done(jetlink_settings.selected_index(ui_state.params)))
+    for index, mode in enumerate(jetlink_adapter.SELECTABLE_MODES):
+      button = BigButtonBP(jetlink_settings.LINK_LABELS[mode], "")
+      button.set_click_callback(lambda i=index: self._select(i))
+      self._scroller.add_widget(button)
+
+  def _select(self, index: int):
+    current = jetlink_settings.selected_index(ui_state.params)
+    if index != current and not jetlink_settings.write_link(ui_state.params, index, ui_state.is_offroad()):
+      index = current
+    gui_app.pop_widget()
+    self._on_done(index)
 
 
 REBOOT_TO_APPLY = "reboot to apply the new link setting"
@@ -70,7 +79,8 @@ class JetlinkLayoutMici(NavScroller):
     if back_callback is not None:
       self.set_back_callback(back_callback)
 
-    self.link = JetlinkLinkToggle("big model link", jetlink_settings.LINK_PARAM, list(jetlink_settings.LINK_LABELS.values()))
+    self.link = BigButtonBP("big model link", "")
+    self.link.set_click_callback(lambda: gui_app.push_widget(JetlinkLinkSelect(on_done=self._show_link)))
     self.link.set_enabled(lambda: ui_state.is_offroad())
     self.charge_phone = BigParamControlBP("jetlink: charge phone", jetlink_settings.CHARGE_PHONE_PARAM)
     self.charge_phone.set_enabled(lambda: ui_state.is_offroad())
@@ -86,8 +96,12 @@ class JetlinkLayoutMici(NavScroller):
     ])
     ui_state.add_offroad_transition_callback(self._update_buttons)
 
+  def _show_link(self, index: int) -> None:
+    # a value the list does not offer shows Off, and is left alone until the user picks
+    self.link.set_value(jetlink_settings.LINK_LABELS[jetlink_adapter.SELECTABLE_MODES[max(index, 0)]])
+
   def _update_buttons(self) -> None:
-    self.link._load_value()
+    self._show_link(jetlink_settings.selected_index(ui_state.params))
     self.charge_phone.refresh()
 
   def show_event(self):
