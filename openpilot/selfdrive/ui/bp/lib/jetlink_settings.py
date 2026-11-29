@@ -20,7 +20,7 @@ DESCRIPTION = " ".join((
   "USB: a Jetson, Mac or PC, or an Android phone through a USB 3 hub. iOS: an iPhone or iPad. Phones are experimental.",
   "The comma must be powered from the car harness, not that port.",
   "While the link holds the port, ADB over USB is unavailable; the BluePilot portal over WiFi still works.",
-  "Change offroad only, then reboot.",
+  "Change offroad only.",
 ))
 CHARGE_PHONE_TITLE = "JetLink: Charge Phone"
 CHARGE_PHONE_DESCRIPTION = "Let a phone running JetLink charge from the comma's USB-C port. Change offroad only."
@@ -41,8 +41,13 @@ def selected_index(params) -> int:
 
 
 def write_link(params, index: int, offroad: bool) -> bool:
-  """Store the selector's button `index`, offroad only. True when written."""
+  """Store the selector's button `index`, offroad only. True when written. A new mode also clears JetlinkProgress:
+  a failure from the old mode says nothing about the new one."""
   if not offroad or not 0 <= index < len(jetlink_adapter.SELECTABLE_MODES):
     return False
-  params.put(LINK_PARAM, jetlink_adapter.SELECTABLE_MODES[index])
+  mode = jetlink_adapter.SELECTABLE_MODES[index]
+  changed = mode != read_link(params)
+  params.put(LINK_PARAM, mode)
+  if changed:
+    params.remove(jetlink_adapter.KEYS.progress)
   return True
