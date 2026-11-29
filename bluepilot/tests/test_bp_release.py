@@ -52,18 +52,18 @@ CFG = rel.Config()
 
 
 def facts(**kw):
-  """A green bp-dev commit A with BPVERSION 7.1.0 and no branches or other tags yet (a bp-stable given is on 7.0.0)."""
+  """A green bp-dev commit A with BPVERSION 7.1.0 and no branches or other tags yet (a bp-current given is on 7.0.0)."""
   return rel.Facts(**{"commit": A, "bpversion": "7.1.0", "on_source": True, "version_branch": None, "stable": None,
                       "tags": ["v7.1.0"], "not_green": [], "stable_bpversion": "7.0.0", **kw})
 
 
 class TestNewVersion(unittest.TestCase):
   def test_creates_the_version_branch_and_bp_stable(self):
-    self.assertEqual(rel.plan((7, 1, 0), facts(), CFG), [rel.Update("bp-7.1", A, None), rel.Update("bp-stable", A, None)])
+    self.assertEqual(rel.plan((7, 1, 0), facts(), CFG), [rel.Update("bp-7.1", A, None), rel.Update("bp-current", A, None)])
 
   def test_moves_bp_stable_from_the_last_release(self):
     self.assertEqual(rel.plan((7, 2, 0), facts(bpversion="7.2.0", stable=OLD, tags=["v7.1.0", "v7.1.1", "v7.2.0"]), CFG),
-                     [rel.Update("bp-7.2", A, None), rel.Update("bp-stable", A, OLD)])
+                     [rel.Update("bp-7.2", A, None), rel.Update("bp-current", A, OLD)])
 
   def test_the_commit_must_be_on_bp_dev(self):
     with self.assertRaisesRegex(rel.Refused, "v7.1.0 is a new version, but aaaaaaaa isn't on bp-dev: tag a bp-dev commit"):
@@ -77,7 +77,7 @@ class TestNewVersion(unittest.TestCase):
     self.assertEqual(rel.plan((7, 1, 0), facts(version_branch=A, stable=A), CFG), [])
 
   def test_an_older_new_version_leaves_bp_stable(self):
-    # 7.1.0 released after 7.2.0: its branch is created, bp-stable stays on 7.2
+    # 7.1.0 released after 7.2.0: its branch is created, bp-current stays on 7.2
     self.assertEqual(rel.plan((7, 1, 0), facts(stable=OLD, tags=["v7.1.0", "v7.2.0"]), CFG), [rel.Update("bp-7.1", A, None)])
 
 
@@ -85,7 +85,7 @@ class TestHighestRelease(unittest.TestCase):
   def test_versions_compare_as_numbers(self):
     self.assertEqual(rel.plan((7, 9, 0), facts(bpversion="7.9.0", stable=OLD, tags=["v7.9.0", "v7.10.0"]), CFG), [rel.Update("bp-7.9", A, None)])
     self.assertEqual(rel.plan((7, 10, 0), facts(bpversion="7.10.0", stable=OLD, tags=["v7.9.0", "v7.10.0"]), CFG),
-                     [rel.Update("bp-7.10", A, None), rel.Update("bp-stable", A, OLD)])
+                     [rel.Update("bp-7.10", A, None), rel.Update("bp-current", A, OLD)])
 
   def test_names_the_release_that_keeps_bp_stable(self):
     self.assertEqual(rel.higher_release((7, 9, 0), ["v7.9.0", "v7.10.0", "v7.10.1", "v7.8.3"], "v"), "v7.10.1")
@@ -94,10 +94,10 @@ class TestHighestRelease(unittest.TestCase):
 
 class TestStableNeverMovesBack(unittest.TestCase):
   def test_a_higher_version_on_bp_stable_keeps_it(self):
-    # bp-7.2 deleted: no tag says 7.2 was released, bp-stable's own BPVERSION still does
+    # bp-7.2 deleted: no tag says 7.2 was released, bp-current's own BPVERSION still does
     f = facts(bpversion="7.1.1", on_source=False, version_branch=A, stable=OLD, stable_bpversion="7.2.0", tags=["v7.1.1"])
     self.assertEqual(rel.plan((7, 1, 1), f, CFG), [])
-    self.assertEqual(rel.stable_stays((7, 1, 1), f, CFG), "bp-stable doesn't move: it is at 7.2.0, a higher version.")
+    self.assertEqual(rel.stable_stays((7, 1, 1), f, CFG), "bp-current doesn't move: it is at 7.2.0, a higher version.")
 
   def test_a_missing_bp_stable_isnt_created_below_a_higher_release(self):
     f = facts(bpversion="7.1.1", on_source=False, version_branch=A, stable=None, tags=["v7.1.1", "v7.2.0"])
@@ -106,11 +106,11 @@ class TestStableNeverMovesBack(unittest.TestCase):
   def test_an_unreadable_bpversion_on_bp_stable_refuses(self):
     for bad in (None, "7.2", "v7.2.0", "7.2.0\nx"):
       with self.subTest(bpversion=bad), self.assertRaisesRegex(
-          rel.Refused, "^BPVERSION on bp-stable .cccccccc. is missing or isn't MAJOR.MINOR.PATCH: put bp-stable right by hand"):
+          rel.Refused, "^BPVERSION on bp-current .cccccccc. is missing or isn't MAJOR.MINOR.PATCH: put bp-current right by hand"):
         rel.plan((7, 1, 0), facts(stable=OLD, stable_bpversion=bad), CFG)
 
   def test_a_release_is_never_re_pointed(self):
-    with self.assertRaisesRegex(rel.Refused, "^bp-stable already has 7.1.0 at another commit .cccccccc.: a release is never re-pointed"):
+    with self.assertRaisesRegex(rel.Refused, "^bp-current already has 7.1.0 at another commit .cccccccc.: a release is never re-pointed"):
       rel.plan((7, 1, 0), facts(stable=OLD, stable_bpversion="7.1.0"), CFG)
 
 
@@ -119,7 +119,7 @@ class TestPatch(unittest.TestCase):
     return facts(**{"bpversion": "7.1.1", "on_source": False, "version_branch": A, "stable": OLD, "tags": ["v7.1.0", "v7.1.1"], **kw})
 
   def test_the_latest_version_moves_bp_stable_only(self):
-    self.assertEqual(rel.plan((7, 1, 1), self.patch(), CFG), [rel.Update("bp-stable", A, OLD)])
+    self.assertEqual(rel.plan((7, 1, 1), self.patch(), CFG), [rel.Update("bp-current", A, OLD)])
 
   def test_an_older_version_leaves_bp_stable(self):
     self.assertEqual(rel.plan((7, 1, 1), self.patch(tags=["v7.1.0", "v7.1.1", "v7.2.0"]), CFG), [])
@@ -187,7 +187,7 @@ TEST_ENV = {"SOURCE_BRANCH": "bpx-test/dev", "STABLE_BRANCH": "bpx-test/stable",
 
 class TestConfig(unittest.TestCase):
   def test_defaults(self):
-    self.assertEqual(rel.config({"SOURCE_BRANCH": "", "TAG": "v7.1.0"}), rel.Config("bp-dev", "bp-stable", "bp-", "v"))
+    self.assertEqual(rel.config({"SOURCE_BRANCH": "", "TAG": "v7.1.0"}), rel.Config("bp-dev", "bp-current", "bp-", "v"))
 
   def test_throwaway_names(self):
     self.assertEqual(rel.config(TEST_ENV), rel.Config("bpx-test/dev", "bpx-test/stable", "bpx-test/bp-", "bpx-test/v"))
@@ -196,7 +196,7 @@ class TestConfig(unittest.TestCase):
 
   def test_an_override_never_writes_a_real_branch(self):
     for env in ({"STABLE_BRANCH": "bp-dev"}, {"TAG_PREFIX": "x"}, {**TEST_ENV, "BRANCH_PREFIX": "bp-"},
-                {**TEST_ENV, "STABLE_BRANCH": "bp-stable"}, {"SOURCE_BRANCH": "bp-7.1-dev"}):
+                {**TEST_ENV, "STABLE_BRANCH": "bp-current"}, {"SOURCE_BRANCH": "bp-7.1-dev"}):
       with self.subTest(env=env), self.assertRaisesRegex(rel.Refused, "Other names are for tests only: .* with bpx-test/"):
         rel.config(env)
 
@@ -275,10 +275,10 @@ class TestRelease(unittest.TestCase):
     a = self.o.commit("7.1.0")
     self.o.tag("v7.1.0", a)
     self.release("v7.1.0")
-    self.assertEqual(self.o.heads(), {"bp-dev": a, "bp-7.1": a, "bp-stable": a})
+    self.assertEqual(self.o.heads(), {"bp-dev": a, "bp-7.1": a, "bp-current": a})
     self.o.job = self.o.job.with_name("job2")
     self.release("v7.1.0")
-    self.assertEqual(self.o.heads(), {"bp-dev": a, "bp-7.1": a, "bp-stable": a})
+    self.assertEqual(self.o.heads(), {"bp-dev": a, "bp-7.1": a, "bp-current": a})
 
   def test_the_next_version_after_a_patch_moves_bp_stable_back_onto_bp_dev(self):
     a = self.o.commit("7.1.0")
@@ -288,13 +288,13 @@ class TestRelease(unittest.TestCase):
     self.o.tag("v7.1.1", fix)
     self.o.job = self.o.job.with_name("job2")
     self.release("v7.1.1")
-    self.assertEqual(self.o.heads()["bp-stable"], fix)
-    b = self.o.commit("7.2.0")  # on bp-dev: not a descendant of the patch, so bp-stable's move is forced
+    self.assertEqual(self.o.heads()["bp-current"], fix)
+    b = self.o.commit("7.2.0")  # on bp-dev: not a descendant of the patch, so bp-current's move is forced
     self.assertFalse(rel.Git(self.o.work).is_ancestor(fix, b))
     self.o.tag("v7.2.0", b)
     self.o.job = self.o.job.with_name("job3")
     self.release("v7.2.0")
-    self.assertEqual(self.o.heads(), {"bp-dev": b, "bp-7.1": fix, "bp-7.2": b, "bp-stable": b})
+    self.assertEqual(self.o.heads(), {"bp-dev": b, "bp-7.1": fix, "bp-7.2": b, "bp-current": b})
 
   def test_a_dry_run_writes_nothing(self):
     a = self.o.commit("7.1.0")
@@ -320,12 +320,12 @@ class TestRelease(unittest.TestCase):
     def gather_then_someone_moves_bp_stable(*args, **kw):
       facts = gather(*args, **kw)
       # still an ancestor of b: without the lease the push would fast-forward over it
-      self.o.git("push", "-q", "origin", f"{between}:refs/heads/bp-stable")
+      self.o.git("push", "-q", "origin", f"{between}:refs/heads/bp-current")
       return facts
     self.o.job = self.o.job.with_name("job2")
     with mock.patch.object(rel, "gather", gather_then_someone_moves_bp_stable), self.assertRaises(subprocess.CalledProcessError):
       self.release("v7.2.0")
-    self.assertEqual(self.o.heads(), {"bp-dev": b, "bp-7.1": a, "bp-stable": between})  # no bp-7.2 either
+    self.assertEqual(self.o.heads(), {"bp-dev": b, "bp-7.1": a, "bp-current": between})  # no bp-7.2 either
 
   def test_the_tag_must_exist(self):
     self.o.commit("7.1.0")
@@ -343,7 +343,7 @@ class TestRelease(unittest.TestCase):
     self.o.tag("v7.2.0", b)
     self.o.job = self.o.job.with_name("job2")
     self.release("v7.2.0")
-    self.assertEqual(self.o.heads()["bp-stable"], b)
+    self.assertEqual(self.o.heads()["bp-current"], b)
 
   def test_a_patch_on_an_older_version_says_what_keeps_bp_stable(self):
     a = self.o.commit("7.1.0")
@@ -359,8 +359,8 @@ class TestRelease(unittest.TestCase):
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
       self.release("v7.1.1")
-    self.assertEqual(self.o.heads(), {"bp-dev": b, "bp-7.1": fix, "bp-7.2": b, "bp-stable": b})
-    self.assertTrue("bp-stable doesn't move: v7.2.0 is a higher release." in out.getvalue(), out.getvalue())
+    self.assertEqual(self.o.heads(), {"bp-dev": b, "bp-7.1": fix, "bp-7.2": b, "bp-current": b})
+    self.assertTrue("bp-current doesn't move: v7.2.0 is a higher release." in out.getvalue(), out.getvalue())
 
   def test_an_older_patch_after_its_newer_version_branch_was_deleted(self):
     a = self.o.commit("7.1.0")
@@ -377,8 +377,8 @@ class TestRelease(unittest.TestCase):
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
       self.release("v7.1.1")
-    self.assertEqual(self.o.heads(), {"bp-dev": b, "bp-7.1": fix, "bp-stable": b})
-    self.assertTrue("bp-stable doesn't move: it is at 7.2.0, a higher version." in out.getvalue(), out.getvalue())
+    self.assertEqual(self.o.heads(), {"bp-dev": b, "bp-7.1": fix, "bp-current": b})
+    self.assertTrue("bp-current doesn't move: it is at 7.2.0, a higher version." in out.getvalue(), out.getvalue())
 
   def test_throwaway_names_with_no_stable_branch_yet(self):
     a = self.o.commit("7.1.0", branch="bpx-test/dev")

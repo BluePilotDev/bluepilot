@@ -1,14 +1,14 @@
 # BluePilot: the release job (spec: #227). A pushed release tag (v7.2.0, v7.2.1) creates the version's branch (bp-7.2) for a
-# new version and moves bp-stable when it's the highest version released. The rules are in .github/bp_release.py; any
+# new version and moves bp-current when it's the highest version released. The rules are in .github/bp_release.py; any
 # failed rule writes nothing. Full BluePilot only: this file doesn't exist in ford-op/bp-sunnypilot.
 #
-# The App token can push to bp-stable, so only the default branch's reviewed workflow file may hold it. A tag push runs the
+# The App token can push to bp-current, so only the default branch's reviewed workflow file may hold it. A tag push runs the
 # tagged commit's copy of this file: there, `dispatch` only checks the tag's form and starts a workflow_dispatch run on the
 # default branch with the built-in token (one of the two events that token can start a run with). `release` runs only on
 # workflow_dispatch, in the bpx-sync environment, whose single rule (the default branch) needs no tag rule. A ruleset
 # limiting v* tags to admins is still wanted: a tag push is what releases. Version branches (bp-7.1, ...) must be protected
 # against deletion and force pushes: the job trusts a version branch that holds a tag's commit as that release's record
-# (bp-stable never moves back regardless: the job also reads BPVERSION on bp-stable itself).
+# (bp-current never moves back regardless: the job also reads BPVERSION on bp-current itself).
 name: bpx release
 
 on:
@@ -29,7 +29,7 @@ on:
         default: bp-dev
       stable:
         description: stable branch
-        default: bp-stable
+        default: bp-current
       branch_prefix:
         description: version branch prefix
         default: bp-

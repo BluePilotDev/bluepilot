@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""BluePilot: the release job (#227). A pushed release tag creates the version's branch and moves bp-stable.
+"""BluePilot: the release job (#227). A pushed release tag creates the version's branch and moves bp-current.
 usage: bp_release.py   (env: see bp-release.yml)"""
 import json
 import os
@@ -42,7 +42,7 @@ def not_green(check_runs: list[dict], push_suites: set[int]) -> list[str]:
 @dataclass(frozen=True)
 class Config:
   source: str = "bp-dev"  # where a new version's commit must be
-  stable: str = "bp-stable"
+  stable: str = "bp-current"
   branch_prefix: str = "bp-"  # bp-7.1
   tag_prefix: str = "v"  # v7.1.0
 
@@ -74,7 +74,7 @@ class Facts:
   tags: list[str]  # release tags counted as released: higher versions whose version branch holds their commit (a stray or
                    # refused tag doesn't count); lower ones never matter
   not_green: list[str]  # required push checks that didn't pass
-  stable_bpversion: str | None = None  # BPVERSION on bp-stable's commit, when bp-stable exists; None when it has none
+  stable_bpversion: str | None = None  # BPVERSION on bp-current's commit, when bp-current exists; None when it has none
 
 
 def version_branch(cfg: Config, version: tuple[int, int, int]) -> str:
@@ -118,11 +118,11 @@ def plan(version: tuple[int, int, int], f: Facts, cfg: Config) -> list[Update]:
 
 
 def stable_stays(version: tuple[int, int, int], f: Facts, cfg: Config) -> str | None:
-  """Why bp-stable doesn't move to this release (None: it moves, or is there already). It never moves back: not past a higher
-  release still on its version branch, and not past the version on bp-stable itself, whatever branches were deleted."""
+  """Why bp-current doesn't move to this release (None: it moves, or is there already). It never moves back: not past a higher
+  release still on its version branch, and not past the version on bp-current itself, whatever branches were deleted."""
   if f.stable == f.commit:
     return None
-  if higher := higher_release(version, f.tags, cfg.tag_prefix):  # checked first: it holds with no bp-stable too
+  if higher := higher_release(version, f.tags, cfg.tag_prefix):  # checked first: it holds with no bp-current too
     return f"{cfg.stable} doesn't move: {higher} is a higher release."
   if f.stable is None:
     return None
@@ -139,7 +139,7 @@ def stable_stays(version: tuple[int, int, int], f: Facts, cfg: Config) -> str | 
 
 
 def higher_release(version: tuple[int, int, int], tags: list[str], prefix: str) -> str | None:
-  """The highest of the tags above this version: while there is one, bp-stable stays where it is."""
+  """The highest of the tags above this version: while there is one, bp-current stays where it is."""
   higher = sorted((v, t) for t in tags if (v := _version(t, prefix)) and v > version)
   return higher[-1][1] if higher else None
 
@@ -206,7 +206,7 @@ def release(environ, git: Git) -> int:
     print(f"{'would ' if dry else ''}{'create' if u.old is None else 'move'} {u.branch} {f'{u.old[:8]} -> ' if u.old else 'at '}{u.sha[:8]}")
   if updates and not dry:
     # one atomic push: all or nothing. Each lease names what the branch must still be at, so a move made since the job looked
-    # (or a version branch someone created meanwhile) fails the push; the lease is also what lets bp-stable make a
+    # (or a version branch someone created meanwhile) fails the push; the lease is also what lets bp-current make a
     # non-fast-forward move (after a patch, the next version on bp-dev isn't a descendant of it).
     git("push", "-q", "--no-verify", "--atomic", *[f"--force-with-lease=refs/heads/{u.branch}:{u.old or ''}" for u in updates],
         push_url(environ["BP_TOKEN"], REPO), *[f"{u.sha}:refs/heads/{u.branch}" for u in updates])

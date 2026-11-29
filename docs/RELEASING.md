@@ -9,7 +9,7 @@ releasing, and a job does the rest. Only repo admins can push `v*` tags.
 |---|---|---|
 | `bp-dev` | Where all work lands. Every new version is released from here. | Pull requests |
 | `bp-7.1`, `bp-7.2`, ... | One per version: what that version's users install. Takes only fixes. | The release job creates it; fixes arrive by pull request |
-| `bp-stable` | Always the highest version released. | The release job only; it never moves backward |
+| `bp-current` | Always the highest version released. | The release job only; it never moves backward |
 
 A version number is `MAJOR.MINOR.PATCH`. `7.2.0` is a **new version**; `7.2.1` is a **patch** to it.
 
@@ -26,7 +26,7 @@ A version number is `MAJOR.MINOR.PATCH`. `7.2.0` is a **new version**; `7.2.1` i
    git tag v7.2.0 <commit> && git push origin v7.2.0
    ```
 4. **Watch the `bpx release` run** in the Actions tab. It creates `bp-7.2` at the tagged commit and moves
-   `bp-stable` to it.
+   `bp-current` to it.
 5. **Update the flasher** if this version runs a different AGNOS (see below).
 6. **Tell people:** the install links in `README.md`, the short links, and the announcement on Discord.
 
@@ -42,7 +42,7 @@ A fix always lands on `bp-dev` first, so the next version has it too.
    ```bash
    git tag v7.2.1 <tip of bp-7.2> && git push origin v7.2.1
    ```
-   `bp-stable` follows only if 7.2 is still the highest version. A patch to an older version leaves it alone.
+   `bp-current` follows only if 7.2 is still the highest version. A patch to an older version leaves it alone.
 
 ## What the job refuses
 
@@ -57,7 +57,7 @@ then delete and re-push the tag, or run the job again from the Actions tab.
 | A patch tag isn't on the tip of its version branch | Tag the tip |
 | A patch's version branch doesn't exist | Release `.0` first |
 | The commit's push checks aren't all green | Wait, or fix and tag the fixed commit |
-| `bp-stable` already holds that version at another commit | A release is never re-pointed: release a patch |
+| `bp-current` already holds that version at another commit | A release is never re-pointed: release a patch |
 
 The rules are in `.github/bp_release.py`, with tests in `bluepilot/tests/test_bp_release.py`.
 
@@ -100,9 +100,9 @@ branches and tags afterward.
 
 ## Why it works this way
 
-- **Only the default branch's copy of the workflow holds the key** that can move `bp-stable`. A tag push runs the
+- **Only the default branch's copy of the workflow holds the key** that can move `bp-current`. A tag push runs the
   tagged commit's copy, which can only ask the default branch's copy to run.
-- **Branch rules back the job up:** `v*` tags are admin-only, `bp-stable` accepts only the release job, and version
+- **Branch rules back the job up:** `v*` tags are admin-only, `bp-current` accepts only the release job, and version
   branches can't be deleted or force-pushed.
 
 The design and its history are in [#227](https://github.com/BluePilotDev/bluepilot/issues/227).
