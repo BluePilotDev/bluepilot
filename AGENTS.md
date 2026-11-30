@@ -55,18 +55,22 @@ on `bp-dev` at any time without your openpilot half: write it to be safe then.
 
 **The order:**
 
-1. **The openpilot half first, here.** Declare the setting in `params_keys.h`, add the log field to `custom.capnp`,
-   add the UI and the code that uses the data. With no car code filling it in yet it does nothing: say so in the PR.
-2. **The car half, in `bp-full`.** Tests there run without openpilot.
-3. **A PR here that moves the `opendbc_repo` pin** to the merged `bp-full` commit. Its checks are the first run of
-   both halves together on CI.
+1. **The car half first, in `bp-full`,** written so it does nothing new until the openpilot half exists: a setting
+   it reads is treated as off when missing, and it adds nothing to the data it publishes until that setting is on.
+   Tests there run without openpilot.
+2. **The openpilot half, here, in one PR that also moves the `opendbc_repo` pin** to the merged `bp-full` commit:
+   the setting in `params_keys.h`, the log field in `custom.capnp`, the UI, the code that uses the data. Its checks
+   are the first run of both halves together on CI, and the feature switches on when this one PR merges.
+
+The exception: car code that publishes new data with no setting to hold it back. Its log field has to be on `bp-dev`
+first (a small PR here adding the field), because of the second row below.
 
 **How the halves talk to each other:**
 
 | Direction | How | What is safe |
 |---|---|---|
 | A setting, openpilot to car code | The car code lists the param names it wants (`BPX_LONG_PARAMS`, `HUD_PARAMS` in `opendbc/sunnypilot/car/ford/bluepilot/`). `controlsd_ext.py` reads those keys and passes them in `CC_SP.params` | A name the host has not declared yet is skipped with a log line, not an error. The car code must treat a missing setting as off |
-| Data, car code to openpilot | The car code fills the `car_state_bp` dict; `bp_card_publisher.py` copies it into the `carStateBP` message | **A dict key with no matching field in `custom.capnp` raises and stops `card`.** The field must be on `bp-dev` before car code that fills it is pinned: this is why the openpilot half goes first |
+| Data, car code to openpilot | The car code fills the `car_state_bp` dict; `bp_card_publisher.py` copies it into the `carStateBP` message | **A dict key with no matching field in `custom.capnp` raises and stops `card`.** The field must be on `bp-dev` by the time car code that fills it is pinned: moving the pin in the same PR that adds the field does that. Until then the car code must not fill the key |
 
 **Testing both halves before either merges:** push your car branch to ford-op/opendbc, and on your branch here set
 `opendbc_repo` to that commit (`cd opendbc_repo && git fetch origin <branch> && git checkout FETCH_HEAD`, then commit
