@@ -3,7 +3,7 @@ BluePilot: the onroad external GPU badge (chestnut or JetLink), drawn from its b
 the comma 3X's road view (scale 1) and the comma four's (MICI_SCALE). What it shows is decided in lib/egpu_badge.py.
 
 update() once a frame, before anything that gives way to the badge (the comma four's model-source icon); then
-draw(right, bottom) at the corner the view picks.
+draw(right, bottom) at the corner the view picks (the comma four's sits above its torque bar).
 """
 import pyray as rl
 

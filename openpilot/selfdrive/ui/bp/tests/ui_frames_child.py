@@ -141,8 +141,8 @@ def onroad_cases(family: str, theme_packs: list[str]) -> list[tuple[str, dict, d
     ("minimal view, no border", {"BPHideCameraView": True, "BPHideOnroadBorder": True}, {}, model + hud),
   ]
   # The external GPU badge: shown for a chestnut in any state with the badge on (which state depends on whether this
-  # machine has the big model built; Warnings by state is in test_egpu_badge.py); on the comma four it takes the
-  # chestnut icon's corner
+  # machine has the big model built; Warnings by state is in test_egpu_badge.py); on the comma four it stands in
+  # for the chestnut icon
   icon = ["!model source icon drawn"] if family == "mici" else []
   # the comma four's HUD leaves out its chestnut icon (HudRenderer._draw_model_source) while the badge is drawn
   hud_badge = [m for m in hud if m != "HudRenderer._draw_model_source"]
