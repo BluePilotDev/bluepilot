@@ -1,5 +1,33 @@
 {
   "versions": {
+    "7.1.0": {
+      "agnos_version": "19.9",
+      "changes": [
+        "Rebuilt on current sunnypilot; BluePilot now stays in step with it automatically",
+        "JetLink: run a big driving model on an iPhone or Mac over USB (off by default)",
+        "New Driving Models card and page, with settings shortcuts",
+        "JetLink settings available on sunnylink",
+        "Lanefull toggle for angle mode; Lanefull shows as off while Blendful is on",
+        "Model path color menu is back, with BP Blue and custom colors",
+        "comma 3X: radar and vision glyphs restored, Small overlay size works",
+        "BluePilot screensaver, spinner and boot logo on AGNOS 19.9",
+        "Crash reports go to BluePilot's own server",
+        "Expedition: angle mode has its own base gain again; if you raised the angle factors, lower them before driving"
+      ],
+      "fixes": [
+        "Cruise buttons no longer flood events when held",
+        "Lane centering ignores invalid lane-line data",
+        "Portal is locked out while driving, as intended",
+        "Portal settings Backup/Restore works",
+        "comma four: Hide Onroad Fade works; Speed Limit Assist prompt names the right button",
+        "IPMA_Data CAN error on F-150 fixed"
+      ],
+      "removals": [
+        "Portal route preservation",
+        "Unused portal features (crash counter, copyparty password, tethering flag, restart UI)",
+        "Mount type setting"
+      ]
+    },
     "6.1.0": {
       "agnos_version": "17.2",
       "changes": [
