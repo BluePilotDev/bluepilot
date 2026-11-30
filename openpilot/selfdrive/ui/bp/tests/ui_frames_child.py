@@ -317,8 +317,8 @@ def main() -> None:
       except Exception:
         results[name] = {"error": traceback.format_exc(), "calls": dict(calls)}
 
-    def draw(widget, n: int, before=None, last_frame=None) -> None:
-      rect = rl.Rectangle(0, 0, gui_app.width, gui_app.height)
+    def draw(widget, n: int, before=None, last_frame=None, rect=None) -> None:
+      rect = rect or rl.Rectangle(0, 0, gui_app.width, gui_app.height)
       for i in range(n):
         if before:
           before()
@@ -454,6 +454,72 @@ def main() -> None:
           raise AssertionError(f"draw methods never called: {missing}; called but shouldn't be: {unexpected}")
       attempt(f"onroad/{name}", run)
 
+    if FAMILY == "tici":
+      def lead_overlay_tracks_lateral_motion():
+        frames_after_shift = gui_app.target_fps * 3 // 10
+
+        def glyph_motion(is_radar):
+          messages = build_messages({})
+          radar_state = messages["radarState"].radarState
+          lead = radar_state.leadOne
+          lead.dRel, lead.yRel, lead.radar = 60.0, 0.0, is_radar
+          radar_state.leadTwo.present = False
+          feed(messages)
+          view = view_cls()
+          metrics = view.model_renderer.chevron_metrics
+          glyph = metrics._radar_source_icon if is_radar else metrics._vision_source_icon
+          original_draw = rl.draw_texture_pro
+          positions = []
+
+          def capture(texture, source, dest, origin, rotation, tint):
+            if texture.id == glyph.id:
+              positions.append(dest.x)
+            return original_draw(texture, source, dest, origin, rotation, tint)
+
+          def sample_position(frames):
+            def before_frame():
+              positions.clear()
+              send_frame()
+
+            draw(view, frames, before_frame)
+            assert len(positions) == 1, "expected one far-lead glyph on the sampled frame"
+            return positions[0]
+
+          view.show_event()
+          rl.draw_texture_pro = capture
+          try:
+            start_x = sample_position(FRAMES)
+            lead.yRel = -2.0
+            first_step = sample_position(1) - start_x
+            return first_step, sample_position(frames_after_shift - 1) - start_x
+          finally:
+            rl.draw_texture_pro = original_draw
+            view.hide_event()
+
+        case_params = {"FordPrefShowRadarLeadOverlay": True, "BPThemePack": "", "BPThemeAutoSeasonal": False}
+        previous = {key: params.get(key) for key in case_params}
+        try:
+          for key, value in case_params.items():
+            put(key, value)
+          reset_theme_caches()
+          ui_state.update_params()
+          first_vision_step, vision_motion = glyph_motion(False)
+          _, radar_motion = glyph_motion(True)
+        finally:
+          for key, value in previous.items():
+            if value is None:
+              params.remove(key)
+            else:
+              put(key, value)
+          reset_theme_caches()
+          ui_state.update_params()
+
+        assert 0 < first_vision_step < vision_motion / 2, (first_vision_step, vision_motion)
+        assert 35 <= radar_motion <= 50, radar_motion
+        assert vision_motion > radar_motion + 15, (vision_motion, radar_motion)
+
+      attempt("onroad/vision overlay follows lateral movement faster than radar", lead_overlay_tracks_lateral_motion)
+
     # The main layout itself, onroad
     def main_layout_onroad():
       feed(build_messages({}))
@@ -482,6 +548,15 @@ def main() -> None:
       wrap("bluepilot.ui.widgets.debug.other_debug_panel", "DebugDataCard", "_render")
       attempt("onroad/controls debug panel", debug_panel)
 
+    if FAMILY == "mici":  # the main scroller's pages: BluePilot's Driving Models page right of home, home still second
+      def page_order():
+        names = [type(item).__name__ for item in layout._scroller.items]
+        expected = [type(w).__name__ for w in (layout._alerts_layout, layout._home_layout, layout._models_page,
+                                               layout._car_onroad_layout, layout._body_onroad_layout)]
+        if names != expected:
+          raise AssertionError(f"pages {names}, expected {expected}")
+      attempt("home/page order", page_order)
+
     # Settings pages (offroad)
     feed(build_messages({"started": False}))
     for k, v in defaults.items():
@@ -491,10 +566,47 @@ def main() -> None:
         put(k, v)
     reset_theme_caches()
     draw(layout, 5)
+    draw_driving_models(layout, draw, attempt, calls, wrap, feed)
     if FAMILY == "tici":
       draw_tici_settings(layout, draw, attempt, calls)
     else:
       draw_mici_settings(layout, draw, attempt)
+
+    # #285: the lateral settings with Blendful running (both Lanefull toggles locked off, with the reason), both modes
+    def lanefull_locked():
+      from openpilot.cereal import custom
+      put("Blendful", True)
+      put("ModelRunnerTypeCache", int(custom.ModelManagerSP.Runner.tinygrad))
+      try:
+        for mode in (0, 1):
+          put("FordPrefLateralControl", mode)
+          if FAMILY == "tici":
+            from openpilot.selfdrive.ui.bp.layouts.settings.bluepilot import BluePilotLayout
+            page = BluePilotLayout()
+            page.show_event()
+            # one section opens at a time: open the Lateral card, then both sub-sections inside it
+            for header in (page._lateral_header, page._angle_header, page._curv_header):
+              header._toggle()
+            toggles = (page._enable_lane_full_mode, page._enable_lane_full_mode_ang)
+            for item in toggles:
+              item._set_description_visible(True)  # the reason is in the description
+            locked = all(not t.action_item.get_state() and not t.action_item.enabled for t in toggles)
+          else:
+            from openpilot.selfdrive.ui.bp.mici.layouts.settings.lateral_mici import LateralLayoutMici
+            page = LateralLayoutMici()
+            page.show_event()
+            toggles = (page.enable_lane_full_mode, page.enable_lane_full_mode_ang)
+            locked = all(not t._checked and not t.enabled and t.value for t in toggles)
+          if not locked:
+            raise AssertionError("the Lanefull toggles are not locked off while Blendful runs")
+          draw(page, 3)
+          panel = page._scroller.scroll_panel
+          for offset in range(0, 12000, 400):
+            draw(page, 1, lambda offset=offset, panel=panel: panel.set_offset(-offset))
+          calls["lanefull locked pages drawn"] += 1
+      finally:
+        put("Blendful", False)
+    attempt("settings/lanefull locked", lanefull_locked)
 
   # flush: a line longer than the pipe buffer is written straight through while its newline stays buffered,
   # and raylib's close_window log (flushed C stdout) would land on the same line
@@ -502,24 +614,188 @@ def main() -> None:
   rl.close_window()
 
 
+def jetlink_status(phase: str, **fields):
+  """A JetLink status() with the link on and a host on the port (jetlink.openpilot.status.Status's fields)."""
+  import types
+  name = "Fairy Tale v1.1 (November 04, 2026)"
+  base = {'phase': phase, 'progress': None, 'mode': 'usb', 'port_state': 'connected', 'transport': 'USB',
+          'reason': None, 'enabled': True, 'active_model': name, 'model': name, 'holds_port': True, 'shown': True,
+          'default_model': None}
+  return types.SimpleNamespace(**{**base, **fields})
+
+
+# the big model's states on both surfaces: (JetLink status(), the link's USB speed, chestnut fitted)
+BIG_MODEL_STATES = {
+  "no big model": (None, None, False),
+  "preparing": (jetlink_status('preparing', active_model=None,
+                               progress={'stage': 'compile', 'frac': 0.42, 'msg': 'about 2 min left'}), 'high-speed', False),
+  "ready": (jetlink_status('prepared'), 'super-speed', False),
+  "driving": (jetlink_status('active'), 'super-speed', False),
+  "failed": (jetlink_status('failed', active_model=None), 'high-speed', False),
+  "chestnut": (None, None, True),
+}
+
+
+def draw_driving_models(layout, draw, attempt, calls, wrap, feed) -> None:
+  """The comma four's Driving Models page and the 3X's home card in each state they can show, offroad. The page is
+  in the main scroller only with a big model; its USB speed badge is drawn whenever there is one."""
+  from openpilot.bluepilot import jetlink_adapter
+  from openpilot.selfdrive.ui.bp.lib.driving_models_reader import ViewReader
+  if FAMILY == "mici":
+    from openpilot.selfdrive.ui.bp.mici.layouts.driving_models_page import DrivingModelsPageMici as Surface
+    chip = Surface._chip
+
+    def counted_chip(text, *a, **k):  # a staticmethod: the generic wrap would bind it
+      calls[f"chip {text}"] += 1
+      return chip(text, *a, **k)
+    Surface._chip = staticmethod(counted_chip)  # ty: ignore[invalid-assignment]  # counts the calls
+    rects = {"": None}
+  else:
+    from bluepilot.ui.widgets.model_info import ModelInfoWidget as Surface
+    wrap("bluepilot.ui.widgets.model_info", "ModelInfoWidget", "_no_big")
+    rects = {", roomy": rl.Rectangle(0, 0, 1000, 860), ", compact": rl.Rectangle(0, 0, 1000, 420)}
+  wrap(Surface.__module__, Surface.__name__, "_tile")
+  real_status, real_speed, real_link = jetlink_adapter.status, jetlink_adapter.usb_speed, jetlink_adapter.link_on
+
+  for state, (status, speed, chestnut) in BIG_MODEL_STATES.items():
+    for size, rect in rects.items():
+      def run(status=status, speed=speed, chestnut=chestnut, rect=rect, state=state, size=size):
+        jetlink_adapter.status = lambda *a: status
+        jetlink_adapter.usb_speed = lambda: speed  # ty: ignore[invalid-assignment]  # a synthetic link
+        jetlink_adapter.link_on = lambda: status is not None  # ty: ignore[invalid-assignment]  # on with a status
+        feed(build_messages({"started": False, "chestnut": chestnut}))
+        try:
+          surface = Surface()
+          draw(surface, 3, rect=rect)
+          big = status is not None or chestnut
+          tiles = calls[f"{Surface.__name__}._tile"]
+          if FAMILY == "mici":
+            if surface.is_visible != big or bool(tiles) != big:
+              raise AssertionError(f"page visible {surface.is_visible}, {tiles} tiles drawn, with a big model {big}")
+            layout._models_page._reader = ViewReader()  # the main layout's own page, past its reader's rate limit
+            visible = [type(i).__name__ for i in layout._scroller.items if i.is_visible]
+            if ("DrivingModelsPageMici" in visible) != big:
+              raise AssertionError(f"main scroller pages {visible} with a big model {big}")
+            if speed and not calls["chip USB2" if speed == 'high-speed' else "chip USB3"]:
+              raise AssertionError("the USB speed badge was not drawn")
+          elif not tiles or (state == "no big model" and size == ", roomy" and not calls["ModelInfoWidget._no_big"]):
+            raise AssertionError(f"{tiles} tiles drawn; the empty big-model slot {calls['ModelInfoWidget._no_big']} times")
+        finally:
+          jetlink_adapter.status, jetlink_adapter.usb_speed, jetlink_adapter.link_on = real_status, real_speed, real_link
+          feed(build_messages({"started": False}))
+      attempt(f"home/driving models, {state}{size}", run)
+
+  if FAMILY == "mici":
+    def gone_while_in_view():
+      """The page in view loses its big model offroad: the main layout goes home, not to the next page."""
+      page, home = layout._models_page, layout._home_layout
+      try:
+        jetlink_adapter.status = lambda *a: jetlink_status('prepared')
+        jetlink_adapter.link_on = lambda: True  # ty: ignore[invalid-assignment]  # the setting on
+        page._reader = ViewReader()
+        draw(layout, 3)
+        layout._scroller.scroll_to(page.rect.x)
+        draw(layout, 3)
+        if abs(page.rect.x) >= 1:
+          raise AssertionError(f"the Driving Models page is not in view: x {page.rect.x}")
+        jetlink_adapter.status = lambda *a: None
+        page._reader = ViewReader()
+        draw(layout, 120)  # the smooth scroll and its settle
+        if abs(home.rect.x) >= 1:
+          raise AssertionError(f"home at x {home.rect.x} after the page went, not in view")
+      finally:
+        jetlink_adapter.status, jetlink_adapter.link_on = real_status, real_link
+        page._reader = ViewReader()
+    attempt("home/driving models page gone while in view", gone_while_in_view)
+
+    def tap_opens_models():
+      """A tap on the page opens sunnypilot's Models panel: main.py finds it on the settings layout by a BluePilot line
+      an upstream sync could drop, and the page then has no tap at all."""
+      from openpilot.selfdrive.ui.sunnypilot.mici.layouts.models import ModelsLayoutMici
+      from openpilot.system.ui.lib.application import gui_app
+      callback = layout._models_page._click_callback
+      if callback is None:
+        raise AssertionError("the Driving Models page has no tap action")
+      try:
+        callback()
+        top = gui_app._nav_stack[-1]
+        if not isinstance(top, ModelsLayoutMici):
+          raise AssertionError(f"a tap pushed {type(top).__name__}, not the Models panel")
+      finally:
+        gui_app.pop_widgets_to(layout, instant=True)
+    attempt("home/driving models page tap opens the Models panel", tap_opens_models)
+
+
 def draw_tici_settings(layout, draw, attempt, calls) -> None:
-  from openpilot.selfdrive.ui.layouts.main import MainState
+  from openpilot.common.params import Params
+  from openpilot.selfdrive.ui.layouts.main import MainState, PanelType
+  from openpilot.system.ui.lib.application import gui_app, MouseEvent, MousePos
+
   settings = layout._layouts[MainState.SETTINGS]
+
+  def radar_overlay_size_persists():
+    params = Params()
+    size_key, enabled_key = "FordPrefRadarOverlaySize", "FordPrefShowRadarLeadOverlay"
+    previous_size, previous_enabled = params.get(size_key), params.get(enabled_key)
+    try:
+      params.put(size_key, 1, block=True)
+      params.put_bool(enabled_key, True, block=True)
+      layout.open_settings(PanelType.BLUEPILOT)
+      page = settings._panels[PanelType.BLUEPILOT].instance
+      selector = page._radar_overlay_size_btn.action_item
+      draw(selector, 1)
+      pos = MousePos(selector.rect.x + selector.button_width / 2, selector.rect.y + selector.rect.height / 2)
+      now = time.monotonic()
+      gui_app.mouse_events.extend([
+        MouseEvent(pos, 0, True, False, True, now),
+        MouseEvent(pos, 0, False, True, False, now),
+      ])
+      try:
+        draw(selector, 1)
+      finally:
+        gui_app.mouse_events.clear()
+      assert selector.get_selected_button() == 0, "tapping Small did not select it"
+      deadline = time.monotonic() + 1
+      while params.get(size_key) != 0:
+        assert time.monotonic() < deadline, "Small was not saved"
+        time.sleep(0.01)
+      layout.open_settings(PanelType.DEVICE)
+      layout.open_settings(PanelType.BLUEPILOT)
+      assert selector.get_selected_button() == 0, f"reopening showed size index {selector.get_selected_button()}, expected Small (0)"
+    finally:
+      for key, previous in ((size_key, previous_size), (enabled_key, previous_enabled)):
+        if previous is None:
+          params.remove(key)
+        else:
+          params.put(key, previous, block=True)
+      layout.open_settings(PanelType.DEVICE)
+
+  attempt("settings/BLUEPILOT/Small radar overlay size survives reopening", radar_overlay_size_persists)
+
   for panel_type, info in list(settings._panels.items()):
     def run(panel_type=panel_type, info=info):
       layout.open_settings(panel_type)
       draw(layout, 3)
       inst = info.instance
       scroller = getattr(inst, "_scroller", None)
-      for item in (getattr(scroller, "_items", None) or getattr(scroller, "items", None) or []):
-        if getattr(item, "_expanded", True) is False and hasattr(item, "_toggle"):  # open every collapsible section
+      panel = getattr(scroller, "scroll_panel", None)
+
+      def scroll_through():
+        draw(layout, 2)
+        if panel is not None:
+          for y in range(0, 12000, 600):
+            draw(layout, 1, lambda y=y: panel.set_offset(-y))
+
+      # open each collapsible section in turn (BluePilot's sections are one-open-at-a-time) and draw it
+      sections = [item for item in (getattr(scroller, "_items", None) or getattr(scroller, "items", None) or [])
+                  if getattr(item, "_expanded", True) is False and hasattr(item, "_toggle")]
+      for item in sections:
+        if not item._expanded:
           item._toggle()
           calls["sections expanded"] += 1
-      draw(layout, 2)
-      panel = getattr(scroller, "scroll_panel", None)
-      if panel is not None:
-        for y in range(0, 12000, 600):
-          draw(layout, 1, lambda y=y: panel.set_offset(-y))
+        scroll_through()
+      if not sections:
+        scroll_through()
     attempt(f"settings/{getattr(panel_type, 'name', panel_type)}", run)
 
 

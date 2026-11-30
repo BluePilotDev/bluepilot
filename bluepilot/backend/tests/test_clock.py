@@ -2,6 +2,7 @@ import unittest
 from unittest import mock
 
 from bluepilot.backend.core.server_state import ServerState
+from bluepilot.backend.storage import preservation
 from bluepilot.backend.utils import power
 from bluepilot.backend.video.export import wait_for_ffmpeg_capacity
 
@@ -80,6 +81,22 @@ class TestServerUptime(ClockTestCase):
     self.clock.advance(5)
     self.clock.wall -= HOUR
     self.assertAlmostEqual(state.get_server_uptime(), 5.0)
+
+
+class TestDeletionDataCache(ClockTestCase):
+  def setUp(self):
+    super().setUp()
+    patcher = mock.patch.object(preservation, "calculate_deletion_queue", side_effect=lambda: object())
+    patcher.start()
+    self.addCleanup(patcher.stop)
+    preservation.clear_deletion_data_cache()
+    self.addCleanup(preservation.clear_deletion_data_cache)
+
+  def test_expires_after_its_ttl_when_wall_clock_jumps_backward(self):
+    first = preservation.get_cached_deletion_data()
+    self.clock.advance(preservation.DELETION_DATA_CACHE_TTL + 1)
+    self.clock.wall -= HOUR
+    self.assertIsNot(preservation.get_cached_deletion_data(), first)
 
 
 if __name__ == "__main__":

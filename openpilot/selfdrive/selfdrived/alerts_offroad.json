@@ -79,6 +79,16 @@
     "severity": 1,
     "_comment": "Set extra field to the current branch name."
   },
+  "Offroad_JetlinkUnavailable": {
+    "text": "JetLink unavailable: %1",
+    "severity": 0,
+    "_comment": "BluePilot: JetLink's reason as the extra field (bluepilot/jetlink_adapter, hardwared)."
+  },
+  "Offroad_JetlinkChargeOff": {
+    "text": "JetLink turned Charge Phone off: the comma restarted twice in a row within 3 minutes of starting with it on. Its power supply may not be able to charge a phone as well. If those were only short drives, turn it back on in the JetLink settings.",
+    "severity": 0,
+    "_comment": "BluePilot: set by JetLink's Charge Phone guard (bluepilot/jetlink_adapter/charge_guard.py)."
+  },
   "Offroad_Pairing": {
     "text": "Finish setup. Pair your device with comma connect to view recent drives and bookmarked routes.",
     "severity": -2,

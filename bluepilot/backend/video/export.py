@@ -9,7 +9,7 @@ import re
 import json
 import tempfile
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from functools import lru_cache
 
 from bluepilot.backend.config import (
@@ -147,7 +147,7 @@ def format_route_export_status(route_base, camera, info, export_path=None):
         if not ts:
             return None
         try:
-            return datetime.fromtimestamp(ts, tz=timezone.utc).isoformat()
+            return datetime.fromtimestamp(ts, tz=UTC).isoformat()
         except (TypeError, ValueError, OSError):
             return None
 
@@ -204,8 +204,8 @@ def broadcast_route_export_update(route_base, camera, info, export_path=None, se
         if broadcaster:
             try:
                 broadcaster.broadcast(WebSocketEvent.ROUTE_EXPORT_UPDATE, payload)
-            except Exception as e:
-                logger.exception(f"Error broadcasting WebSocket event: {e}")
+            except Exception:
+                logger.exception("Error broadcasting WebSocket event")
 
 
 # ============================================================================

@@ -50,11 +50,6 @@ except ImportError:
         except OSError:
             return []
 
-# Import route utilities
-from bluepilot.backend.routes import (
-    get_route_segments,
-)
-
 
 def getxattr(path: str, attr_name: str) -> bytes | None:
     """Read an xattr without openpilot's cache
@@ -312,7 +307,7 @@ def get_cached_deletion_data():
     """
     global _deletion_data_cache, _deletion_data_cache_time
 
-    current_time = time.time()
+    current_time = time.monotonic()
 
     # Check if cache is still valid
     if _deletion_data_cache is not None and (current_time - _deletion_data_cache_time) < DELETION_DATA_CACHE_TTL:
@@ -340,6 +335,9 @@ def check_route_preserve_status(route_base):
         # Fallback to old .star file method
         star_file = os.path.join(ROUTES_DIR, route_base, '.star')
         return os.path.exists(star_file)
+
+    # Imported here: the routes package's scanner imports back from storage
+    from bluepilot.backend.routes import get_route_segments
 
     try:
         segments = get_route_segments(route_base)

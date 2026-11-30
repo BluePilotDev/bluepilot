@@ -98,6 +98,28 @@ sections:
     - type: param
       key: FordPrefLateralControl
       equals: 1
+  - key: enable_lane_full_mode_ang
+    widget: toggle
+    title: '[Lateral Tuning] Enable Lanefull Mode (Angle)'
+    description: 'Center on the lane lines when they can be trusted. Off: lane positioning applies only the In-Lane Offset
+      to the model''s path. Off while Blendful is on.'
+    visibility:
+    - type: param
+      key: FordPrefLateralControl
+      equals: 1
+    enablement:
+    - type: param
+      key: enable_lane_positioning_ang
+      equals: true
+    # the override applies only while Blendful runs: its toggle on and a non-default model active
+    - type: any
+      conditions:
+      - type: param
+        key: Blendful
+        equals: false
+      - type: capability
+        field: custom_model_active
+        equals: false
   - key: custom_path_offset_ang
     widget: option
     title: '[Lateral Tuning] In-Lane Offset (Angle)'
@@ -176,7 +198,7 @@ sections:
   - key: enable_lane_full_mode_curv
     widget: toggle
     title: '[Lateral Tuning] Enable Lanefull Mode (Curvature)'
-    description: Enable lanefull mode for lane positioning.
+    description: Enable lanefull mode for lane positioning. Off while Blendful is on.
     visibility:
     - type: param
       key: FordPrefLateralControl
@@ -185,6 +207,15 @@ sections:
     - type: param
       key: enable_lane_positioning_curv
       equals: true
+    # the override applies only while Blendful runs: its toggle on and a non-default model active
+    - type: any
+      conditions:
+      - type: param
+        key: Blendful
+        equals: false
+      - type: capability
+        field: custom_model_active
+        equals: false
   # Stored as 0/1 (INT), so a two-choice button: sunnylink converts a saved value with the param's type
   - key: custom_profile_curv
     widget: multiple_button
@@ -263,6 +294,32 @@ sections:
       label: Konik Stable
     - value: 2
       label: Offline Mode
+  # BluePilot: JetLink, with the on-device menus' text (selfdrive/ui/bp/lib/jetlink_settings.py). Offroad only, as there.
+  - key: JetlinkLink
+    widget: multiple_button
+    title: '[JetLink] Big Model Link'
+    description: 'Run the big driving model on a device running JetLink on the comma''s USB-C port.
+      USB: a Jetson, Mac or PC, or an Android phone through a USB 3 hub. iOS: an iPhone or iPad.
+      Phones are experimental. The comma must be powered from the car harness, not that port.
+      While the link holds the port, ADB over USB is unavailable; the BluePilot portal over WiFi
+      still works. Change offroad only.'
+    options:
+    - value: 0
+      label: 'Off'
+    - value: 1
+      label: USB
+    - value: 2
+      label: iOS
+    enablement:
+    - $ref: '#/macros/offroad'
+  - key: JetlinkChargePhone
+    widget: toggle
+    title: '[JetLink] Charge Phone'
+    description: 'Let a phone running JetLink charge from the comma''s USB-C port.
+      Charging the phone draws extra power through the comma, and a supply that can''t carry it
+      restarts the comma. Use it only on harness power. Change offroad only.'
+    enablement:
+    - $ref: '#/macros/offroad'
   # --- Vehicle ---
   - key: send_hands_free_cluster_msg
     widget: toggle

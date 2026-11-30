@@ -9,7 +9,7 @@ releasing, and a job does the rest. Only repo admins can push `v*` tags.
 |---|---|---|
 | `bp-dev` | Where all work lands. Every new version is released from here. | Pull requests |
 | `bp-7.1`, `bp-7.2`, ... | One per version: what that version's users install. Takes only fixes. | The release job creates it; fixes arrive by pull request |
-| `bp-stable` | Always the highest version released. | The release job only; it never moves backward |
+| `bp-current` | Always the highest version released. | The release job only; it never moves backward |
 
 A version number is `MAJOR.MINOR.PATCH`. `7.2.0` is a **new version**; `7.2.1` is a **patch** to it.
 
@@ -26,9 +26,21 @@ A version number is `MAJOR.MINOR.PATCH`. `7.2.0` is a **new version**; `7.2.1` i
    git tag v7.2.0 <commit> && git push origin v7.2.0
    ```
 4. **Watch the `bpx release` run** in the Actions tab. It creates `bp-7.2` at the tagged commit and moves
-   `bp-stable` to it.
-5. **Update the flasher** if this version runs a different AGNOS (see below).
-6. **Tell people:** the install links in `README.md`, the short links, and the announcement on Discord.
+   `bp-current` to it, then leaves a **draft** GitHub release for the tag. If the run goes red at the draft step,
+   the branches have already moved: run it again. It leaves them alone and makes the draft. It doesn't wait for
+   the new version branch's own checks while they run, but it is refused if one of them has failed: rerun that
+   check first.
+5. **Write the release notes and publish the draft** (Releases page). The draft already lists the pull requests
+   merged since the nearest earlier tag in the tag's history, which for a new version is the previous version's
+   first release (`v7.1.0` for `v7.2.0`). Fixes that also went out in a patch (`v7.1.1`) are listed again: remove
+   them. Add a section above the list, written for owners: what is new, what was not driven, and any warning.
+   Nobody is notified until it is published.
+
+   For `v7.1.0`, the first release made this way, the list starts at the tag `bp-7.0-base` (where `bp-dev` and
+   `bp-7.0` last shared a commit), so it includes the fixes `bp-dev` got that `bp-7.0` users never did. It also
+   lists #220, which `bp-7.0` already has: remove that line.
+6. **Update the flasher** if this version runs a different AGNOS (see below).
+7. **Tell people:** the install links in `README.md`, the short links, and the announcement on Discord.
 
 ## Releasing a patch (7.2.1)
 
@@ -42,7 +54,9 @@ A fix always lands on `bp-dev` first, so the next version has it too.
    ```bash
    git tag v7.2.1 <tip of bp-7.2> && git push origin v7.2.1
    ```
-   `bp-stable` follows only if 7.2 is still the highest version. A patch to an older version leaves it alone.
+   `bp-current` follows only if 7.2 is still the highest version. A patch to an older version leaves it alone.
+5. Write the notes on the draft release and publish it, as for a new version. Its list covers what was merged into
+   `bp-7.2` since `v7.2.0`.
 
 ## What the job refuses
 
@@ -57,7 +71,7 @@ then delete and re-push the tag, or run the job again from the Actions tab.
 | A patch tag isn't on the tip of its version branch | Tag the tip |
 | A patch's version branch doesn't exist | Release `.0` first |
 | The commit's push checks aren't all green | Wait, or fix and tag the fixed commit |
-| `bp-stable` already holds that version at another commit | A release is never re-pointed: release a patch |
+| `bp-current` already holds that version at another commit | A release is never re-pointed: release a patch |
 
 The rules are in `.github/bp_release.py`, with tests in `bluepilot/tests/test_bp_release.py`.
 
@@ -89,20 +103,22 @@ throwaway names, all under `bpx-test/`:
 
 | Input | Test value |
 |---|---|
-| `stable` | `bpx-test/stable` |
+| `current` | `bpx-test/current` |
 | `branch_prefix` | `bpx-test/bp-` |
 | `tag_prefix` | `bpx-test/v` |
 | `source` | a `bpx-test/...` branch, or leave as `bp-dev` |
 | `dry_run` | on prints what it would do; off does it |
 
 Push CI runs on `bpx-test/**` branches, so a test commit can get the green checks the job looks for. Delete the test
-branches and tags afterward.
+branches and tags afterward, and the draft release a real (not dry) test run leaves. That draft is titled
+"TEST ..." and carries the real list, since test tags are never a starting point.
 
 ## Why it works this way
 
-- **Only the default branch's copy of the workflow holds the key** that can move `bp-stable`. A tag push runs the
+- **Only the default branch's copy of the workflow holds the key** that can move `bp-current` and create the draft
+  release. A tag push runs the
   tagged commit's copy, which can only ask the default branch's copy to run.
-- **Branch rules back the job up:** `v*` tags are admin-only, `bp-stable` accepts only the release job, and version
+- **Branch rules back the job up:** `v*` tags are admin-only, `bp-current` accepts only the release job, and version
   branches can't be deleted or force-pushed.
 
 The design and its history are in [#227](https://github.com/BluePilotDev/bluepilot/issues/227).

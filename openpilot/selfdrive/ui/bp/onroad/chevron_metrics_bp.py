@@ -4,6 +4,7 @@ from openpilot.common.constants import CV
 from openpilot.common.params import Params
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.selfdrive.ui.sunnypilot.onroad.chevron_metrics import ChevronMetrics, ChevronOptions
+from openpilot.system.ui.lib.application import gui_app
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.selfdrive.ui.bp.lib.ui_debug_logger import bp_ui_log
 # BluePilot: seasonal theme packs (LeadMarker recolors the vision-lead box border)
@@ -36,6 +37,10 @@ class ChevronMetricsBP(ChevronMetrics):
     self.ford_overlay_enabled: bool = False
     self.lead_is_radar: list[bool] = [False, False]
     self.overlay_scale: float = 1.0
+
+    # BluePilot: Restore the BP 6.0 source symbols and cache their GPU textures once.
+    self._radar_source_icon = gui_app.texture("../../../bluepilot/assets/images/img_radar.png", 128, 128)
+    self._vision_source_icon = gui_app.texture("../../../bluepilot/assets/images/img_vision.png", 128, 128)
 
   def should_render(self) -> bool:
     # Render if chevron metrics is enabled OR if Ford overlay is enabled
@@ -95,7 +100,8 @@ class ChevronMetricsBP(ChevronMetrics):
                             sz: float, rect: rl.Rectangle, is_radar: bool, inverted: bool = False):
     """Render text lines with horizontal boxed layout when Ford overlay is active.
     When inverted (close proximity), overlay moves to top and chevron flips upside down."""
-    CHEVRON_H = 40
+    # BluePilot: Leave enough room for the restored source symbol at every overlay size.
+    CHEVRON_H = max(72, int(128 * self.overlay_scale))
 
     margin = 20
     alpha = int(255 * self._lead_status_alpha)
@@ -113,32 +119,21 @@ class ChevronMetricsBP(ChevronMetrics):
       box_color = rl.Color(40, 40, 40, int(220 * self._lead_status_alpha))
 
       # Measure all text sizes
-      text_sizes = []
-      total_width = 0
-      for line in text_lines:
-        text_size = measure_text_cached(self._font, line, font_size, 0)
-        text_sizes.append(text_size)
-        total_width += text_size.x + (padding * 2)
-      total_width += box_spacing * (len(text_lines) - 1)
+      text_sizes = [measure_text_cached(self._font, line, font_size, 0) for line in text_lines]
+      box_widths = [text_size.x + padding * 2 for text_size in text_sizes]
+      total_width = sum(box_widths) + box_spacing * (len(box_widths) - 1)
 
       text_height = text_sizes[0].y if text_sizes else font_size
       box_height = text_height + (padding * 2)
 
-      # Inverted: center on screen; normal: center on chevron
       if inverted:
-        center_x = rect.width / 2
+        current_x = rect.x + max(margin, (rect.width - total_width) / 2)
       else:
-        center_x = chevron_x
-      start_x = center_x - total_width / 2
-      current_x = start_x
-
-      # Clamp to screen bounds
-      if start_x < margin:
-        start_x = margin
-        current_x = margin
-      elif start_x + total_width > rect.width - margin:
-        start_x = rect.width - margin - total_width
-        current_x = start_x
+        # Keep the speed box and its triangle on the lead when the outer labels differ in width.
+        start_x = chevron_x - box_widths[0] - box_spacing - box_widths[1] / 2
+        left = rect.x + margin
+        right = rect.x + rect.width - margin
+        current_x = max(left, min(start_x, right - total_width))
 
       # Inverted: boxes below HUD/speed area (INVERTED_TOP_OFFSET from top); normal: boxes below chevron
       if inverted:
@@ -165,9 +160,7 @@ class ChevronMetricsBP(ChevronMetrics):
       tri_gap = border_thickness / 2 + 1
 
       box_rects = []
-      for line, text_size in zip(text_lines, text_sizes, strict=True):
-        box_width = text_size.x + (padding * 2)
-
+      for line, box_width in zip(text_lines, box_widths, strict=True):
         # Dark grey box
         box_rect = rl.Rectangle(int(current_x), int(y), box_width, box_height)
         box_rects.append(box_rect)
@@ -198,9 +191,10 @@ class ChevronMetricsBP(ChevronMetrics):
           # Offset base below box bottom so outline doesn't overlap into box
           base_y = y + box_height + tri_gap
           apex_y = base_y + CHEVRON_H
+          # BluePilot: Keep the same winding as the upward triangle so the GPU fills it.
           chevron = [rl.Vector2(center_x, apex_y),
-                     rl.Vector2(box.x, base_y),
-                     rl.Vector2(box.x + box.width, base_y)]
+                     rl.Vector2(box.x + box.width, base_y),
+                     rl.Vector2(box.x, base_y)]
         else:
           # Normal: apex above (point toward lead), base above box top
           # Offset base above box top so outline doesn't overlap into box
@@ -221,6 +215,25 @@ class ChevronMetricsBP(ChevronMetrics):
       rl.draw_circle_v(chevron[0], r, glow_color)
       rl.draw_circle_v(chevron[1], r, glow_color)
       rl.draw_circle_v(chevron[2], r, glow_color)
+
+      # BluePilot: The centroid remains inside both the normal and close-range triangles.
+      # Leave a little breathing room between the source glyph and triangle outline.
+      icon_size = min(78 * scale, CHEVRON_H * 0.60)
+      icon_center = rl.Vector2(
+        sum(point.x for point in chevron) / 3,
+        sum(point.y for point in chevron) / 3,
+      )
+      if is_radar:
+        icon_center.y += (6 if inverted else -6) * scale
+      texture = self._radar_source_icon if is_radar else self._vision_source_icon
+      rl.draw_texture_pro(
+        texture,
+        rl.Rectangle(0, 0, texture.width, texture.height),
+        rl.Rectangle(icon_center.x, icon_center.y, icon_size, icon_size),
+        rl.Vector2(icon_size / 2, icon_size / 2),
+        90 if is_radar else 0,
+        rl.Color(255, 255, 255, alpha),
+      )
 
     else:
       # Fall back to base vertical stack rendering

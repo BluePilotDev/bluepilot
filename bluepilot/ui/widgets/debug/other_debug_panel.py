@@ -172,13 +172,13 @@ class OtherDebugPanel(Widget):
   def __init__(self):
     super().__init__()
     self._current_sub_tab = 0
-    self._last_update_times: dict[int, float] = {i: 0.0 for i in range(len(SUB_TAB_LABELS))}
+    self._last_update_times: dict[int, float] = dict.fromkeys(range(len(SUB_TAB_LABELS)), 0.0)
     self._font_bold = gui_app.font(FontWeight.BOLD)
     self._font_semi = gui_app.font(FontWeight.SEMI_BOLD)
     self._font_normal = gui_app.font(FontWeight.NORMAL)
 
     # Scroll state per tab
-    self._scroll_offsets: dict[int, float] = {i: 0.0 for i in range(len(SUB_TAB_LABELS))}
+    self._scroll_offsets: dict[int, float] = dict.fromkeys(range(len(SUB_TAB_LABELS)), 0.0)
     self._scroll_velocity: float = 0.0
     self._is_dragging: bool = False
     self._drag_start_y: float = 0.0

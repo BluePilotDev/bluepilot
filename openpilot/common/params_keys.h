@@ -325,6 +325,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"FordHighSpeedDampening_ang", {PERSISTENT | BACKUP, FLOAT, "1.0"}},
     {"lane_change_factor_high_ang", {PERSISTENT | BACKUP, FLOAT, "1.0"}},
     {"enable_lane_positioning_ang", {PERSISTENT | BACKUP, BOOL, "0"}},
+    {"enable_lane_full_mode_ang", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"custom_path_offset_ang", {PERSISTENT | BACKUP, FLOAT, "0.0"}},
     {"lane_centering_strength_ang", {PERSISTENT | BACKUP, FLOAT, "0.25"}},
 
@@ -391,4 +392,15 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"BPLastSeenVersion", {PERSISTENT, STRING}},
     {"BPCarGps", {PERSISTENT | BACKUP, BOOL, "0"}},  // BluePilot: the car's own GPS stands in for a u-blox without a fix (bluepilot/system/car_gps_bp.py)
     {"WifiFavoriteSSID", {PERSISTENT | BACKUP, STRING}},
+
+    // BluePilot: JetLink (jetlink_repo, zoompilot/jetlink, MIT), the big driving model on a computer on the USB-C port.
+    // JetLink's canonical names (its docs/porting.md); bluepilot/jetlink_adapter reads them.
+    {"JetlinkLink", {PERSISTENT | BACKUP, INT, "0"}},  // 0 off, 1 USB (Jetson, PC, Mac, Android), 2 iOS
+    {"JetlinkProgress", {CLEAR_ON_MANAGER_START, JSON}},
+    {"JetlinkSpec", {PERSISTENT, JSON}},  // survives reboots, or every drive rebuilds the engine for minutes
+    {"JetlinkChargePhone", {PERSISTENT, BOOL, "0"}},
+    {"Offroad_JetlinkUnavailable", {CLEAR_ON_MANAGER_START, JSON}},
+    {"JetlinkChargeBoots", {PERSISTENT, JSON}},  // the Charge Phone guard's short-boot count (jetlink_adapter/charge_guard.py)
+    {"Offroad_JetlinkChargeOff", {CLEAR_ON_MANAGER_START, JSON}},
+    // End BluePilot
 };

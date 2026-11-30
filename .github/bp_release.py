@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""BluePilot: the release job (#227). A pushed release tag creates the version's branch and moves bp-stable.
+"""BluePilot: the release job (#227). A pushed release tag creates the version's branch and moves bp-current.
 usage: bp_release.py   (env: see bp-release.yml)"""
 import json
 import os
@@ -32,17 +32,20 @@ def parse_tag(tag: str, prefix: str) -> tuple[int, int, int]:
 
 
 def not_green(check_runs: list[dict], push_suites: set[int]) -> list[str]:
-  """The required checks that didn't pass in the commit's push runs: missing, running, failed or skipped all count.
+  """The required checks that didn't pass in the commit's push runs: missing, failed or skipped all count, and so does one
+  that has only run partway. A check passes when a push run finished it green and no push run finished it any other way: a
+  second copy still running doesn't hold it back (creating the version branch starts one on the same commit, and running
+  the job again must not wait for it). A copy that then fails is caught by the next run.
   check_runs: {name, status, conclusion, suite}; push_suites: the check suites of the commit's push-event workflow runs."""
   pushed = [c for c in check_runs if c["suite"] in push_suites]
-  return [n for n in REQUIRED if not (any(c["name"] == n for c in pushed) and
-                                      all(c["conclusion"] == "success" for c in pushed if c["name"] == n))]
+  done = {n: [c["conclusion"] for c in pushed if c["name"] == n and c["status"] == "completed"] for n in REQUIRED}
+  return [n for n in REQUIRED if not (done[n] and all(c == "success" for c in done[n]))]
 
 
 @dataclass(frozen=True)
 class Config:
   source: str = "bp-dev"  # where a new version's commit must be
-  stable: str = "bp-stable"
+  current: str = "bp-current"
   branch_prefix: str = "bp-"  # bp-7.1
   tag_prefix: str = "v"  # v7.1.0
 
@@ -55,12 +58,12 @@ def config(environ) -> Config:
   job pushes with the App, so a run that changes any of them writes only throwaway branches."""
   default = Config()
   cfg = Config(*(environ.get(key) or getattr(default, name) for key, name in
-                 (("SOURCE_BRANCH", "source"), ("STABLE_BRANCH", "stable"), ("BRANCH_PREFIX", "branch_prefix"), ("TAG_PREFIX", "tag_prefix"))))
+                 (("SOURCE_BRANCH", "source"), ("CURRENT_BRANCH", "current"), ("BRANCH_PREFIX", "branch_prefix"), ("TAG_PREFIX", "tag_prefix"))))
   for name in vars(cfg).values():
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/-]*", name) or ".." in name or "//" in name:
       raise Refused(f"{name!r} isn't a plain branch or tag name: use letters, digits and . _ - /.")
-  if cfg != default and not (cfg.stable.startswith(TEST_SPACE) and cfg.branch_prefix.startswith(TEST_SPACE)):
-    raise Refused(f"Other names are for tests only: start the stable branch and the version-branch prefix with {TEST_SPACE}, or leave all four as they are.")
+  if cfg != default and not (cfg.current.startswith(TEST_SPACE) and cfg.branch_prefix.startswith(TEST_SPACE)):
+    raise Refused(f"Other names are for tests only: start the current branch and the version-branch prefix with {TEST_SPACE}, or leave all four as they are.")
   return cfg
 
 
@@ -70,11 +73,11 @@ class Facts:
   bpversion: str | None  # BPVERSION in it, stripped; None when it has none
   on_source: bool  # reachable from the source branch's tip
   version_branch: str | None  # the version branch's tip, None when it doesn't exist
-  stable: str | None
+  current: str | None
   tags: list[str]  # release tags counted as released: higher versions whose version branch holds their commit (a stray or
                    # refused tag doesn't count); lower ones never matter
   not_green: list[str]  # required push checks that didn't pass
-  stable_bpversion: str | None = None  # BPVERSION on bp-stable's commit, when bp-stable exists; None when it has none
+  current_bpversion: str | None = None  # BPVERSION on bp-current's commit, when bp-current exists; None when it has none
 
 
 def version_branch(cfg: Config, version: tuple[int, int, int]) -> str:
@@ -112,34 +115,34 @@ def plan(version: tuple[int, int, int], f: Facts, cfg: Config) -> list[Update]:
   if f.not_green:
     failing = ", ".join(f.not_green)
     raise Refused(f"{short}'s push checks aren't all green ({failing}): wait for them and run the job again, or fix them and tag the fixed commit.")
-  if f.stable != f.commit and stable_stays(version, f, cfg) is None:
-    updates.append(Update(cfg.stable, f.commit, f.stable))
+  if f.current != f.commit and current_stays(version, f, cfg) is None:
+    updates.append(Update(cfg.current, f.commit, f.current))
   return updates
 
 
-def stable_stays(version: tuple[int, int, int], f: Facts, cfg: Config) -> str | None:
-  """Why bp-stable doesn't move to this release (None: it moves, or is there already). It never moves back: not past a higher
-  release still on its version branch, and not past the version on bp-stable itself, whatever branches were deleted."""
-  if f.stable == f.commit:
+def current_stays(version: tuple[int, int, int], f: Facts, cfg: Config) -> str | None:
+  """Why bp-current doesn't move to this release (None: it moves, or is there already). It never moves back: not past a higher
+  release still on its version branch, and not past the version on bp-current itself, whatever branches were deleted."""
+  if f.current == f.commit:
     return None
-  if higher := higher_release(version, f.tags, cfg.tag_prefix):  # checked first: it holds with no bp-stable too
-    return f"{cfg.stable} doesn't move: {higher} is a higher release."
-  if f.stable is None:
+  if higher := higher_release(version, f.tags, cfg.tag_prefix):  # checked first: it holds with no bp-current too
+    return f"{cfg.current} doesn't move: {higher} is a higher release."
+  if f.current is None:
     return None
-  if f.stable_bpversion is None or not re.fullmatch(VERSION, f.stable_bpversion):
-    where = f"{cfg.stable} ({f.stable[:8]})"
-    raise Refused(f"BPVERSION on {where} is missing or isn't MAJOR.MINOR.PATCH: put {cfg.stable} right by hand, then run the job again.")
-  at = parse_tag(f.stable_bpversion, "")
+  if f.current_bpversion is None or not re.fullmatch(VERSION, f.current_bpversion):
+    where = f"{cfg.current} ({f.current[:8]})"
+    raise Refused(f"BPVERSION on {where} is missing or isn't MAJOR.MINOR.PATCH: put {cfg.current} right by hand, then run the job again.")
+  at = parse_tag(f.current_bpversion, "")
   if at == version:
-    where = f"{f.stable_bpversion} at another commit ({f.stable[:8]})"
-    raise Refused(f"{cfg.stable} already has {where}: a release is never re-pointed, so release the change as a patch.")
+    where = f"{f.current_bpversion} at another commit ({f.current[:8]})"
+    raise Refused(f"{cfg.current} already has {where}: a release is never re-pointed, so release the change as a patch.")
   if at > version:
-    return f"{cfg.stable} doesn't move: it is at {f.stable_bpversion}, a higher version."
+    return f"{cfg.current} doesn't move: it is at {f.current_bpversion}, a higher version."
   return None
 
 
 def higher_release(version: tuple[int, int, int], tags: list[str], prefix: str) -> str | None:
-  """The highest of the tags above this version: while there is one, bp-stable stays where it is."""
+  """The highest of the tags above this version: while there is one, bp-current stays where it is."""
   higher = sorted((v, t) for t in tags if (v := _version(t, prefix)) and v > version)
   return higher[-1][1] if higher else None
 
@@ -179,15 +182,15 @@ def gather(git: Git, cfg: Config, tag: str, version: tuple[int, int, int], token
   commit = git("rev-parse", f"refs/tags/{tag}^{{commit}}")
   bpversion = git("show", f"{commit}:BPVERSION") if git.ok("cat-file", "-e", f"{commit}:BPVERSION") else None
   source = remote_branch(git, cfg.source)
-  stable = remote_branch(git, cfg.stable)
-  stable_bpversion = git("show", f"{stable}:BPVERSION") if stable and git.ok("cat-file", "-e", f"{stable}:BPVERSION") else None
+  current = remote_branch(git, cfg.current)
+  current_bpversion = git("show", f"{current}:BPVERSION") if current and git.ok("cat-file", "-e", f"{current}:BPVERSION") else None
   suites = gh(token, "api", "--paginate", f"repos/{REPO}/actions/runs?head_sha={commit}&event=push&per_page=100",
               "-q", ".workflow_runs[].check_suite_id")
   runs = gh(token, "api", "--paginate", f"repos/{REPO}/commits/{commit}/check-runs?per_page=100",
             "-q", ".check_runs[] | {name, status, conclusion, suite: .check_suite.id}")
   return Facts(commit=commit, bpversion=bpversion, on_source=bool(source) and git.is_ancestor(commit, source),
-               version_branch=remote_branch(git, version_branch(cfg, version)), stable=stable,
-               tags=[tag, *filter(released, commits)], stable_bpversion=stable_bpversion,
+               version_branch=remote_branch(git, version_branch(cfg, version)), current=current,
+               tags=[tag, *filter(released, commits)], current_bpversion=current_bpversion,
                not_green=not_green([json.loads(line) for line in runs.splitlines()], {int(s) for s in suites.split()}))
 
 
@@ -198,7 +201,7 @@ def release(environ, git: Git) -> int:
   facts = gather(git, cfg, tag, version, environ["GH_TOKEN"])
   updates = plan(version, facts, cfg)
   dry = environ.get("DRY_RUN") == "true"
-  if stays := stable_stays(version, facts, cfg):
+  if stays := current_stays(version, facts, cfg):
     print(stays)
   if not updates:
     print(f"Nothing to do: the branches are already where {tag} puts them.")
@@ -206,7 +209,7 @@ def release(environ, git: Git) -> int:
     print(f"{'would ' if dry else ''}{'create' if u.old is None else 'move'} {u.branch} {f'{u.old[:8]} -> ' if u.old else 'at '}{u.sha[:8]}")
   if updates and not dry:
     # one atomic push: all or nothing. Each lease names what the branch must still be at, so a move made since the job looked
-    # (or a version branch someone created meanwhile) fails the push; the lease is also what lets bp-stable make a
+    # (or a version branch someone created meanwhile) fails the push; the lease is also what lets bp-current make a
     # non-fast-forward move (after a patch, the next version on bp-dev isn't a descendant of it).
     git("push", "-q", "--no-verify", "--atomic", *[f"--force-with-lease=refs/heads/{u.branch}:{u.old or ''}" for u in updates],
         push_url(environ["BP_TOKEN"], REPO), *[f"{u.sha}:refs/heads/{u.branch}" for u in updates])

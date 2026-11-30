@@ -67,11 +67,33 @@ class TestUiFrames(unittest.TestCase):
   def test_mici_settings(self):
     self._check("mici", "settings/", 50)
 
+  def test_mici_home_pages(self):
+    # the page order, the Driving Models page in each state, the page gone while in view, its tap
+    self._check("mici", "home/", 1 + 6 + 1 + 1)
+
+  def test_tici_driving_models_card(self):
+    self._check("tici", "home/driving models", 2 * 6)
+
   def test_tici_bluepilot_settings_page_drawn_with_sections_open(self):
     calls = self._results("tici")["settings/BLUEPILOT"]["calls"]
     for drawn in ("sections expanded", "CollapsibleSectionHeader._render", "FloatControlAction._render"):
       with self.subTest(drawn=drawn):
         self.assertGreater(calls.get(drawn, 0), 0)
+
+  def test_lanefull_locked_drawn(self):
+    # #285: the lateral settings drawn with Blendful running, in both lateral modes
+    for family in ("tici", "mici"):
+      with self.subTest(family=family):
+        result = self._results(family)["settings/lanefull locked"]
+        self.assertIsNone(result["error"], result["error"])
+        self.assertEqual(result["calls"].get("lanefull locked pages drawn"), 2)
+
+  def test_mici_jetlink_link_list_drawn(self):
+    # #314: the JetLink link button opens its Off / USB / iOS list
+    results = self._results("mici")
+    drawn = [name for name in results if name.endswith("/JetlinkLayoutMici/JetlinkLinkSelect")]
+    self.assertEqual(len(drawn), 1, "the link list was never opened")
+    self.assertIsNone(results[drawn[0]]["error"], results[drawn[0]]["error"])
 
   def test_tici_controls_debug_panel_drawn(self):
     self.assertGreater(self._results("tici")["onroad/controls debug panel"]["calls"].get("DebugDataCard._render", 0), 0)
