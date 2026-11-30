@@ -39,14 +39,14 @@ Every BluePilot install is a branch name in the installer URL (the URL is case s
 | The latest release, kept current by the built-in updater | `bp-current` | `bit.ly/bp-current` | `installer.comma.ai/BluePilotDev/bp-current` |
 | One specific version, which stays put until I choose to move | `bp-X.Y` (today: `bp-7.1`) | `bit.ly/bp-71` | `installer.comma.ai/BluePilotDev/bp-7.1` |
 | sunnypilot with BluePilot's Ford lateral control only | `bp-sunnypilot` | `bit.ly/bp-sp` | `installer.comma.ai/BluePilotDev/bp-sunnypilot` |
-| The integration branch, to test what is coming | `bp-dev` | `bit.ly/bp-dev` | `installer.comma.ai/BluePilotDev/bp-dev` |
+| The development branch, for contributors (not recommended for driving) | `bp-dev` | `bit.ly/bp-dev` | `installer.comma.ai/BluePilotDev/bp-dev` |
 
 Type either the short link or the install URL on the device; they go to the same place.
 
 * **`bp-current`** always points at the newest release. Install it once and the on-device updater brings each new release; there is no branch name to retype.
 * **`bp-X.Y`** (`bp-7.1`, `bp-7.2`, …) is one branch per version. A device on `bp-7.1` gets fixes for 7.1 and nothing else: how the car drives does not change until you pick the next version yourself. BluePilot never forces an update.
 * **`bp-sunnypilot`** is sunnypilot with BluePilot's Ford lateral control and none of the other BluePilot features (no BluePilot UI, portal or Ford longitudinal extras). It is published automatically and has no version branches.
-* **`bp-dev`** is the integration branch, where every change lands first. It is for testers and contributors: it changes daily and is not driven before each change lands.
+* **`bp-dev`** is the development branch, where every change lands first. It is for people who submit pull requests: it changes daily, is often broken, and is not recommended for driving.
 
 ### Older versions
 
