@@ -276,8 +276,8 @@ class AugmentedRoadViewBP(CameraViewBP, AugmentedRoadView, BlindspotRendererMixi
     # Driver monitor floats bottom-left of the road view, just above the gauge cluster
     self.driver_state_renderer.render(self._rad_racer_theme.driver_monitor_rect(content_rect))
 
-    # BluePilot: the external GPU badge, under alerts
-    self._render_egpu_badge(content_rect)
+    # BluePilot: the external GPU badge, under alerts, above the gauge cluster like the driver monitor
+    self._render_egpu_badge(self._rad_racer_theme.driver_monitor_rect(content_rect))
 
     # Alerts always on top
     self.alert_renderer.render(content_rect)
