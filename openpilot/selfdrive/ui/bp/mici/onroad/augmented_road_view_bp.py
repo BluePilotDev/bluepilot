@@ -12,7 +12,8 @@ from openpilot.selfdrive.ui.bp.onroad.blindspot_renderer import BlindspotRendere
 from openpilot.selfdrive.ui.bp.mici.onroad.hud_renderer_bp import MiciHudRendererBP
 from openpilot.selfdrive.ui.bp.onroad.driver_state_bp import DriverStateRendererBP
 from openpilot.selfdrive.ui.bp.lib.dm_icon_style import DMIconStyle
-from openpilot.selfdrive.ui.bp.mici.onroad.complication import MiciComplication
+from openpilot.selfdrive.ui.bp.mici.onroad.complication import MiciComplication, ComplicationType, WIDTH as COMPLICATION_WIDTH
+from openpilot.selfdrive.ui.bp.onroad.egpu_badge_bp import EgpuBadgeBP, MICI_SCALE as EGPU_BADGE_SCALE
 from openpilot.selfdrive.ui.bp.mici.onroad.confidence_ball_bp import ConfidenceBallMiciBP
 from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus
 from openpilot.selfdrive.ui.bp.lib.ui_debug_logger import bp_ui_log
@@ -67,6 +68,10 @@ class _VerticalSwipeDetector(Widget):
     pass  # transparent — visual is handled by parent
 
 
+# BluePilot: the external GPU badge's distance from the road view's corner
+EGPU_BADGE_MARGIN = 10
+
+
 class MiciAugmentedRoadViewBP(MiciCameraViewBP, AugmentedRoadView, BlindspotRendererMixin):
   """BluePilot MICI AugmentedRoadView with blindspot indicators, BP HUD, and complication."""
 
@@ -89,6 +94,9 @@ class MiciAugmentedRoadViewBP(MiciCameraViewBP, AugmentedRoadView, BlindspotRend
 
     # BluePilot: Add lead car complication widget
     self._complication = MiciComplication()
+
+    # BluePilot: external GPU badge (chestnut, JetLink), lower right (BPEgpuBadge)
+    self._egpu_badge = EgpuBadgeBP(EGPU_BADGE_SCALE)
 
     self._model_renderer = ModelRendererBP()
     self._lat_debug: LateralDebugMici | None = None
@@ -124,6 +132,16 @@ class MiciAugmentedRoadViewBP(MiciCameraViewBP, AugmentedRoadView, BlindspotRend
     if self._bp_camera_param_counter == 0:
       self._hide_onroad_fade = self._bp_params.get_bool("mici_hide_onroad_fade")
       self._hide_onroad_border = self._bp_params.get_bool("BPHideOnroadBorder")
+
+  def _render_egpu_badge(self) -> None:
+    """The external GPU badge in the road view's bottom-right corner, left of the lower-right display when that is on."""
+    self._hud_renderer.egpu_badge_shown = self._egpu_badge.update() is not None
+    if not self._hud_renderer.egpu_badge_shown:
+      return
+    right = self._content_rect.x + self._content_rect.width - EGPU_BADGE_MARGIN
+    if self._complication._render_type != ComplicationType.off:
+      right -= COMPLICATION_WIDTH + EGPU_BADGE_MARGIN
+    self._egpu_badge.draw(right, self._content_rect.y + self._content_rect.height - EGPU_BADGE_MARGIN)
 
   def _draw_bottom_fade(self):
     # Fade out bottom overlay (only when engaged). BluePilot: the filter keeps running while hidden,
@@ -209,6 +227,8 @@ class MiciAugmentedRoadViewBP(MiciCameraViewBP, AugmentedRoadView, BlindspotRend
     if _scene is not None and not _rad_racer:
       _scene.hero_y_scale = 0.90
       _scene.draw_foreground(self._content_rect, getattr(self, "_bp_hide_camera_view", False))
+    # BluePilot: the external GPU badge, under alerts; while shown it stands in for the HUD's chestnut icon
+    self._render_egpu_badge()
     self._alert_renderer.render(self._content_rect)
     self._hud_renderer.render(self._content_rect)
 

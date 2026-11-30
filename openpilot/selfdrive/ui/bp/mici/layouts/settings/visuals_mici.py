@@ -22,6 +22,7 @@ from openpilot.selfdrive.ui.bp.mici.widgets.button_bp import (
 )
 # BluePilot: seasonal theme packs (discovered on disk at panel build time)
 from openpilot.selfdrive.ui.bp.lib import theme_pack
+from openpilot.selfdrive.ui.bp.lib import egpu_badge
 from openpilot.selfdrive.ui.bp.lib.model_path_color_bp import PARAM_KEY as MODEL_PATH_COLOR_PARAM, model_path_color_label
 from openpilot.selfdrive.ui.bp.widgets.model_path_color_dialog_bp import ModelPathColorDialogBP
 from openpilot.selfdrive.ui.ui_state import ui_state
@@ -77,6 +78,12 @@ class VisualsLayoutMici(NavScroller):
       "Hybrid/EV Power Flow Style", "FordPrefHybridPowerFlowAlternate", ["flat", "round"],
     )
 
+    self.egpu_badge = BigMultiParamToggleBP(
+      "External GPU Badge", egpu_badge.MODE_PARAM, [label.lower() for label in egpu_badge.MODE_LABELS.values()],
+    )
+    self.egpu_badge_bar = BigParamControlBP("External GPU Heat Bar", egpu_badge.BAR_PARAM)
+    self.egpu_badge_bar.set_enabled(lambda: self.egpu_badge.value != "off")
+
     self._scroller.add_widgets([
       self.show_lead_vehicle,
       self._model_path_color,
@@ -94,6 +101,8 @@ class VisualsLayoutMici(NavScroller):
       self.dm_icon_style,
       self.show_hybrid_power_flow,
       self.hybrid_power_flow_style,
+      self.egpu_badge,
+      self.egpu_badge_bar,
     ])
 
     self._refresh_toggles = (
@@ -107,6 +116,7 @@ class VisualsLayoutMici(NavScroller):
       ("ShowBrakeStatus", self.show_brake_status),
       ("BPAnimateSteeringWheel", self.animate_steering_wheel),
       ("FordPrefHybridPowerFlow", self.show_hybrid_power_flow),
+      (egpu_badge.BAR_PARAM, self.egpu_badge_bar),
     )
 
     ui_state.add_offroad_transition_callback(self._update_toggles)
@@ -136,6 +146,7 @@ class VisualsLayoutMici(NavScroller):
     self.wheel_icon_style.set_value(self.wheel_icon_style._options[int(wheel_style)])
     dm_style = get_dm_icon_style(ui_state.params, DMIconStyle.COMMA_4)
     self.dm_icon_style.set_value(self.dm_icon_style._options[int(dm_style)])
+    self.egpu_badge._load_value()
 
   def _show_model_path_color_dialog(self):
     gui_app.push_widget(ModelPathColorDialogBP(on_saved=lambda _: self._update_model_path_color()))

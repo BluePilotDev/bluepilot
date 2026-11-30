@@ -49,6 +49,8 @@ class MiciHudRendererBP(HudRendererSP):
     self._overlay_center_x = 0
     self._overlay_center_y = 0
     self._overlay_size = 0
+    # BluePilot: the road view's external GPU badge is drawn this frame, in the corner the chestnut icon takes
+    self.egpu_badge_shown = False
 
   def _update_state(self) -> None:
     super()._update_state()
@@ -79,6 +81,11 @@ class MiciHudRendererBP(HudRendererSP):
       self.lateral_mode = sm['controllerStateBP'].activeLateralMode if sm.alive['controllerStateBP'] else None
 
     bp_ui_log.state("MiciHudRenderer", "brakes_on", self._brakes_on)
+
+  def _draw_model_source(self, rect: rl.Rectangle) -> None:
+    # BluePilot: the external GPU badge says more about the chestnut, from the same corner
+    if not self.egpu_badge_shown:
+      super()._draw_model_source(rect)
 
   def _draw_steering_wheel(self, rect: rl.Rectangle) -> None:
     """Override to add brake status coloring to wheel icon, powerflow gauge, and lateral control overlay."""

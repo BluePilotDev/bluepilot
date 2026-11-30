@@ -54,6 +54,7 @@ COUNTED = {
     ("openpilot.selfdrive.ui.bp.onroad.blindspot_renderer", "BlindspotRendererMixin", "_draw_blindspot_screen_edges"),
     ("openpilot.selfdrive.ui.bp.widgets.section_header", "CollapsibleSectionHeader", "_render"),
     ("openpilot.selfdrive.ui.bp.widgets.float_control_item", "FloatControlAction", "_render"),
+    ("openpilot.selfdrive.ui.bp.onroad.egpu_badge_bp", "EgpuBadgeBP", "draw"),
   ],
   "mici": [
     ("openpilot.selfdrive.ui.bp.mici.onroad.model_renderer_bp", "ModelRendererBP", "_draw_lane_lines"),
@@ -73,6 +74,7 @@ COUNTED = {
     ("openpilot.selfdrive.ui.bp.onroad.rad_racer_theme", "RadRacerTheme", "render_background"),
     ("openpilot.selfdrive.ui.bp.onroad.rad_racer_theme", "RadRacerTheme", "render_foreground"),
     ("openpilot.selfdrive.ui.bp.onroad.blindspot_renderer", "BlindspotRendererMixin", "_draw_blindspot_screen_edges"),
+    ("openpilot.selfdrive.ui.bp.onroad.egpu_badge_bp", "EgpuBadgeBP", "draw"),
   ],
 }
 
@@ -81,7 +83,7 @@ DISPLAY_PARAMS = ("FordPrefShowRadarLeadOverlay", "BPThemePack", "BPThemeAutoSea
                   "BPSteeringWheelIconStyle", "BPAnimateSteeringWheel", "BpShowLateralControl", "BlindSpot",
                   "ShowBlindspotOverlay", "ShowBrakeStatus", "BPRainbowLines", "BPHideCameraView", "BPHideOnroadBorder",
                   "mici_hide_onroad_fade", "FordPrefHybridBatteryStatus", "FordPrefHybridPowerFlow", "FordPrefGaugeStyle", "RainbowMode",
-                  "NavigationEnabled", "NavDestination", "CustomModelPathColor")
+                  "NavigationEnabled", "NavDestination", "CustomModelPathColor", "DevUIInfo", "BPEgpuBadge", "BPEgpuBadgeBar")
 
 
 def onroad_cases(family: str, theme_packs: list[str]) -> list[tuple[str, dict, dict, list[str]]]:
@@ -112,7 +114,8 @@ def onroad_cases(family: str, theme_packs: list[str]) -> list[tuple[str, dict, d
        {"NavigationEnabled": True, "NavDestination": {"latitude": 40.0, "longitude": -83.0}, "ShowBlindspotOverlay": True},
        {"right_blind_spot": True, "red_right_edge": True}, model + hud + ["NavigationPanel._render"]),
       ("not started", {}, {"started": False}, ["!ModelRendererBP._draw_lane_lines", "!MiciHudRendererBP._draw_steering_wheel"]),
-      ("model source icon", {}, {"chestnut": True}, model + hud + ["model source icon drawn"]),
+      # the external GPU badge stands in for the icon while shown: off here
+      ("model source icon", {"BPEgpuBadge": 0}, {"chestnut": True}, model + hud + ["model source icon drawn"]),
       ("no fade, no border", {"mici_hide_onroad_fade": True, "BPHideOnroadBorder": True}, {}, model + hud),
     ]
     renders = {1: "_render_lead_speed", 2: "_render_current_speed", 3: "_render_lead_dist", 4: "_render_lead_time"}
@@ -137,6 +140,27 @@ def onroad_cases(family: str, theme_packs: list[str]) -> list[tuple[str, dict, d
     ("rainbow lines and path", {"BPRainbowLines": True, "RainbowMode": True}, {}, model + hud),
     ("minimal view, no border", {"BPHideCameraView": True, "BPHideOnroadBorder": True}, {}, model + hud),
   ]
+  # The external GPU badge: shown for a chestnut in any state with the badge on (which state depends on whether this
+  # machine has the big model built; Warnings by state is in test_egpu_badge.py); on the comma four it takes the
+  # chestnut icon's corner
+  icon = ["!model source icon drawn"] if family == "mici" else []
+  # the comma four's HUD leaves out its chestnut icon (HudRenderer._draw_model_source) while the badge is drawn
+  hud_badge = [m for m in hud if m != "HudRenderer._draw_model_source"]
+  cases += [
+    ("egpu badge, chestnut", {}, {"chestnut": True}, model + hud_badge + ["EgpuBadgeBP.draw"] + icon),
+    ("egpu badge, chestnut, heat bar", {"BPEgpuBadgeBar": True}, {"chestnut": True},
+     model + hud_badge + ["EgpuBadgeBP.draw"]),
+    ("egpu badge off, chestnut", {"BPEgpuBadge": 0}, {"chestnut": True}, model + hud + ["!EgpuBadgeBP.draw"]),
+    ("egpu badge warnings only, no external GPU", {"BPEgpuBadge": 2}, {}, model + hud + ["!EgpuBadgeBP.draw"]),
+    ("egpu badge, no external GPU", {}, {}, model + hud + ["!EgpuBadgeBP.draw"]),
+    ("egpu badge, rad racer", {"BPThemePack": "rad_racer"}, {"chestnut": True},
+     ["RadRacerTheme.render_background", "EgpuBadgeBP.draw"]),
+  ]
+  if family == "tici":
+    cases.append(("egpu badge, developer UI", {"DevUIInfo": 3}, {"chestnut": True}, model + hud_badge + ["EgpuBadgeBP.draw"]))
+  else:
+    cases.append(("egpu badge, lower right display on", {"mici_complication": 2}, {"chestnut": True},
+                  model + hud_badge + ["EgpuBadgeBP.draw", "MiciComplication._render_current_speed"]))
   cases += [(f"theme pack {name}", {"BPThemePack": name}, {}, model + hud) for name in theme_packs]
   return cases
 
@@ -428,9 +452,10 @@ def main() -> None:
         put("CarParams", cp.to_bytes())
         put("CarParamsPersistent", cp.to_bytes())
         reset_theme_caches()
-        if opts.get("chestnut"):  # the chestnut is picked up when the car starts: pass through offroad first
-          feed(build_messages({**opts, "started": False}))
-          ui_state.update()
+        # ui_state picks up the chestnut (or its absence) only offroad: pass through offroad first, so a case with a
+        # chestnut does not leave one behind for the next
+        feed(build_messages({**opts, "started": False}))
+        ui_state.update()
         feed(build_messages(opts))
         ui_state.update_params()
         view = view_cls()
