@@ -76,9 +76,10 @@ class TestNewVersion(unittest.TestCase):
   def test_a_repeated_run_writes_nothing(self):
     self.assertEqual(rel.plan((7, 1, 0), facts(version_branch=A, current=A), CFG), [])
 
-  def test_a_rerun_with_nothing_to_write_ignores_checks_still_running(self):
-    # creating the version branch starts its own push run on the same commit: a rerun (to make the draft) must not wait for it
-    self.assertEqual(rel.plan((7, 1, 0), facts(version_branch=A, current=A, not_green=["tests / unit tests"]), CFG), [])
+  def test_nothing_to_write_still_needs_green_checks(self):
+    # a patch on an older version writes no branch: the checks are the only gate before its draft release
+    with self.assertRaisesRegex(rel.Refused, "push checks aren't all green"):
+      rel.plan((7, 1, 0), facts(version_branch=A, current=A, not_green=["tests / unit tests"]), CFG)
 
   def test_an_older_new_version_leaves_bp_current(self):
     # 7.1.0 released after 7.2.0: its branch is created, bp-current stays on 7.2
@@ -180,6 +181,12 @@ class TestNotGreen(unittest.TestCase):
   def test_missing_running_failed_and_skipped_are_not_green(self):
     runs = [run("tests / static analysis", status="in_progress"), run("tests / unit tests", "failure"), run("install smoke", "skipped")]
     self.assertEqual(rel.not_green(runs, {PUSH}), ["tests / build release", "tests / static analysis", "tests / unit tests", "install smoke"])
+
+  def test_a_second_copy_still_running_doesnt_hold_back_a_check_that_passed(self):
+    # the release job creates the version branch, which starts a second push run on the tagged commit
+    again = [run(r["name"], suite=3, status="in_progress") for r in GREEN]
+    self.assertEqual(rel.not_green(GREEN + again, {PUSH, 3}), [])
+    self.assertEqual(rel.not_green(again, {3}), [r["name"] for r in GREEN])  # running only: not green
 
   def test_every_push_copy_must_pass(self):
     # the same commit pushed to two branches runs twice

@@ -32,11 +32,14 @@ def parse_tag(tag: str, prefix: str) -> tuple[int, int, int]:
 
 
 def not_green(check_runs: list[dict], push_suites: set[int]) -> list[str]:
-  """The required checks that didn't pass in the commit's push runs: missing, running, failed or skipped all count.
+  """The required checks that didn't pass in the commit's push runs: missing, failed or skipped all count, and so does one
+  that has only run partway. A check passes when a push run finished it green and no push run finished it any other way: a
+  second copy still running doesn't hold it back (creating the version branch starts one on the same commit, and running
+  the job again must not wait for it). A copy that then fails is caught by the next run.
   check_runs: {name, status, conclusion, suite}; push_suites: the check suites of the commit's push-event workflow runs."""
   pushed = [c for c in check_runs if c["suite"] in push_suites]
-  return [n for n in REQUIRED if not (any(c["name"] == n for c in pushed) and
-                                      all(c["conclusion"] == "success" for c in pushed if c["name"] == n))]
+  done = {n: [c["conclusion"] for c in pushed if c["name"] == n and c["status"] == "completed"] for n in REQUIRED}
+  return [n for n in REQUIRED if not (done[n] and all(c == "success" for c in done[n]))]
 
 
 @dataclass(frozen=True)
@@ -109,13 +112,11 @@ def plan(version: tuple[int, int, int], f: Facts, cfg: Config) -> list[Update]:
     raise Refused(f"{tag} is a patch, but there is no branch {branch}: release {cfg.tag_prefix}{major}.{minor}.0 first.")
   elif f.version_branch != f.commit:  # the tag is already the branch's tip: a patch writes no version branch
     raise Refused(f"{tag} is a patch, but {short} isn't the tip of {branch} ({f.version_branch[:8]}): tag the tip of {branch}.")
-  if f.current != f.commit and current_stays(version, f, cfg) is None:
-    updates.append(Update(cfg.current, f.commit, f.current))
-  # only a write needs green checks: creating the version branch starts its own push run on this commit, and a run again
-  # with nothing left to write (to make the draft release) must not be refused while that one is still going
-  if updates and f.not_green:
+  if f.not_green:
     failing = ", ".join(f.not_green)
     raise Refused(f"{short}'s push checks aren't all green ({failing}): wait for them and run the job again, or fix them and tag the fixed commit.")
+  if f.current != f.commit and current_stays(version, f, cfg) is None:
+    updates.append(Update(cfg.current, f.commit, f.current))
   return updates
 
 
