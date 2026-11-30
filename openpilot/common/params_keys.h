@@ -399,5 +399,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"JetlinkSpec", {PERSISTENT, JSON}},  // survives reboots, or every drive rebuilds the engine for minutes
     {"JetlinkChargePhone", {PERSISTENT, BOOL, "0"}},
     {"Offroad_JetlinkUnavailable", {CLEAR_ON_MANAGER_START, JSON}},
+    {"JetlinkChargeBoots", {PERSISTENT, JSON}},  // the Charge Phone guard's short-boot count (jetlink_adapter/charge_guard.py)
+    {"Offroad_JetlinkChargeOff", {CLEAR_ON_MANAGER_START, JSON}},
     // End BluePilot
 };

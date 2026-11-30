@@ -2,7 +2,6 @@ import unittest
 from unittest import mock
 
 from bluepilot.backend.core.server_state import ServerState
-from bluepilot.backend.routes import segments  # noqa: F401 - before storage: the two packages import each other
 from bluepilot.backend.storage import preservation
 from bluepilot.backend.utils import power
 from bluepilot.backend.video.export import wait_for_ffmpeg_capacity

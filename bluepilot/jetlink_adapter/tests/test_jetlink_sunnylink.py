@@ -26,12 +26,17 @@ class TestJetlinkOnSunnylink(unittest.TestCase):
     self.assertEqual([o["label"] for o in item["options"]],
                      [jetlink_settings.LINK_LABELS[v] for v in jetlink_adapter.SELECTABLE_MODES])
     self.assertEqual(item["description"], jetlink_settings.DESCRIPTION)
-    self.assertIs(item.get("needs_onroad_cycle"), True)
+    # a change applies while parked (#319): no reboot in the text, no Restart badge
+    self.assertTrue(jetlink_settings.DESCRIPTION.endswith("Change offroad only."))
+    self.assertFalse(item.get("needs_onroad_cycle", False))
 
   def test_charge_phone_toggle_matches_the_device(self):
     item = self.items[jetlink_settings.CHARGE_PHONE_PARAM]
     self.assertEqual(item["widget"], "toggle")
     self.assertEqual(item["description"], jetlink_settings.CHARGE_PHONE_DESCRIPTION)
+    # the warning (#327): a supply that can't carry the phone restarts the comma
+    self.assertTrue(jetlink_settings.CHARGE_PHONE_DESCRIPTION.endswith(
+      "a supply that can't carry it restarts the comma. Use it only on harness power. Change offroad only."))
     self.assertFalse(item.get("needs_onroad_cycle", False))
     self.assertNotIn("visibility", item)  # shown whatever the link is set to
 

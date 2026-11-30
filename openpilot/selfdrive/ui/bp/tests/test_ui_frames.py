@@ -88,6 +88,13 @@ class TestUiFrames(unittest.TestCase):
         self.assertIsNone(result["error"], result["error"])
         self.assertEqual(result["calls"].get("lanefull locked pages drawn"), 2)
 
+  def test_mici_jetlink_link_list_drawn(self):
+    # #314: the JetLink link button opens its Off / USB / iOS list
+    results = self._results("mici")
+    drawn = [name for name in results if name.endswith("/JetlinkLayoutMici/JetlinkLinkSelect")]
+    self.assertEqual(len(drawn), 1, "the link list was never opened")
+    self.assertIsNone(results[drawn[0]]["error"], results[drawn[0]]["error"])
+
   def test_tici_controls_debug_panel_drawn(self):
     self.assertGreater(self._results("tici")["onroad/controls debug panel"]["calls"].get("DebugDataCard._render", 0), 0)
 
