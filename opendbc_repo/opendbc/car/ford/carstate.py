@@ -9,6 +9,7 @@ from opendbc.sunnypilot.car.ford.mads import MadsCarState
 from opendbc.sunnypilot.car.ford.bluepilot.carstate_ext import CarStateExt as BluePilotCarStateExt, can_messages, \
   CLUSTER_MIN_SPEED, CLUSTER_SPEED_HYST_GAP  # BluePilot (bp-full)
 from opendbc.sunnypilot.car.ford.carstate_ext import CarStateExt  # BluePilot (bp-full): Edge MK2
+from opendbc.sunnypilot.car.ford.bluepilot.mads_main_off import MadsMainOffExt  # BluePilot (bp-full): TRON main ends MADS
 
 ButtonType = structs.CarState.ButtonEvent.Type
 GearShifter = structs.CarState.GearShifter
@@ -21,6 +22,7 @@ class CarState(CarStateBase, MadsCarState, CarStateExt):
     MadsCarState.__init__(self, CP, CP_SP)
     CarStateExt.__init__(self, CP, CP_SP)  # BluePilot (bp-full): Edge MK2
     self.bp = BluePilotCarStateExt(CP)  # BluePilot (bp-full)
+    self.bp_mads_main_off = MadsMainOffExt(CP)  # BluePilot (bp-full): TRON main ends MADS
     self.cluster_min_speed, self.cluster_speed_hyst_gap = CLUSTER_MIN_SPEED, CLUSTER_SPEED_HYST_GAP  # BluePilot (bp-full)
     can_define = CANDefine(DBC[CP.carFingerprint][Bus.pt])
     if CP.transmissionType == TransmissionType.automatic:
@@ -79,6 +81,7 @@ class CarState(CarStateBase, MadsCarState, CarStateExt):
     ret.accFaulted = cp.vl["EngBrakeData"]["CcStat_D_Actl"] in (1, 2)
     if not self.CP.openpilotLongitudinalControl:
       ret.accFaulted = ret.accFaulted or cp_cam.vl["ACCDATA"]["CmbbDeny_B_Actl"] == 1
+    self.bp_mads_main_off.update_carstate(ret, cp)  # BluePilot (bp-full): TRON main in MADS hides the truck's engage
 
     # gear
     if self.CP.transmissionType == TransmissionType.automatic:
@@ -133,6 +136,7 @@ class CarState(CarStateBase, MadsCarState, CarStateExt):
       *create_button_events(self.distance_button, prev_distance_button, {1: ButtonType.gapAdjustCruise}),
       *create_button_events(self.lc_button, prev_lc_button, {1: ButtonType.lkas}),
       *self.bp.button_events,  # BluePilot (bp-full)
+      *self.bp_mads_main_off.button_events,  # BluePilot (bp-full): TRON main ends MADS when the truck refuses
     ]
     return ret, ret_sp
 
