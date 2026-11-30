@@ -34,13 +34,30 @@ BluePilot is four repos. Route the change before writing code: a PR in the wrong
 | CI workflow files shared with the sunnypilot + BluePilot-lateral build (`tests.yaml`, `bp-tests.yml`, `install-smoke.yml`) | [ford-op/bp-sunnypilot](https://github.com/ford-op/bp-sunnypilot) | `bp-sunnypilot` |
 | Everything else: the BluePilot UI, the portal, settings, BluePilot processes, the openpilot side of a Ford feature | this repo | `bp-dev` |
 
-How the pieces arrive here: `opendbc_repo` is a submodule pointing at ford-op/opendbc `bp-full`, which carries the
-library as its own nested submodule (`opendbc/bluepilot_lateral`). A sync job moves the `opendbc_repo` pointer and
-merges upstream sunnypilot; leave both to it. A fix for upstream's own behavior goes to sunnypilot or comma, and
-reaches BluePilot through the sync.
+How the pieces arrive here: `opendbc_repo` is a submodule pointing at one commit of ford-op/opendbc `bp-full` (the
+pin), which carries the library as its own nested submodule (`opendbc/bluepilot_lateral`). A sync job merges upstream
+sunnypilot; leave that to it. A fix for upstream's own behavior goes to sunnypilot or comma, and reaches BluePilot
+through the sync.
 
-Car code in opendbc never imports openpilot. A setting or value the car code needs is published to it from this repo
-(`bluepilot/selfdrive/`), so a Ford feature is often two PRs: the car code in `bp-full`, then its openpilot half here.
+Car code in opendbc never imports openpilot. A setting or value the car code needs is published to it from this repo,
+so a Ford feature is often two PRs: see the next section.
+
+## A feature in two repos (car code + openpilot)
+
+The walkthrough, with commands, is in [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md#a-ford-feature-in-two-repos). The
+rules it rests on:
+
+- **Merging to `bp-full` does not change what `bp-dev` runs.** `bp-dev` runs the pinned `opendbc_repo` commit. The
+  pin moves by a PR here, or by the sync job, which moves it to the tip of `bp-full` only when upstream sunnypilot
+  moves its own opendbc pin. So car code can arrive on `bp-dev` without its openpilot half.
+- **Order:** the car half first, in `bp-full`, doing nothing new until its setting is on; then one PR here with the
+  openpilot half and the pin. Car code that publishes new data with no setting to hold it back needs its log field
+  on `bp-dev` first.
+- **Settings, openpilot to car code:** the car code lists the param names it wants (`BPX_LONG_PARAMS`, `HUD_PARAMS`
+  in `opendbc/sunnypilot/car/ford/bluepilot/`); `controlsd_ext.py` reads them into `CC_SP.params`. An undeclared
+  name is skipped with a log line. The car code treats a missing setting as off.
+- **Data, car code to openpilot:** the car code fills the `car_state_bp` dict; `bp_card_publisher.py` copies it into
+  `carStateBP`. A dict key with no matching field in `custom.capnp` raises and stops `card`.
 
 ## Branches
 
@@ -121,8 +138,14 @@ different UI code.
 
 ## Things that have already gone wrong
 
-- **Params.** A new param is declared in `openpilot/common/params_keys.h` (the BluePilot block). An undeclared key
-  raises when it is read. That header is the only param list (BP7's `bluepilot/params/params.json` is gone); the
+- **Params.** A new param is declared in `openpilot/common/params_keys.h` (the BluePilot block). `Params().get`,
+  `get_bool` and `put` on an undeclared key raise `UnknownKeyName`, which stops the process that asked: at start-up
+  that is a device stuck on the boot logo. Read a key that another repo or a later PR declares inside
+  `try`/`except UnknownKeyName` with a default (as `controlsd_ext.read_lateral_params` and `bp_card_publisher` do). A
+  declared key that was never set is not an error. On a device the manager writes each key's `params_keys.h` default
+  at start-up, so it reads as its default. Before that, or in a test, `get` returns `None` and `get_bool` returns
+  `False` even for a key whose default is on: use `get(key, return_default=True)` where that matters. That header is
+  the only param list (BP7's `bluepilot/params/params.json` is gone); the
   portal's "BluePilot" category is every key from the `// BluePilot Ford lateral control` comment to the end. The
   Ford lateral lines in `params_keys.h` are generated from the library's manifest: change them there.
 - **Cereal.** BluePilot's messages take reserved slots in `custom.capnp` / `log.capnp` (`controllerStateBP` is
