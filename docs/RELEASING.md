@@ -27,7 +27,8 @@ A version number is `MAJOR.MINOR.PATCH`. `7.2.0` is a **new version**; `7.2.1` i
    ```
 4. **Watch the `bpx release` run** in the Actions tab. It creates `bp-7.2` at the tagged commit and moves
    `bp-current` to it, then leaves a **draft** GitHub release for the tag. If the run goes red at the draft step,
-   the branches have already moved: run it again. It leaves them alone and makes the draft.
+   the branches have already moved: run it again. It leaves them alone and makes the draft, and doesn't wait for
+   the new version branch's own checks.
 5. **Write the release notes and publish the draft** (Releases page). The draft already lists the pull requests
    merged since the nearest earlier tag in the tag's history, which for a new version is the previous version's
    first release (`v7.1.0` for `v7.2.0`). Fixes that also went out in a patch (`v7.1.1`) are listed again: remove
@@ -101,7 +102,7 @@ throwaway names, all under `bpx-test/`:
 
 | Input | Test value |
 |---|---|
-| `stable` | `bpx-test/stable` |
+| `current` | `bpx-test/current` |
 | `branch_prefix` | `bpx-test/bp-` |
 | `tag_prefix` | `bpx-test/v` |
 | `source` | a `bpx-test/...` branch, or leave as `bp-dev` |
