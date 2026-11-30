@@ -531,7 +531,7 @@ def main():
       car_gps.enabled = is_bluepilot() and read_enabled(params)
       car_gps_param_read = time.monotonic()
     car_msg = messaging.recv_one_or_none(car_gps_sock)
-    if car_msg is not None:
+    if car_msg is not None and car_msg.valid:
       car_gps.update_car(car_msg.carStateBP.gps)
     idle = car_gps.on_idle(now_ns())
     if idle is not None:

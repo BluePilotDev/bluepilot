@@ -389,6 +389,6 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"BPDongleIdComma", {PERSISTENT, STRING}},
     {"BPDongleIdKonik", {PERSISTENT, STRING}},
     {"BPLastSeenVersion", {PERSISTENT, STRING}},
-    {"BPCarGps", {PERSISTENT | BACKUP, BOOL, "1"}},  // BluePilot: the car's own GPS stands in for a u-blox without a fix (bluepilot/system/car_gps_bp.py)
+    {"BPCarGps", {PERSISTENT | BACKUP, BOOL, "0"}},  // BluePilot: the car's own GPS stands in for a u-blox without a fix (bluepilot/system/car_gps_bp.py)
     {"WifiFavoriteSSID", {PERSISTENT | BACKUP, STRING}},
 };
