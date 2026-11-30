@@ -4,7 +4,7 @@ Table of Contents
 =======================
 
 - [Table of Contents](#table-of-contents)
-  - [Updates on Branch Names and Links](#-updates-on-branch-names-and-links)
+  - [Which Branch to Install](#-which-branch-to-install)
   - [Join our Discord](#-join-our-discord)
   - [What is bluepilot?](#-what-is-bluepilot)
   - [Prohibited Safety Modifications](#-prohibited-safety-modifications)
@@ -26,21 +26,38 @@ Table of Contents
 
 ---
 
-<details><summary><h3>💭 Updates on Branch Names and Links</h3></summary>
+<details><summary><h3>💭 Which Branch to Install</h3></summary>
 
 ---
 
-As of May 2025, we are updating the way branches are named and how links are generated. We had initially intended to use a branch naming system similar to openpilot and sunnypilot where there was a "stable" or "release" branch which included all fully vetted code, and then "staging" or "beta" branches with new code that would eventually move into the stable/release branches.  However as we evolved we found everyone liked being able to bounce between newer and older branches to compare features and control. Moving forwards all releases will simply be named bp-"feature release number" as an example "staging-1.1" which features the bluepilot 1.1 features (custom tuning) will become "bp-1.1".  We will not delete older branches so that anyone can go back and view older code for references.  Branches that no longer work properly will be denoted as -deprecated.
+Every BluePilot install is a branch name in the installer URL (the URL is case sensitive):
 
-To install any version of bluepilot, use the following URL formula (URL is case sensitive)
+`installer.comma.ai/BluePilotDev/<branch>`
 
-installer.comma.ai/BluePilotDev/"branch name"
+| I want | Branch | Short link | Install URL |
+|---|---|---|---|
+| The latest release, kept current by the built-in updater | `bp-current` | `bit.ly/bp-current` | `installer.comma.ai/BluePilotDev/bp-current` |
+| One specific version, which stays put until I choose to move | `bp-X.Y` (today: `bp-7.1`) | `bit.ly/bp-71` | `installer.comma.ai/BluePilotDev/bp-7.1` |
+| sunnypilot with BluePilot's Ford lateral control only | `bp-sunnypilot` | `bit.ly/bp-sp` | `installer.comma.ai/BluePilotDev/bp-sunnypilot` |
+| The development branch, for contributors (not recommended for driving) | `bp-dev` | `bit.ly/bp-dev` | `installer.comma.ai/BluePilotDev/bp-dev` |
 
-For example
+Type either the short link or the install URL on the device; they go to the same place.
 
-installer.comma.ai/BluePilotDev/bp-7.0
+* **`bp-current`** always points at the newest release. Install it once and the on-device updater brings each new release; there is no branch name to retype.
+* **`bp-X.Y`** (`bp-7.1`, `bp-7.2`, …) is one branch per version. A device on `bp-7.1` gets fixes for 7.1 and nothing else: how the car drives does not change until you pick the next version yourself. BluePilot never forces an update.
+* **`bp-sunnypilot`** is sunnypilot with BluePilot's Ford lateral control and none of the other BluePilot features (no BluePilot UI, portal or Ford longitudinal extras). It is published automatically and has no version branches.
+* **`bp-dev`** is the development branch, where every change lands first. It is for people who submit pull requests: it changes daily, is often broken, and is not recommended for driving.
 
-will install the **bp-7.0** branch (current release, synced with sunnypilot master as of June 10, 2026).  Branches known to no longer work due to changes in the comma codebase will be appended with -deprecated so it will be obvious they will not install or work correctly.
+### Older versions
+
+| Branch | Status |
+|---|---|
+| `bp-7.0` | Frozen: installs and works, gets no more updates. Short link: bit.ly/bp-70 |
+| `bp-6.0` | Frozen: gets no more updates |
+| `bp-5.0` and older | Do not run on the comma 4: they predate it |
+| `bp-2.1` | The last version for the comma 3 |
+
+Old branches are not deleted, so a device pinned to one keeps it. A branch that no longer installs or works is listed here; a name ending in `-deprecated` is one of those.
 
 </details>
 
@@ -70,7 +87,7 @@ Other places to get information:
 
 BluePilot is not a company — it is a handful of enthusiasts working out of home garages with no profit motive. Anything not documented by BluePilot should be looked up in the [sunnypilot documentation](https://docs.sunnypilot.ai/).
 
-**BluePilot bp-7.0** is synced with **sunnypilot master (June 10, 2026, openpilot 0.11.2 base)** and includes all upstream sunnypilot features plus Ford-specific enhancements. This release runs on AGNOS 18.4 and supports both the comma 3X and the comma 4.
+**BluePilot bp-7.0** is synced with **sunnypilot master (June 10, 2026, openpilot 0.11.2 base)** and includes all upstream sunnypilot features plus Ford-specific enhancements. This release runs on AGNOS 18.5 (18.4 until the July 2026 fix) and supports both the comma 3X and the comma 4.
 
 ⚠️ **This is a Level 2 driver-assistance system, not self-driving.** Keep your eyes on the road and be ready to take over at all times. BluePilot tracks sunnypilot *master* — a development branch — so treat every release as developmental software.
 
@@ -181,7 +198,7 @@ The harness plugs in-line with the **IPMA** (Ford's camera module); it only fits
 * bluepilot not installed
   1. [Factory reset/uninstall](https://github.com/commaai/openpilot/wiki/FAQ#how-can-i-reset-the-device) the previous software if you have another software/fork installed. On a brand-new device (or after flash.comma.ai) install stock openpilot once first, then reinstall with the fork URL.
   2. After factory reset/uninstall and upon reboot, select `Custom Software` when given the option. (If you connect to WiFi first, swipe down to get back to the installation menu.)
-  3. Input the installation URL based on the desired branch. Example: ```installer.comma.ai/BluePilotDev/bp-7.0``` (note: `https://` is not required on the comma device; the URL is case sensitive)
+  3. Input the installation URL based on the desired branch. Example: ```installer.comma.ai/BluePilotDev/bp-current``` (note: `https://` is not required on the comma device; the URL is case sensitive)
   4. Complete the rest of the installation following the onscreen instructions. The download takes 10–20 minutes with several restarts.
 
 * bluepilot already installed
@@ -190,15 +207,20 @@ The harness plugs in-line with the **IPMA** (Ford's camera module); it only fits
   3. At the `Target Branch` option, press `SELECT` to open the Target Branch selector.
   4. Scroll to select the desired branch
 
-⚠️ **Upgrading to bp-7.0:** bp-7.0 requires a newer AGNOS version. It is recommended to uninstall the existing branch or factory reset before upgrading.
+⚠️ **Moving from bp-7.0 to 7.1:**
+* **comma 3X:** pick `bp-current` or `bp-7.1` in the Target Branch selector as above.
+* **comma 4:** bp-7.0 has no branch selector on the comma 4. Uninstall (`Settings` ▶️ `Device`) and install again from the URL.
+* 7.1 runs AGNOS 19.9 (bp-7.0 runs 18.5); the device updates AGNOS during the install.
 
 ### Which version should I install?
 
 | Device | Version | Install URL |
 |---|---|---|
-| comma 4 | bp-7.0 | `installer.comma.ai/BluePilotDev/bp-7.0` (short: bit.ly/bp-70) |
-| comma 3X | bp-7.0 | `installer.comma.ai/BluePilotDev/bp-7.0` |
+| comma 4 | bp-current | `installer.comma.ai/BluePilotDev/bp-current` |
+| comma 3X | bp-current | `installer.comma.ai/BluePilotDev/bp-current` |
 | comma 3 | bp-2.1 | `installer.comma.ai/BluePilotDev/bp-2.1` |
+
+To stay on one version, install `bp-7.1` instead of `bp-current`. See [Which Branch to Install](#-which-branch-to-install).
 
 ### 4. First-time setup
 
@@ -216,7 +238,7 @@ Need help with the install? Join the [BluePilot Discord server](https://discord.
 
 ## What's New in bp-7.0
 
-BluePilot 7.0 is a **major update** synced with sunnypilot master (June 10, 2026, openpilot 0.11.2 base) on AGNOS 18.4, headlined by a second, selectable Ford lateral control scheme with full panda safety enforcement.
+BluePilot 7.0 is a **major update** synced with sunnypilot master (June 10, 2026, openpilot 0.11.2 base) on AGNOS 18.4 (18.5 since the July 2026 fix), headlined by a second, selectable Ford lateral control scheme with full panda safety enforcement.
 
 ### Angle-Primary Lateral Control (New)
 
@@ -284,7 +306,7 @@ Curvature and angle control no longer share any tuning values:
 ### Platform & Stability
 
 * Synced with sunnypilot master (June 10, 2026): Chrysler CUSW, Rivian, Tesla, Honda, and Hyundai updates, lateralManeuverPlan support, updated panda/msgq/rednose submodules
-* AGNOS 18.4 with the AGNOS thermal framework managing CPU frequency (replaces the static frequency cap)
+* AGNOS 18.4 (18.5 since the July 2026 fix) with the AGNOS thermal framework managing CPU frequency (replaces the static frequency cap)
 * Display initialization fixes for git-clone installs (EGL/GLES driver re-pointing on boot)
 * is_bluepilot() detection system; all stock file overrides are guarded and labeled for clean upstream merges
 * Ford opendbc code refactored into a sunnypilot extension layer, with the safety test harness synced to upstream
@@ -546,7 +568,7 @@ Common questions, known quirks, and their fixes.
 
 **"Unable to identify your car" / device stuck in dashcam mode.** Auto-fingerprinting fails occasionally — a Ford OTA update changing module firmware versions is a common cause. Fix: manually select your vehicle (`Settings` ▶️ `Vehicle`, or via sunnylink), then restart. The device will not calibrate — and cruise won't engage — until it knows what vehicle it's in.
 
-**How do I update between versions?** Major versions (6.0 → 7.0) are a **new branch**: full uninstall/reinstall with the new URL is required. Hotfixes are pushed to the same branch and arrive automatically through the on-device updater (whether you installed by URL or SSH clone). If the updater won't download: go offroad, then `Settings` ▶️ `Software` ▶️ `Check`, and explicitly press Download.
+**How do I update between versions?** On `bp-current`, each new release arrives through the on-device updater. On a version branch (`bp-7.1`), only fixes for that version arrive; to move to the next version, pick its branch (or `bp-current`) in `Settings` ▶️ `Software` ▶️ `Target Branch`. Coming from bp-7.0 or older: on a comma 3X pick the branch in the same selector; on a comma 4 those versions have no selector, so uninstall and install again from the URL. Updates arrive the same way whether you installed by URL or SSH clone. If the updater won't download: go offroad, then `Settings` ▶️ `Software` ▶️ `Check`, and explicitly press Download.
 
 #### Settings
 
@@ -604,7 +626,7 @@ More: [BluePilot FAQ](https://bluepilot.dev/FAQ/) · [Release Notes and Announce
 
 BluePilot is volunteer-run — help us help you. When reporting a problem in the [BluePilot Discord](https://discord.gg/z8KAQ4qrkW):
 
-1. **State which BluePilot branch you are on** (e.g. bp-7.0).
+1. **State which BluePilot branch and version you are on** (e.g. bp-current, 7.1.0).
 2. **Photograph your menus** (especially the BluePilot menus) or type out all of your values.
 3. **Upload logs of the problem drive:**
    1. Make sure the device is on WiFi and the car is off (not in accessory mode).
@@ -621,7 +643,7 @@ BluePilot is volunteer-run — help us help you. When reporting a problem in the
 
 | Release | Date | Highlights |
 |---|---|---|
-| bp-7.0 | Jul 2026 | Angle-primary lateral control with panda safety, per-scheme tuning, angle-mode lane positioning, sunnylink Vehicle-tab settings, Connect Backend, AGNOS 18.4, comma 3X + comma 4 |
+| bp-7.0 | Jul 2026 | Angle-primary lateral control with panda safety, per-scheme tuning, angle-mode lane positioning, sunnylink Vehicle-tab settings, Connect Backend, AGNOS 18.4 (18.5 since July 2026), comma 3X + comma 4 |
 | bp-6.x | Feb–Jun 2026 | Port to comma's new UI; comma 4 support; separate BP/SP blind-spot toggles; softer openpilot-long coasting; on-device vehicle selector; Edge MK2; ICBM fixes |
 | bp-5.0 | Nov 2025 | BluePilot Portal PWA (dashboard, routes/video, settings, diagnostics); Models/Software panels; upstream MADS, NNLC, DEC, SLA, model manager, sunnylink; dropped comma 3 |
 | bp-4.0 | Jul 2025 | Rewritten UI; bp-2.1 curvature limits restored; modular Advanced Lane Positioning; Ford-specific steering-limit logic; Ford ACC vs. sunnypilot longitudinal toggle |
