@@ -34,13 +34,47 @@ BluePilot is four repos. Route the change before writing code: a PR in the wrong
 | CI workflow files shared with the sunnypilot + BluePilot-lateral build (`tests.yaml`, `bp-tests.yml`, `install-smoke.yml`) | [ford-op/bp-sunnypilot](https://github.com/ford-op/bp-sunnypilot) | `bp-sunnypilot` |
 | Everything else: the BluePilot UI, the portal, settings, BluePilot processes, the openpilot side of a Ford feature | this repo | `bp-dev` |
 
-How the pieces arrive here: `opendbc_repo` is a submodule pointing at ford-op/opendbc `bp-full`, which carries the
-library as its own nested submodule (`opendbc/bluepilot_lateral`). A sync job moves the `opendbc_repo` pointer and
-merges upstream sunnypilot; leave both to it. A fix for upstream's own behavior goes to sunnypilot or comma, and
-reaches BluePilot through the sync.
+How the pieces arrive here: `opendbc_repo` is a submodule pointing at one commit of ford-op/opendbc `bp-full` (the
+pin), which carries the library as its own nested submodule (`opendbc/bluepilot_lateral`). A sync job merges upstream
+sunnypilot; leave that to it. A fix for upstream's own behavior goes to sunnypilot or comma, and reaches BluePilot
+through the sync.
 
-Car code in opendbc never imports openpilot. A setting or value the car code needs is published to it from this repo
-(`bluepilot/selfdrive/`), so a Ford feature is often two PRs: the car code in `bp-full`, then its openpilot half here.
+Car code in opendbc never imports openpilot. A setting or value the car code needs is published to it from this repo,
+so a Ford feature is often two PRs: see the next section.
+
+## A feature in two repos (car code + openpilot)
+
+A Ford feature usually has a car half (reading or sending CAN, in ford-op/opendbc `bp-full`) and an openpilot half
+(a setting, a log field, the UI, a process that uses the data, in this repo). They merge separately, so each half
+must be harmless without the other.
+
+**Merging to `bp-full` does not change what `bp-dev` runs.** `bp-dev` runs the pinned commit. The pin moves in two
+ways: a one-line PR here that changes `opendbc_repo` (how a finished feature arrives), or the sync job, which moves
+it to the tip of `bp-full` only when upstream sunnypilot moves its own opendbc pin. So new car code can also arrive
+on `bp-dev` at any time without your openpilot half: write it to be safe then.
+
+**The order:**
+
+1. **The openpilot half first, here.** Declare the setting in `params_keys.h`, add the log field to `custom.capnp`,
+   add the UI and the code that uses the data. With no car code filling it in yet it does nothing: say so in the PR.
+2. **The car half, in `bp-full`.** Tests there run without openpilot.
+3. **A PR here that moves the `opendbc_repo` pin** to the merged `bp-full` commit. Its checks are the first run of
+   both halves together on CI.
+
+**How the halves talk to each other:**
+
+| Direction | How | What is safe |
+|---|---|---|
+| A setting, openpilot to car code | The car code lists the param names it wants (`BPX_LONG_PARAMS`, `HUD_PARAMS` in `opendbc/sunnypilot/car/ford/bluepilot/`). `controlsd_ext.py` reads those keys and passes them in `CC_SP.params` | A name the host has not declared yet is skipped with a log line, not an error. The car code must treat a missing setting as off |
+| Data, car code to openpilot | The car code fills the `car_state_bp` dict; `bp_card_publisher.py` copies it into the `carStateBP` message | **A dict key with no matching field in `custom.capnp` raises and stops `card`.** The field must be on `bp-dev` before car code that fills it is pinned: this is why the openpilot half goes first |
+
+**Testing both halves before either merges:** push your car branch to ford-op/opendbc, and on your branch here set
+`opendbc_repo` to that commit (`cd opendbc_repo && git fetch origin <branch> && git checkout FETCH_HEAD`, then commit
+the changed `opendbc_repo` in the parent). Open that as a draft PR: CI runs the pair, and the branch installs on a
+device. Before it leaves draft, the car half merges to `bp-full` and the pin is moved to the merged commit.
+
+Don't have the two-repo setup, or not sure how to split a change? Open one PR here with everything and say so: a
+maintainer will split it.
 
 ## Branches
 
@@ -121,8 +155,14 @@ different UI code.
 
 ## Things that have already gone wrong
 
-- **Params.** A new param is declared in `openpilot/common/params_keys.h` (the BluePilot block). An undeclared key
-  raises when it is read. That header is the only param list (BP7's `bluepilot/params/params.json` is gone); the
+- **Params.** A new param is declared in `openpilot/common/params_keys.h` (the BluePilot block). `Params().get`,
+  `get_bool` and `put` on an undeclared key raise `UnknownKeyName`, which stops the process that asked: at start-up
+  that is a device stuck on the boot logo. Read a key that another repo or a later PR declares inside
+  `try`/`except UnknownKeyName` with a default (as `controlsd_ext.read_lateral_params` and `bp_card_publisher` do). A
+  declared key that was never set is not an error. On a device the manager writes each key's `params_keys.h` default
+  at start-up, so it reads as its default. Before that, or in a test, `get` returns `None` and `get_bool` returns
+  `False` even for a key whose default is on: use `get(key, return_default=True)` where that matters. That header is
+  the only param list (BP7's `bluepilot/params/params.json` is gone); the
   portal's "BluePilot" category is every key from the `// BluePilot Ford lateral control` comment to the end. The
   Ford lateral lines in `params_keys.h` are generated from the library's manifest: change them there.
 - **Cereal.** BluePilot's messages take reserved slots in `custom.capnp` / `log.capnp` (`controllerStateBP` is
