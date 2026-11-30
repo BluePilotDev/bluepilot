@@ -15,12 +15,20 @@ A version number is `MAJOR.MINOR.PATCH`. `7.2.0` is a **new version**; `7.2.1` i
 
 ## Releasing a new version (7.2.0)
 
+Before starting: if a large upstream sync is waiting that should not be in this version, disable the `upstream sync`
+workflow in ford-op/bp-sunnypilot, and turn it back on after the tag.
+
 1. **Open a pull request into `bp-dev`** that:
-   - sets `BPVERSION` to `7.2.0`;
+   - sets `BPVERSION` to `7.2.0`. The device's home screen shows this file, so until it merges every build still
+     shows the old version;
    - adds a `7.2.0` entry to `BP_CHANGES.json`. This is the "recent changes" dialog every device shows after the
-     update, so write it for owners. An empty entry shows an empty dialog.
+     update, so write it for owners. An empty entry shows an empty dialog. The same text becomes the top of the
+     release notes in step 5;
+   - updates `README.md` where it names the newest version branch (the install table's `bp-X.Y` row and its short
+     link, and the lines that say `bp-7.1`).
 2. **Merge it and wait for the push checks on that commit to go green**: `build release`, `static analysis`,
-   `unit tests` and `install smoke`.
+   `unit tests` and `install smoke`. Merge it after anything else meant for this version: the tag goes on a commit
+   that has both the new `BPVERSION` and everything being released.
 3. **Push the tag on that commit:**
    ```bash
    git tag v7.2.0 <commit> && git push origin v7.2.0
@@ -33,14 +41,26 @@ A version number is `MAJOR.MINOR.PATCH`. `7.2.0` is a **new version**; `7.2.1` i
 5. **Write the release notes and publish the draft** (Releases page). The draft already lists the pull requests
    merged since the nearest earlier tag in the tag's history, which for a new version is the previous version's
    first release (`v7.1.0` for `v7.2.0`). Fixes that also went out in a patch (`v7.1.1`) are listed again: remove
-   them. Add a section above the list, written for owners: what is new, what was not driven, and any warning.
-   Nobody is notified until it is published.
+   them. Add a section above the list, written for owners: the `BP_CHANGES.json` entry and any warning. Delete the
+   generated "New Contributors" section if it reads wrong. Nobody is notified until it is published.
+
+   Publish from the Releases page, or with `gh release edit v7.2.0 --draft=false`. Don't publish through the API
+   with only `draft=false`: without `tag_name` in the same call GitHub publishes the release under a new
+   `untagged-...` tag (it happened on `v7.1.0`; setting `tag_name` afterward and deleting the stray tag fixed it).
 
    For `v7.1.0`, the first release made this way, the list starts at the tag `bp-7.0-base` (where `bp-dev` and
    `bp-7.0` last shared a commit), so it includes the fixes `bp-dev` got that `bp-7.0` users never did. It also
    lists #220, which `bp-7.0` already has: remove that line.
-6. **Update the flasher** if this version runs a different AGNOS (see below).
-7. **Tell people:** the install links in `README.md`, the short links, and the announcement on Discord.
+6. **Check what users will get:**
+   - `bp-7.2` and `bp-current` are at the tagged commit (`git ls-remote origin bp-7.2 bp-current`);
+   - a device installed from `installer.comma.ai/BluePilotDev/bp-current` shows 7.2.0 on the home screen and the
+     new entry in the recent changes dialog. The installer answers for any branch name, so a working URL alone
+     proves nothing.
+7. **Update the flasher** (see below).
+8. **Create the version's short link** (`bit.ly/bp-72` to `installer.comma.ai/BluePilotDev/bp-7.2`).
+   `bit.ly/bp-current`, `bit.ly/bp-sp` and `bit.ly/bp-dev` never change. Check each redirects where the README says.
+9. **Announce** on Discord and the website, after the branches exist: a post that names `bp-current` or the new
+   version before the job has run sends people to a branch that isn't there.
 
 ## Releasing a patch (7.2.1)
 
@@ -109,9 +129,20 @@ throwaway names, all under `bpx-test/`:
 | `source` | a `bpx-test/...` branch, or leave as `bp-dev` |
 | `dry_run` | on prints what it would do; off does it |
 
-Push CI runs on `bpx-test/**` branches, so a test commit can get the green checks the job looks for. Delete the test
-branches and tags afterward, and the draft release a real (not dry) test run leaves. That draft is titled
-"TEST ..." and carries the real list, since test tags are never a starting point.
+The tag has to exist first, on a commit whose `BPVERSION` matches it and whose push checks are green. The tip of
+`bp-dev` usually qualifies:
+
+```bash
+t=bpx-test/v$(git show origin/bp-dev:BPVERSION); git tag $t origin/bp-dev && git push origin refs/tags/$t
+```
+
+Run it with `dry_run` on, then off. Push CI runs on `bpx-test/**` branches, so the two branches a real run creates
+start their own checks on that commit; running the job again meanwhile is fine. Delete the test branches and tags
+afterward, and the draft release a real (not dry) test run leaves. That draft is titled "TEST ..." and carries the
+real list, since test tags are never a starting point.
+
+Test the job this way after any change to `.github/bp_release.py` or `bp-release.yml`, before the next real tag: the
+workflow only runs from the default branch's copy, so a pull request's checks never exercise it.
 
 ## Why it works this way
 
