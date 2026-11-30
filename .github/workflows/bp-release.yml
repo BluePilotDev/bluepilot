@@ -24,12 +24,12 @@ on:
         description: only print what it would do
         type: boolean
         default: true
-      # throwaway names for testing the job; when any is changed, the stable branch and the prefix must start with bpx-test/
+      # throwaway names for testing the job; when any is changed, the current-release branch and the prefix must start with bpx-test/
       source:
         description: branch a new version's commit must be on
         default: bp-dev
-      stable:
-        description: stable branch
+      current:
+        description: branch that follows the highest release
         default: bp-current
       branch_prefix:
         description: version branch prefix
@@ -102,7 +102,7 @@ jobs:
         TAG: ${{ inputs.tag }}  # untrusted: bp_release.py checks it before using it
         DRY_RUN: ${{ inputs.dry_run }}
         SOURCE_BRANCH: ${{ inputs.source }}
-        STABLE_BRANCH: ${{ inputs.stable }}
+        CURRENT_BRANCH: ${{ inputs.current }}
         BRANCH_PREFIX: ${{ inputs.branch_prefix }}
         TAG_PREFIX: ${{ inputs.tag_prefix }}
         GH_TOKEN: ${{ github.token }}
