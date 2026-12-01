@@ -1,4 +1,5 @@
 import pyray as rl
+from openpilot.common.params import Params
 from openpilot.selfdrive.ui.mici.onroad.confidence_ball import ConfidenceBall
 from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus
 # BluePilot: GPU circle shader moved to BP module after upstream removal
@@ -10,6 +11,20 @@ class ConfidenceBallBP(ConfidenceBall):
     self._align_right = align_right
     self._width = width
     self._status_dot_radius = radius
+    self._params = Params()
+    self._show_mads_beam = self._read_show_mads_beam()
+    self._param_counter = 0
+
+  def _read_show_mads_beam(self) -> bool:
+    # get_bool reads False for an unset key; the beam defaults on
+    return bool(self._params.get("BPShowMadsBeam", return_default=True))
+
+  def _update_state(self):
+    super()._update_state()
+    self._param_counter += 1
+    if self._param_counter >= 60:
+      self._param_counter = 0
+      self._show_mads_beam = self._read_show_mads_beam()
 
   def draw_mads_beam(self, x: int, y: int, width: int, height: int, color: rl.Color):
     transparent = rl.Color(color.r, color.g, color.b, 0)
@@ -65,8 +80,13 @@ class ConfidenceBallBP(ConfidenceBall):
     dot_height = bottom_position - (normalized * range_height) + self._status_dot_radius
     dot_height = content_rect.y + dot_height
 
-    # confidence zones
-    if ui_state.status in (UIStatus.LAT_ONLY, UIStatus.LONG_ONLY, UIStatus.ENGAGED) or self._demo:
+    mads_status = ui_state.status in (UIStatus.LAT_ONLY, UIStatus.LONG_ONLY)
+
+    # confidence zones; with the beam off, MADS colors the ball as sunnypilot does
+    if mads_status and not self._show_mads_beam and not self._demo:
+      top_dot_color = bottom_dot_color = self.get_lat_long_dot_color()
+
+    elif mads_status or ui_state.status == UIStatus.ENGAGED or self._demo:
       if self._confidence_filter.x > 0.5:
         top_dot_color = rl.Color(0, 255, 204, 255)
         bottom_dot_color = rl.Color(0, 255, 38, 255)
@@ -93,7 +113,7 @@ class ConfidenceBallBP(ConfidenceBall):
       ball_center_x = content_rect.x + content_rect.width - self._status_dot_radius
 
     # MADS beam (teal bar) only when LAT_ONLY or LONG_ONLY; no bar when ENGAGED
-    if ui_state.status in (UIStatus.LAT_ONLY, UIStatus.LONG_ONLY):
+    if mads_status and self._show_mads_beam:
       color = self.get_lat_long_dot_color()
       color = rl.Color(color.r, color.g, color.b, 150)  # Set alpha for faded background
       self.draw_mads_beam(int(content_rect.x),
