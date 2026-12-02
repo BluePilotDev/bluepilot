@@ -332,6 +332,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     // BluePilot (BPx): BluePilot's own settings
     {"ShowBlindspotOverlay", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"send_hands_free_cluster_msg", {PERSISTENT | BACKUP, BOOL, "0"}},
+    {"BPLaneChangeCluster", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"enable_human_turn_detection", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"lane_change_factor_high", {PERSISTENT | BACKUP, FLOAT, "0.85"}},
     {"pc_blend_ratio_high_C_UI", {PERSISTENT | BACKUP, FLOAT, "0.4"}},

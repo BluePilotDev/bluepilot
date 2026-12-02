@@ -87,6 +87,7 @@ class BluePilotLayout(Widget):
     # Toggle refresh list
     self._refresh_toggles = (
       ("send_hands_free_cluster_msg", self._show_hands_free_ui),
+      ("BPLaneChangeCluster", self._lane_change_cluster),
       ("FordPrefSteerAngleCurvature", self._steer_angle_curvature),
       ("BPCarGps", self._car_gps),
       ("BPDisableLaneLineStatusColor", self._disable_lane_line_status_color),
@@ -129,6 +130,16 @@ class BluePilotLayout(Widget):
       lambda: tr("Display BlueCruise UI on the cluster for supported vehicles."),
       initial_state=self._safe_get_bool(self._params, "send_hands_free_cluster_msg"),
       callback=lambda state: self._toggle_callback(state, "send_hands_free_cluster_msg"),
+      icon="monitoring.png"
+    )
+
+    # Lane changes on the cluster's BlueCruise lane-change display
+    self._lane_change_cluster = toggle_item(
+      lambda: tr("Show Lane Changes on Cluster"),
+      lambda: tr("Show the BlueCruise lane-change arrows and animation on the cluster while BluePilot steers. " +
+                 "Needs Show BlueCruise UI on Cluster. CAN FD Fords. Applies the next time the car starts."),
+      initial_state=self._safe_get_bool(self._params, "BPLaneChangeCluster"),
+      callback=lambda state: self._toggle_callback(state, "BPLaneChangeCluster"),
       icon="monitoring.png"
     )
 
@@ -813,6 +824,7 @@ class BluePilotLayout(Widget):
       ]) +
       _section(tr("Vehicle"), tr("Cluster display, car GPS, 12V battery"), sp_icons + "icon_vehicle.png", [
         self._show_hands_free_ui,
+        self._lane_change_cluster,
         self._steer_angle_curvature,
         self._car_gps,
         self._vbatt_pause_charging,
@@ -1035,6 +1047,9 @@ class BluePilotLayout(Widget):
     pause_lc = fresh["BlinkerPauseLaneChange"] if "BlinkerPauseLaneChange" in fresh else self._safe_get_bool(ui_state.params, "BlinkerPauseLaneChange")
     is_angle = (plat_idx == PrimaryLateralControl.angle)
     is_curv = not is_angle
+    # Lane changes on the cluster need the BlueCruise UI
+    hands_free = fresh.get("send_hands_free_cluster_msg", self._safe_get_bool(ui_state.params, "send_hands_free_cluster_msg"))
+    self._lane_change_cluster.action_item.set_enabled(hands_free)
     # Conditional on BlinkerPauseLaneChange
     self._blinker_min_speed.action_item.set_enabled(pause_lc)
     # Angle-mode items: always visible (Angle Tuning section), grayed out when curvature mode is active
