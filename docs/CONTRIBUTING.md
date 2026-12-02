@@ -1,73 +1,136 @@
-# How to contribute
+# Contributing to BluePilot
 
-Our software is open source so you can solve your own problems without needing help from others. And if you solve a problem and are so kind, you can upstream it for the rest of the world to use. Check out our [post about externalization](https://blog.comma.ai/a-2020-theme-externalization/).
+BluePilot is a Ford-focused fork of [sunnypilot](https://github.com/sunnypilot/sunnypilot), which is a fork of
+[openpilot](https://github.com/commaai/openpilot). It steers and controls the speed of real cars, so the priorities
+are safety, stability, quality and features, in that order ([SAFETY.md](SAFETY.md)).
 
-Development is coordinated through [Discord](https://discord.comma.ai) and GitHub.
+Development is coordinated on GitHub and on the [BluePilot Discord](https://discord.gg/z8KAQ4qrkW). The project's
+website is [bluepilot.dev](https://bluepilot.dev).
 
-### Getting Started
+## Before you write code
 
-* Set up your [development environment](/tools/)
-* Join our [Discord](https://discord.comma.ai)
-* Docs are at https://docs.comma.ai and https://blog.comma.ai
+1. **Find the right repo.** BluePilot is four repos, and Ford steering and Ford car code live outside this one. See
+   [Where a change goes](#where-a-change-goes) below.
+2. **Ask first for anything large.** Open an issue or ask on Discord before a new feature, a new process, new
+   third-party code or a change to driving behavior. A small, tested fix needs no discussion.
+3. **Send upstream fixes upstream.** A bug in sunnypilot's or openpilot's own code is fixed there, and reaches
+   BluePilot with the next sync.
 
-## What contributions are we looking for?
+Two pages to read once:
 
-**openpilot's priorities are [safety](SAFETY.md), stability, quality, and features, in that order.**
-openpilot is part of comma's mission to *solve self-driving cars while delivering shippable intermediaries*, and all development is towards that goal.
+* [How BluePilot is put together](BLUEPILOT_ARCHITECTURE.md): the layers, the UI, the portal, and where to start
+  for common changes.
+* [AGENTS.md](../AGENTS.md): the working rules for people and AI agents: where code goes, how to change an upstream
+  file, the tests, and the mistakes that have already cost someone a PR.
 
-### What gets merged?
+## Where a change goes
 
-The probability of a pull request being merged is a function of its value to the project and the effort it will take us to get it merged.
-If a PR offers *some* value but will take lots of time to get merged, it will be closed.
-Simple, well-tested bug fixes are the easiest to merge, and new features are the hardest to get merged.
+| The change touches | Repo | Open the pull request against |
+|---|---|---|
+| Ford steering: curvature and angle modes, steering messages, steering safety limits, steering settings | [BluePilotDev/bluepilot-lateral](https://github.com/BluePilotDev/bluepilot-lateral) | `main` |
+| Ford car code: speed control, cruise buttons, cluster and HUD messages, car state, fingerprints, Ford panda safety | [ford-op/opendbc](https://github.com/ford-op/opendbc), folder `opendbc/sunnypilot/car/ford/bluepilot/` | `bp-full` |
+| Everything else: the UI, the portal, settings, BluePilot's own processes, the openpilot side of a Ford feature | this repo | `bp-dev` |
 
-All of these are examples of good PRs:
-* typo fix: https://github.com/commaai/openpilot/pull/30678
-* removing unused code: https://github.com/commaai/openpilot/pull/30573
-* simple car model port: https://github.com/commaai/openpilot/pull/30245
-* car brand port: https://github.com/commaai/openpilot/pull/23331
+In this repo the car code appears as the folder `opendbc_repo`. It is a git submodule: a pointer (the **pin**) to one
+commit of ford-op/opendbc `bp-full`. Editing files inside it here does nothing lasting; the change has to be made in
+ford-op/opendbc.
 
-### What doesn't get merged?
+## A Ford feature in two repos
 
-* **style changes**: code is art, and it's up to the author to make it beautiful
-* **500+ line PRs**: clean it up, break it up into smaller PRs, or both
-* **PRs without a clear goal**: every PR must have a singular and clear goal
-* **UI design**: we do not have a good review process for this yet
-* **New features**: We believe openpilot is mostly feature-complete, and the rest is a matter of refinement and fixing bugs. As a result of this, most feature PRs will be immediately closed, however the beauty of open source is that forks can and do offer features that upstream openpilot doesn't.
-* **Negative expected value**: This is a class of PRs that makes an improvement, but the risk or validation costs more than the improvement. The risk can be mitigated by first getting a failing test merged.
+Most Ford features have two halves: car code (reading or sending CAN) in ford-op/opendbc, and an openpilot half here
+(a setting, the UI, something that uses the data). They are two pull requests.
 
-### First contribution
+**Not sure how to split it, or don't have the second repo set up?** Open one pull request here with everything and
+say so. A maintainer will split it. That is better than not sending it.
 
-[Projects / openpilot bounties](https://github.com/orgs/commaai/projects/26/views/1?pane=info) is the best place to get started and goes in-depth on what's expected when working on a bounty.
-There are a lot of bounties that don't require a comma four or a car.
+**The thing that surprises people:** merging car code into `bp-full` does not change what `bp-dev` runs. `bp-dev`
+keeps running the pinned commit until a pull request here moves the pin.
 
-## Pull Requests
+**The steps:**
 
-Pull requests should be against the master branch.
+1. **Car code first, to `bp-full`.** Write it so it does nothing new until the feature's setting is turned on: if
+   the setting is missing, treat it as off, and don't publish any new data until it is on. This matters because the
+   car code can reach `bp-dev` before your second pull request does.
+2. **Then one pull request here** with the setting, the UI, the code that uses the data, **and the pin moved** to
+   your merged `bp-full` commit. The feature switches on when this merges.
 
-A good pull request has all of the following:
-* a clearly stated purpose
-* every line changed directly contributes to the stated purpose
-* verification, i.e. how did you test your PR?
-* justification
-  * if you've optimized something, post benchmarks to prove it's better
-  * if you've improved your car's tuning, post before and after plots
-* passes the CI tests
+**Moving the pin** (step 2), from your branch in this repo:
 
-## Contributing without Code
+```bash
+cd opendbc_repo
+git fetch origin bp-full && git checkout <your merged commit>
+cd ..
+git add opendbc_repo && git commit -m "opendbc_repo: <what it brings in>"
+```
 
-* Report bugs in GitHub issues.
-* Report driving issues in the `#driving-feedback` Discord channel.
-* Consider opting into driver camera uploads to improve the driver monitoring model.
-* Connect your device to Wi-Fi regularly, so that we can pull data for training better driving models.
-* Run the `nightly` branch and report issues. This branch is like `master` but it's built just like a release.
-* Annotate images in the [comma10k dataset](https://github.com/commaai/comma10k).
+**Testing both halves together before anything merges:** push your car-code branch to ford-op/opendbc, point
+`opendbc_repo` at it the same way (`git fetch origin <your branch> && git checkout FETCH_HEAD`), and open the result
+here as a draft pull request. CI runs the pair, and the branch can be installed on a device. Before it leaves draft,
+the car code merges to `bp-full` and you move the pin to the merged commit.
 
-## Contributing Training Data
+**Settings (params) without a boot loop:**
 
-### A guide for forks
+* Every setting is declared in `openpilot/common/params_keys.h`. Reading or writing a name that isn't declared
+  raises an error that stops the process, and at start-up that leaves the device on the boot logo.
+* Car code never reads settings itself. It lists the names it wants, and openpilot passes the values in. A name that
+  isn't declared yet is skipped, so car code merged ahead of its setting is safe as long as it treats "missing" as
+  off.
+* Data going the other way is stricter: a new value the car code publishes needs a matching field in
+  `openpilot/cereal/custom.capnp` on `bp-dev`, or the `card` process stops. Add the field in the same pull request
+  that moves the pin, and keep the car code quiet until its setting is on.
 
-In order for your fork's data to be eligible for the training set:
-* **Your cereal messaging structs must be [compatible](../cereal#custom-forks)**
-* **The definitions of all the stock messaging structs must not change**: Do not change how any of the fields are set, including everything from `selfdriveState.enabled` to `carState.steeringAngleDeg`. Instead, create your own structs and set them however you'd like.
-* **Do not include cars that are not supported in upstream platforms**: Instead, create new opendbc platforms for cars that you'd like to support outside of upstream, even if it's just a trim-level difference.
+The exact files and the reasons are in [AGENTS.md](../AGENTS.md#a-feature-in-two-repos-car-code--openpilot).
+
+## Pull requests
+
+Open pull requests against `bp-dev` and fill in the [template](../.github/pull_request_template.md). The setup guide
+is in [tools/](../tools/).
+
+To update a pull request, merge `bp-dev` into your branch. Don't rebase or force-push: pull requests are squashed on
+merge, and a force-push breaks the review comments.
+
+Everything on GitHub is public. Keep VINs, home or work locations (addresses, coordinates, maps or video near them),
+license plates, Wi-Fi names and any key or token out of pull requests, issues and screenshots.
+
+A pull request that gets merged has:
+
+* **One purpose.** Every changed line serves it. A feature and an unrelated fix are two pull requests.
+* **A description that says why**, what changes for users who leave the feature off, and how it was tested.
+* **All six required checks green**: `build release`, `static analysis`, `unit tests`, `process replay`,
+  `install smoke`, `bluepilot-hooks`. A fork's checks start after a maintainer approves the run.
+* **A `## Validation` checklist** at the end of the description, listing the six checks and any device or drive
+  check, with only the passed ones ticked.
+* **Evidence for driving changes**: the route, the car, the device, and what the logs show. Say plainly what was and
+  wasn't driven. A change to what the car does is off by default unless it fixes existing behavior.
+* **A device check for UI changes**, naming the device. The comma 3X and the comma four run different UI code.
+
+What doesn't get merged:
+
+* **Style-only changes** and reformatting of code that isn't otherwise being changed.
+* **Large pull requests.** Past a few hundred lines, split it.
+* **Pull requests without one clear goal.**
+* **Changes to upstream's files that could live in BluePilot's own folders**, or that belong upstream.
+* **Risk that outweighs the gain**: an improvement that would cost more to validate than it is worth. A failing
+  test merged first lowers that cost.
+* **Code the author can't explain**, however it was written.
+
+## Using AI tools
+
+AI tools are welcome under the [AI policy](AI_POLICY.md): understand and test everything you submit, and disclose
+AI help with an `Assisted-by:` line in the commit message.
+
+One exception: BluePilot does not accept code written by Gemini models other than Gemini 4 Neon, because of their
+hallucination rate. Those models can still write text for people, such as a pull request description or
+documentation.
+
+## Contributing without code
+
+* Report bugs in [GitHub issues](https://github.com/BluePilotDev/bluepilot/issues) with your car, model year, device,
+  BluePilot version and, for a driving problem, the route.
+* Test a new build before it is released and report what you find. Owners of Fords the maintainers don't drive are
+  the only way those cars get checked.
+
+## Thanks
+
+BluePilot exists because comma and sunnypilot publish their work. Improvements that help every car belong upstream
+with them.

@@ -8,7 +8,6 @@ Requires: websockets (for real-time updates, graceful fallback if not available)
 
 import os
 import sys
-import subprocess
 import importlib.util
 
 def check_file(path, description):
@@ -80,7 +79,7 @@ def main():
     # Check params system (optional)
     print("System Integration:")
     try:
-        from common.params import Params
+        from openpilot.common.params import Params
         params = Params()
         print("✓ Params system available")
 
@@ -91,7 +90,7 @@ def main():
                 print(f"✓ BPPortalPort = {port}")
             else:
                 print("  BPPortalPort not set (will default to 8088)")
-        except:
+        except Exception:
             print("  BPPortalPort not set (will default to 8088)")
 
     except ImportError:
@@ -117,7 +116,7 @@ def main():
         print("4. WebSocket server runs on port 8089 (auto-started)")
         print()
         print("For local testing:")
-        print("  python3 bluepilot/test_web_routes.py")
+        print("  python3 -m bluepilot.backend.bp_portal")
     else:
         print("✗ Setup incomplete - some files or dependencies are missing")
         print()

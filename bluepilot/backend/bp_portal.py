@@ -16,15 +16,16 @@ All utility functions have been modularized into dedicated modules.
 
 import os
 import json
+import importlib.util
 import mimetypes
 import subprocess
 import sys
-import shutil
 import time
 import signal
 import atexit
 from pathlib import Path
-from datetime import datetime, timedelta, timezone
+from typing import override
+from datetime import datetime, timedelta, UTC
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 import logging
@@ -38,6 +39,11 @@ try:
 except ImportError:
     psutil = None
 
+# Add parent directory to path for imports
+sys.path.append(os.path.join(os.path.dirname(__file__), "../.."))
+
+from bluepilot.backend.portal_log import portal_file_handler
+
 # Configure logging
 log_file = "/tmp/bp_portal.log"
 try:
@@ -45,25 +51,23 @@ try:
     root_logger = logging.getLogger()
     for handler in root_logger.handlers[:]:
         root_logger.removeHandler(handler)
-    
+
     # Create file handler
-    file_handler = logging.FileHandler(log_file, mode='a')
-    file_handler.setLevel(logging.INFO)
-    file_handler.setFormatter(logging.Formatter('%(asctime)s %(levelname)s [%(name)s]: %(message)s'))
-    
+    file_handler = portal_file_handler(log_file)
+
     # Create console handler
     console_handler = logging.StreamHandler()
     console_handler.setLevel(logging.INFO)
     console_handler.setFormatter(logging.Formatter('%(levelname)s [%(name)s]: %(message)s'))
-    
+
     # Configure root logger
     root_logger.setLevel(logging.INFO)
     root_logger.addHandler(file_handler)
     root_logger.addHandler(console_handler)
-    
+
     logger = logging.getLogger(__name__)
     logger.info(f"Logging configured - file: {log_file}")
-except Exception as e:
+except Exception:
     # Fallback to basic config if file logging fails
     logging.basicConfig(
         level=logging.INFO,
@@ -71,10 +75,7 @@ except Exception as e:
         force=True
     )
     logger = logging.getLogger(__name__)
-    logger.error(f"Failed to configure file logging: {e}")
-
-# Add parent directory to path for imports
-sys.path.append(os.path.join(os.path.dirname(__file__), "../.."))
+    logger.exception("Failed to configure file logging")
 
 # ============================================================================
 # Import All Modular Components
@@ -141,8 +142,9 @@ from bluepilot.backend.system import get_system_metrics
 
 # Params management
 from bluepilot.backend.params.params_manager import (
-    get_all_params, get_params_by_category, get_param_value,
-    set_param_value, search_params, READONLY_PARAMS, CRITICAL_PARAMS
+    get_all_params, get_param_value,
+    set_param_value, search_params, READONLY_PARAMS, CRITICAL_PARAMS,
+    backup_param_keys, export_backup_params, restore_backup_params
 )
 from bluepilot.backend.params.params_watcher import ParamsWatcher
 
@@ -154,7 +156,6 @@ from bluepilot.backend.cache import (
 # Storage and preservation
 from bluepilot.backend.storage import (
     get_cached_deletion_data,
-    check_route_preserve_status, set_route_preserve,
     clear_deletion_data_cache,
 )
 
@@ -188,52 +189,6 @@ from bluepilot.backend.params.params_manager import Params
 params = Params()
 
 
-def restart_ui_process():
-    """Attempt to restart the UI process by signaling the running binary."""
-    process_names = {'ui', 'bluepilot-ui', 'bp-ui'}
-
-    if psutil:
-        try:
-            targets = []
-            for proc in psutil.process_iter(['pid', 'name', 'cmdline']):
-                name = (proc.info.get('name') or '').lower()
-                cmdline = ' '.join(proc.info.get('cmdline') or [])
-                if name in process_names or 'selfdrive/ui' in cmdline or 'bluepilot-ui' in cmdline:
-                    targets.append(proc)
-
-            if targets:
-                for proc in targets:
-                    try:
-                        logger.info(f"Sending SIGINT to UI process {proc.pid} ({proc.info.get('name')})")
-                        proc.send_signal(signal.SIGINT)
-                    except (psutil.NoSuchProcess, psutil.AccessDenied) as exc:
-                        logger.warning(f"Failed to signal UI process {proc.pid}: {exc}")
-                return True, 'Restart signal sent to UI process'
-        except Exception as exc:
-            logger.warning(f"psutil UI restart attempt failed: {exc}")
-
-    # Fallback to pkill if psutil is unavailable or no process matched
-    try:
-        result = subprocess.run(
-            ['pkill', '-2', '-f', 'selfdrive/ui'],
-            capture_output=True,
-            text=True,
-            timeout=3
-        )
-        if result.returncode == 0:
-            logger.info('pkill successfully signaled UI process')
-            return True, 'Restart signal sent via pkill'
-        if result.returncode == 1:
-            logger.warning('pkill could not find a UI process to signal')
-            return False, 'UI process not found'
-        logger.warning(f"pkill returned unexpected code {result.returncode}: {result.stderr.strip()}")
-    except FileNotFoundError:
-        logger.warning('pkill not available for UI restart fallback')
-    except Exception as exc:
-        logger.error(f"Failed to invoke pkill for UI restart: {exc}")
-
-    return False, 'Unable to signal UI process'
-
 # Disk space deletion thresholds
 try:
     from openpilot.system.loggerd.deleter import MIN_BYTES, MIN_PERCENT
@@ -258,15 +213,13 @@ def broadcast_websocket_event(event_type, data=None):
     if broadcaster:
         try:
             broadcaster.broadcast(event_type, data)
-        except Exception as e:
-            logger.error(f"Error broadcasting WebSocket event {event_type}: {e}")
+        except Exception:
+            logger.exception(f"Error broadcasting WebSocket event {event_type}")
 
 
 async def websocket_handler(websocket):
     """Handle WebSocket connections (thread-safe)"""
-    try:
-        import websockets
-    except ImportError:
+    if importlib.util.find_spec("websockets") is None:
         logger.error("websockets not available in handler")
         return
 
@@ -379,7 +332,7 @@ async def start_websocket_server():
                         retry_count += 1
                         await asyncio.sleep(1)
                     else:
-                        logger.error(f"Failed to free port {WEBSOCKET_PORT}")
+                        logger.error(f"Failed to free port {WEBSOCKET_PORT}")  # noqa: TRY400 - expected failure: port in use, the message says it all
                         raise
                 else:
                     raise
@@ -396,9 +349,7 @@ async def start_websocket_server():
 
 def start_websocket_server_thread():
     """Start WebSocket server in a separate thread (thread-safe)"""
-    try:
-        import websockets
-    except ImportError:
+    if importlib.util.find_spec("websockets") is None:
         logger.warning("WebSocket server thread not started - websockets library not available")
         return
 
@@ -441,9 +392,9 @@ class ReuseAddressHTTPServer(ThreadingHTTPServer):
 class WebRoutesHandler(BaseHTTPRequestHandler):
     """HTTP request handler for web routes server"""
 
+    @override
     def log_message(self, format, *args):
         """Override to use logger - log at DEBUG level to reduce verbosity"""
-        pass
         # logger.debug(f"{self.address_string()} - {format % args}")
 
     def send_cors_headers(self):
@@ -612,12 +563,12 @@ class WebRoutesHandler(BaseHTTPRequestHandler):
                         break
                     self.wfile.write(chunk)
                     remaining -= len(chunk)
-        except (IOError, OSError) as e:
-            logger.error(f"Error sending file {filepath}: {e}")
+        except OSError as e:
+            logger.error(f"Error sending file {filepath}: {e}")  # noqa: TRY400 - expected failure: client disconnect or unreadable file
             # Connection might be broken, don't try to send error response
             return
-        except Exception as e:
-            logger.error(f"Unexpected error sending file {filepath}: {e}")
+        except Exception:
+            logger.exception(f"Unexpected error sending file {filepath}")
             return
 
     def send_remuxed_hevc(self, hevc_path, route_base, segment_num, camera, debug_mode=False):
@@ -773,7 +724,7 @@ class WebRoutesHandler(BaseHTTPRequestHandler):
 
                     # Exit -9 (SIGKILL) means the process was killed, possibly by OOM killer or cleanup
                     if process.returncode == -9:
-                        logger.error(f"FFmpeg was killed (exit -9) - likely out of memory")
+                        logger.error("FFmpeg was killed (exit -9) - likely out of memory")
                         logger.error(f"HEVC file: {hevc_path}, size: {os.path.getsize(hevc_path) / (1024*1024):.1f}MB")
                         logger.error("This can happen if:")
                         logger.error("  1. System is out of memory (check dmesg for OOM killer messages)")
@@ -807,7 +758,7 @@ class WebRoutesHandler(BaseHTTPRequestHandler):
             return
 
         except FileNotFoundError:
-            logger.error("FFmpeg not found - install with: apt-get install ffmpeg")
+            logger.error("FFmpeg not found - install with: apt-get install ffmpeg")  # noqa: TRY400 - expected failure: ffmpeg is not installed
             self.send_json_response({
                 'error': 'FFmpeg not installed on server',
                 'details': 'Video conversion tool is not available',
@@ -826,12 +777,12 @@ class WebRoutesHandler(BaseHTTPRequestHandler):
                     logger.debug(f"Error cleaning up cache file: {cleanup_err}")
 
             # Try to serve raw HEVC as fallback
-            logger.warning(f"Remuxing failed, attempting to serve raw HEVC as fallback")
+            logger.warning("Remuxing failed, attempting to serve raw HEVC as fallback")
             try:
                 self.send_file_response(hevc_path, 'video/mp4; codecs="hev1"')
                 return
             except Exception as fallback_error:
-                logger.error(f"Fallback to raw HEVC also failed: {fallback_error}")
+                logger.exception("Fallback to raw HEVC also failed")
                 self.send_json_response({
                     'error': 'Video conversion failed',
                     'details': str(e),
@@ -998,7 +949,7 @@ class WebRoutesHandler(BaseHTTPRequestHandler):
                     # Get system uptime
                     uptime_seconds = 0
                     try:
-                        with open('/proc/uptime', 'r') as f:
+                        with open('/proc/uptime') as f:
                             uptime_seconds = int(float(f.read().split()[0]))
                     except Exception as e:
                         logger.debug(f"Could not read uptime: {e}")
@@ -1076,7 +1027,7 @@ class WebRoutesHandler(BaseHTTPRequestHandler):
                     try:
                         bp_version_path = os.path.join(os.path.dirname(__file__), '../../BPVERSION')
                         if os.path.exists(bp_version_path):
-                            with open(bp_version_path, 'r') as f:
+                            with open(bp_version_path) as f:
                                 device_info['bp_version'] = f.read().strip()
                         else:
                             device_info['bp_version'] = None
@@ -1088,10 +1039,9 @@ class WebRoutesHandler(BaseHTTPRequestHandler):
                     try:
                         op_version_path = os.path.join(os.path.dirname(__file__), '../../common/version.h')
                         if os.path.exists(op_version_path):
-                            with open(op_version_path, 'r') as f:
+                            with open(op_version_path) as f:
                                 content = f.read()
                                 # Extract version from #define COMMA_VERSION "0.10.1"
-                                import re
                                 match = re.search(r'#define\s+COMMA_VERSION\s+"([^"]+)"', content)
                                 if match:
                                     device_info['op_version'] = match.group(1)
@@ -1107,10 +1057,9 @@ class WebRoutesHandler(BaseHTTPRequestHandler):
                     try:
                         sp_version_path = os.path.join(os.path.dirname(__file__), '../../sunnypilot/common/version.h')
                         if os.path.exists(sp_version_path):
-                            with open(sp_version_path, 'r') as f:
+                            with open(sp_version_path) as f:
                                 content = f.read()
                                 # Extract version from #define SUNNYPILOT_VERSION "2025.003.000"
-                                import re
                                 match = re.search(r'#define\s+SUNNYPILOT_VERSION\s+"([^"]+)"', content)
                                 if match:
                                     device_info['sp_version'] = match.group(1)
@@ -1146,16 +1095,12 @@ class WebRoutesHandler(BaseHTTPRequestHandler):
                     connection_type = get_connection_type()
                     wifi_ip = get_wifi_ip()
                     all_wifi_ips = get_all_wifi_ips()
-                    try:
-                        tethering_enabled = params.get_bool("EnableTethering")
-                    except Exception:
-                        tethering_enabled = False
 
                     # Server uptime
                     try:
                         import psutil
                         process = psutil.Process(os.getpid())
-                        uptime_seconds = time.time() - process.create_time()
+                        uptime_seconds = time.time() - process.create_time()  # noqa: TID251 - compared with psutil's wall-clock create_time()
                     except Exception as e:
                         logger.debug(f"Could not get uptime: {e}")
                         uptime_seconds = int(server_state.get_server_uptime())
@@ -1183,7 +1128,6 @@ class WebRoutesHandler(BaseHTTPRequestHandler):
                         'wifi_ip': wifi_ip,
                         'wifi_available': wifi_ip is not None,
                         'all_wifi_ips': [{'interface': iface, 'ip': ip} for iface, ip in all_wifi_ips],
-                        'tethering_enabled': tethering_enabled,
                         'port': int(params.get("BPPortalPort") or "8088")
                     },
                     'clients': {
@@ -1273,11 +1217,11 @@ class WebRoutesHandler(BaseHTTPRequestHandler):
                     # Limit file size to 100KB for safety
                     if file_size > 100 * 1024:
                         # Read only the last 100KB
-                        with open(crash_file, 'r', encoding='utf-8', errors='replace') as f:
+                        with open(crash_file, encoding='utf-8', errors='replace') as f:
                             f.seek(max(0, file_size - 100 * 1024))
                             content = f.read()
                     else:
-                        with open(crash_file, 'r', encoding='utf-8', errors='replace') as f:
+                        with open(crash_file, encoding='utf-8', errors='replace') as f:
                             content = f.read()
 
                     # Parse the error content to extract useful info
@@ -1356,21 +1300,6 @@ class WebRoutesHandler(BaseHTTPRequestHandler):
                     })
                 except Exception as e:
                     logger.exception("Error getting params")
-                    self.send_json_response({
-                        'success': False,
-                        'error': str(e)
-                    }, 500)
-
-            elif path == '/api/params/categories':
-                # Get parameters organized by category
-                try:
-                    categorized = get_params_by_category(params)
-                    self.send_json_response({
-                        'success': True,
-                        'categories': categorized
-                    })
-                except Exception as e:
-                    logger.exception("Error getting params by category")
                     self.send_json_response({
                         'success': False,
                         'error': str(e)
@@ -1610,7 +1539,7 @@ class WebRoutesHandler(BaseHTTPRequestHandler):
                     cache_file = os.path.join(METRICS_CACHE, f"{route_base}.json")
                     try:
                         if os.path.exists(cache_file):
-                            with open(cache_file, 'r') as f:
+                            with open(cache_file) as f:
                                 cached_data = json.load(f)
 
                             cached_data['start_location'] = start_location
@@ -1676,13 +1605,13 @@ class WebRoutesHandler(BaseHTTPRequestHandler):
                 route_start_dt = parse_route_datetime(route_base)
                 if route_start_dt is not None:
                     # Treat stored timestamps as UTC for consistent program-date markers
-                    route_start_dt = route_start_dt.replace(tzinfo=timezone.utc)
+                    route_start_dt = route_start_dt.replace(tzinfo=UTC)
                 else:
                     try:
                         first_seg_path = segments[0]['path']
                         route_start_dt = datetime.fromtimestamp(
                             os.path.getmtime(first_seg_path),
-                            tz=timezone.utc
+                            tz=UTC
                         )
                     except Exception:
                         route_start_dt = None
@@ -2059,7 +1988,7 @@ class WebRoutesHandler(BaseHTTPRequestHandler):
                             continue
 
                         try:
-                            with open(panel_file, 'r') as f:
+                            with open(panel_file) as f:
                                 panel_data = json.load(f)
                                 panel_data_map[panel_file.stem] = {
                                     'id': panel_file.stem,  # e.g., 'bp_device_panel'
@@ -2101,7 +2030,7 @@ class WebRoutesHandler(BaseHTTPRequestHandler):
                         self.send_json_response({'success': False, 'error': 'Panel not found'}, 404)
                         return
 
-                    with open(panel_file, 'r') as f:
+                    with open(panel_file) as f:
                         panel_data = json.load(f)
 
                     self.send_json_response({
@@ -2142,7 +2071,7 @@ class WebRoutesHandler(BaseHTTPRequestHandler):
                     # Parse CarParams if available
                     if param_exists("CarParams"):
                         try:
-                            from cereal import car
+                            from opendbc.car.structs import car
                             car_params_bytes = params.get("CarParams")
                             car_params = car.CarParams.from_bytes(car_params_bytes)
 
@@ -2174,7 +2103,7 @@ class WebRoutesHandler(BaseHTTPRequestHandler):
                     icbm_available = False
                     if param_exists("CarParamsSP"):
                         try:
-                            from cereal import custom
+                            from openpilot.cereal import custom
                             car_params_sp_bytes = params.get("CarParamsSP")
                             car_params_sp = custom.CarParamsSP.from_bytes(car_params_sp_bytes)
                             icbm_available = car_params_sp.intelligentCruiseButtonManagementAvailable
@@ -2204,35 +2133,13 @@ class WebRoutesHandler(BaseHTTPRequestHandler):
             elif path == '/api/params/backup':
                 # Get only params with BACKUP flag for backup/restore
                 try:
-                    # Get all params with their metadata (including attributes)
-                    all_params = get_all_params(params)
-
-                    # Filter to only params with BACKUP attribute and extract their values
-                    backup_data = {}
-                    backup_keys = []
-
-                    for key, param_entry in all_params.items():
-                        attributes = param_entry.get('attributes', [])
-                        if 'BACKUP' in attributes:
-                            backup_keys.append(key)
-                            value = param_entry.get('value')
-
-                            # Store value for backup
-                            if value is not None:
-                                # Check if it's already a dict with _binary flag
-                                if isinstance(value, dict) and value.get('_binary'):
-                                    backup_data[key] = value
-                                elif isinstance(value, (str, int, float, bool)):
-                                    backup_data[key] = value
-                                else:
-                                    # For other types, store as JSON string
-                                    backup_data[key] = json.dumps(value)
+                    backup_data = export_backup_params(params)
 
                     self.send_json_response({
                         'success': True,
                         'params': backup_data,
                         'count': len(backup_data),
-                        'backup_params_list': sorted(backup_keys)
+                        'backup_params_list': backup_param_keys()
                     })
 
                 except Exception as e:
@@ -2243,7 +2150,7 @@ class WebRoutesHandler(BaseHTTPRequestHandler):
                 # Get favorite settings from file
                 try:
                     if os.path.exists(FAVORITE_SETTINGS_FILE):
-                        with open(FAVORITE_SETTINGS_FILE, 'r') as f:
+                        with open(FAVORITE_SETTINGS_FILE) as f:
                             favorites = json.load(f)
                         self.send_json_response({
                             'success': True,
@@ -2256,7 +2163,7 @@ class WebRoutesHandler(BaseHTTPRequestHandler):
                             'favorites': []
                         })
                 except json.JSONDecodeError as e:
-                    logger.error(f"Error parsing favorites file: {e}")
+                    logger.error(f"Error parsing favorites file: {e}")  # noqa: TRY400 - expected failure: bad JSON in the favorites file
                     self.send_json_response({
                         'success': True,
                         'favorites': []
@@ -2274,7 +2181,8 @@ class WebRoutesHandler(BaseHTTPRequestHandler):
                     cached_stats = None
                     try:
                         cached_stats_data = params.get("ApiCache_DriveStats")
-                        logger.info(f"ApiCache_DriveStats: type={type(cached_stats_data)}, exists={cached_stats_data is not None}, len={len(cached_stats_data) if cached_stats_data else 0}")
+                        logger.info(f"ApiCache_DriveStats: type={type(cached_stats_data)}, exists={cached_stats_data is not None}, "
+                                    + f"len={len(cached_stats_data) if cached_stats_data else 0}")
 
                         # Handle both cases: bytes (fallback Params) and dict (openpilot Params with auto-deserialization)
                         if isinstance(cached_stats_data, dict):
@@ -2297,10 +2205,10 @@ class WebRoutesHandler(BaseHTTPRequestHandler):
                         all_routes = cached_stats.get('all', {}).get('routes', 0)
                         all_distance = cached_stats.get('all', {}).get('distance', 0)
                         all_minutes = cached_stats.get('all', {}).get('minutes', 0)
-                        
+
                         # Check if cached stats have actual data (not all zeros)
                         has_data = (all_routes > 0) or (all_distance > 0) or (all_minutes > 0)
-                        
+
                         if has_data:
                             logger.info(f"Using cached drive stats: {all_routes} routes, {all_distance} miles, {all_minutes} minutes")
                             # Parse response (format: {all: {routes, distance, minutes}, week: {...}})
@@ -2339,35 +2247,35 @@ class WebRoutesHandler(BaseHTTPRequestHandler):
                             self.send_json_response(result)
                             return
                         else:
-                            logger.info(f"Cached stats exist but are empty (all zeros), will fetch from API")
+                            logger.info("Cached stats exist but are empty (all zeros), will fetch from API")
                     else:
                         logger.info("No cached stats found, will fetch from API")
 
                     # No cached data available - try fetching from Comma API first, then calculate from routes as fallback
                     logger.info("No cached drive stats in ApiCache_DriveStats param, attempting to fetch from Comma API...")
-                    
+
                     # Try fetching from Comma API (same as Qt widget does)
                     try:
                         from openpilot.common.api import api_get, Api
                         from openpilot.system.athena.registration import UNREGISTERED_DONGLE_ID
-                        
+
                         dongle_id = params.get("DongleId")
                         # Handle bytes vs string
                         if isinstance(dongle_id, bytes):
                             dongle_id = dongle_id.decode('utf-8').strip()
-                        
+
                         logger.info(f"Attempting API fetch - DongleId: {dongle_id[:10]}..., Is registered: {dongle_id and dongle_id != UNREGISTERED_DONGLE_ID}")
-                        
+
                         if dongle_id and dongle_id != UNREGISTERED_DONGLE_ID:
                             try:
                                 # Use Api directly instead of get_token helper to avoid cached time validation
                                 # The Api class will handle token generation internally
                                 api = Api(dongle_id)
                                 identity_token = api.get_token()
-                                logger.info(f"Got identity token, fetching stats from API...")
+                                logger.info("Got identity token, fetching stats from API...")
                                 response = api_get(f"v1.1/devices/{dongle_id}/stats", access_token=identity_token, timeout=10)
                                 logger.info(f"API response status: {response.status_code}")
-                                
+
                                 if response.status_code == 200:
                                     api_data = response.json()
                                     # Cache the response in ApiCache_DriveStats param (same format as Qt widget expects)
@@ -2381,10 +2289,10 @@ class WebRoutesHandler(BaseHTTPRequestHandler):
                                         try:
                                             params.put("ApiCache_DriveStats", json.dumps(api_data))
                                             logger.info(f"Successfully cached drive stats (as JSON string): {api_data.get('all', {}).get('routes', 0)} routes")
-                                        except Exception as cache_error2:
-                                            logger.error(f"Failed to cache drive stats: {cache_error2}")
+                                        except Exception:
+                                            logger.exception("Failed to cache drive stats")
                                     logger.info(f"Successfully fetched drive stats from Comma API: {api_data.get('all', {}).get('routes', 0)} routes")
-                                    
+
                                     # Parse and return the data
                                     def convert_api_stats(stats_data):
                                         """Convert API stats to frontend format"""
@@ -2393,10 +2301,10 @@ class WebRoutesHandler(BaseHTTPRequestHandler):
                                         duration_minutes = stats_data.get('minutes', 0)
                                         duration_seconds = duration_minutes * 60
                                         routes = stats_data.get('routes', 0)
-                                        
+
                                         # Calculate average speed if we have both distance and duration
                                         avg_speed_ms = distance_meters / duration_seconds if duration_seconds > 0 else 0
-                                        
+
                                         return {
                                             'routes': routes,
                                             'distance': distance_meters,
@@ -2405,10 +2313,10 @@ class WebRoutesHandler(BaseHTTPRequestHandler):
                                             'durationMinutes': duration_minutes,
                                             'averageSpeed': avg_speed_ms,  # m/s
                                         }
-                                    
+
                                     all_stats = convert_api_stats(api_data.get('all', {}))
                                     week_stats = convert_api_stats(api_data.get('week', {}))
-                                    
+
                                     result = {
                                         'success': True,
                                         'all': all_stats,
@@ -2416,7 +2324,7 @@ class WebRoutesHandler(BaseHTTPRequestHandler):
                                         'source': 'comma_api',
                                         'timestamp': datetime.now().isoformat()
                                     }
-                                    
+
                                     self.send_json_response(result)
                                     return
                                 else:
@@ -2430,18 +2338,18 @@ class WebRoutesHandler(BaseHTTPRequestHandler):
                         logger.error(f"Could not import API helpers: {e}", exc_info=True)
                     except Exception as api_error:
                         logger.error(f"Error fetching drive stats from Comma API: {api_error}", exc_info=True)
-                    
+
                     # Fallback: calculate from routes
                     logger.info("Comma API fetch failed or unavailable, calculating from routes...")
-                    
+
                     try:
                         # Get all routes
                         all_routes = scan_routes()
                         logger.info(f"Found {len(all_routes)} routes to aggregate")
-                        
+
                         # Calculate cutoff for "week" stats (7 days ago)
-                        week_cutoff = datetime.now(timezone.utc) - timedelta(days=7)
-                        
+                        week_cutoff = datetime.now(UTC) - timedelta(days=7)
+
                         # Aggregate stats
                         all_time_stats = {
                             'routes': 0,
@@ -2453,28 +2361,28 @@ class WebRoutesHandler(BaseHTTPRequestHandler):
                             'distance': 0.0,  # miles
                             'duration': 0.0,  # seconds
                         }
-                        
+
                         for route in all_routes:
                             route_base = route.get('baseName')
                             if not route_base:
                                 continue
-                            
+
                             # Get cached drive stats for this route
                             route_stats = get_route_drive_stats_cached_only(route_base)
                             if not route_stats:
                                 # Skip routes without cached stats
                                 continue
-                            
+
                             # Extract distance and duration from route stats
                             # route_stats format: {distance: miles, duration: seconds, ...}
                             route_distance = route_stats.get('distance', 0)  # miles
                             route_duration = route_stats.get('duration', 0)  # seconds
-                            
+
                             # Add to all-time stats
                             all_time_stats['routes'] += 1
                             all_time_stats['distance'] += route_distance
                             all_time_stats['duration'] += route_duration
-                            
+
                             # Check if route is within last week
                             route_timestamp = route.get('timestamp')
                             if route_timestamp:
@@ -2487,7 +2395,7 @@ class WebRoutesHandler(BaseHTTPRequestHandler):
                                         week_stats['duration'] += route_duration
                                 except (ValueError, AttributeError) as e:
                                     logger.debug(f"Could not parse route timestamp {route_timestamp}: {e}")
-                        
+
                         # Convert to frontend format
                         def convert_calculated_stats(stats_data):
                             """Convert calculated stats to frontend format"""
@@ -2496,10 +2404,10 @@ class WebRoutesHandler(BaseHTTPRequestHandler):
                             duration_seconds = stats_data.get('duration', 0)
                             duration_minutes = duration_seconds / 60
                             routes = stats_data.get('routes', 0)
-                            
+
                             # Calculate average speed if we have both distance and duration
                             avg_speed_ms = distance_meters / duration_seconds if duration_seconds > 0 else 0
-                            
+
                             return {
                                 'routes': routes,
                                 'distance': distance_meters,
@@ -2508,14 +2416,14 @@ class WebRoutesHandler(BaseHTTPRequestHandler):
                                 'durationMinutes': duration_minutes,
                                 'averageSpeed': avg_speed_ms,  # m/s
                             }
-                        
+
                         all_stats = convert_calculated_stats(all_time_stats)
                         week_stats_formatted = convert_calculated_stats(week_stats)
-                        
+
                         logger.info(f"Calculated aggregate stats: {all_time_stats['routes']} routes, "
-                                  f"{round(all_time_stats['distance'], 1)} miles, "
-                                  f"{round(all_time_stats['duration'] / 3600, 1)} hours")
-                        
+                                  + f"{round(all_time_stats['distance'], 1)} miles, "
+                                  + f"{round(all_time_stats['duration'] / 3600, 1)} hours")
+
                         result = {
                             'success': True,
                             'all': all_stats,
@@ -2523,14 +2431,14 @@ class WebRoutesHandler(BaseHTTPRequestHandler):
                             'source': 'calculated_from_routes',
                             'timestamp': datetime.now().isoformat()
                         }
-                        
+
                         self.send_json_response(result)
                         return
-                        
+
                     except Exception as calc_error:
                         logger.error(f"Error calculating drive stats from routes: {calc_error}", exc_info=True)
                         # Fall through to return zeros if calculation fails
-                    
+
                     # If calculation failed or no routes found, return zeros
                     logger.debug("Could not calculate stats from routes, returning zeros")
                     zero_stats = {
@@ -2615,7 +2523,7 @@ class WebRoutesHandler(BaseHTTPRequestHandler):
                         return
 
                     try:
-                        with open(abs_path, 'r', encoding='utf-8') as f:
+                        with open(abs_path, encoding='utf-8') as f:
                             content = f.read()
 
                         self.send_json_response({
@@ -2626,7 +2534,7 @@ class WebRoutesHandler(BaseHTTPRequestHandler):
                         })
                     except UnicodeDecodeError:
                         # Try reading as binary if UTF-8 fails
-                        with open(abs_path, 'r', encoding='latin-1') as f:
+                        with open(abs_path, encoding='latin-1') as f:
                             content = f.read()
 
                         self.send_json_response({
@@ -2712,7 +2620,7 @@ class WebRoutesHandler(BaseHTTPRequestHandler):
 
         if info is None:
             thread_active = server_state.get_route_export_thread(key) is not None
-            now = time.time()
+            now = time.time()  # noqa: TID251 - wall-clock timestamp, not elapsed time
             info = {
                 'status': 'processing' if thread_active else 'idle',
                 'message': 'Preparing video' if thread_active else 'Ready to generate video',
@@ -2916,8 +2824,8 @@ class WebRoutesHandler(BaseHTTPRequestHandler):
                     try:
                         os.remove(export_path)
                         logger.info(f"Cleaned up cancelled export: {export_path}")
-                    except Exception as e:
-                        logger.error(f"Failed to clean up export file: {e}")
+                    except Exception:
+                        logger.exception("Failed to clean up export file")
 
                 self.send_json_response({'status': 'cancelled', 'message': 'Export cancelled'})
                 return
@@ -2994,47 +2902,6 @@ class WebRoutesHandler(BaseHTTPRequestHandler):
                 payload, _ = self.build_route_export_status(route_base, camera)
                 self.send_json_response(payload)
                 return
-
-            elif path.startswith('/api/preserve/'):
-                # Preserve/unpreserve a route using preserve xattr with disk space checking
-                route_base = path.split('/api/preserve/')[1].strip('/')
-
-                # Check current preserve status
-                currently_preserved = check_route_preserve_status(route_base)
-
-                # Toggle preserve status
-                preserve = not currently_preserved
-
-                # Set or remove preserve xattr (includes disk space checks)
-                result = set_route_preserve(route_base, preserve)
-
-                if result['success']:
-                    is_preserved = preserve
-
-                    # Include disk space info in response
-                    disk_info = get_disk_space_info()
-
-                    self.send_json_response({
-                        'success': True,
-                        'isPreserved': is_preserved,
-                        'affected_segments': result.get('affected_segments', 0),
-                        'message': result.get('message'),
-                        'disk_space': disk_info
-                    })
-
-                    # Broadcast WebSocket event
-                    event_type = WebSocketEvent.ROUTE_PRESERVED if is_preserved else WebSocketEvent.ROUTE_UNPRESERVED
-                    broadcast_websocket_event(event_type, {
-                        'route_base': route_base,
-                        'is_preserved': is_preserved,
-                        'disk_space': disk_info
-                    })
-
-                    # Broadcast disk space update (preserved segments changed)
-                    broadcast_websocket_event(WebSocketEvent.DISK_UPDATED, {})
-                else:
-                    # Return error from set_route_preserve
-                    self.send_json_response(result, 400 if 'disk space' in result.get('error', '').lower() else 500)
 
             elif path == '/api/params/set':
                 # Set parameter value
@@ -3115,52 +2982,14 @@ class WebRoutesHandler(BaseHTTPRequestHandler):
                         }, 400)
                         return
 
-                    # Use centralized attributes cache to get list of valid BACKUP params
-                    from bluepilot.backend.params.params_manager import _load_param_attributes_cache
+                    result = restore_backup_params(params_data, params, onroad=is_onroad())
+                    for param_key in result['restored']:
+                        broadcast_websocket_event(WebSocketEvent.PARAM_UPDATED, {
+                            'key': param_key,
+                            'value': params_data[param_key]
+                        })
 
-                    attributes_cache = _load_param_attributes_cache()
-                    backup_params = {key for key, attrs in attributes_cache.items() if 'BACKUP' in attrs}
-
-                    restored = []
-                    failed = []
-                    skipped = []
-
-                    for param_key, param_value in params_data.items():
-                        # Only restore params that have BACKUP flag
-                        if param_key not in backup_params:
-                            skipped.append(param_key)
-                            logger.warning(f"Skipping {param_key}: not a BACKUP param")
-                            continue
-
-                        try:
-                            # Handle binary data
-                            if isinstance(param_value, dict) and param_value.get('_binary'):
-                                import base64
-                                value = base64.b64decode(param_value['data'])
-                                params.put(param_key, value)
-                            else:
-                                # String value
-                                params.put(param_key, str(param_value))
-
-                            restored.append(param_key)
-
-                            # Broadcast param change
-                            broadcast_websocket_event(WebSocketEvent.PARAM_UPDATED, {
-                                'key': param_key,
-                                'value': param_value
-                            })
-
-                        except Exception as e:
-                            logger.error(f"Failed to restore param {param_key}: {e}")
-                            failed.append({'param': param_key, 'error': str(e)})
-
-                    self.send_json_response({
-                        'success': len(failed) == 0,
-                        'restored': restored,
-                        'failed': failed,
-                        'skipped': skipped,
-                        'count': len(restored)
-                    })
+                    self.send_json_response(result, 503 if 'error' in result else 200)
 
                 except json.JSONDecodeError:
                     self.send_json_response({
@@ -3313,22 +3142,6 @@ class WebRoutesHandler(BaseHTTPRequestHandler):
                             'hint': 'Use the device settings panel for this operation'
                         }, 501)
 
-                    elif action == 'restart_ui':
-                        success, message = restart_ui_process()
-                        if success:
-                            self.send_json_response({
-                                'success': True,
-                                'message': message
-                            })
-                            broadcast_websocket_event(WebSocketEvent.STATUS_CHANGED, {
-                                'status': 'ui_restart_requested'
-                            })
-                        else:
-                            self.send_json_response({
-                                'success': False,
-                                'error': message
-                            }, 500)
-
                     elif action == 'manage_ssh_keys':
                         # Manage SSH keys (add/remove GitHub SSH keys)
                         username = data.get('username')
@@ -3388,36 +3201,13 @@ class WebRoutesHandler(BaseHTTPRequestHandler):
                                 'username': current_username if has_keys else None
                             })
 
-                    elif action == 'set_copyparty_password':
-                        # Set Copyparty password
-                        password = data.get('password', '')
-
-                        if password is None:
-                            self.send_json_response({
-                                'success': False,
-                                'error': 'Missing password field'
-                            }, 400)
-                            return
-
-                        # Empty string means remove password
-                        if password == '':
-                            params.remove('CopypartyPassword')
-                        else:
-                            params.put('CopypartyPassword', password)
-
-                        self.send_json_response({
-                            'success': True,
-                            'message': 'Password saved. Reboot required to apply changes.',
-                            'requires_reboot': True
-                        })
-
                     elif action == 'view_error_log':
                         # View error log
                         error_log_path = '/data/community/crashes/error.log'
 
                         try:
                             if os.path.exists(error_log_path):
-                                with open(error_log_path, 'r') as f:
+                                with open(error_log_path) as f:
                                     content = f.read()
 
                                 # Get file modification time
@@ -3477,7 +3267,6 @@ class WebRoutesHandler(BaseHTTPRequestHandler):
 
             elif path == '/api/clear-cache':
                 # Clear all cached data (remuxed videos, thumbnails, GPS metrics, drive stats, fingerprints)
-                import shutil
 
                 cleared = {
                     'remux_cache': 0,
@@ -3759,14 +3548,10 @@ def main():
     # Enable all CPU cores for better FFmpeg performance
     enable_performance_mode()
 
-    # Check if server should be disabled due to crashes
-    # if not lifecycle.check_and_handle_crashes():
-    #     logger.error("Server startup aborted due to excessive crashes")
-    #     return
-
     # Start WebSocket server in separate thread if websockets is available
     try:
-        import websockets
+        if importlib.util.find_spec("websockets") is None:
+            raise ImportError("websockets not available")
         websocket_thread = threading.Thread(
             target=start_websocket_server_thread,
             daemon=True,
@@ -3814,8 +3599,8 @@ def main():
                 'source': 'external'  # Indicates change came from outside the web interface
             })
             logger.debug(f"Broadcasted external param change: {key} = {value}")
-        except Exception as e:
-            logger.error(f"Error broadcasting param change: {e}")
+        except Exception:
+            logger.exception("Error broadcasting param change")
 
     params_watcher = ParamsWatcher(params, broadcast_callback=on_param_change)
     params_watcher.start()
@@ -3832,11 +3617,6 @@ def main():
     # Only wlan IPs are advertised to users (cellular IPs are filtered out)
     wifi_ip = get_wifi_ip()
     all_wifi_ips = get_all_wifi_ips()
-    try:
-        tethering_enabled = params.get_bool("EnableTethering")
-    except Exception:
-        # EnableTethering may not be registered in params schema
-        tethering_enabled = False
 
     # Always bind to all interfaces to support both WiFi and hotspot seamlessly
     bind_address = '0.0.0.0'
@@ -3850,11 +3630,6 @@ def main():
         logger.info(f"Primary WiFi IP: {wifi_ip or 'N/A'}")
     else:
         logger.warning("No WiFi interfaces detected!")
-
-    if tethering_enabled:
-        logger.info("Tethering/hotspot: ENABLED")
-    else:
-        logger.info("Tethering/hotspot: Disabled")
 
     logger.info("Note: Only WiFi/hotspot IPs are shown to users (cellular filtered)")
     logger.info("=" * 60)
@@ -3885,7 +3660,7 @@ def main():
                     time.sleep(2)
                     continue
                 else:
-                    logger.error(f"Port {port} is still in use after retries. Forcing cleanup...")
+                    logger.error(f"Port {port} is still in use after retries. Forcing cleanup...")  # noqa: TRY400 - expected failure: port in use, the message says it all
                     # Last resort: kill all python processes with web_routes_server
                     try:
                         subprocess.run(['pkill', '-9', '-f', 'web_routes_server.py'], timeout=2)
@@ -3895,9 +3670,9 @@ def main():
                         server.timeout = 30
                         logger.info(f"Successfully bound to {bind_address}:{port} after force cleanup")
                         break
-                    except Exception as final_error:
-                        logger.error(f"Failed to start server even after force cleanup: {final_error}")
-                        logger.error("Manual intervention required. Try: sudo reboot")
+                    except Exception:
+                        logger.exception("Failed to start server even after force cleanup")
+                        logger.error("Manual intervention required. Try: sudo reboot")  # noqa: TRY400 - second line of a two-line message; the first carries the traceback
                         return
             else:
                 raise
@@ -3922,8 +3697,8 @@ def main():
                 logger.info(f"Device status changed to: {status_str}")
 
             last_onroad_status[0] = current_onroad
-        except Exception as e:
-            logger.error(f"Error in status monitor: {e}")
+        except Exception:
+            logger.exception("Error in status monitor")
 
     # Start background dependency installation if needed (after server is ready to start)
     # This ensures the server is responsive immediately while packages install in background
@@ -3958,8 +3733,8 @@ def main():
                     logger.warning(f"Error during server shutdown: {e}")
                 try:
                     lifecycle.trigger_restart()
-                except Exception as e:
-                    logger.error(f"Failed to trigger restart: {e}")
+                except Exception:
+                    logger.exception("Failed to trigger restart")
                     # Server will continue running, retry on next timeout
                 return  # Don't call original handler if restarting
 
@@ -3972,10 +3747,8 @@ def main():
     except KeyboardInterrupt:
         logger.info("Server stopped by user")
         server.shutdown()
-    except Exception as e:
-        logger.error(f"Server error: {e}")
-        # Record this error for monitoring but don't stop the server
-        # lifecycle.record_crash()
+    except Exception:
+        logger.exception("Server error")
         logger.info("Server continuing despite error...")
         # Don't shutdown or re-raise - keep server running
 

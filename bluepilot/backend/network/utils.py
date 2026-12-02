@@ -11,7 +11,7 @@ from bluepilot.backend.utils.params_fallback import get_params_with_defaults
 logger = logging.getLogger(__name__)
 
 params = get_params_with_defaults({
-    "IsOnroad": False,
+    "IsOffroad": True,
     "BPPortalPort": "8088",
     "EnableWebRoutesServer": True,
 })
@@ -20,10 +20,10 @@ params = get_params_with_defaults({
 def is_onroad():
     """Check if vehicle is currently driving"""
     try:
-        return params.get_bool("IsOnroad")
+        return not params.get_bool("IsOffroad")  # upstream has only IsOffroad
     except Exception:
         # Fail closed: if we can't tell, assume driving so the onroad lockout stays engaged
-        logger.warning("Could not read IsOnroad, assuming onroad", exc_info=True)
+        logger.warning("Could not read IsOffroad, assuming onroad", exc_info=True)
         return True
 
 
@@ -31,7 +31,8 @@ def should_server_run():
     """Check if server should be running (always runs when enabled, rate-limited onroad)"""
     try:
         return params.get_bool("EnableWebRoutesServer")
-    except:
+    except Exception:
+        logger.warning("Could not read EnableWebRoutesServer, assuming the server should run", exc_info=True)
         return True  # Default to running if we can't check
 
 
@@ -57,7 +58,7 @@ def get_wifi_ip():
                 if 'inet ' in line:
                     ip = line.strip().split()[1].split('/')[0]
                     return ip
-        except:
+        except (OSError, subprocess.SubprocessError, IndexError):
             pass
     return None
 
@@ -101,5 +102,5 @@ def get_connection_type():
             return 'ethernet'
         else:
             return 'unknown'
-    except:
+    except (OSError, subprocess.SubprocessError):
         return 'unknown'

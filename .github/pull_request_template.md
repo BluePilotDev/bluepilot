@@ -1,68 +1,35 @@
-<!-- Please copy and paste the relevant template -->
+## What and why
 
-<!--- ***** Template: Fingerprint *****
+<!-- What this changes and the reason for it. One purpose per pull request. Link the issue if there is one. -->
 
-**Car**
-Which car (make, model, year) this fingerprint is for
+## With the feature off
 
-**Route**
-A route with the fingerprint
+<!-- What changes for a user who leaves this off, or who doesn't have the car or device it is for.
+     Write "Nothing changes." if that is true. A change to what the car does is off by default unless it fixes
+     existing behavior. -->
 
--->
+## How it was tested
 
-<!--- ***** Template: Car Bugfix *****
+<!-- Driving changes: the car, the device, the route, and what the logs show. Say what was and wasn't driven.
+     UI changes: which device you saw it on (comma 3X and comma four run different UI code).
+     Delete what doesn't apply. -->
 
-**Description**
+## Screenshots
 
-A description of the bug and the fix. Also link the issue if it exists. 
+<!-- For UI changes; delete otherwise. Screenshots here are public: no VIN, home location, map near your home,
+     license plates, Wi-Fi names or keys. -->
 
-**Verification**
+## AI disclosure
 
-Explain how you tested this bug fix. 
+<!-- Which AI tools helped, if any, and with what (docs/AI_POLICY.md). Commits carry an `Assisted-by:` line. -->
 
-**Route**
+## Validation
 
-Route: [a route with the bug fix]
+<!-- Tick only what has passed. Add a line for any device or drive check. -->
 
-
--->
-
-<!--- ***** Template: Bugfix *****
-
-**Description**
-
-A description of the bug and the fix. Also link the issue if it exists. 
-
-**Verification**
-
-Explain how you tested this bug fix. 
-
-
--->
-
-<!--- ***** Template: Car Port *****
-
-**Checklist**
-
-- [ ] added entry to CAR in selfdrive/car/*/values.py and ran `selfdrive/car/docs.py` to generate new docs
-- [ ] test route added to [routes.py](https://github.com/commaai/openpilot/blob/master/selfdrive/car/tests/routes.py)
-- [ ] route with openpilot:
-- [ ] route with stock system:
-- [ ] car harness used (if comma doesn't sell it, put N/A):
-
-
--->
-
-<!--- ***** Template: Refactor *****
-
-**Description**
-
-A description of the refactor, including the goals it accomplishes. 
-
-**Verification**
-
-Explain how you tested the refactor for regressions. 
-
-
--->
-
+- [ ] build release
+- [ ] static analysis
+- [ ] unit tests
+- [ ] process replay
+- [ ] install smoke
+- [ ] bluepilot-hooks

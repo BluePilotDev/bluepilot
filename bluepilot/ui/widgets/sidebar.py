@@ -13,12 +13,12 @@ import threading
 import time
 import pyray as rl
 from collections.abc import Callable
-from cereal import log
+from openpilot.cereal import log
 from openpilot.common.params import Params
-from openpilot.selfdrive.ui.ui_state import ui_state
-from openpilot.system.hardware import PC
-from openpilot.system.ui.lib.application import gui_app, FontWeight, MousePos
-from openpilot.system.ui.lib.text_measure import measure_text_cached
+from openpilot.selfdrive.ui.ui_state import ui_state, ChestnutState
+from openpilot.selfdrive.ui.sunnypilot.layouts.sidebar import SidebarSP
+from openpilot.common.hardware import PC
+from openpilot.system.ui.lib.application import gui_app
 from openpilot.system.ui.widgets import Widget
 from bluepilot.ui.lib.colors import BPColors
 from bluepilot.ui.lib.constants import BPConstants, get_carrier_name
@@ -53,7 +53,7 @@ class SidebarBP(Widget):
   - CPU, GPU, Memory metric cards (compact layout)
   - Vehicle, Connect, SunnyLink metric cards (standard layout)
   - Animated fan icon
-  - Settings, Flag/Home, Debug buttons
+  - Settings, Flag/Home, Info, BluePilot settings shortcut, Debug buttons
   """
 
   def __init__(self):
@@ -92,6 +92,7 @@ class SidebarBP(Widget):
     self._on_flag_click: Callable | None = None
     self._on_info_click: Callable | None = None
     self._on_debug_click: Callable | None = None
+    self._on_bluepilot_click: Callable | None = None
     self._on_network_click: Callable | None = None
     self._open_settings_callback: Callable | None = None  # For compatibility
 
@@ -110,23 +111,32 @@ class SidebarBP(Widget):
     self._sunnylink_card = MetricCard(compact=False)
 
     # Buttons
-    self._settings_btn = IconButton("offroad/icon_settings.png")
+    self._settings_btn = IconButton("../../../bluepilot/assets/offroad/icon_settings.png")
     self._settings_btn.set_on_click(self._handle_settings_click)
     self._settings_btn.set_scale(0.55)
 
-    self._flag_btn = IconButton("offroad/icon_flag.png")
+    self._flag_btn = IconButton("../../../bluepilot/assets/offroad/icon_flag.png")
     self._flag_btn.set_on_click(self._handle_flag_click)
     self._flag_btn.set_scale(0.45)
 
     self._info_btn = InfoButton()
     self._info_btn.set_on_click(self._handle_info_click)
 
-    self._debug_btn = IconButton("offroad/icon_debug.png")
+    self._debug_btn = IconButton("../../../bluepilot/assets/offroad/icon_debug.png")
     self._debug_btn.set_on_click(self._handle_debug_click)
     self._debug_btn.set_scale(0.65)
 
+    # Shortcut straight to the BluePilot settings panel (same wheel icon as its settings nav entry)
+    self._bluepilot_btn = IconButton("icons/chffr_wheel.png")
+    self._bluepilot_btn.set_on_click(self._handle_bluepilot_click)
+    self._bluepilot_btn.set_scale(0.55)
+
     # Fan widget - rotates continuously based on fan speed
     self._fan_widget = FanWidget()
+
+    # BluePilot: sunnypilot's chestnut icons and state rules, used rather than inherited
+    # (SidebarSP sets its own _sunnylink_status, which this class keeps as a tuple)
+    self._chestnut = SidebarSP()
 
     # State tracking - frame counters for throttled updates
     self._metrics_counter = 0
@@ -153,13 +163,15 @@ class SidebarBP(Widget):
 
   def set_callbacks(self, on_settings: Callable = None, on_flag: Callable = None,
                     on_info: Callable = None, on_debug: Callable = None,
-                    on_network: Callable = None, open_settings: Callable = None):
+                    on_network: Callable = None, open_settings: Callable = None,
+                    on_bluepilot: Callable = None):
     """Set button callbacks - supports both old and new API"""
     self._on_settings_click = on_settings
     self._on_flag_click = on_flag
     self._on_info_click = on_info
     self._on_debug_click = on_debug
     self._on_network_click = on_network
+    self._on_bluepilot_click = on_bluepilot
     self._open_settings_callback = open_settings
 
   def _handle_settings_click(self):
@@ -191,6 +203,10 @@ class SidebarBP(Widget):
   def _handle_debug_click(self):
     if self._on_debug_click:
       self._on_debug_click()
+
+  def _handle_bluepilot_click(self):
+    if self._on_bluepilot_click:
+      self._on_bluepilot_click()
 
   def _handle_network_click(self):
     if self._on_network_click:
@@ -518,9 +534,22 @@ class SidebarBP(Widget):
     self._info_btn.render(rl.Rectangle(self._btn_x, bottom_y, btn_size, btn_size))
     bottom_y -= btn_size + btn_spacing
 
+    # BluePilot settings shortcut, always visible, directly under the onroad debug button's slot
+    if self._on_bluepilot_click is not None:
+      self._bluepilot_btn.render(rl.Rectangle(self._btn_x, bottom_y, btn_size, btn_size))
+      bottom_y -= btn_size + btn_spacing
+
     # Debug only when onroad
     if ui_state.started and self._debug_btn:
       self._debug_btn.render(rl.Rectangle(self._btn_x, bottom_y, btn_size, btn_size))
+      bottom_y -= btn_size + btn_spacing
+
+    # BluePilot: chestnut status above the buttons while one is connected; display only
+    if ui_state.chestnut_state != ChestnutState.DISCONNECTED:
+      icon, _, opacity = self._chestnut._get_home_icon(self._chestnut._chestnut_default_img)
+      scale = btn_size / icon.width
+      pos = rl.Vector2(self._btn_x, bottom_y + (btn_size - icon.height * scale) / 2)
+      rl.draw_texture_ex(icon, pos, 0.0, scale, rl.Color(255, 255, 255, int(255 * opacity)))
 
   def _draw_background(self, rect: rl.Rectangle):
     """Draw sidebar background with gradient"""

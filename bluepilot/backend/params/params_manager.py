@@ -11,15 +11,16 @@ import os
 import re
 from datetime import datetime
 from pathlib import Path
-from typing import Dict, List, Optional, Any, Union, Tuple
+from typing import Any, Union
 
 logger = logging.getLogger(__name__)
 
 # Import Params with fallback for direct file reading
 PARAMS_DIR = "/data/params/d"
 USE_DIRECT_FILE_READING = False
-_PARAM_TYPE_CACHE: Optional[Dict[str, str]] = None
-_PARAM_ATTRIBUTES_CACHE: Optional[Dict[str, List[str]]] = None
+_PARAM_TYPE_CACHE: dict[str, str] | None = None
+_PARAM_ATTRIBUTES_CACHE: dict[str, list[str]] | None = None
+PARAMS_KEYS_H = Path(__file__).resolve().parents[3] / "openpilot" / "common" / "params_keys.h"
 
 CAR_PARAM_KEYS = {
     "CarParams", "CarParamsCache", "CarParamsPersistent", "CarParamsPrevRoute",
@@ -92,8 +93,8 @@ except ImportError as e:
                 with open(param_path, 'wb') as f:
                     f.write(value)
                 return 0
-            except Exception as e:
-                logger.error(f"Error writing param {key}: {e}")
+            except Exception:
+                logger.exception(f"Error writing param {key}")
                 return -1
 
         def put_bool(self, key, value):
@@ -132,87 +133,40 @@ CRITICAL_PARAMS = {
     "LongitudinalPersonality",
 }
 
-# Cache for BluePilot panel params (loaded from JSON files)
-_BLUEPILOT_PARAMS_CACHE: Optional[set] = None
+# BluePilot's params are the ones declared from this comment in params_keys.h to the end of the list
+BLUEPILOT_PARAMS_START = "// BluePilot Ford lateral control:"
+_BLUEPILOT_PARAMS_CACHE: set | None = None
 
 
 def _load_bluepilot_params() -> set:
-    """Load all param names from BluePilot panel JSON files.
-
-    Params defined in panel JSONs are considered 'BluePilot' params.
-    All other params are considered 'System' params.
-    """
+    """Params declared in params_keys.h's BluePilot blocks are 'BluePilot'; all others are 'System'."""
     global _BLUEPILOT_PARAMS_CACHE
     if _BLUEPILOT_PARAMS_CACHE is not None:
         return _BLUEPILOT_PARAMS_CACHE
 
     bp_params: set = set()
+    try:
+        contents = PARAMS_KEYS_H.read_text()
+        start = contents.index(BLUEPILOT_PARAMS_START)
+        bp_params = set(re.findall(r'\{"([^"]+)",', contents[start:contents.index("};", start)]))
+    except (OSError, ValueError) as e:
+        logger.warning(f"Failed to find the BluePilot params in params_keys.h: {e}")
 
-    # Find panel JSON files
-    repo_root = Path(__file__).resolve().parents[3]  # Go up to openpilot root
-    panel_dirs = [
-        repo_root / "selfdrive" / "ui" / "bluepilot" / "menus",
-    ]
-
-    for panel_dir in panel_dirs:
-        if not panel_dir.exists():
-            continue
-
-        for json_file in panel_dir.glob("*.json"):
-            try:
-                with open(json_file, 'r') as f:
-                    panel_data = json.load(f)
-
-                # Extract params from all controls in all groups
-                groups = panel_data.get("groups", [])
-                for group in groups:
-                    controls = group.get("controls", [])
-                    for control in controls:
-                        # Get param from control
-                        param = control.get("param")
-                        if param:
-                            bp_params.add(param)
-
-                        # Also check params array (some controls have multiple params)
-                        params_list = control.get("params", [])
-                        bp_params.update(params_list)
-
-                        # Check options for selection controls
-                        options = control.get("options", [])
-                        for opt in options:
-                            if isinstance(opt, dict):
-                                opt_param = opt.get("param")
-                                if opt_param:
-                                    bp_params.add(opt_param)
-
-                # Also include persistent params and other param arrays
-                for key in ["persistentParams", "clearOnManagerStartParams",
-                           "clearOnOnroadTransitionParams", "clearOnOffroadTransitionParams"]:
-                    bp_params.update(panel_data.get(key, []))
-
-            except (json.JSONDecodeError, IOError) as e:
-                logger.debug(f"Error reading panel file {json_file}: {e}")
-                continue
-
-    logger.info(f"Loaded {len(bp_params)} BluePilot params from panel JSON files")
     _BLUEPILOT_PARAMS_CACHE = bp_params
     return bp_params
 
 
-def _load_param_type_cache() -> Dict[str, str]:
-    """Parse common/params_keys.h and bluepilot/params/params.json to know declared types."""
+def _load_param_type_cache() -> dict[str, str]:
+    """Parse openpilot/common/params_keys.h to know declared types."""
     global _PARAM_TYPE_CACHE
     if _PARAM_TYPE_CACHE is not None:
         return _PARAM_TYPE_CACHE
 
-    cache: Dict[str, str] = {}
+    cache: dict[str, str] = {}
 
-    # First, load from common/params_keys.h (openpilot core params)
     try:
-        repo_root = Path(__file__).resolve().parents[3]  # Go up to openpilot root
-        header_path = repo_root / "common" / "params_keys.h"
-        if header_path.exists():
-            contents = header_path.read_text()
+        if PARAMS_KEYS_H.exists():
+            contents = PARAMS_KEYS_H.read_text()
             pattern = re.compile(r'\{"([^"]+)",\s*\{[^,]+,\s*(STRING|BOOL|INT|FLOAT|TIME|JSON|BYTES)')
             for match in pattern.finditer(contents):
                 key, type_name = match.groups()
@@ -220,28 +174,12 @@ def _load_param_type_cache() -> Dict[str, str]:
     except Exception as e:
         logger.debug(f"Failed to parse params_keys.h for param types: {e}")
 
-    # Second, load from bluepilot/params/params.json (BluePilot-specific params)
-    try:
-        repo_root = Path(__file__).resolve().parents[3]  # Go up to openpilot root
-        params_json_path = repo_root / "bluepilot" / "params" / "params.json"
-        if params_json_path.exists():
-            with open(params_json_path, 'r') as f:
-                bp_params_data = json.load(f)
-            # params.json has structure: {"params": [...]}
-            params_list = bp_params_data.get("params", []) if isinstance(bp_params_data, dict) else bp_params_data
-            for param in params_list:
-                if isinstance(param, dict) and 'name' in param and 'type' in param:
-                    cache[param['name']] = param['type'].lower()
-            logger.info(f"Loaded {len([p for p in params_list if isinstance(p, dict) and 'name' in p])} param types from bluepilot params.json")
-    except Exception as e:
-        logger.debug(f"Failed to parse bluepilot params.json for param types: {e}")
-
     _PARAM_TYPE_CACHE = cache
     return cache
 
 
-def _load_param_attributes_cache() -> Dict[str, List[str]]:
-    """Parse common/params_keys.h to extract ParamKeyAttributes flags.
+def _load_param_attributes_cache() -> dict[str, list[str]]:
+    """Parse openpilot/common/params_keys.h to extract ParamKeyAttributes flags.
 
     Returns a dict mapping param key to list of attribute flags like:
     ['PERSISTENT', 'BACKUP'], ['CLEAR_ON_MANAGER_START'], etc.
@@ -250,12 +188,10 @@ def _load_param_attributes_cache() -> Dict[str, List[str]]:
     if _PARAM_ATTRIBUTES_CACHE is not None:
         return _PARAM_ATTRIBUTES_CACHE
 
-    cache: Dict[str, List[str]] = {}
+    cache: dict[str, list[str]] = {}
     try:
-        repo_root = Path(__file__).resolve().parents[3]  # Go up to openpilot root
-        header_path = repo_root / "common" / "params_keys.h"
-        if header_path.exists():
-            contents = header_path.read_text()
+        if PARAMS_KEYS_H.exists():
+            contents = PARAMS_KEYS_H.read_text()
             # Match pattern: {"ParamName", {FLAGS, TYPE, ...}}
             # FLAGS can be: PERSISTENT | BACKUP | CLEAR_ON_MANAGER_START | DONT_LOG | DEVELOPMENT_ONLY | etc.
             pattern = re.compile(r'\{"([^"]+)",\s*\{([^}]+)\}\}')
@@ -282,7 +218,7 @@ def _load_param_attributes_cache() -> Dict[str, List[str]]:
     return cache
 
 
-def write_param_direct(key: str, value: Any) -> Tuple[bool, Optional[str]]:
+def write_param_direct(key: str, value: Any) -> tuple[bool, str | None]:
     """Directly write a parameter file when Params API rejects the key."""
     try:
         os.makedirs(PARAMS_DIR, exist_ok=True)
@@ -300,14 +236,14 @@ def write_param_direct(key: str, value: Any) -> Tuple[bool, Optional[str]]:
         return True, None
 
     except Exception as e:
-        logger.error(f"Direct param write failed for {key}: {e}")
+        logger.exception(f"Direct param write failed for {key}")
         return False, str(e)
 
 
 def categorize_param(key: str) -> str:
     """Determine which category a param belongs to.
 
-    Params defined in BluePilot panel JSON files are 'BluePilot'.
+    Params declared in params_keys.h's BluePilot blocks are 'BluePilot'.
     All other params are 'System'.
 
     Args:
@@ -322,7 +258,7 @@ def categorize_param(key: str) -> str:
     return "System"
 
 
-def get_all_params(params: Optional[Params] = None) -> Dict[str, Any]:
+def get_all_params(params: Params | None = None) -> dict[str, Any]:
     """Get all readable parameters
 
     Args:
@@ -343,14 +279,12 @@ def get_all_params(params: Optional[Params] = None) -> Dict[str, Any]:
         # List all param files
         try:
             param_keys = os.listdir(params_dir)
-        except Exception as e:
-            logger.error(f"Error listing params directory: {e}")
+        except Exception:
+            logger.exception("Error listing params directory")
             param_keys = []
     else:
-        # Fallback to known params
+        # no params directory (not on a device): nothing to list
         param_keys = []
-        for category_info in PARAM_CATEGORIES.values():
-            param_keys.extend(category_info["params"])
 
     for key in param_keys:
         result[key] = _build_param_entry(key, params, params_dir)
@@ -358,7 +292,7 @@ def get_all_params(params: Optional[Params] = None) -> Dict[str, Any]:
     return result
 
 
-def get_param_value(key: str, params: Optional[Params] = None) -> Union[str, bool, int, float, None]:
+def get_param_value(key: str, params: Params | None = None) -> Union[str, bool, int, float, None]:
     """Get a single parameter value with best-effort decoding."""
     entry = _build_param_entry(key, params)
     return entry.get("value")
@@ -383,7 +317,7 @@ def determine_param_type(value: Any) -> str:
     return "string"
 
 
-def _get_param_type_name(params: Params, key: str) -> Optional[str]:
+def _get_param_type_name(params: Params, key: str) -> str | None:
     getter = getattr(params, 'get_type', None)
     if callable(getter):
         try:
@@ -399,7 +333,7 @@ def _get_param_type_name(params: Params, key: str) -> Optional[str]:
     return _load_param_type_cache().get(key)
 
 
-def _normalize_param_value(value: Any, target_type: Optional[str] = None) -> Any:
+def _normalize_param_value(value: Any, target_type: str | None = None) -> Any:
     """Attempt to coerce common string representations into bool or numeric values."""
     if isinstance(value, str):
         stripped = value.strip()
@@ -426,7 +360,7 @@ def _normalize_param_value(value: Any, target_type: Optional[str] = None) -> Any
     return value
 
 
-def set_param_value(key: str, value: Any, params: Optional[Params] = None) -> Dict[str, Any]:
+def set_param_value(key: str, value: Any, params: Params | None = None) -> dict[str, Any]:
     """Set a parameter value with validation
 
     Args:
@@ -486,14 +420,85 @@ def set_param_value(key: str, value: Any, params: Optional[Params] = None) -> Di
         }
 
     except Exception as e:
-        logger.error(f"Error setting param {key}: {e}")
+        logger.exception(f"Error setting param {key}")
         return {
             "success": False,
             "error": f"Failed to update parameter: {str(e)}"
         }
 
 
-def _build_param_entry(key: str, params: Optional[Params], params_dir: Optional[str] = None) -> Dict[str, Any]:
+def backup_param_keys() -> list[str]:
+    """The params params_keys.h flags BACKUP."""
+    return sorted(key for key, flags in _load_param_attributes_cache().items() if 'BACKUP' in flags)
+
+
+def export_backup_params(params: Params) -> dict[str, Any]:
+    """Every set BACKUP param as a JSON-safe value; restore_backup_params() is the inverse."""
+    backup: dict[str, Any] = {}
+    for key in backup_param_keys():
+        try:
+            value = params.get(key)
+        except UnknownKeyName:
+            continue
+        if value is None:
+            continue
+        param_type = _get_param_type_name(params, key)
+        if param_type == 'bytes':
+            value = {'_binary': True, 'data': base64.b64encode(value).decode('ascii')}
+        elif param_type == 'json':
+            value = json.dumps(value)
+        elif param_type == 'time':
+            value = value.isoformat()
+        backup[key] = value
+    return backup
+
+
+def _restore_value(param_type: str | None, value: Any) -> Any:
+    """Turn an exported value back into what Params.put() takes for the declared type."""
+    if param_type == 'bool' and isinstance(value, bool):
+        return value
+    if param_type == 'int' and isinstance(value, int) and not isinstance(value, bool):
+        return value
+    # a browser writes 1.0 as 1
+    if param_type == 'float' and isinstance(value, (int, float)) and not isinstance(value, bool):
+        return float(value)
+    if param_type == 'string' and isinstance(value, str):
+        return value
+    if param_type == 'json':
+        return json.loads(value) if isinstance(value, str) else value
+    if param_type == 'time' and isinstance(value, str):
+        return datetime.fromisoformat(value)
+    if param_type == 'bytes' and isinstance(value, dict) and value.get('_binary'):
+        return base64.b64decode(value['data'])
+    raise TypeError(f"a {type(value).__name__} value does not fit a {param_type} param")
+
+
+def restore_backup_params(backup: dict[str, Any], params: Params, onroad: bool) -> dict[str, Any]:
+    """Write back the BACKUP params of an export; refused while onroad."""
+    if onroad:
+        return {'success': False, 'error': 'Restore is not allowed while driving. Park and try again.',
+                'restored': [], 'failed': [], 'skipped': [], 'count': 0}
+
+    backup_keys = set(backup_param_keys())
+    restored: list[str] = []
+    failed: list[dict[str, str]] = []
+    skipped: list[str] = []
+    for key, value in backup.items():
+        if key not in backup_keys:
+            logger.warning(f"Skipping {key}: not a BACKUP param")
+            skipped.append(key)
+            continue
+        try:
+            params.put(key, _restore_value(_get_param_type_name(params, key), value), block=True)
+            restored.append(key)
+        except Exception as e:
+            logger.warning(f"Failed to restore param {key}: {e}")
+            failed.append({'param': key, 'error': str(e)})
+
+    return {'success': not failed, 'restored': restored, 'failed': failed, 'skipped': skipped, 'count': len(restored)}
+
+
+def _build_param_entry(key: str, params: Params | None, params_dir: str | None = None) -> dict[str, Any]:
     if params is None:
         params = Params()
 
@@ -504,7 +509,7 @@ def _build_param_entry(key: str, params: Optional[Params], params_dir: Optional[
     attributes_cache = _load_param_attributes_cache()
     param_attributes = attributes_cache.get(key, [])
 
-    entry: Dict[str, Any] = {
+    entry: dict[str, Any] = {
         "key": key,
         "category": categorize_param(key),
         "readonly": key in READONLY_PARAMS,
@@ -532,7 +537,7 @@ def _build_param_entry(key: str, params: Optional[Params], params_dir: Optional[
     return entry
 
 
-def _read_param_value(params: Params, key: str, param_type: Optional[str]) -> Any:
+def _read_param_value(params: Params, key: str, param_type: str | None) -> Any:
     """Read a parameter using the most appropriate getter based on its declared type."""
     if param_type == "bool":
         return params.get_bool(key)
@@ -575,9 +580,9 @@ def _read_param_value(params: Params, key: str, param_type: Optional[str]) -> An
     return value
 
 
-def _format_value_for_response(key: str, value: Any, param_type: Optional[str]) -> Tuple[Any, Dict[str, Any]]:
+def _format_value_for_response(key: str, value: Any, param_type: str | None) -> tuple[Any, dict[str, Any]]:
     """Prepare a JSON-serializable value plus extra metadata for UI consumption."""
-    metadata: Dict[str, Any] = {}
+    metadata: dict[str, Any] = {}
 
     if value is None:
         return None, metadata
@@ -614,14 +619,14 @@ def _format_value_for_response(key: str, value: Any, param_type: Optional[str]) 
     return value, metadata
 
 
-def decode_bytes_param(key: str, raw_bytes: bytes) -> Optional[Dict[str, Any]]:
+def decode_bytes_param(key: str, raw_bytes: bytes) -> dict[str, Any] | None:
     """Decode known byte-encoded params into structured data for UI consumption."""
     if not raw_bytes:
         return None
 
     if key in CAR_PARAM_KEYS:
         try:
-            from cereal import car
+            from opendbc.car.structs import car
             with car.CarParams.from_bytes(raw_bytes) as car_params:
                 cp_dict = car_params.to_dict()
                 summary = {
@@ -652,7 +657,7 @@ def decode_bytes_param(key: str, raw_bytes: bytes) -> Optional[Dict[str, Any]]:
         stripped = None
 
     if stripped:
-        if stripped.startswith('{') or stripped.startswith('['):
+        if stripped.startswith(('{', '[')):
             try:
                 parsed = json.loads(stripped)
                 preview = "JSON object" if isinstance(parsed, dict) else "JSON array"
@@ -680,7 +685,7 @@ def decode_bytes_param(key: str, raw_bytes: bytes) -> Optional[Dict[str, Any]]:
     return None
 
 
-def _get_param_mtime(params_dir: Optional[str], key: str) -> Optional[float]:
+def _get_param_mtime(params_dir: str | None, key: str) -> float | None:
     if not params_dir:
         return None
     try:
@@ -692,38 +697,7 @@ def _get_param_mtime(params_dir: Optional[str], key: str) -> Optional[float]:
     return None
 
 
-def get_params_by_category(params: Optional[Params] = None) -> Dict[str, Any]:
-    """Get all parameters organized by category
-
-    Args:
-        params: Params instance (creates new one if None)
-
-    Returns:
-        Dictionary with params organized by category
-    """
-    all_params = get_all_params(params)
-
-    result = {}
-    for category, info in PARAM_CATEGORIES.items():
-        result[category] = {
-            "name": info["name"],
-            "description": info["description"],
-            "params": []
-        }
-
-    # Organize params into categories
-    for param_data in all_params.values():
-        category = param_data["category"]
-        result[category]["params"].append(param_data)
-
-    # Sort params within each category
-    for category_data in result.values():
-        category_data["params"].sort(key=lambda p: p["key"])
-
-    return result
-
-
-def search_params(query: str, params: Optional[Params] = None) -> List[Dict[str, Any]]:
+def search_params(query: str, params: Params | None = None) -> list[dict[str, Any]]:
     """Search parameters by key or value
 
     Args:
