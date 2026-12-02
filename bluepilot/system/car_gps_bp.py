@@ -4,6 +4,7 @@ import time
 
 import openpilot.cereal.messaging as messaging
 from openpilot.cereal import log
+from openpilot.common.swaglog import cloudlog
 
 PARAM = "BPCarGps"
 PARAM_INTERVAL_S = 5.0
@@ -92,14 +93,23 @@ class CarGpsUbloxd:
     self.sock = messaging.sub_sock('carStateBP', conflate=True)
     self.param_read = float('-inf')
 
+  # an exception here must not stop ubloxd: fall back to the u-blox's own message
   def on_ublox(self, dat):
-    return self.fallback.on_ublox(dat, now_ns())
+    try:
+      return self.fallback.on_ublox(dat, now_ns())
+    except Exception:
+      cloudlog.exception("car_gps: on_ublox failed")
+      return dat
 
   def poll(self):
-    if time.monotonic() - self.param_read > PARAM_INTERVAL_S:
-      self.fallback.enabled = read_enabled(self.params)
-      self.param_read = time.monotonic()
-    msg = messaging.recv_one_or_none(self.sock)
-    if msg is not None:
-      self.fallback.update_car(msg.carStateBP.gps)
-    return self.fallback.on_idle(now_ns())
+    try:
+      if time.monotonic() - self.param_read > PARAM_INTERVAL_S:
+        self.fallback.enabled = read_enabled(self.params)
+        self.param_read = time.monotonic()
+      msg = messaging.recv_one_or_none(self.sock)
+      if msg is not None:
+        self.fallback.update_car(msg.carStateBP.gps)
+      return self.fallback.on_idle(now_ns())
+    except Exception:
+      cloudlog.exception("car_gps: poll failed")
+      return None
