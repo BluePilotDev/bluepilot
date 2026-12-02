@@ -10,6 +10,7 @@ README.md                                                                       
 docs/CONTRIBUTING.md                                                                   # BluePilot's contributing guide
 launch_chffrplus.sh                                                                    # boot logo
 launch_env.sh                                                                          # connect backend (comma / Konik / offline)
+panda                                                                                  # the pin bp-sunnypilot pairs with the sunnypilot opendbc sync that bp-full contains (bb6cef0d); the firmware build fails with bp-dev's older one
 opendbc_repo                                                                           # points at ford-op/opendbc bp-full (BluePilot's Ford car code), not bp-opendbc
 openpilot/cereal/custom.capnp                                                          # controllerStateBP, carStateBP and BluePilot's other structs
 openpilot/cereal/log.capnp                                                             # controllerStateBP, carStateBP in customReserved13/14
@@ -39,6 +40,7 @@ openpilot/sunnypilot/mapd/mapd_installer.py                                     
 openpilot/sunnypilot/modeld_v2/modeld.py                                               # crash reporting; JetLink: the big model on a USB host
 openpilot/sunnypilot/models/manager.py                                                 # JetLink's big-model list
 openpilot/sunnypilot/selfdrive/car/intelligent_cruise_button_management/controller.py  # ICBM target cap at the cluster set speed
+openpilot/sunnypilot/selfdrive/car/interfaces.py                                       # BluePilot startup settings for car init: disable_BP_lat_UI, send_hands_free_cluster_msg, BPLaneChangeCluster
 openpilot/sunnypilot/selfdrive/controls/controlsd_ext.py                               # publishes the BPx settings to the car code
 openpilot/sunnypilot/selfdrive/controls/lib/blinker_pause_lateral.py                   # enable param can be chosen
 openpilot/sunnypilot/selfdrive/selfdrived/events.py                                    # Speed Limit Assist prompt direction on the comma four: sunnypilot#1961 ahead of upstream (#272)
@@ -57,8 +59,9 @@ openpilot/system/manager/build.py                                               
 openpilot/system/manager/manager.py                                                    # crash reporting
 openpilot/system/manager/process.py                                                    # crash reporting
 openpilot/system/manager/process_config.py                                             # BluePilot soundd, portal and route preprocessor
-openpilot/system/qcomgpsd/qcomgpsd.py                                                  # all GNSS constellations, diag-port fault recovery
+openpilot/system/qcomgpsd/qcomgpsd.py                                                  # all GNSS constellations, diag-port fault recovery, car GPS fallback
 openpilot/system/tombstoned.py                                                         # crash reporting
+openpilot/system/ubloxd/ubloxd.py                                                      # car GPS fallback
 openpilot/system/ui/lib/application.py                                                 # guard against 0x0 images
 openpilot/system/ui/lib/networkmanager.py                                              # WPA2/WPA3 cipher flags
 openpilot/system/ui/lib/wifi_manager.py                                                # WPA2/WPA3 networks

@@ -332,6 +332,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     // BluePilot (BPx): BluePilot's own settings
     {"ShowBlindspotOverlay", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"send_hands_free_cluster_msg", {PERSISTENT | BACKUP, BOOL, "0"}},
+    {"BPLaneChangeCluster", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"enable_human_turn_detection", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"lane_change_factor_high", {PERSISTENT | BACKUP, FLOAT, "0.85"}},
     {"pc_blend_ratio_high_C_UI", {PERSISTENT | BACKUP, FLOAT, "0.4"}},
@@ -369,6 +370,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"BPThemeAutoSeasonal", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"BPRainbowLines", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"BPShowConfidenceBall", {PERSISTENT | BACKUP, BOOL, "1"}},
+    {"BPShowMadsBeam", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"BPAnimateSteeringWheel", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"BPSteeringWheelIconStyle", {PERSISTENT | BACKUP, INT}},
     {"BPDMStylingChoice", {PERSISTENT | BACKUP, INT}},
@@ -392,6 +394,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"BPDongleIdComma", {PERSISTENT, STRING}},
     {"BPDongleIdKonik", {PERSISTENT, STRING}},
     {"BPLastSeenVersion", {PERSISTENT, STRING}},
+    {"BPCarGps", {PERSISTENT | BACKUP, BOOL, "1"}},  // BluePilot: car GPS fallback
     {"WifiFavoriteSSID", {PERSISTENT | BACKUP, STRING}},
 
     // BluePilot: JetLink (jetlink_repo, zoompilot/jetlink, MIT), the big driving model on a computer on the USB-C port.

@@ -515,8 +515,22 @@ def main():
   params = Params()
   last_position_save = float('-inf')
 
+  # BluePilot: car GPS fallback
+  from openpilot.common.bluepilot import is_bluepilot
+  car_gps = None
+  if is_bluepilot():
+    from openpilot.bluepilot.system.car_gps_bp import CarGpsUbloxd
+    car_gps = CarGpsUbloxd(params)
+  # End BluePilot
+
   while True:
     msg = messaging.recv_one(sock)
+
+    # BluePilot: car GPS while the u-blox is silent
+    if car_gps is not None and (idle := car_gps.poll()) is not None:
+      pm.send('gpsLocationExternal', idle)
+    # End BluePilot
+
     if msg is None:
       continue
 
@@ -531,6 +545,10 @@ def main():
       if not res:
         continue
       service, dat = res
+      # BluePilot: car GPS replaces a no-fix u-blox message
+      if car_gps is not None and service == 'gpsLocationExternal':
+        dat = car_gps.on_ublox(dat)
+      # End BluePilot
       pm.send(service, dat)
 
       if service == 'gpsLocationExternal' and dat.gpsLocationExternal.hasFix and time.monotonic() - last_position_save > 60:
