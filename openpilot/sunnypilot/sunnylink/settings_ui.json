@@ -2660,8 +2660,9 @@
         {
           "key": "BPLaneChangeCluster",
           "widget": "toggle",
+          "needs_onroad_cycle": true,
           "title": "[Vehicle] Show Lane Changes on Cluster",
-          "description": "Show the BlueCruise lane-change arrows and animation on the cluster while BluePilot steers. Needs Show BlueCruise UI on Cluster. CAN FD Fords.",
+          "description": "Show the BlueCruise lane-change arrows and animation on the cluster while BluePilot steers. Needs Show BlueCruise UI on Cluster. CAN FD Fords. Applies the next time the car starts.",
           "enablement": [
             {
               "type": "param",

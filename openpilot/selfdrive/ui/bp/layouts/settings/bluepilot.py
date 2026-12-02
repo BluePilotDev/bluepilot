@@ -134,7 +134,7 @@ class BluePilotLayout(Widget):
     self._lane_change_cluster = toggle_item(
       lambda: tr("Show Lane Changes on Cluster"),
       lambda: tr("Show the BlueCruise lane-change arrows and animation on the cluster while BluePilot steers. " +
-                 "Needs Show BlueCruise UI on Cluster. CAN FD Fords."),
+                 "Needs Show BlueCruise UI on Cluster. CAN FD Fords. Applies the next time the car starts."),
       initial_state=self._safe_get_bool(self._params, "BPLaneChangeCluster"),
       callback=lambda state: self._toggle_callback(state, "BPLaneChangeCluster"),
       icon="monitoring.png"
