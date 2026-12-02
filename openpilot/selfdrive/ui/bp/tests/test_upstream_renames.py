@@ -2,7 +2,7 @@
 import unittest
 from unittest import mock
 
-import pyray as rl
+import raylib_nb as rl
 
 from openpilot.cereal.visionipc import VisionStreamType
 from openpilot.selfdrive.ui.ui_state import ui_state

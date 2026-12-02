@@ -3,8 +3,8 @@
 code runs, so this draws frames instead of checking imports or signatures.
 
 Each screen family runs in its own process (ui_frames_child.py): raylib has one window per process and the
-3X layout (BIG) is chosen at import. On the Mac it draws into a hidden window. On Linux with no display raylib
-picks its headless EGL backend by itself (needs libegl1 and libgles2, as upstream's UI report job installs).
+3X layout (BIG) is chosen at import. On the Mac it draws into a hidden window. On Linux with no display CI sets
+RAYLIB_BACKEND=headless (needs libegl1 and libgles2, as the unit test job installs).
 Skips when no window can be created.
 """
 import concurrent.futures

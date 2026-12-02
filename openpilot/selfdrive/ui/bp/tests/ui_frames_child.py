@@ -2,7 +2,7 @@
 
 usage: ui_frames_child.py tici|mici
 Prints one line `RESULTS <json>`: {case: {"error": traceback or None, "calls": {"Class.method": count}}}.
-Exits NO_WINDOW (77) only when pyray can't load or raylib has no window after init; then the one
+Exits NO_WINDOW (77) only when raylib_nb can't load or raylib has no window after init; then the one
 `NOWINDOW <reason>` line says why. Anything else that fails, init_window's own UI code included, is a crash.
 
 raylib has one global window and BIG (tici) is read at import, so each family needs its own process.
@@ -27,9 +27,9 @@ import numpy as np
 from openpilot.selfdrive.ui.bp.tests.test_ui_frames import NO_WINDOW
 
 try:
-  import pyray as rl
+  import raylib_nb as rl
 except (ImportError, OSError) as e:  # e.g. Linux with no display and no EGL for the headless backend
-  print(f"NOWINDOW pyray can't load: {type(e).__name__}: {e}")
+  print(f"NOWINDOW raylib_nb can't load: {type(e).__name__}: {e}")
   sys.exit(NO_WINDOW)
 
 from openpilot.common.prefix import OpenpilotPrefix
@@ -46,7 +46,7 @@ COUNTED = {
     ("openpilot.selfdrive.ui.bp.onroad.model_renderer_bp", "ModelRendererBP", "_draw_lead_indicator"),
     ("openpilot.selfdrive.ui.bp.onroad.chevron_metrics_bp", "ChevronMetricsBP", "draw_lead_status"),
     ("openpilot.selfdrive.ui.sunnypilot.onroad.blendful", "BlendfulRenderer", "draw"),
-    ("openpilot.system.ui.lib.shader_polygon", None, "draw_polygon"),
+    ("openpilot.system.ui.lib.polygon", None, "draw_polygon"),
     ("openpilot.selfdrive.ui.bp.onroad.hud_renderer_bp", "HudRendererBP", "_render"),
     ("openpilot.selfdrive.ui.bp.onroad.steering_wheel_bp", "SteeringWheelBP", "_render"),
     ("openpilot.selfdrive.ui.bp.onroad.rad_racer_theme", "RadRacerTheme", "render_background"),
@@ -61,7 +61,7 @@ COUNTED = {
     ("openpilot.selfdrive.ui.bp.mici.onroad.model_renderer_bp", "ModelRendererBP", "_draw_path"),
     ("openpilot.selfdrive.ui.mici.onroad.model_renderer", "ModelRenderer", "_draw_lead_indicator"),
     ("openpilot.selfdrive.ui.sunnypilot.onroad.blendful", "BlendfulRenderer", "draw"),
-    ("openpilot.system.ui.lib.shader_polygon", None, "draw_polygon"),
+    ("openpilot.system.ui.lib.polygon", None, "draw_polygon"),
     ("openpilot.selfdrive.ui.bp.mici.onroad.hud_renderer_bp", "MiciHudRendererBP", "_draw_steering_wheel"),
     ("openpilot.selfdrive.ui.mici.onroad.hud_renderer", "HudRenderer", "_draw_model_source"),
     ("openpilot.selfdrive.ui.sunnypilot.onroad.blind_spot_indicators", "BlindSpotIndicators", "render"),
@@ -342,13 +342,11 @@ def main() -> None:
           rl.end_drawing()
 
     def pixel(x: float, y: float) -> tuple[int, int, int]:
-      """The drawn color at screen point (x, y), read back from the framebuffer before it's shown."""
-      rl.rl_draw_render_batch_active()  # flush the draws raylib still holds in its batch
-      img = rl.load_image_from_screen()
-      scale = img.width / rl.get_screen_width()  # the framebuffer can be larger (HiDPI)
-      c = rl.get_image_color(img, int(x * scale), int(y * scale))
-      rl.unload_image(img)
-      return c.r, c.g, c.b
+      """The drawn color at screen point (x, y), read from the software renderer's framebuffer before it's shown."""
+      screen = rl.cpu.screen()  # rows bottom up
+      scale = screen.shape[1] / gui_app.width  # the framebuffer can be larger (HiDPI)
+      r, g, b, _ = screen[screen.shape[0] - 1 - int(y * scale), int(x * scale)]
+      return int(r), int(g), int(b)
 
     def put(key: str, value) -> None:
       params.put(key, value, block=True)

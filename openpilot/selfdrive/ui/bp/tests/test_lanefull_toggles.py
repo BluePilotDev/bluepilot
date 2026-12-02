@@ -6,7 +6,7 @@ drawing patched out.
 """
 from unittest import mock
 
-import pyray as rl
+import raylib_nb as rl
 
 from openpilot.cereal import custom
 from openpilot.common.params import Params
@@ -52,7 +52,7 @@ class _LanefullCase(OpenpilotTestCase):
     for patch in (mock.patch.object(gui_app, "font", return_value=rl.Font()),
                   mock.patch.object(gui_app, "texture", return_value=rl.Texture()),
                   mock.patch.object(ui_state, "params", Params()),
-                  mock.patch("pyray.get_time", return_value=0.0)):
+                  mock.patch("raylib_nb.get_time", return_value=0.0)):
       patch.start()
       self.addCleanup(patch.stop)
     # angle mode, lane positioning on in both modes, both Lanefull settings saved on, Blendful off

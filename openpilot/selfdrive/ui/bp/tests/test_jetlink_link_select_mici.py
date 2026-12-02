@@ -7,7 +7,7 @@ drawing patched out.
 """
 from unittest import mock
 
-import pyray as rl
+import raylib_nb as rl
 
 from openpilot.bluepilot import jetlink_adapter
 from openpilot.common.params import Params
@@ -53,7 +53,7 @@ class TestJetlinkLinkSelectMici(OpenpilotTestCase):
                   mock.patch.object(ui_state, "params", Params()),
                   mock.patch.object(ui_state, "started", False),
                   mock.patch.object(jetlink_adapter, "status", return_value=None),
-                  mock.patch("pyray.get_time", return_value=0.0),
+                  mock.patch("raylib_nb.get_time", return_value=0.0),
                   mock.patch.object(Params, "put", put),
                   mock.patch.object(Params, "remove", remove)):
       patch.start()

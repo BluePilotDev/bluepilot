@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 import numpy as np
-import pyray as rl
+import raylib_nb as rl
 
 from openpilot.common.test import OpenpilotTestCase
 from openpilot.selfdrive.controls.radard import RADAR_TO_CAMERA
@@ -130,7 +130,7 @@ class TestOnroadOverrides(OpenpilotTestCase):
     for name in ("developer_ui", "road_name_renderer", "speed_limit_renderer", "smart_cruise_control_renderer",
                  "turn_signal_controller", "circular_alerts_renderer", "rocket_fuel"):
       setattr(hud, name, mock.Mock())
-    with mock.patch("pyray.draw_rectangle_gradient_v"):
+    with mock.patch("raylib_nb.draw_rectangle_gradient_v"):
       hud._render(RECT)
     # BP7's sizes: border 30, button 192
     (button_rect,), _ = hud._steering_wheel.render.call_args
