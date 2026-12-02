@@ -6,7 +6,7 @@ import colorsys
 import math
 from collections.abc import Callable
 
-import pyray as rl
+import raylib_nb as rl
 
 from openpilot.common.params import Params
 from openpilot.selfdrive.ui.bp.lib.model_path_color_bp import (
@@ -358,7 +358,7 @@ class ModelPathColorDialogBP(Widget):
                                        self._wheel_rect.width / 2):
       self._drag_target = "wheel"
       self._set_from_wheel(mouse_pos)
-    elif rl.check_collision_point_rec(mouse_pos, self._value_rect):
+    elif rl.check_collision_point_rec(rl.Vector2(mouse_pos.x, mouse_pos.y), self._value_rect):
       self._drag_target = "value"
       self._set_from_value(mouse_pos)
 

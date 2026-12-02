@@ -160,7 +160,7 @@ class TestOnroadOverrides(OpenpilotTestCase):
     if not draw.call_args_list:
       return None
     (_, text, _, _, _, color), _ = draw.call_args_list[0]
-    return text, tuple(color)[:3] if isinstance(color, tuple) else (color.r, color.g, color.b)  # rl.WHITE is a tuple
+    return text, (color.r, color.g, color.b)
 
   def test_tici_hud_speed_follows_true_v_ego_ui(self):
     self.assertEqual(self._tici_hud_speed_drawn(true_v_ego_ui=True)[0], "60")  # vEgo

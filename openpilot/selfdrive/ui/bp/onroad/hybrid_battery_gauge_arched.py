@@ -10,7 +10,7 @@ Only used when the hybrid gauge style is arched (FordPrefGaugeStyle = 1).
 """
 import traceback
 import numpy as np
-import pyray as rl
+import raylib_nb as rl
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.lib.application import gui_app, FontWeight
 from openpilot.system.ui.lib.text_measure import measure_text_cached

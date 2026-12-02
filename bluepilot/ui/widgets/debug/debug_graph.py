@@ -4,7 +4,7 @@ Draws configurable line graphs with grid, scale, time markers, and legend.
 """
 
 import collections
-import pyray as rl
+import raylib_nb as rl
 from dataclasses import dataclass
 from openpilot.system.ui.lib.application import gui_app, FontWeight
 from openpilot.system.ui.widgets import Widget

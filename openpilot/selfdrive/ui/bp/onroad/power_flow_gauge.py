@@ -5,7 +5,7 @@ Horizontal center-zero bidirectional power bar with text labels.
 Flat styling matching the battery gauge container.
 """
 import numpy as np
-import pyray as rl
+import raylib_nb as rl
 
 from openpilot.common.filter_simple import FirstOrderFilter, BounceFilter
 from openpilot.common.params import Params

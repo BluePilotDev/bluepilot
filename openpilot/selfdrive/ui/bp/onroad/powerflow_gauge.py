@@ -5,7 +5,7 @@ Displays an arch-shaped gauge above the torque bar showing power flow direction.
 The gauge is concentric with the torque bar but has slightly more curvature and length.
 """
 import numpy as np
-import pyray as rl
+import raylib_nb as rl
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.lib.application import gui_app, FontWeight
 from openpilot.system.ui.lib.text_measure import measure_text_cached

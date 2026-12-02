@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-import pyray as rl
+import raylib_nb as rl
 from openpilot.cereal import log
 
 from openpilot.selfdrive.ui.onroad.alert_renderer import ALERT_PADDING

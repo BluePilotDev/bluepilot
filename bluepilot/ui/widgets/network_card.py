@@ -3,7 +3,7 @@ BluePilot Network Card Widget
 Custom network status card with signal bars, carrier/SSID display
 """
 
-import pyray as rl
+import raylib_nb as rl
 from collections.abc import Callable
 from openpilot.system.ui.lib.application import gui_app, FontWeight, MousePos
 from openpilot.system.ui.lib.text_measure import measure_text_cached

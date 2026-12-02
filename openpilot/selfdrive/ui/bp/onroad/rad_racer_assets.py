@@ -5,7 +5,7 @@ All art is original pixel art inspired by late-80s NES racing games. Sprites and
 glyphs are built once as raylib textures (point-filtered so scaling stays crisp)
 the first time they are requested, which must happen after the GL window exists.
 """
-import pyray as rl
+import raylib_nb as rl
 
 # --- NES-style palette (sampled from reference footage) ---
 PURPLE = rl.Color(108, 36, 255, 255)        # gauge cluster body

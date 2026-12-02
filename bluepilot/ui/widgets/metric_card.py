@@ -3,7 +3,7 @@ BluePilot Metric Card Widget
 Reusable card component for displaying metrics (CPU, GPU, Memory, Vehicle, Connect, SunnyLink)
 """
 
-import pyray as rl
+import raylib_nb as rl
 from dataclasses import dataclass
 from openpilot.system.ui.lib.application import gui_app, FontWeight
 from openpilot.system.ui.lib.text_measure import measure_text_cached

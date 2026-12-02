@@ -7,7 +7,7 @@ draw_texture_pro tint); a few sprites (garland, poppy, flags, the hero mascots)
 bake their own colors because they are multi-color by nature.
 
 The field math is GL-free and unit-testable (render_sprite returns numpy arrays);
-only build_sprite touches pyray, uploading via an in-memory PNG.
+only build_sprite touches raylib_nb, uploading via an in-memory PNG.
 """
 import math
 import struct
@@ -1032,7 +1032,7 @@ def _png_bytes(rgb: np.ndarray, alpha: np.ndarray) -> bytes:
 @cache
 def build_backdrop(style: str):
   """Backdrop band as a texture (bilinear). Requires GL."""
-  import pyray as rl
+  import raylib_nb as rl
   rgb, a = render_backdrop(style)
   png = _png_bytes(rgb, a)
   img = rl.load_image_from_memory(".png", png, len(png))
@@ -1044,7 +1044,7 @@ def build_backdrop(style: str):
 
 @cache
 def build_celestial(kind: str):
-  import pyray as rl
+  import raylib_nb as rl
   rgb, a = render_celestial(kind)
   png = _png_bytes(rgb, a)
   img = rl.load_image_from_memory(".png", png, len(png))
@@ -1056,7 +1056,7 @@ def build_celestial(kind: str):
 
 @cache
 def build_rainbow():
-  import pyray as rl
+  import raylib_nb as rl
   rgb, a = render_rainbow()
   png = _png_bytes(rgb, a)
   img = rl.load_image_from_memory(".png", png, len(png))
@@ -1070,7 +1070,7 @@ def build_rainbow():
 def build_sprite(name: str, size: int = SPRITE_SIZE):
   """Sprite as an rl.Texture (bilinear — these are smooth art, not pixel art).
   Requires an active GL context. Cached per (name, size)."""
-  import pyray as rl
+  import raylib_nb as rl
   rgb, a = render_sprite(name, size)
   png = _png_bytes(rgb, a)
   img = rl.load_image_from_memory(".png", png, len(png))

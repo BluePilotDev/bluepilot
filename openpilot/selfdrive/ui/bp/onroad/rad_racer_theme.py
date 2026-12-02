@@ -10,7 +10,7 @@ Draws the retro scene around the (green) model road rendered by ModelRendererBP:
 Enabled via the BPRadRacerTheme param. Purely visual — no control-path impact.
 """
 import numpy as np
-import pyray as rl
+import raylib_nb as rl
 
 from openpilot.common.constants import CV
 from openpilot.selfdrive.ui.ui_state import ui_state

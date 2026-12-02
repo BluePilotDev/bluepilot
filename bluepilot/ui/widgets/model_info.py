@@ -11,7 +11,7 @@ Clickable to open the Models settings panel.
 
 import re
 
-import pyray as rl
+import raylib_nb as rl
 
 from openpilot.selfdrive.ui.bp.lib import driving_models
 from openpilot.selfdrive.ui.bp.lib.driving_models_draw import TONE_COLORS, draw_progress, draw_tile_frame, fit, tint
@@ -88,7 +88,7 @@ class ModelInfoWidget(Widget):
 
   def _render(self, rect: rl.Rectangle):
     rl.draw_rectangle_rounded(rect, 0.04, 10, CARD_BG)
-    rl.draw_rectangle_rounded_lines(rect, 0.04, 10, CARD_BORDER)
+    rl.draw_rectangle_rounded_lines_ex(rect, 0.04, 10, 1, CARD_BORDER)
 
     x, w = rect.x + PAD, rect.width - 2 * PAD
     top = self._draw_header(x, rect.y + PAD, w)

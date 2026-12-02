@@ -94,7 +94,7 @@ def model_path_gradient(value: str | bytes | None):
     return None
 
   # Keep the parser importable in non-UI tooling where raylib is unavailable.
-  import pyray as rl
+  import raylib_nb as rl
   from openpilot.system.ui.lib.shader_polygon import Gradient
 
   if normalized == BP_BLUE_VALUE:

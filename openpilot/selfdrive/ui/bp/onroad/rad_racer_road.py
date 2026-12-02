@@ -8,7 +8,7 @@ _road_edges, _road_edge_stds, _lane_lines, _lane_line_probs, _path, _rect,
 _map_to_screen, and the host-managed _dash_phase (advanced with vEgo by the host class).
 """
 import numpy as np
-import pyray as rl
+import raylib_nb as rl
 
 from openpilot.selfdrive.ui.onroad.model_renderer import MAX_DRAW_DISTANCE
 from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus

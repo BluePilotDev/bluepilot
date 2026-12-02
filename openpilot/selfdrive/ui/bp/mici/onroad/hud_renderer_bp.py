@@ -1,4 +1,4 @@
-import pyray as rl
+import raylib_nb as rl
 from openpilot.common.params import Params
 from opendbc.bluepilot_lateral.core.lateral_curv_ext import PrimaryLateralControl
 from openpilot.cereal import custom
@@ -121,7 +121,7 @@ class MiciHudRendererBP(HudRendererSP):
 
     src_rect = rl.Rectangle(0, 0, wheel_txt.width, wheel_txt.height)
     dest_rect = rl.Rectangle(pos_x, pos_y, wheel_txt.width, wheel_txt.height)
-    origin = (wheel_txt.width / 2, wheel_txt.height / 2)
+    origin = rl.Vector2(wheel_txt.width / 2, wheel_txt.height / 2)
 
     # BluePilot: Red color when braking
     if self._brakes_on:
@@ -218,7 +218,7 @@ class MiciHudRendererBP(HudRendererSP):
       self._overlay_size,
       self._overlay_size,
     )
-    if rl.check_collision_point_rec(mouse_pos, hit_rect):
+    if rl.check_collision_point_rec(rl.Vector2(mouse_pos.x, mouse_pos.y), hit_rect):
       gui_app._mouse_events.clear()
       current = PrimaryLateralControl(self._bp_params.get("FordPrefLateralControl") or 0)
       new_value = PrimaryLateralControl.curvature if current == PrimaryLateralControl.angle else PrimaryLateralControl.angle

@@ -25,8 +25,8 @@ malformed scene.json means a colors-only pack (previous behavior). Two intensity
 contexts: Minimal Driving View (camera hidden) gets full counts/alpha; over live
 camera counts are scaled by camera_count_scale and camera_alpha applies.
 
-This module is UI-only but must import without pyray (unit tests parse and simulate
-scenes on any machine); pyray is imported inside draw methods only.
+This module is UI-only but must import without raylib_nb (unit tests parse and simulate
+scenes on any machine); raylib_nb is imported inside draw methods only.
 """
 import json
 import math
@@ -420,7 +420,7 @@ class PackScene(SceneBase):
 
   # ---------------- draw helpers
   def _draw_particles(self, rect, minimal: bool, front_pass: bool):
-    import pyray as rl
+    import raylib_nb as rl
     from openpilot.selfdrive.ui.bp.lib.theme_scene_assets import build_sprite
     scale = rect.height / 1080.0
     for layer in self.spec.particles:
@@ -451,7 +451,7 @@ class PackScene(SceneBase):
         rl.end_blend_mode()
 
   def _draw_bursts(self, rect, minimal: bool):
-    import pyray as rl
+    import raylib_nb as rl
     from openpilot.selfdrive.ui.bp.lib.theme_scene_assets import build_sprite
     scale = rect.height / 1080.0
     for b in self.spec.bursts:
@@ -476,7 +476,7 @@ class PackScene(SceneBase):
         rl.end_blend_mode()
 
   def _draw_decor(self, rect, minimal: bool):
-    import pyray as rl
+    import raylib_nb as rl
     from openpilot.selfdrive.ui.bp.lib.theme_scene_assets import build_sprite
     for dl in self.spec.decor:
       alpha = dl.alpha_minimal if minimal else dl.alpha_camera
@@ -517,7 +517,7 @@ class PackScene(SceneBase):
                             rl.Color(tint[0], tint[1], tint[2], int(alpha * idle_a)))
 
   def _draw_backdrops(self, rect, minimal: bool):
-    import pyray as rl
+    import raylib_nb as rl
     from openpilot.selfdrive.ui.bp.lib.theme_scene_assets import (
       build_backdrop, build_celestial, build_rainbow)
     for b in self.spec.backdrops:
@@ -556,7 +556,7 @@ class PackScene(SceneBase):
         x += tile_w
 
   def _draw_balldrops(self, rect, minimal: bool):
-    import pyray as rl
+    import raylib_nb as rl
     from openpilot.selfdrive.ui.bp.lib.theme_scene_assets import build_sprite
     for bd in self.spec.balldrops:
       alpha = bd.alpha_minimal if minimal else bd.alpha_camera
@@ -596,7 +596,7 @@ class PackScene(SceneBase):
                           rl.Color(tint[0], tint[1], tint[2], alpha))
 
   def _draw_corner_accents(self, rect, minimal: bool):
-    import pyray as rl
+    import raylib_nb as rl
     colors = self.pack.rl_colors()
     acc = colors.get("Accent") or colors.get("Background")
     if acc is None:
@@ -614,7 +614,7 @@ class PackScene(SceneBase):
 
   # ---------------- passes
   def draw_background(self, rect, minimal: bool) -> None:
-    import pyray as rl
+    import raylib_nb as rl
     bg = self.pack.rl_colors().get("Background")
     if bg is not None:
       if minimal:
@@ -629,7 +629,7 @@ class PackScene(SceneBase):
     self._draw_particles(rect, minimal, front_pass=False)
 
   def _draw_heroes(self, rect, minimal: bool):
-    import pyray as rl
+    import raylib_nb as rl
     from openpilot.selfdrive.ui.bp.lib.theme_scene_assets import build_sprite
     for h in self.spec.heroes:
       alpha = h.alpha_minimal if minimal else h.alpha_camera

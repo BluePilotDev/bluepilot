@@ -8,7 +8,7 @@ Displays a horizontal battery gauge with:
 - Color coding: Green for charging (positive amps), Red for discharging (negative amps)
 """
 import traceback
-import pyray as rl
+import raylib_nb as rl
 from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.selfdrive.ui.sunnypilot.onroad.developer_ui import get_bottom_dev_ui_offset
 from openpilot.selfdrive.ui.ui_state import ui_state

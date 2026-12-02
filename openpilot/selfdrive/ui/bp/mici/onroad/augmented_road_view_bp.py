@@ -1,4 +1,4 @@
-import pyray as rl
+import raylib_nb as rl
 from opendbc.car.structs import car
 from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.common.params import Params

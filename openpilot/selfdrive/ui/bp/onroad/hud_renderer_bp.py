@@ -1,4 +1,4 @@
-import pyray as rl
+import raylib_nb as rl
 from openpilot.common.params import Params
 from openpilot.cereal import custom
 from openpilot.bluepilot.ui.lib.bp_shaders import draw_shader_circle_gradient

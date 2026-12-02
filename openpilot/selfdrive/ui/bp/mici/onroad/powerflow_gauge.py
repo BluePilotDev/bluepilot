@@ -1,5 +1,5 @@
 import numpy as np
-import pyray as rl
+import raylib_nb as rl
 import math
 from openpilot.common.params import Params
 from openpilot.selfdrive.ui.ui_state import ui_state

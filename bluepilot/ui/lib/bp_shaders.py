@@ -5,7 +5,7 @@ These shaders were removed from upstream system/ui/lib/shader_polygon.py.
 Preserved here as BP-only features (rainbow driving path, confidence ball).
 """
 
-import pyray as rl
+import raylib_nb as rl
 import numpy as np
 from typing import Any
 

@@ -5,7 +5,7 @@ Arch-shaped gauge above the torque bar showing power flow direction.
 Restored from commit 7b9a2531b; select via FordPrefGaugeStyle = 1 (arched).
 """
 import numpy as np
-import pyray as rl
+import raylib_nb as rl
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.lib.application import gui_app, FontWeight
 from openpilot.system.ui.lib.text_measure import measure_text_cached

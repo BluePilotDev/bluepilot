@@ -6,7 +6,7 @@ Auto-shown when BP version changes (after update). Ported from Qt BPRecentChange
 
 import json
 import os
-import pyray as rl
+import raylib_nb as rl
 
 from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog

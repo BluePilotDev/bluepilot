@@ -14,7 +14,7 @@ by driving_models_reader.ViewReader. Tapping the page opens the Models settings 
 """
 from collections.abc import Callable
 
-import pyray as rl
+import raylib_nb as rl
 
 from openpilot.selfdrive.ui.bp.lib import driving_models as dm
 from openpilot.selfdrive.ui.bp.lib.driving_models_draw import TONE_COLORS, draw_progress, draw_tile_frame, fit, tint

@@ -11,7 +11,7 @@ State Management:
 import subprocess
 import threading
 import time
-import pyray as rl
+import raylib_nb as rl
 from collections.abc import Callable
 from openpilot.cereal import log
 from openpilot.common.params import Params
