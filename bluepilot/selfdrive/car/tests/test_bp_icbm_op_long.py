@@ -130,8 +130,8 @@ class Drive:
   """card (the cruise helper), plannerd (Speed Limit Assist) and selfdrived (ICBM) stepped the way they run, 10 ms a
   frame, against a PCM whose set speed moves 1 mph for each Set+/Set- press it gets."""
 
-  def __init__(self, engage_mph, icbm=True):
-    self.CI, _ = setup_car(FORD.FORD_EXPEDITION_MK4, op_long=True, icbm=icbm)
+  def __init__(self, engage_mph, icbm=True, op_long=True):
+    self.CI, _ = setup_car(FORD.FORD_EXPEDITION_MK4, op_long=op_long, icbm=icbm)
     self.helper = VCruiseHelper(self.CI.CP, self.CI.CP_SP)
     self.sla = SpeedLimitAssist(self.CI.CP, self.CI.CP_SP)
     self.icbm = IntelligentCruiseButtonManagement(self.CI.CP, self.CI.CP_SP)
@@ -148,6 +148,11 @@ class Drive:
     self.frames(100)
 
   def step(self, *button_events):
+    # Speed Limit Assist times a confirming press on the wall clock: give it the simulated one
+    with mock.patch.object(speed_limit_assist, "time", NS(monotonic=lambda: self.frame * 0.01)):
+      self._step(*button_events)
+
+  def _step(self, *button_events):
     speed = self.pcm_mph * CV.MPH_TO_MS
     CS = car.CarState.new_message(vEgo=self.v_ego, buttonEvents=[{"type": t, "pressed": p} for t, p in button_events])
     CS.cruiseState = {"available": True, "enabled": True, "speed": speed, "speedCluster": speed}
@@ -352,6 +357,49 @@ class TestSettings(OpenpilotTestCase):
     from openpilot.selfdrive.ui.sunnypilot import ui_state
     with mock.patch.object(ui_state, "is_bluepilot", return_value=False):
       self.assertEqual(self.ui_cleanup(FORD.FORD_EXPEDITION_MK4), (False, False))
+
+  def cruise_page(self, car_name, has_long=True):
+    """The comma 3X cruise page's state update, on a page that was never drawn: (toggle enabled, its description)."""
+    from openpilot.selfdrive.ui.sunnypilot.layouts.settings import cruise
+    CI, params = setup_car(car_name, op_long=has_long, icbm=True)
+    params.put_bool(TOGGLE, True, block=True)
+    class Page(cruise.CruiseLayout):
+      """The page without its widgets: each one it reaches for is a stand-in that records what it is told."""
+      def __init__(self):
+        pass
+
+      def __getattr__(self, name):
+        widget = mock.MagicMock()
+        object.__setattr__(self, name, widget)
+        return widget
+
+    page: Any = Page()
+    state = NS(params=params, CP=CI.CP.as_reader(), CP_SP=convert_to_capnp(CI.CP_SP).as_reader(), has_icbm=True,
+               has_longitudinal_control=has_long, is_offroad=lambda: True)
+    with mock.patch.object(cruise, "ui_state", state), mock.patch.object(cruise.Widget, "_update_state"):
+      cruise.CruiseLayout._update_state(page)
+    return page.icbm_toggle.action_item.set_enabled.call_args.args[0], page.icbm_toggle.set_description.call_args.args[0], params.get_bool(TOGGLE)
+
+  def test_the_comma_3x_page_offers_the_toggle_on_a_ford_under_openpilot_longitudinal_and_says_what_it_does(self):
+    enabled, description, kept = self.cruise_page(FORD.FORD_EXPEDITION_MK4)
+    self.assertTrue(enabled and kept)
+    self.assertTrue(description.endswith(bp_icbm_op_long.OP_LONG_NOTE))
+
+    enabled, description, kept = self.cruise_page(FORD.FORD_EXPEDITION_MK4, has_long=False)
+    self.assertTrue(enabled and kept)
+    self.assertFalse(bp_icbm_op_long.OP_LONG_NOTE in description)
+
+  def test_the_comma_3x_page_still_disables_it_on_another_brand(self):
+    enabled, description, kept = self.cruise_page(HYUNDAI.HYUNDAI_SONATA)
+    self.assertFalse(enabled or kept)
+    self.assertFalse(bp_icbm_op_long.OP_LONG_NOTE in description)
+
+  def test_the_comma_3x_page_of_a_build_that_is_not_bluepilot_is_upstream(self):
+    from openpilot.selfdrive.ui.sunnypilot.layouts.settings import cruise
+    with mock.patch.object(cruise, "is_bluepilot", return_value=False):
+      enabled, description, kept = self.cruise_page(FORD.FORD_EXPEDITION_MK4)
+    self.assertFalse(enabled or kept)
+    self.assertFalse(bp_icbm_op_long.OP_LONG_NOTE in description)
 
   def test_sunnylink_offers_the_toggle_on_a_ford_under_openpilot_longitudinal(self):
     def holds(rule, caps):

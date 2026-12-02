@@ -18,10 +18,6 @@ from openpilot.sunnypilot.sunnylink.statsd import STATSLOGSP
 from openpilot.common.bluepilot import is_bluepilot
 if is_bluepilot():
   from openpilot.bluepilot.selfdrive.car.bp_icbm_op_long import icbm_stays_with_op_long
-
-
-def _long_blocks_icbm(CP: structs.CarParams) -> bool:
-  return CP.openpilotLongitudinalControl and not (is_bluepilot() and icbm_stays_with_op_long(CP))
 # End BluePilot
 
 
@@ -60,8 +56,12 @@ def _initialize_intelligent_cruise_button_management(CP: structs.CarParams, CP_S
     params = Params()
 
   icbm_enabled = params.get_bool("IntelligentCruiseButtonManagement")
-  if icbm_enabled and CP_SP.intelligentCruiseButtonManagementAvailable and not _long_blocks_icbm(CP):  # BluePilot: was CP.openpilotLongitudinalControl
+  if icbm_enabled and CP_SP.intelligentCruiseButtonManagementAvailable and not CP.openpilotLongitudinalControl:
     CP_SP.pcmCruiseSpeed = False
+  # BluePilot: on a Ford the toggle applies under openpilot longitudinal too
+  if is_bluepilot() and icbm_enabled and CP_SP.intelligentCruiseButtonManagementAvailable and icbm_stays_with_op_long(CP):
+    CP_SP.pcmCruiseSpeed = False
+  # End BluePilot
 
 
 def _initialize_torque_lateral_control(CI: CarInterfaceBase, CP: structs.CarParams, enforce_torque: bool, nnlc_enabled: bool) -> None:
@@ -84,7 +84,10 @@ def _cleanup_unsupported_params(CP: structs.CarParams, CP_SP: structs.CarParamsS
     params.remove("EnforceTorqueControl")
     params.remove("LateralJerkTorqueController")
 
-  if not CP_SP.intelligentCruiseButtonManagementAvailable or _long_blocks_icbm(CP):  # BluePilot: was CP.openpilotLongitudinalControl
+  # BluePilot: on a Ford the ICBM toggle stays under openpilot longitudinal
+  long_blocks_icbm = CP.openpilotLongitudinalControl and not (is_bluepilot() and icbm_stays_with_op_long(CP))
+  # End BluePilot
+  if not CP_SP.intelligentCruiseButtonManagementAvailable or long_blocks_icbm:  # BluePilot: was CP.openpilotLongitudinalControl
     cloudlog.warning("ICBM not available or openpilot Longitudinal Control enabled, cleaning up params")
     params.remove("IntelligentCruiseButtonManagement")
 

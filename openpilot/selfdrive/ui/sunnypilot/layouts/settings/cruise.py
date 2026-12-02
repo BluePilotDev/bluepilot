@@ -129,13 +129,16 @@ class CruiseLayout(Widget):
       has_icbm = ui_state.has_icbm
       has_long = ui_state.has_longitudinal_control
 
-      # BluePilot: on a Ford the ICBM toggle stays under openpilot longitudinal, and says what it does there
+      # BluePilot: on a Ford the ICBM toggle stays under openpilot longitudinal
       long_blocks_icbm = has_long and not (is_bluepilot() and icbm_stays_with_op_long(ui_state.CP))
-      icbm_desc = tr(ICBM_DESC) + ("\n\n" + OP_LONG_NOTE if has_long and not long_blocks_icbm else "")
       # End BluePilot
       if ui_state.CP_SP.intelligentCruiseButtonManagementAvailable and not long_blocks_icbm:  # BluePilot: was has_long
         self.icbm_toggle.action_item.set_enabled(ui_state.is_offroad())
-        self.icbm_toggle.set_description(icbm_desc)  # BluePilot: was tr(ICBM_DESC)
+        self.icbm_toggle.set_description(tr(ICBM_DESC))
+        # BluePilot: under openpilot longitudinal the description says what the toggle does there
+        if has_long:
+          self.icbm_toggle.set_description(tr(ICBM_DESC) + "\n\n" + OP_LONG_NOTE)
+        # End BluePilot
       else:
         ui_state.params.remove("IntelligentCruiseButtonManagement")
         self.icbm_toggle.action_item.set_enabled(False)
