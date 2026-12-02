@@ -77,8 +77,8 @@ def link_on() -> bool:
 
 def chestnut_cable(connected: bool | None = None) -> bool:
   """A cable on the port, for modeld's chestnut guess: `connected`, or the port read now. A Jetson or a phone on
-  the port is a cable too, so it counts only while JetLink is off (JetLink's docs/porting.md). zoompilot also
-  excludes a USB host on the port (usb_host_connected(), a dev or CI case BluePilot does not have): left out."""
+  the port is a cable too, so it counts only while JetLink is off (JetLink's docs/porting.md). The callers also
+  exclude a USB host on the port (upstream's usb_host_connected()) before passing `connected`."""
   if connected is None:
     from openpilot.common.hardware.usb import cable_connected
     connected = cable_connected()
