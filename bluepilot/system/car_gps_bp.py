@@ -1,5 +1,9 @@
-"""BluePilot: the car's GPS (carStateBP.gps) stands in for gpsLocationExternal while the u-blox has no fix."""
+"""BluePilot: the car's GPS (carStateBP.gps) stands in while the device's GNSS has no fix.
+
+ubloxd (u-blox, gpsLocationExternal at 10 Hz) and qcomgpsd (Quectel, gpsLocation at 1 Hz) both use it.
+"""
 import math
+import threading
 import time
 
 import openpilot.cereal.messaging as messaging
@@ -12,12 +16,15 @@ PARAM_INTERVAL_S = 5.0
 MAX_CAR_AGE_NS = 2_500_000_000       # the APIM sends at 1 Hz
 UBLOX_HOLD_NS = 2_500_000_000        # u-blox keeps the channel this long after its last fix
 PUBLISH_INTERVAL_NS = 100_000_000    # 10 Hz, the u-blox's rate
+QCOM_PUBLISH_INTERVAL_NS = 1_000_000_000  # 1 Hz, the Quectel's rate
 EXTRAPOLATION_ACCURACY_PER_S = 2.0   # m
 EARTH_RADIUS = 6_378_137.0           # m
 
 
 class CarGpsFallback:
-  def __init__(self):
+  def __init__(self, service: str = 'gpsLocationExternal', publish_interval_ns: int = PUBLISH_INTERVAL_NS):
+    self.service = service
+    self.publish_interval_ns = publish_interval_ns
     self.enabled = False
     self.car = None
     self.last_ublox_fix_ns = -UBLOX_HOLD_NS
@@ -27,7 +34,7 @@ class CarGpsFallback:
     self.car = gps if gps.hasFix and gps.frameMonoTime > 0 else None
 
   def on_ublox(self, dat, now_ns: int):
-    if dat.gpsLocationExternal.hasFix:
+    if getattr(dat, self.service).hasFix:
       self.last_ublox_fix_ns = now_ns
       self.last_publish_ns = now_ns
       return dat
@@ -37,7 +44,7 @@ class CarGpsFallback:
 
   def on_idle(self, now_ns: int):
     """The car's fix when the u-blox has been silent for a publish interval."""
-    if now_ns - self.last_publish_ns < PUBLISH_INTERVAL_NS:
+    if now_ns - self.last_publish_ns < self.publish_interval_ns:
       return None
     car = self._car_message(now_ns)
     if car is not None:
@@ -57,9 +64,9 @@ class CarGpsFallback:
     lat = car.latitude + math.degrees(north / EARTH_RADIUS)
     lon = car.longitude + math.degrees(east / (EARTH_RADIUS * max(math.cos(math.radians(car.latitude)), 1e-6)))
 
-    dat = messaging.new_message('gpsLocationExternal', valid=True)
+    dat = messaging.new_message(self.service, valid=True)
     dat.logMonoTime = now_ns
-    gps = dat.gpsLocationExternal
+    gps = getattr(dat, self.service)
     gps.source = log.GpsLocationData.SensorSource.car
     gps.hasFix = True
     gps.flags = 1   # gnssFixOK
@@ -87,9 +94,9 @@ def now_ns() -> int:
 
 
 class CarGpsUbloxd:
-  def __init__(self, params):
+  def __init__(self, params, service: str = 'gpsLocationExternal', publish_interval_ns: int = PUBLISH_INTERVAL_NS):
     self.params = params
-    self.fallback = CarGpsFallback()
+    self.fallback = CarGpsFallback(service, publish_interval_ns)
     self.sock = messaging.sub_sock('carStateBP', conflate=True)
     self.param_read = float('-inf')
 
@@ -113,3 +120,24 @@ class CarGpsUbloxd:
     except Exception:
       cloudlog.exception("car_gps: poll failed")
       return None
+
+
+class CarGpsQcomgpsd:
+  """qcomgpsd blocks on the modem's diag port, which goes quiet without a fix, so the car's fix is sent from a thread."""
+  def __init__(self, params, pm):
+    self.pm = pm
+    self.gps = CarGpsUbloxd(params, 'gpsLocation', QCOM_PUBLISH_INTERVAL_NS)
+    self.lock = threading.Lock()
+    threading.Thread(target=self._run, daemon=True, name='car_gps').start()
+
+  def send(self, dat):
+    with self.lock:
+      self.pm.send('gpsLocation', self.gps.on_ublox(dat))
+
+  def _run(self):
+    while True:
+      time.sleep(0.1)
+      with self.lock:
+        idle = self.gps.poll()
+        if idle is not None:
+          self.pm.send('gpsLocation', idle)

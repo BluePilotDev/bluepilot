@@ -248,6 +248,15 @@ def main() -> NoReturn:
 
   pm = messaging.PubMaster(['qcomGnss', 'gpsLocation'])
 
+  # BluePilot: car GPS fallback
+  from openpilot.common.bluepilot import is_bluepilot
+  car_gps = None
+  if is_bluepilot():
+    from openpilot.common.params import Params
+    from openpilot.bluepilot.system.car_gps_bp import CarGpsQcomgpsd
+    car_gps = CarGpsQcomgpsd(Params(), pm)
+  # End BluePilot
+
   while 1:
     # BluePilot: the diag port (/dev/ttyUSB0) can drop out from under us if the modem
     # resets/re-enumerates (e.g. the new modem.py daemon dialing/redialing PPP, or its
@@ -364,6 +373,11 @@ def main() -> NoReturn:
       gps.speedAccuracy = math.sqrt(sum([x**2 for x in vNEDsigma]))
       # quectel gps verticalAccuracy is clipped to 500, set invalid if so
       gps.hasFix = gps.verticalAccuracy != 500
+      # BluePilot: car GPS replaces a no-fix Quectel message
+      if car_gps is not None:
+        car_gps.send(msg)
+        continue
+      # End BluePilot
       pm.send('gpsLocation', msg)
 
     elif log_type == LOG_GNSS_OEMDRE_SVPOLY_REPORT:
