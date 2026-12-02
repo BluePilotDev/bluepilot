@@ -137,10 +137,10 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
     if ui_state.rainbow_path or self._rainbow_lane_lines:
       self._rainbow_v = np.clip(sm['carState'].vEgo, 2.5, 35) / 30
 
-    if (sm.recv_frame["extrinsicsCalibration"] < ui_state.started_frame or
-        sm.recv_frame["modelV2"] < ui_state.started_frame):
+    if (sm.recv_frame["extrinsicsCalibration"] < ui_state._started_frame or
+        sm.recv_frame["modelV2"] < ui_state._started_frame):
       bp_ui_log.visibility("ModelRenderer", False, reason=f"stale calib={sm.recv_frame['extrinsicsCalibration']} model={sm.recv_frame['modelV2']} " +
-                                                          f"started={ui_state.started_frame}")
+                                                          f"started={ui_state._started_frame}")
       return
 
     bp_ui_log.state("ModelRenderer", "render_active", True)

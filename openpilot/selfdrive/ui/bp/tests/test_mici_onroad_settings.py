@@ -116,7 +116,7 @@ class TestMiciOnroadSettings(OpenpilotTestCase):
     from openpilot.selfdrive.ui.bp.mici.onroad.powerflow_gauge import MiciPowerflowGauge
     hybrid = SimpleNamespace(dataAvailable=True, throttleDemandPercent=50.0, powerFlowModeValue=1)
     for patch in (mock.patch.object(self.ui_state, "sm", _SM(carStateBP=SimpleNamespace(hybridDrive=hybrid))),
-                  mock.patch.object(self.ui_state, "started_frame", 0)):
+                  mock.patch.object(self.ui_state, "_started_frame", 0)):
       patch.start()
       self.addCleanup(patch.stop)
     return MiciPowerflowGauge()

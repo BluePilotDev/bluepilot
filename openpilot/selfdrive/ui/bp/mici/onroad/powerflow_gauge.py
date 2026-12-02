@@ -88,8 +88,8 @@ class MiciPowerflowGauge(Widget):
         return False
 
       recv_frame = sm.recv_frame["carStateBP"]
-      if recv_frame < ui_state.started_frame:
-        bp_ui_log.visibility("MiciPowerflow", False, reason=f"stale_frame recv={recv_frame} started={ui_state.started_frame}")
+      if recv_frame < ui_state._started_frame:
+        bp_ui_log.visibility("MiciPowerflow", False, reason=f"stale_frame recv={recv_frame} started={ui_state._started_frame}")
         return False
 
       car_state_bp = sm['carStateBP']

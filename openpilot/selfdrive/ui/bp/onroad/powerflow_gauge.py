@@ -40,7 +40,7 @@ class PowerflowGauge(Widget):
 
   def __init__(self):
     super().__init__()
-    self.set_visible(lambda: ui_state.sm.recv_frame.get("carStateBP", 0) > ui_state.started_frame)
+    self.set_visible(lambda: ui_state.sm.recv_frame.get("carStateBP", 0) > ui_state._started_frame)
     # Smooth animation filter for power flow value
     from openpilot.common.filter_simple import FirstOrderFilter
     self._powerflow_filter = FirstOrderFilter(0.0, 0.0, 1.0 / gui_app.target_fps * 10)
@@ -89,7 +89,7 @@ class PowerflowGauge(Widget):
         return False
 
       recv_frame = sm.recv_frame["carStateBP"]
-      if recv_frame < ui_state.started_frame:
+      if recv_frame < ui_state._started_frame:
         return False
 
       car_state_bp = sm['carStateBP']

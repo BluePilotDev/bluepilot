@@ -91,7 +91,7 @@ class HybridBatteryGaugeArched(Widget):
     try:
       if "carStateBP" not in sm.recv_frame:
         return False
-      if sm.recv_frame["carStateBP"] < ui_state.started_frame:
+      if sm.recv_frame["carStateBP"] < ui_state._started_frame:
         return False
       return sm['carStateBP'].hybridBattery.dataAvailable
     except (KeyError, AttributeError, TypeError):

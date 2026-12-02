@@ -43,7 +43,7 @@ class PowerflowGaugeArched(Widget):
 
   def __init__(self):
     super().__init__()
-    self.set_visible(lambda: ui_state.sm.recv_frame.get("carStateBP", 0) > ui_state.started_frame)
+    self.set_visible(lambda: ui_state.sm.recv_frame.get("carStateBP", 0) > ui_state._started_frame)
     from openpilot.common.filter_simple import FirstOrderFilter
     self._powerflow_filter = FirstOrderFilter(0.0, 0.0, 1.0 / gui_app.target_fps * 10)
     self._font_bold = gui_app.font(FontWeight.BOLD)
@@ -87,7 +87,7 @@ class PowerflowGaugeArched(Widget):
     try:
       if "carStateBP" not in sm.recv_frame:
         return False
-      if sm.recv_frame["carStateBP"] < ui_state.started_frame:
+      if sm.recv_frame["carStateBP"] < ui_state._started_frame:
         return False
       return sm['carStateBP'].hybridDrive.dataAvailable
     except (KeyError, AttributeError, TypeError):

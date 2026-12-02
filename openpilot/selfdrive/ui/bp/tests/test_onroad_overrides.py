@@ -66,7 +66,7 @@ class TestOnroadOverrides(OpenpilotTestCase):
   def test_tici_render_reads_the_calibration_service_ui_subscribes_to(self):
     from openpilot.selfdrive.ui.bp.onroad.model_renderer_bp import ModelRendererBP
     renderer = self._plain_model_renderer(ModelRendererBP)
-    with mock.patch.object(self.ui_state, "started_frame", 1):
+    with mock.patch.object(self.ui_state, "_started_frame", 1):
       renderer._render(RECT)  # no calibration received since start: returns before drawing
 
   def test_tici_render_reaches_draw_path(self):
@@ -152,7 +152,7 @@ class TestOnroadOverrides(OpenpilotTestCase):
     light = SimpleNamespace(dataAvailable=True, brakeLightsOn=brakes_on)
     sm = _HudSM(carState=car_state, controlsState=SimpleNamespace(deprecated=SimpleNamespace(vCruise=0.0)),
                 carStateBP=SimpleNamespace(brakeLightStatus=light))
-    with (mock.patch.object(self.ui_state, "sm", sm), mock.patch.object(self.ui_state, "started_frame", 0),
+    with (mock.patch.object(self.ui_state, "sm", sm), mock.patch.object(self.ui_state, "_started_frame", 0),
           mock.patch.object(self.ui_state, "is_metric", False), mock.patch.object(self.ui_state, "CP_SP", None),
           mock.patch.object(self.ui_state, "true_v_ego_ui", true_v_ego_ui, create=True), mock.patch.object(rl, "draw_text_ex") as draw):
       hud._update_state()
