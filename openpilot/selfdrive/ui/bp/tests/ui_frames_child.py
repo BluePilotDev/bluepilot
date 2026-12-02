@@ -54,6 +54,7 @@ COUNTED = {
     ("openpilot.selfdrive.ui.bp.onroad.blindspot_renderer", "BlindspotRendererMixin", "_draw_blindspot_screen_edges"),
     ("openpilot.selfdrive.ui.bp.widgets.section_header", "CollapsibleSectionHeader", "_render"),
     ("openpilot.selfdrive.ui.bp.widgets.float_control_item", "FloatControlAction", "_render"),
+    ("openpilot.selfdrive.ui.bp.mici.onroad.confidence_ball_bp", "ConfidenceBallBP", "draw_mads_beam"),
   ],
   "mici": [
     ("openpilot.selfdrive.ui.bp.mici.onroad.model_renderer_bp", "ModelRendererBP", "_draw_lane_lines"),
@@ -73,6 +74,7 @@ COUNTED = {
     ("openpilot.selfdrive.ui.bp.onroad.rad_racer_theme", "RadRacerTheme", "render_background"),
     ("openpilot.selfdrive.ui.bp.onroad.rad_racer_theme", "RadRacerTheme", "render_foreground"),
     ("openpilot.selfdrive.ui.bp.onroad.blindspot_renderer", "BlindspotRendererMixin", "_draw_blindspot_screen_edges"),
+    ("openpilot.selfdrive.ui.bp.mici.onroad.confidence_ball_bp", "ConfidenceBallBP", "draw_mads_beam"),
   ],
 }
 
@@ -81,7 +83,7 @@ DISPLAY_PARAMS = ("FordPrefShowRadarLeadOverlay", "BPThemePack", "BPThemeAutoSea
                   "BPSteeringWheelIconStyle", "BPAnimateSteeringWheel", "BpShowLateralControl", "BlindSpot",
                   "ShowBlindspotOverlay", "ShowBrakeStatus", "BPRainbowLines", "BPHideCameraView", "BPHideOnroadBorder",
                   "mici_hide_onroad_fade", "FordPrefHybridBatteryStatus", "FordPrefHybridPowerFlow", "FordPrefGaugeStyle", "RainbowMode",
-                  "NavigationEnabled", "NavDestination", "CustomModelPathColor")
+                  "NavigationEnabled", "NavDestination", "CustomModelPathColor", "BPShowMadsBeam")
 
 
 def onroad_cases(family: str, theme_packs: list[str]) -> list[tuple[str, dict, dict, list[str]]]:
@@ -128,6 +130,8 @@ def onroad_cases(family: str, theme_packs: list[str]) -> list[tuple[str, dict, d
     ("wheel comma 3X, still", {"BPSteeringWheelIconStyle": 1, "BPAnimateSteeringWheel": False}, {}, model + hud),
     ("lateral mode letter", {"BpShowLateralControl": True}, {}, model + hud),
     ("disengaged, not engageable", {}, {"engaged": False}, hud),
+    ("MADS, beam", {}, {"engaged": False, "mads": True}, hud + ["ConfidenceBallBP.draw_mads_beam"]),
+    ("MADS, no beam", {"BPShowMadsBeam": False}, {"engaged": False, "mads": True}, hud + ["!ConfidenceBallBP.draw_mads_beam"]),
     ("blind spot detected", {"BlindSpot": True, "ShowBlindspotOverlay": True}, {"blind_spot": True},
      model + hud + ["BlindspotRendererMixin._draw_blindspot_screen_edges"] +
      (["BlindSpotIndicators.render"] if family == "mici" else [])),
@@ -142,7 +146,7 @@ def onroad_cases(family: str, theme_packs: list[str]) -> list[tuple[str, dict, d
 
 
 def build_messages(opts: dict) -> dict:
-  from openpilot.cereal import log, messaging
+  from openpilot.cereal import custom, log, messaging
   engaged = opts.get("engaged", True)
   msgs = {}
 
@@ -164,6 +168,11 @@ def build_messages(opts: dict) -> dict:
   ss.engageable = engaged
   ss.state = log.SelfdriveState.OpenpilotState.enabled if engaged else log.SelfdriveState.OpenpilotState.disabled
 
+  if opts.get("mads"):  # steering only: MADS on, openpilot off reads as lat_only
+    mads = msg("selfdriveStateSP").mads
+    mads.available = mads.enabled = mads.active = True
+    mads.state = custom.ModularAssistiveDrivingSystem.ModularAssistiveDrivingSystemState.enabled
+
   cs = msg("carState")
   cs.vEgo = cs.vEgoCluster = 25.0
   cs.aEgo = -0.3
@@ -176,7 +185,7 @@ def build_messages(opts: dict) -> dict:
   cs.brakePressed = bool(opts.get("brakes"))
 
   cc = msg("carControl")
-  cc.latActive = engaged
+  cc.latActive = engaged or bool(opts.get("mads"))
   cc.longActive = engaged and bool(opts.get("op_long"))
   co = msg("carOutput")
   co.actuatorsOutput.torque = 0.3
