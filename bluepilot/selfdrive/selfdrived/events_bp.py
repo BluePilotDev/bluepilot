@@ -30,14 +30,13 @@ EVENTS_BP: dict[int, dict[str, Alert | AlertCallbackType]] = {
   },
 
   # JetLink's link fell, or lagged, while in control (`link_lost`): the small model drives on from a reset history
-  # and nothing disengages, for HANDBACK_S (5 s). The driver is told to take control while it settles; a disengage
-  # ends it
+  # and nothing disengages, for HANDBACK_S (5 s). An advisory with one chime (#310); a disengage ends it
   EventNameBP.bigModelLinkLost: {
     ET.WARNING: Alert(
-      "TAKE CONTROL",
-      "Big model lost: small model driving",
-      AlertStatus.userPrompt, AlertSize.mid,
-      Priority.MID, VisualAlert.steerRequired, AudibleAlert.warningSoft, .2),
+      "Big Model Lost",
+      "On-device model driving",
+      AlertStatus.normal, AlertSize.mid,
+      Priority.LOW, VisualAlert.none, AudibleAlert.prompt, .2),
   },
 }
 

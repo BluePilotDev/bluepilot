@@ -390,6 +390,30 @@ class TestJetlinkEvents(unittest.TestCase):
     from openpilot.bluepilot.selfdrive.selfdrived.events_bp import EVENTS_BP
     self.assertEqual(set(EVENTS_BP), set(custom.OnroadEventBP.EventName.schema.enumerants.values()))
 
+  def test_link_lost_is_an_advisory(self):
+    """The hand-back to the small model (#310): one chime and a normal alert, shown while JetLink raises it
+    (HANDBACK_S); never a take-over demand, a disengage or a refusal to engage."""
+    from openpilot.sunnypilot.selfdrive.selfdrived.events_base import ET, Priority
+    from openpilot.bluepilot.selfdrive.selfdrived.events_bp import (EventsBP, EventNameBP, AlertStatus, AlertSize,
+                                                                    VisualAlert, AudibleAlert)
+    events = EventsBP()
+    events.add(EventNameBP.bigModelLinkLost)
+    for et in (ET.NO_ENTRY, ET.USER_DISABLE, ET.SOFT_DISABLE, ET.IMMEDIATE_DISABLE, ET.PERMANENT):
+      self.assertFalse(events.contains(et), et)
+
+    alerts = events.create_alerts([ET.WARNING])
+    self.assertEqual(len(alerts), 1)
+    alert = alerts[0]
+    self.assertEqual((alert.alert_text_1, alert.alert_text_2), ("Big Model Lost", "On-device model driving"))
+    self.assertEqual(alert.alert_status, AlertStatus.normal)
+    self.assertEqual(alert.alert_size, AlertSize.mid)
+    self.assertEqual(alert.priority, Priority.LOW)
+    self.assertEqual(alert.visual_alert, VisualAlert.none)
+    # prompt plays once (soundd), unlike warningSoft's repeating tone
+    self.assertEqual(alert.audible_alert, AudibleAlert.prompt)
+    # 0.2 s past the last frame JetLink raises it, as before: the 5 s come from HANDBACK_S
+    self.assertEqual(alert.duration, 20)
+
 
 class TestJetlinkShutdown(unittest.TestCase):
   def test_cap(self):
