@@ -32,6 +32,7 @@ from opendbc.bluepilot_lateral.core.lateral_curv_ext import PrimaryLateralContro
 from openpilot.selfdrive.ui.bp.onroad.augmented_road_view_bp import GaugeStyle
 from openpilot.selfdrive.ui.bp.lib import jetlink_settings, jetlink_status
 from openpilot.selfdrive.ui.bp.widgets.live_description_item import live_text_item
+from openpilot.bluepilot.system.car_gps_bp import car_gps_supported
 
 
 class BluePilotLayout(Widget):
@@ -87,6 +88,7 @@ class BluePilotLayout(Widget):
     self._refresh_toggles = (
       ("send_hands_free_cluster_msg", self._show_hands_free_ui),
       ("FordPrefSteerAngleCurvature", self._steer_angle_curvature),
+      ("BPCarGps", self._car_gps),
       ("BPDisableLaneLineStatusColor", self._disable_lane_line_status_color),
       ("BPHideCameraView", self._hide_camera_view),
       ("BPRainbowLines", self._rainbow_lane_lines),
@@ -141,6 +143,17 @@ class BluePilotLayout(Widget):
       callback=lambda state: self._toggle_callback(state, "FordPrefSteerAngleCurvature"),
       icon="monitoring.png",
       enabled=self._pinion_yaw_sensor_supported,
+    )
+
+    # Car GPS fallback: read every few seconds by ubloxd/qcomgpsd, so it applies without a restart
+    self._car_gps = toggle_item(
+      lambda: tr("Use Car GPS"),
+      lambda: tr("Use the car's built-in GPS when the device has no GPS fix or only a weak one, " +
+                 "for example behind a windshield film that blocks GPS. CAN FD Fords only."),
+      initial_state=self._safe_get_bool(self._params, "BPCarGps"),
+      callback=lambda state: self._toggle_callback(state, "BPCarGps"),
+      icon="monitoring.png",
+      enabled=lambda: car_gps_supported(ui_state.CP),
     )
 
     # Lane line status color toggle (issue #109: option to keep lane lines grey instead of green when engaged)
@@ -788,9 +801,10 @@ class BluePilotLayout(Widget):
         self._restore_dongle_btn,
         self._reset_menu_btn,
       ]) +
-      _section(tr("Vehicle"), tr("Cluster display, 12V battery"), sp_icons + "icon_vehicle.png", [
+      _section(tr("Vehicle"), tr("Cluster display, car GPS, 12V battery"), sp_icons + "icon_vehicle.png", [
         self._show_hands_free_ui,
         self._steer_angle_curvature,
+        self._car_gps,
         self._vbatt_pause_charging,
       ]) +
       _section(tr("Audio"), tr("Engage and disengage sounds"), "icons/microphone.png", [

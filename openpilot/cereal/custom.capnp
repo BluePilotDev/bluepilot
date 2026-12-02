@@ -665,6 +665,25 @@ struct CarStateBP @0xb057204d7deadf3f {
   hybridDrive @0 :HybridDrive;
   hybridBattery @1 :HybridBattery;
   brakeLightStatus @2 :BrakeLightStatus;
+  gps @3 :Gps;
+
+  # Ford APIM GPS; ubloxd's fallback when the u-blox has no fix
+  struct Gps {
+    hasFix @0 :Bool;
+    frameMonoTime @1 :UInt64;         # ns, Nav_1 receive time; 0 = never
+    latitude @2 :Float64;             # deg
+    longitude @3 :Float64;            # deg
+    altitude @4 :Float32;             # m MSL
+    speed @5 :Float32;                # m/s
+    bearingDeg @6 :Float32;
+    vNED @7 :List(Float32);           # m/s
+    horizontalAccuracy @8 :Float32;   # m
+    verticalAccuracy @9 :Float32;     # m
+    speedAccuracy @10 :Float32;       # m/s
+    bearingAccuracyDeg @11 :Float32;
+    unixTimestampMillis @12 :Int64;
+    satelliteCount @13 :UInt8;        # 0 = unknown
+  }
 
   struct HybridDrive {
     dataAvailable @0 :Bool;
