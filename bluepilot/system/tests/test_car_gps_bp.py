@@ -5,12 +5,14 @@ from types import SimpleNamespace
 
 import openpilot.cereal.messaging as messaging
 from openpilot.cereal import log
-from openpilot.bluepilot.system.car_gps_bp import (CarGpsFallback, EXTRAPOLATION_ACCURACY_PER_S, MAX_CAR_AGE_NS,
-                                                   PUBLISH_INTERVAL_NS, UBLOX_HOLD_NS, read_enabled)
+from openpilot.bluepilot.system.car_gps_bp import (CarGpsFallback, EXTRAPOLATION_ACCURACY_PER_S, GOOD_FIX_ACCURACY,
+                                                   MAX_CAR_AGE_NS, POOR_FIX_ACCURACY, PUBLISH_INTERVAL_NS,
+                                                   QCOM_PUBLISH_INTERVAL_NS, UBLOX_HOLD_NS, read_enabled)
 
 SEC = 1_000_000_000
 CAR = log.GpsLocationData.SensorSource.car
 UBLOX = log.GpsLocationData.SensorSource.ublox
+QCOM = log.GpsLocationData.SensorSource.qcomdiag
 EARTH_RADIUS = 6_378_137.0
 
 
@@ -21,10 +23,19 @@ def _car(frame_ns, has_fix=True, lat=37.5, lon=-122.25, speed=20.0, bearing=90.0
                          speedAccuracy=1.0, bearingAccuracyDeg=5.0, unixTimestampMillis=millis, satelliteCount=0)
 
 
-def _ublox(has_fix):
+def _ublox(has_fix, h_acc=0.0):
   dat = messaging.new_message('gpsLocationExternal', valid=True)
   dat.gpsLocationExternal.source = UBLOX
   dat.gpsLocationExternal.hasFix = has_fix
+  dat.gpsLocationExternal.horizontalAccuracy = h_acc
+  return dat
+
+
+def _qcom(v_acc):
+  dat = messaging.new_message('gpsLocation', valid=True)
+  dat.gpsLocation.source = QCOM
+  dat.gpsLocation.hasFix = True
+  dat.gpsLocation.verticalAccuracy = v_acc
   return dat
 
 
@@ -118,6 +129,48 @@ class TestCarGpsFallback(unittest.TestCase):
     self.assertGreater(g.speedAccuracy, 0)
     self.assertGreater(g.bearingAccuracyDeg, 0)
     self.assertEqual(len(g.vNED), 3)
+
+
+class TestWeakDeviceFix(unittest.TestCase):
+  """A GNSS-blocking windshield film can leave the device with a weak fix instead of none."""
+  def setUp(self):
+    self.fb = CarGpsFallback()
+    self.fb.enabled = True
+
+  def _feed(self, t_ns, h_acc, car_acc=10.0):
+    self.fb.update_car(_car(t_ns, acc=car_acc))
+    return self.fb.on_ublox(_ublox(True, h_acc), t_ns).gpsLocationExternal.source
+
+  def test_a_weak_fix_hands_over_to_the_car_after_the_hold(self):
+    self.assertEqual(self._feed(10 * SEC, 2.0), UBLOX)
+    self.assertEqual(self._feed(10 * SEC + UBLOX_HOLD_NS - 1, POOR_FIX_ACCURACY + 1), UBLOX)
+    self.assertEqual(self._feed(10 * SEC + UBLOX_HOLD_NS, POOR_FIX_ACCURACY + 1), CAR)
+
+  def test_a_fix_inside_the_poor_limit_stays_with_the_device(self):
+    self._feed(10 * SEC, 2.0)
+    self.assertEqual(self._feed(20 * SEC, POOR_FIX_ACCURACY), UBLOX)
+
+  def test_the_device_takes_back_over_only_at_the_good_limit(self):
+    self._feed(10 * SEC, POOR_FIX_ACCURACY + 1)
+    self.assertEqual(self._feed(10 * SEC + UBLOX_HOLD_NS, POOR_FIX_ACCURACY + 1), CAR)
+    between = (GOOD_FIX_ACCURACY + POOR_FIX_ACCURACY) / 2
+    self.assertEqual(self._feed(13 * SEC, between), CAR)
+    self.assertEqual(self._feed(14 * SEC, GOOD_FIX_ACCURACY), UBLOX)
+
+  def test_a_weak_fix_is_kept_when_the_car_is_worse(self):
+    self._feed(10 * SEC, 60.0, car_acc=200.0)
+    self.assertEqual(self._feed(10 * SEC + UBLOX_HOLD_NS, 60.0, car_acc=200.0), UBLOX)
+
+  def test_quectel_accuracy_is_estimated_from_vertical_accuracy(self):
+    fb = CarGpsFallback('gpsLocation', QCOM_PUBLISH_INTERVAL_NS)
+    fb.enabled = True
+    weak = POOR_FIX_ACCURACY / math.sqrt(3) + 1
+    for t in (10 * SEC, 10 * SEC + UBLOX_HOLD_NS):
+      fb.update_car(_car(t))
+      out = fb.on_ublox(_qcom(weak), t)
+    self.assertEqual(out.gpsLocation.source, CAR)
+    fb.update_car(_car(13 * SEC))
+    self.assertEqual(fb.on_ublox(_qcom((GOOD_FIX_ACCURACY - 1) / math.sqrt(3)), 13 * SEC).gpsLocation.source, QCOM)
 
 
 class TestReadEnabled(unittest.TestCase):
