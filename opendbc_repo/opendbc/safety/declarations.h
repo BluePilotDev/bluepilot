@@ -327,6 +327,11 @@ extern CurvatureSteeringState curvature_state;
 // This flag allows AEB to be commanded from openpilot.
 #define ALT_EXP_ALLOW_AEB 16
 
+// BluePilot TRON test branch: "Use CAN Ignition Signal" toggle. pandad sets this bit while offroad (and card
+// mirrors it into CarParams) so the panda's ignition_can_hook also starts on the TRON Ford's BodyInfo_3_FD1.
+#define ALT_EXP_BP_CAN_IGNITION 8192
+// End BluePilot
+
 extern int alternative_experience;
 
 // time since safety mode has been changed

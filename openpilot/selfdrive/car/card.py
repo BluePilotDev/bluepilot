@@ -134,6 +134,11 @@ class Car:
     self.CP.alternativeExperience = 0
     # mads
     set_alternative_experience(self.CP, self.CP_SP, self.params)
+    # BluePilot TRON test branch: keep the CAN ignition bit pandad set offroad, or selfdrived flags a safety mismatch
+    if self.params.get_bool("BPCanIgnition"):
+      from opendbc.safety import ALTERNATIVE_EXPERIENCE
+      self.CP.alternativeExperience |= ALTERNATIVE_EXPERIENCE.BP_CAN_IGNITION
+    # End BluePilot
     set_car_specific_params(self.CP, self.CP_SP, self.params)
 
     openpilot_enabled_toggle = self.params.get_bool("OpenpilotEnabledToggle")

@@ -79,6 +79,7 @@ class BluePilotLayout(Widget):
     self._refresh_toggles = (
       ("send_hands_free_cluster_msg", self._show_hands_free_ui),
       ("FordPrefSteerAngleCurvature", self._steer_angle_curvature),
+      ("BPCanIgnition", self._can_ignition),  # BluePilot TRON test branch
       ("BPDisableLaneLineStatusColor", self._disable_lane_line_status_color),
       ("BPHideCameraView", self._hide_camera_view),
       ("BPRainbowLines", self._rainbow_lane_lines),
@@ -131,6 +132,17 @@ class BluePilotLayout(Widget):
       callback=lambda state: self._toggle_callback(state, "FordPrefSteerAngleCurvature"),
       icon="monitoring.png",
       enabled=self._pinion_yaw_sensor_supported,
+    )
+
+    # BluePilot TRON test branch: start on the car's CAN ignition (BodyInfo_3_FD1) as well as the harness line
+    self._can_ignition = toggle_item(
+      lambda: tr("Use CAN Ignition Signal"),
+      lambda: tr("Also start openpilot from the ignition status the car broadcasts on CAN (TRON Fords, 16-byte BodyInfo_3_FD1), " +
+                 "not just the harness ignition line. For cars where the harness line is unreliable or the device is powered " +
+                 "another way. Applies while offroad, within a few seconds. No effect on non-TRON cars."),
+      initial_state=self._safe_get_bool(self._params, "BPCanIgnition"),
+      callback=lambda state: self._toggle_callback(state, "BPCanIgnition"),
+      icon="monitoring.png",
     )
 
     # Lane line status color toggle (issue #109: option to keep lane lines grey instead of green when engaged)
@@ -729,6 +741,7 @@ class BluePilotLayout(Widget):
       _section(tr("Vehicle"), [
         self._show_hands_free_ui,
         self._steer_angle_curvature,
+        self._can_ignition,
         self._vbatt_pause_charging,
       ]) +
       _section(tr("Audio"), [
