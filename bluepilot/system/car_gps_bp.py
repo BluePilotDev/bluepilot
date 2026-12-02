@@ -20,8 +20,8 @@ QCOM_PUBLISH_INTERVAL_NS = 1_000_000_000  # 1 Hz, the Quectel's rate
 EXTRAPOLATION_ACCURACY_PER_S = 2.0   # m
 # A device fix worse than this, and worse than the car's, counts as no fix: a GNSS-blocking windshield film
 # can leave the receiver with a weak fix instead of none. Two limits so a fix near the line doesn't flap.
-POOR_FIX_ACCURACY = 30.0             # m, hand over to the car above this
-GOOD_FIX_ACCURACY = 15.0             # m, take back from the car at or below this
+POOR_FIX_ACCURACY = 20.0             # m, hand over to the car above this
+GOOD_FIX_ACCURACY = 10.0             # m, take back from the car at or below this
 EARTH_RADIUS = 6_378_137.0           # m
 
 
