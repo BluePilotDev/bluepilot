@@ -105,6 +105,17 @@ class CarGpsFallback:
     return dat
 
 
+def car_gps_supported(CP) -> bool:
+  """The setting applies to CAN FD Fords, whose APIM sends a GPS fix. True while no car is known yet."""
+  if CP is None:
+    return True
+  try:
+    from opendbc.car.ford.values import FordFlags
+  except ImportError:   # an empty opendbc_repo on a device
+    return True
+  return CP.brand == "ford" and bool(CP.flags & FordFlags.CANFD)
+
+
 def read_enabled(params) -> bool:
   """Off when the params library predates the key."""
   try:

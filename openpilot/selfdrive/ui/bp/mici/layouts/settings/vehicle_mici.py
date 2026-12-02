@@ -1,7 +1,8 @@
-"""BluePilot MICI: Vehicle settings panel — cluster UI, 12V battery limit."""
+"""BluePilot MICI: Vehicle settings panel — cluster UI, car GPS, 12V battery limit."""
 
 from collections.abc import Callable
 
+from openpilot.bluepilot.system.car_gps_bp import car_gps_supported
 from openpilot.common.params import Params
 from openpilot.selfdrive.ui.bp.mici.widgets.button_bp import BigParamControlBP
 from openpilot.selfdrive.ui.bp.mici.widgets.floatbutton import BigParamFloatControl
@@ -23,17 +24,22 @@ class VehicleLayoutMici(NavScroller):
     # FORD_PINION_GEOMETRY_INDEX).
     self.steer_angle_curvature = BigParamControlBP("Use Pinion Yaw Sensor", "FordPrefSteerAngleCurvature")
     self.steer_angle_curvature.set_enabled(self._pinion_yaw_sensor_supported)
+    # Read every few seconds by ubloxd/qcomgpsd, so it applies without a restart
+    self.car_gps = BigParamControlBP("Use Car GPS", "BPCarGps")
+    self.car_gps.set_enabled(lambda: car_gps_supported(ui_state.CP))
     self.vbatt_pause_charging = BigParamFloatControl("12V Battery Limit", "vbatt_pause_charging", min=11.0, max=14.0, step=0.1)
 
     self._scroller.add_widgets([
       self.show_hands_free_ui,
       self.steer_angle_curvature,
+      self.car_gps,
       self.vbatt_pause_charging,
     ])
 
     self._refresh_toggles = (
       ("send_hands_free_cluster_msg", self.show_hands_free_ui),
       ("FordPrefSteerAngleCurvature", self.steer_angle_curvature),
+      ("BPCarGps", self.car_gps),
     )
 
     ui_state.add_offroad_transition_callback(self._update_toggles)
