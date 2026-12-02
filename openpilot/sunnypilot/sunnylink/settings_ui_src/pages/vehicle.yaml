@@ -325,6 +325,14 @@ sections:
     widget: toggle
     title: '[Vehicle] Show BlueCruise UI on Cluster'
     description: Display BlueCruise UI on the cluster for supported vehicles.
+  - key: BPLaneChangeCluster
+    widget: toggle
+    title: '[Vehicle] Show Lane Changes on Cluster'
+    description: Show the BlueCruise lane-change arrows and animation on the cluster while BluePilot steers. Needs Show BlueCruise UI on Cluster. CAN FD Fords.
+    enablement:
+    - type: param
+      key: send_hands_free_cluster_msg
+      equals: true
   - key: vbatt_pause_charging
     widget: option
     title: '[Vehicle] 12V Battery Limit'

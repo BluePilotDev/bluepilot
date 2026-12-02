@@ -1,4 +1,4 @@
-"""BluePilot MICI: Vehicle settings panel — cluster UI, 12V battery limit."""
+"""BluePilot MICI: Vehicle settings panel — cluster UI, lane changes on the cluster, 12V battery limit."""
 
 from collections.abc import Callable
 
@@ -17,6 +17,8 @@ class VehicleLayoutMici(NavScroller):
     self._params = Params()
 
     self.show_hands_free_ui = BigParamControlBP("Show BlueCruise UI on Cluster", "send_hands_free_cluster_msg")
+    self.lane_change_cluster = BigParamControlBP("Show Lane Changes on Cluster", "BPLaneChangeCluster")
+    self.lane_change_cluster.set_enabled(lambda: self.show_hands_free_ui._checked)  # needs the BlueCruise UI
     # Init-time param (read once at car init, mirrored into panda safety); takes effect after restart.
     # FORD_EDGE_MK2's pinion sensor only reports a relative angle -- the safety/control
     # layers already no-op this toggle there, so grey it out too (see values_ext.py
@@ -27,12 +29,14 @@ class VehicleLayoutMici(NavScroller):
 
     self._scroller.add_widgets([
       self.show_hands_free_ui,
+      self.lane_change_cluster,
       self.steer_angle_curvature,
       self.vbatt_pause_charging,
     ])
 
     self._refresh_toggles = (
       ("send_hands_free_cluster_msg", self.show_hands_free_ui),
+      ("BPLaneChangeCluster", self.lane_change_cluster),
       ("FordPrefSteerAngleCurvature", self.steer_angle_curvature),
     )
 
