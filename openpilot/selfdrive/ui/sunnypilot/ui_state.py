@@ -15,6 +15,11 @@ from openpilot.sunnypilot.models.helpers import ACTIVE_BUNDLE_KEYS, get_active_s
 from openpilot.sunnypilot.sunnylink.sunnylink_state import SunnylinkState
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.system.ui.sunnypilot.widgets.screen_saver import ScreenSaverSP
+# BluePilot: on a Ford the ICBM toggle stays under openpilot longitudinal (bluepilot/selfdrive/car/bp_icbm_op_long.py)
+from openpilot.common.bluepilot import is_bluepilot
+if is_bluepilot():
+  from openpilot.bluepilot.selfdrive.car.bp_icbm_op_long import icbm_stays_with_op_long
+# End BluePilot
 
 OpenpilotState = log.SelfdriveState.OpenpilotState
 MADSState = custom.ModularAssistiveDrivingSystem.ModularAssistiveDrivingSystemState
@@ -236,7 +241,10 @@ class UIStateSP:
 
     # ICBM: clear if not available or if full longitudinal control is active
     if self.CP_SP is not None:
-      if not self.CP_SP.intelligentCruiseButtonManagementAvailable or has_long:
+      # BluePilot: on a Ford the ICBM toggle stays under openpilot longitudinal
+      long_blocks_icbm = has_long and not (is_bluepilot() and icbm_stays_with_op_long(CP))
+      # End BluePilot
+      if not self.CP_SP.intelligentCruiseButtonManagementAvailable or long_blocks_icbm:  # BluePilot: was has_long
         self.params.remove("IntelligentCruiseButtonManagement")
         self.has_icbm = False
     else:

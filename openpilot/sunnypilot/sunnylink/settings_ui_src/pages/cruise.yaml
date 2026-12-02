@@ -45,11 +45,19 @@ sections:
       equals: true
     enablement:
     - $ref: '#/macros/offroad'
-    - type: not
-      condition:
-        type: capability
-        field: has_longitudinal_control
-        equals: true
+    # BluePilot: a Ford keeps the ICBM toggle under openpilot longitudinal (bluepilot/selfdrive/car/bp_icbm_op_long.py);
+    # upstream's rule is the "not has_longitudinal_control" below
+    - type: any
+      conditions:
+      - type: not
+        condition:
+          type: capability
+          field: has_longitudinal_control
+          equals: true
+      - type: capability
+        field: brand
+        equals: ford
+    # End BluePilot
 - id: custom_acc_increments
   title: Custom ACC Speed Intervals
   description: ''

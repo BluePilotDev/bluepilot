@@ -1,0 +1,390 @@
+"""ICBM under openpilot longitudinal on a Ford (bp_icbm_op_long.py, #344): the toggle applies and is kept, Speed
+Limit Assist writes the limit into openpilot's set speed, the acceleration limits use the lower set speed, and every
+other car, a Ford without the toggle, and a build that is not BluePilot stay as they are."""
+import json
+import os
+from types import SimpleNamespace as NS
+from typing import Any
+from unittest import mock
+
+from opendbc.car.car_helpers import interfaces
+from opendbc.car.ford.values import CAR as FORD
+from opendbc.car.hyundai.values import CAR as HYUNDAI
+from opendbc.car.structs import car
+from openpilot.cereal import custom, log
+from openpilot.common.constants import CV
+from openpilot.common.params import Params
+from openpilot.common.test import OpenpilotTestCase
+from openpilot.selfdrive.car.cruise import VCruiseHelper
+from openpilot.selfdrive.car.helpers import convert_to_capnp
+from openpilot.sunnypilot.selfdrive.car import interfaces as sunnypilot_interfaces
+from openpilot.sunnypilot.selfdrive.car.intelligent_cruise_button_management.controller import IntelligentCruiseButtonManagement
+from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit import speed_limit_assist
+from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.common import Mode
+from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.speed_limit_assist import ACTIVE_STATES, SpeedLimitAssist
+from openpilot.sunnypilot.selfdrive.selfdrived import events
+from openpilot.sunnypilot.selfdrive.selfdrived.events import EventsSP
+
+# imported by the path the hooks use: the module keeps this drive's CarParamsSP, and under another name Python loads a second copy
+from openpilot.bluepilot.selfdrive.car import bp_icbm_op_long
+from openpilot.bluepilot.selfdrive.car.bp_icbm_op_long import accel_limit_cruise_speed, icbm_manages_pcm_set_speed, icbm_manages_pcm_set_speed_this_drive
+
+ButtonType = car.CarState.ButtonEvent.Type
+SendButtonState = custom.IntelligentCruiseButtonManagement.SendButtonState
+SlaState = custom.LongitudinalPlanSP.SpeedLimit.AssistState
+TOGGLE = "IntelligentCruiseButtonManagement"
+FORDS = (FORD.FORD_EXPEDITION_MK4, FORD.FORD_F_150_MK14, FORD.FORD_EXPLORER_MK6)
+SETTINGS_UI = os.path.join(os.path.dirname(sunnypilot_interfaces.__file__), "../../sunnylink/settings_ui.json")
+
+
+def setup_car(car_name, op_long: bool, icbm: bool):
+  """The car interface as card sets it up at the start of a drive."""
+  params = Params()
+  params.put_bool(TOGGLE, icbm, block=True)
+  params.put("SpeedLimitMode", int(Mode.assist), block=True)
+  params.put_bool("IsMetric", False, block=True)
+  CarInterface = interfaces[car_name]
+  CP = CarInterface.get_non_essential_params(car_name)
+  CP_SP = CarInterface.get_non_essential_params_sp(CP, car_name)
+  CI = CarInterface(CP, CP_SP)
+  CI.CP.openpilotLongitudinalControl = op_long
+  sunnypilot_interfaces.setup_interfaces(CI, params)
+  return CI, params
+
+
+def write_car_params(CI) -> None:
+  """As card does before the other processes start."""
+  params = Params()
+  params.put("CarParams", CI.CP.to_bytes(), block=True)
+  params.put("CarParamsSP", convert_to_capnp(CI.CP_SP).to_bytes(), block=True)
+
+
+class TestToggle(OpenpilotTestCase):
+  def test_a_ford_under_openpilot_longitudinal_keeps_the_toggle_and_openpilot_owns_the_set_speed(self):
+    for car_name in FORDS:
+      with self.subTest(car=car_name):
+        CI, params = setup_car(car_name, op_long=True, icbm=True)
+        self.assertFalse(CI.CP_SP.pcmCruiseSpeed)
+        self.assertTrue(params.get_bool(TOGGLE))
+        self.assertTrue(icbm_manages_pcm_set_speed(CI.CP, CI.CP_SP))
+
+  def test_with_the_toggle_off_the_pcm_owns_the_set_speed_as_before(self):
+    CI, params = setup_car(FORD.FORD_EXPEDITION_MK4, op_long=True, icbm=False)
+    self.assertTrue(CI.CP_SP.pcmCruiseSpeed)
+    self.assertFalse(params.get_bool(TOGGLE))
+    self.assertFalse(icbm_manages_pcm_set_speed(CI.CP, CI.CP_SP))
+
+  def test_a_ford_on_stock_acc_is_unchanged(self):
+    CI, params = setup_car(FORD.FORD_EXPEDITION_MK4, op_long=False, icbm=True)
+    self.assertFalse(CI.CP_SP.pcmCruiseSpeed)
+    self.assertTrue(params.get_bool(TOGGLE))
+    self.assertFalse(icbm_manages_pcm_set_speed(CI.CP, CI.CP_SP))
+
+  def test_another_brand_under_openpilot_longitudinal_still_loses_the_toggle(self):
+    CI, params = setup_car(HYUNDAI.HYUNDAI_SONATA, op_long=True, icbm=True)
+    self.assertTrue(CI.CP_SP.intelligentCruiseButtonManagementAvailable)
+    self.assertTrue(CI.CP_SP.pcmCruiseSpeed)
+    self.assertFalse(params.get_bool(TOGGLE))
+
+  def test_a_build_that_is_not_bluepilot_is_upstream(self):
+    with mock.patch.object(sunnypilot_interfaces, "is_bluepilot", return_value=False):
+      CI, params = setup_car(FORD.FORD_EXPEDITION_MK4, op_long=True, icbm=True)
+    self.assertTrue(CI.CP_SP.pcmCruiseSpeed)
+    self.assertFalse(params.get_bool(TOGGLE))
+
+
+class TestSpeedLimitAssist(OpenpilotTestCase):
+  @staticmethod
+  def target_shown(sla, limit_mph, set_speed_mph=35):
+    """The set speed Speed Limit Assist asks for, in mph."""
+    sla._has_speed_limit = True
+    sla._speed_limit_final_last = limit_mph * CV.MPH_TO_MS
+    sla.update_calculations(set_speed_mph * CV.MPH_TO_MS)
+    return sla.target_set_speed_conv
+
+  def test_the_limit_is_the_target_not_70_or_80(self):
+    CI, _ = setup_car(FORD.FORD_EXPEDITION_MK4, op_long=True, icbm=True)
+    sla = SpeedLimitAssist(CI.CP, CI.CP_SP)
+    self.assertFalse(sla.pcm_op_long)
+    for limit_mph in (25, 45, 65, 75):
+      self.assertEqual(self.target_shown(sla, limit_mph), limit_mph)
+
+  def test_with_the_toggle_off_it_still_asks_for_70_or_80(self):
+    CI, _ = setup_car(FORD.FORD_EXPEDITION_MK4, op_long=True, icbm=False)
+    sla = SpeedLimitAssist(CI.CP, CI.CP_SP)
+    self.assertTrue(sla.pcm_op_long)
+    self.assertEqual(self.target_shown(sla, 45), 70)
+    self.assertEqual(self.target_shown(sla, 65), 80)
+
+  def test_a_ford_on_stock_acc_is_unchanged(self):
+    CI, _ = setup_car(FORD.FORD_EXPEDITION_MK4, op_long=False, icbm=True)
+    self.assertFalse(SpeedLimitAssist(CI.CP, CI.CP_SP).pcm_op_long)
+
+  def test_a_build_that_is_not_bluepilot_is_upstream(self):
+    CI, _ = setup_car(FORD.FORD_EXPEDITION_MK4, op_long=True, icbm=True)
+    with mock.patch.object(speed_limit_assist, "is_bluepilot", return_value=False):
+      self.assertTrue(SpeedLimitAssist(CI.CP, CI.CP_SP).pcm_op_long)
+
+
+class Drive:
+  """card (the cruise helper), plannerd (Speed Limit Assist) and selfdrived (ICBM) stepped the way they run, 10 ms a
+  frame, against a PCM whose set speed moves 1 mph for each Set+/Set- press it gets."""
+
+  def __init__(self, engage_mph, icbm=True):
+    self.CI, _ = setup_car(FORD.FORD_EXPEDITION_MK4, op_long=True, icbm=icbm)
+    self.helper = VCruiseHelper(self.CI.CP, self.CI.CP_SP)
+    self.sla = SpeedLimitAssist(self.CI.CP, self.CI.CP_SP)
+    self.icbm = IntelligentCruiseButtonManagement(self.CI.CP, self.CI.CP_SP)
+    self.pcm_mph = engage_mph
+    self.v_ego = engage_mph * CV.MPH_TO_MS
+    self.limit_mph = 0
+    self.release_toggle = 0
+    self.frame = 0
+    self.presses = 0
+    self.plan = custom.LongitudinalPlanSP.new_message()
+    self.enabled = False
+    self.frames(5)        # the PCM shows its set speed before openpilot engages
+    self.enabled = True
+    self.frames(100)
+
+  def step(self, *button_events):
+    speed = self.pcm_mph * CV.MPH_TO_MS
+    CS = car.CarState.new_message(vEgo=self.v_ego, buttonEvents=[{"type": t, "pressed": p} for t, p in button_events])
+    CS.cruiseState = {"available": True, "enabled": True, "speed": speed, "speedCluster": speed}
+
+    if self.frame % 5 == 0:  # plannerd, 20 Hz
+      limit = self.limit_mph * CV.MPH_TO_MS
+      v_cruise_cluster = min(self.helper.v_cruise_cluster_kph, 145) * CV.KPH_TO_MS
+      self.sla.update_buttons(self.release_toggle)
+      self.sla.update(self.enabled, False, self.v_ego, 0., v_cruise_cluster, limit, limit, self.limit_mph > 0, 0., EventsSP())
+      self.plan = custom.LongitudinalPlanSP.new_message()
+      self.plan.speedLimit.resolver.speedLimitValid = self.limit_mph > 0
+      self.plan.speedLimit.resolver.speedLimitFinalLast = limit
+      self.plan.speedLimit.assist.state = self.sla.state
+      self.plan.vTarget = float(min(min(self.helper.v_cruise_kph, 145) * CV.KPH_TO_MS, self.sla.output_v_target))
+
+    # card, 100 Hz
+    self.helper.update_speed_limit_assist(False, self.plan)
+    self.helper.update_v_cruise(CS, self.enabled, False)
+
+    # selfdrived, 100 Hz: a driver's release reaches plannerd through this toggle
+    for button, pressed in button_events:
+      if not pressed:
+        self.release_toggle ^= 1 << button
+    self.icbm.run(CS, car.CarControl(enabled=self.enabled), self.plan, False)
+    if self.frame % 10 == 0 and self.icbm.cruise_button != SendButtonState.none:
+      self.pcm_mph += 1 if self.icbm.cruise_button == SendButtonState.increase else -1
+      self.presses += 1
+    self.frame += 1
+
+  def frames(self, n):
+    for _ in range(n):
+      self.step()
+
+  def tap(self, button):
+    """A driver tap: the PCM moves its own set speed 1 mph on it."""
+    self.step((button, True))
+    self.frames(3)
+    self.pcm_mph += 1 if button == ButtonType.accelCruise else -1
+    self.frames(8)
+    self.step((button, False))
+
+  @property
+  def target_mph(self):
+    return round(self.helper.v_cruise_kph * CV.KPH_TO_MPH)
+
+
+class TestLimitToCluster(OpenpilotTestCase):
+  def test_engage_takes_the_pcm_set_speed_and_icbm_holds(self):
+    drive = Drive(60)
+    self.assertEqual((drive.target_mph, drive.pcm_mph, drive.presses), (60, 60, 0))
+
+  def test_a_confirmed_limit_becomes_the_set_speed_and_the_cluster_is_walked_to_it(self):
+    drive = Drive(60)
+    drive.limit_mph = 45
+    drive.frames(300)
+    # asked for with the limit itself, and nothing moves before the driver's press
+    self.assertEqual(drive.sla.state, SlaState.preActive)
+    self.assertEqual(drive.sla.target_set_speed_conv, 45)
+    self.assertEqual((drive.target_mph, drive.pcm_mph, drive.presses), (60, 60, 0))
+
+    drive.tap(ButtonType.decelCruise)
+    drive.frames(600)
+    self.assertTrue(drive.sla.state in ACTIVE_STATES)
+    self.assertEqual((drive.target_mph, drive.pcm_mph), (45, 45))
+
+  def test_at_highway_speeds_the_next_limit_applies_without_a_press(self):
+    # sunnypilot's own rule for a car where openpilot owns the set speed: set speed and new limit both 50 mph or more
+    drive = Drive(70)
+    drive.limit_mph = 65
+    drive.frames(300)
+    drive.tap(ButtonType.decelCruise)
+    drive.frames(600)
+    self.assertEqual((drive.target_mph, drive.pcm_mph), (65, 65))
+
+    drive.limit_mph = 55
+    drive.frames(1500)
+    self.assertTrue(drive.sla.state in ACTIVE_STATES)
+    self.assertEqual((drive.target_mph, drive.pcm_mph), (55, 55))
+
+  def test_a_driver_press_moves_the_set_speed_with_the_cluster(self):
+    drive = Drive(60)
+    drive.tap(ButtonType.accelCruise)
+    drive.frames(200)
+    self.assertEqual((drive.target_mph, drive.pcm_mph, drive.presses), (61, 61, 0))
+
+  def test_with_the_toggle_off_nothing_is_pressed_and_the_prompt_asks_for_70(self):
+    drive = Drive(60, icbm=False)
+    drive.limit_mph = 45
+    drive.frames(300)
+    self.assertEqual(drive.sla.target_set_speed_conv, 70)
+    self.assertEqual((drive.target_mph, drive.pcm_mph, drive.presses), (60, 60, 0))
+
+
+class TestAccelLimits(OpenpilotTestCase):
+  def test_the_lower_set_speed(self):
+    CS = car.CarState.new_message()
+    CS.cruiseState.speed = 20.
+    self.assertEqual(accel_limit_cruise_speed(CS, 30.), 20.)   # the PCM is still being walked up
+    self.assertEqual(accel_limit_cruise_speed(CS, 15.), 15.)   # openpilot's is under the PCM's
+    CS.cruiseState.speed = 0.
+    self.assertEqual(accel_limit_cruise_speed(CS, 30.), 30.)   # the PCM shows no set speed
+
+  def limits_from_controlsd(self, icbm, pcm_mph, set_speed_mph=65, v_ego_mph=39.5):
+    """The acceleration limits controlsd hands the accel PID, from its real control step."""
+    from openpilot.selfdrive.controls.controlsd import Controls
+    CI, _ = setup_car(FORD.FORD_EXPEDITION_MK4, op_long=True, icbm=icbm)
+    write_car_params(CI)
+    controls = Controls()
+    CS = car.CarState.new_message(vEgo=v_ego_mph * CV.MPH_TO_MS, vCruise=set_speed_mph * CV.MPH_TO_KPH)
+    CS.cruiseState.speed = pcm_mph * CV.MPH_TO_MS
+    controls.sm.data["carState"] = CS.as_reader()
+    with mock.patch.object(controls.LoC, "update", return_value=0.) as update:
+      controls.state_control()
+    return update.call_args.args[4]
+
+  def test_limits_taper_at_the_pcm_set_speed_while_it_is_under_openpilots(self):
+    # openpilot's set speed is 65 mph, the PCM's still 40, the truck at 39.5: the PCM stops accelerating here
+    _, accel_max = self.limits_from_controlsd(icbm=True, pcm_mph=40)
+    self.assertAlmostEqual(accel_max, 0.2)
+
+  def test_limits_follow_openpilots_set_speed_when_it_is_the_lower_one(self):
+    _, accel_max = self.limits_from_controlsd(icbm=True, pcm_mph=70)
+    self.assertGreater(accel_max, 1.)
+    _, accel_max = self.limits_from_controlsd(icbm=True, pcm_mph=70, set_speed_mph=40)
+    self.assertAlmostEqual(accel_max, 0.2)
+
+  def test_with_the_toggle_off_the_limits_are_upstreams(self):
+    # the PCM owns the set speed, so carState.vCruise is the PCM's: only that is used
+    _, accel_max = self.limits_from_controlsd(icbm=False, pcm_mph=40)
+    self.assertGreater(accel_max, 1.)
+
+
+class TestPrompt(OpenpilotTestCase):
+  """Speed Limit Assist's prompt on the comma four, where it is text."""
+
+  def prompt(self, icbm, set_speed_mph=60, limit_mph=45):
+    CI, _ = setup_car(FORD.FORD_EXPEDITION_MK4, op_long=True, icbm=icbm)
+    write_car_params(CI)
+    bp_icbm_op_long._DriveCarParamsSP.reset()
+    self.addCleanup(bp_icbm_op_long._DriveCarParamsSP.reset)
+    sm: Any = {"controlsState": NS(deprecated=NS(vCruise=set_speed_mph * CV.MPH_TO_KPH)),
+          "longitudinalPlanSP": NS(speedLimit=NS(resolver=NS(speedLimitFinalLast=limit_mph * CV.MPH_TO_MS)))}
+    CS: Any = NS(vCruiseCluster=set_speed_mph * CV.MPH_TO_KPH)
+    with mock.patch.object(events, "IS_MICI", True):
+      return events.speed_limit_pre_active_alert(CI.CP, CS, sm, False, 0, log.LongitudinalPersonality.standard).alert_text_1
+
+  def test_asks_for_a_press(self):
+    self.assertEqual(self.prompt(icbm=True), "Press - to confirm speed limit")
+    self.assertEqual(self.prompt(icbm=True, set_speed_mph=40), "Press + to confirm speed limit")
+
+  def test_with_the_toggle_off_it_asks_for_70(self):
+    self.assertEqual(self.prompt(icbm=False), "Speed Limit Assist: set to 70 mph to engage")
+
+  def test_a_build_that_is_not_bluepilot_is_upstream(self):
+    with mock.patch.object(events, "is_bluepilot", return_value=False):
+      self.assertEqual(self.prompt(icbm=True), "Speed Limit Assist: set to 70 mph to engage")
+
+
+class TestThisDrive(OpenpilotTestCase):
+  """The mode as selfdrived's alert callbacks see it: from CarParams and the CarParamsSP card wrote."""
+
+  def setUp(self):
+    super().setUp()
+    bp_icbm_op_long._DriveCarParamsSP.reset()
+    self.addCleanup(bp_icbm_op_long._DriveCarParamsSP.reset)
+
+  def test_it_is_not_the_mode_until_card_has_written_carparamssp(self):
+    CI, _ = setup_car(FORD.FORD_EXPEDITION_MK4, op_long=True, icbm=True)
+    self.assertFalse(icbm_manages_pcm_set_speed_this_drive(CI.CP))
+    write_car_params(CI)
+    self.assertTrue(icbm_manages_pcm_set_speed_this_drive(CI.CP))  # an early "not yet" is not kept for the drive
+
+  def test_it_matches_what_the_other_processes_see(self):
+    for op_long, icbm in ((True, True), (True, False), (False, True), (False, False)):
+      with self.subTest(op_long=op_long, icbm=icbm):
+        CI, _ = setup_car(FORD.FORD_EXPEDITION_MK4, op_long=op_long, icbm=icbm)
+        write_car_params(CI)
+        bp_icbm_op_long._DriveCarParamsSP.reset()
+        self.assertEqual(icbm_manages_pcm_set_speed_this_drive(CI.CP), icbm_manages_pcm_set_speed(CI.CP, CI.CP_SP))
+        self.assertEqual(icbm_manages_pcm_set_speed_this_drive(CI.CP), op_long and icbm)
+
+
+class TestSettings(OpenpilotTestCase):
+  """The settings keep clearing the toggle where it does not apply: the UI's own clean-up and sunnylink's rule."""
+
+  def ui_cleanup(self, car_name, has_long=True):
+    from openpilot.selfdrive.ui.sunnypilot.ui_state import UIStateSP
+    CI, params = setup_car(car_name, op_long=has_long, icbm=True)
+    params.put_bool(TOGGLE, True, block=True)
+    ui: Any = NS(params=params, CP=CI.CP.as_reader(), CP_SP=convert_to_capnp(CI.CP_SP).as_reader(), has_longitudinal_control=has_long, has_icbm=True)
+    UIStateSP._enforce_constraints(ui)
+    return params.get_bool(TOGGLE), ui.has_icbm
+
+  def test_the_ui_keeps_the_toggle_on_a_ford_under_openpilot_longitudinal(self):
+    self.assertEqual(self.ui_cleanup(FORD.FORD_EXPEDITION_MK4), (True, True))
+    self.assertEqual(self.ui_cleanup(FORD.FORD_EXPEDITION_MK4, has_long=False), (True, True))
+
+  def test_the_ui_still_clears_it_on_another_brand(self):
+    self.assertEqual(self.ui_cleanup(HYUNDAI.HYUNDAI_SONATA), (False, False))
+
+  def test_the_ui_of_a_build_that_is_not_bluepilot_is_upstream(self):
+    from openpilot.selfdrive.ui.sunnypilot import ui_state
+    with mock.patch.object(ui_state, "is_bluepilot", return_value=False):
+      self.assertEqual(self.ui_cleanup(FORD.FORD_EXPEDITION_MK4), (False, False))
+
+  def test_sunnylink_offers_the_toggle_on_a_ford_under_openpilot_longitudinal(self):
+    def holds(rule, caps):
+      kind = rule["type"]
+      if kind == "offroad_only":
+        return caps["offroad"]
+      if kind == "capability":
+        return caps[rule["field"]] == rule["equals"]
+      if kind == "not":
+        return not holds(rule["condition"], caps)
+      if kind in ("any", "all"):
+        return (any if kind == "any" else all)(holds(r, caps) for r in rule["conditions"])
+      raise AssertionError(f"a rule type this test does not know: {kind}")
+
+    def find(node):
+      if isinstance(node, dict):
+        if node.get("key") == TOGGLE:
+          return node
+        node = list(node.values())
+      for child in node if isinstance(node, list) else []:
+        found = find(child)
+        if found is not None:
+          return found
+      return None
+
+    with open(SETTINGS_UI) as f:
+      item = find(json.load(f))
+
+    def enabled(**caps):
+      return all(holds(rule, {"offroad": True, **caps}) for rule in item["enablement"])
+
+    self.assertTrue(enabled(brand="ford", has_longitudinal_control=True))
+    self.assertTrue(enabled(brand="ford", has_longitudinal_control=False))
+    self.assertTrue(enabled(brand="hyundai", has_longitudinal_control=False))
+    self.assertFalse(enabled(brand="hyundai", has_longitudinal_control=True))
+    self.assertFalse(enabled(brand="ford", has_longitudinal_control=True, offroad=False))

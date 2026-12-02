@@ -18,6 +18,11 @@ from openpilot.sunnypilot.selfdrive.selfdrived.events import EventsSP
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit import PCM_LONG_REQUIRED_MAX_SET_SPEED, CONFIRM_SPEED_THRESHOLD
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.common import Mode
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.helpers import compare_cluster_target, set_speed_limit_assist_availability
+# BluePilot: ICBM under openpilot longitudinal on a Ford (bluepilot/selfdrive/car/bp_icbm_op_long.py)
+from openpilot.common.bluepilot import is_bluepilot
+if is_bluepilot():
+  from openpilot.bluepilot.selfdrive.car.bp_icbm_op_long import icbm_manages_pcm_set_speed
+# End BluePilot
 
 ButtonType = car.CarState.ButtonEvent.Type
 EventNameSP = custom.OnroadEventSP.EventName
@@ -88,6 +93,11 @@ class SpeedLimitAssist:
     self.state = SpeedLimitAssistState.disabled
     self._state_prev = SpeedLimitAssistState.disabled
     self.pcm_op_long = CP.openpilotLongitudinalControl and CP.pcmCruise
+    # BluePilot: while ICBM manages the PCM's set speed under openpilot longitudinal, openpilot owns the set speed as
+    # on a car without PCM cruise: the limit is written into it, and there is no 70/80 ceiling to park the cluster at
+    if is_bluepilot() and icbm_manages_pcm_set_speed(CP, CP_SP):
+      self.pcm_op_long = False
+    # End BluePilot
 
     self._plus_hold = 0.
     self._minus_hold = 0.

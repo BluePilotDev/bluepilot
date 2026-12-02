@@ -1,0 +1,67 @@
+"""BluePilot: ICBM under openpilot longitudinal on a Ford (BluePilotDev/bluepilot#344).
+
+sunnypilot switches ICBM off whenever openpilot longitudinal is on, because openpilot then normally owns the set
+speed. A Ford's PCM keeps its own set speed under openpilot longitudinal: it holds the truck to it and still takes
+Set+/Set- presses. So Speed Limit Assist there asks the driver to park the cluster at 70/80 mph (120/130 km/h) as a
+ceiling. With the ICBM toggle on, a Ford under openpilot longitudinal instead runs as it does with ICBM on stock ACC:
+openpilot keeps the set speed (CarParamsSP.pcmCruiseSpeed is False), ICBM presses Set+/Set- until the PCM's matches
+it, and Speed Limit Assist writes a limit into openpilot's set speed.
+
+Nobody with openpilot longitudinal has the toggle on today (sunnypilot removes it there), so nothing changes until
+it is switched on.
+
+The hooks that call this file: sunnypilot's car interfaces.py (the toggle), speed_limit_assist.py and events.py
+(Speed Limit Assist), controlsd.py (acceleration limits), and the settings that offer the toggle (ui_state.py, the
+comma 3X cruise page, sunnylink's cruise page)."""
+from openpilot.cereal import custom, messaging
+from openpilot.common.params import Params
+
+OP_LONG_NOTE = ("With sunnypilot Longitudinal Control on a Ford: openpilot keeps the set speed and presses Set+/Set- until " +
+                "the truck's set speed matches it. Speed Limit Assist then changes the set speed itself, and the cluster " +
+                "no longer has to be parked at 70/80 mph (120/130 km/h).")
+
+
+def icbm_stays_with_op_long(CP) -> bool:
+  """The ICBM toggle stays available under openpilot longitudinal: a Ford."""
+  return CP is not None and CP.brand == "ford"
+
+
+def icbm_manages_pcm_set_speed(CP, CP_SP) -> bool:
+  """ICBM is on under openpilot longitudinal: the PCM holds a set speed, and openpilot moves it with presses."""
+  return bool(CP.openpilotLongitudinalControl and CP.pcmCruise and not CP_SP.pcmCruiseSpeed)
+
+
+def accel_limit_cruise_speed(CS, v_cruise: float) -> float:
+  """The set speed (m/s) for the acceleration limits while ICBM manages the PCM's set speed.
+
+  A Ford's PCM stops accelerating near its own set speed, and the limits taper there so the accel PID does not
+  wind up against it. openpilot's set speed can be above the PCM's while ICBM walks the PCM up, so the limits use
+  whichever is lower."""
+  pcm_set_speed = CS.cruiseState.speed
+  return min(v_cruise, pcm_set_speed) if pcm_set_speed > 0 else v_cruise
+
+
+class _DriveCarParamsSP:
+  """This drive's CarParamsSP, for code that is only handed CarParams (selfdrived's alert callbacks). card writes it
+  before selfdrived's loop starts and it does not change during a drive, so it is read once per process."""
+  value = None
+
+  @classmethod
+  def get(cls):
+    if cls.value is None:
+      data = Params().get("CarParamsSP")
+      if data is not None:
+        cls.value = messaging.log_from_bytes(data, custom.CarParamsSP)
+    return cls.value
+
+  @classmethod
+  def reset(cls) -> None:
+    cls.value = None
+
+
+def icbm_manages_pcm_set_speed_this_drive(CP) -> bool:
+  """icbm_manages_pcm_set_speed for a caller without CarParamsSP. False until CarParamsSP has been written."""
+  if not (CP.openpilotLongitudinalControl and CP.pcmCruise):
+    return False
+  CP_SP = _DriveCarParamsSP.get()
+  return CP_SP is not None and not CP_SP.pcmCruiseSpeed

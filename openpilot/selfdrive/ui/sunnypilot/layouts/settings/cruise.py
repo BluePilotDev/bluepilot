@@ -12,6 +12,11 @@ from openpilot.system.ui.lib.multilang import tr, tr_noop
 from openpilot.system.ui.sunnypilot.widgets.list_view import toggle_item_sp, option_item_sp, simple_button_item_sp
 from openpilot.system.ui.widgets import Widget
 from openpilot.system.ui.widgets.scroller_tici import Scroller
+# BluePilot: on a Ford the ICBM toggle stays under openpilot longitudinal (bluepilot/selfdrive/car/bp_icbm_op_long.py)
+from openpilot.common.bluepilot import is_bluepilot
+if is_bluepilot():
+  from openpilot.bluepilot.selfdrive.car.bp_icbm_op_long import OP_LONG_NOTE, icbm_stays_with_op_long
+# End BluePilot
 
 
 class PanelType(IntEnum):
@@ -124,9 +129,13 @@ class CruiseLayout(Widget):
       has_icbm = ui_state.has_icbm
       has_long = ui_state.has_longitudinal_control
 
-      if ui_state.CP_SP.intelligentCruiseButtonManagementAvailable and not has_long:
+      # BluePilot: on a Ford the ICBM toggle stays under openpilot longitudinal, and says what it does there
+      long_blocks_icbm = has_long and not (is_bluepilot() and icbm_stays_with_op_long(ui_state.CP))
+      icbm_desc = tr(ICBM_DESC) + ("\n\n" + OP_LONG_NOTE if has_long and not long_blocks_icbm else "")
+      # End BluePilot
+      if ui_state.CP_SP.intelligentCruiseButtonManagementAvailable and not long_blocks_icbm:  # BluePilot: was has_long
         self.icbm_toggle.action_item.set_enabled(ui_state.is_offroad())
-        self.icbm_toggle.set_description(tr(ICBM_DESC))
+        self.icbm_toggle.set_description(icbm_desc)  # BluePilot: was tr(ICBM_DESC)
       else:
         ui_state.params.remove("IntelligentCruiseButtonManagement")
         self.icbm_toggle.action_item.set_enabled(False)

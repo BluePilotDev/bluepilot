@@ -19,6 +19,7 @@ openpilot/common/hardware/comma/hardware.py                                     
 openpilot/common/params_keys.h                                                         # BluePilot params
 openpilot/selfdrive/car/card.py                                                        # publishes controllerStateBP / carStateBP; crash reporting
 openpilot/selfdrive/car/cruise.py                                                      # ICBM target follows the Ford cluster set speed (#232)
+openpilot/selfdrive/controls/controlsd.py                                              # ICBM under openpilot longitudinal on a Ford (#344): acceleration limits from the lower of openpilot's and the PCM's set speed
 openpilot/selfdrive/controls/lib/desire_helper.py                                      # blinker lane change pause
 openpilot/selfdrive/modeld/modeld.py                                                   # JetLink: the big model on a USB host
 openpilot/selfdrive/selfdrived/alerts_offroad.json                                     # JetLink's offroad alert
@@ -26,11 +27,12 @@ openpilot/selfdrive/selfdrived/selfdrived.py                                    
 openpilot/selfdrive/ui/layouts/main.py                                                 # BluePilot sidebar (debug, network, BluePilot settings buttons), home, onroad view, debug panel; Driving Models card opens Models
 openpilot/selfdrive/ui/mici/layouts/main.py                                            # BluePilot home and onroad view; Driving Models page right of home while a big model is in play (comma four)
 openpilot/selfdrive/ui/mici/layouts/settings/device/prime.py                           # pairing on the selected connect backend
+openpilot/selfdrive/ui/sunnypilot/layouts/settings/cruise.py                           # ICBM under openpilot longitudinal on a Ford (#344): the toggle stays available
 openpilot/selfdrive/ui/sunnypilot/layouts/settings/settings.py                         # BluePilot and portal settings panels
 openpilot/selfdrive/ui/sunnypilot/layouts/settings/vehicle/__init__.py                 # BluePilot platform selector
 openpilot/selfdrive/ui/sunnypilot/mici/layouts/settings.py                             # BluePilot settings button; Models panel shared with the Driving Models page (comma four)
 openpilot/selfdrive/ui/sunnypilot/model_info.py                                        # JetLink's default big model in the pickers
-openpilot/selfdrive/ui/sunnypilot/ui_state.py                                          # subscribes to controllerStateBP
+openpilot/selfdrive/ui/sunnypilot/ui_state.py                                          # subscribes to controllerStateBP; ICBM under openpilot longitudinal on a Ford (#344): the toggle is not cleared
 openpilot/selfdrive/ui/ui.py                                                           # UI at CTRL_LOW priority (reverts comma #37984)
 openpilot/selfdrive/ui/ui_state.py                                                     # subscribes to carStateBP; a JetLink host on the port is not a chestnut nor an unknown USB device
 openpilot/selfdrive/ui/widgets/pairing_dialog.py                                       # pairing on the selected connect backend
@@ -39,13 +41,16 @@ openpilot/sunnypilot/mapd/mapd_installer.py                                     
 openpilot/sunnypilot/modeld_v2/modeld.py                                               # crash reporting; JetLink: the big model on a USB host
 openpilot/sunnypilot/models/manager.py                                                 # JetLink's big-model list
 openpilot/sunnypilot/selfdrive/car/intelligent_cruise_button_management/controller.py  # ICBM target cap at the cluster set speed
+openpilot/sunnypilot/selfdrive/car/interfaces.py                                       # ICBM under openpilot longitudinal on a Ford (#344): the toggle applies
 openpilot/sunnypilot/selfdrive/controls/controlsd_ext.py                               # publishes the BPx settings to the car code
 openpilot/sunnypilot/selfdrive/controls/lib/blinker_pause_lateral.py                   # enable param can be chosen
-openpilot/sunnypilot/selfdrive/selfdrived/events.py                                    # Speed Limit Assist prompt direction on the comma four: sunnypilot#1961 ahead of upstream (#272)
+openpilot/sunnypilot/selfdrive/controls/lib/speed_limit/speed_limit_assist.py          # ICBM under openpilot longitudinal on a Ford (#344): Speed Limit Assist writes the limit into openpilot's set speed
+openpilot/sunnypilot/selfdrive/selfdrived/events.py                                    # Speed Limit Assist prompt direction on the comma four: sunnypilot#1961 ahead of upstream (#272); ICBM under openpilot longitudinal on a Ford (#344): the prompt asks for a press, not for 70/80
 openpilot/sunnypilot/sunnylink/capabilities.py                                         # platform capability for the settings schema
 openpilot/sunnypilot/sunnylink/docs/README.md                                          # platform capability
 openpilot/sunnypilot/sunnylink/settings_ui.json                                        # compiled from the settings_ui_src changes below
 openpilot/sunnypilot/sunnylink/settings_ui_src/_macros.yaml                            # comma-four-only and Edge MK2 rules
+openpilot/sunnypilot/sunnylink/settings_ui_src/pages/cruise.yaml                       # ICBM under openpilot longitudinal on a Ford (#344): the toggle stays available
 openpilot/sunnypilot/sunnylink/settings_ui_src/pages/vehicle.yaml                      # BluePilot's Ford settings
 openpilot/sunnypilot/sunnylink/tests/test_settings_changes.py                          # tests for BluePilot's Ford settings page
 openpilot/sunnypilot/system/params_migration.py                                        # BluePilot lateral param renames
