@@ -1,7 +1,7 @@
 """BluePilot's stand-ins for raylib calls raylib_nb lacks (bluepilot/ui/lib/bp_draw.py), drawn offscreen, pixels read back.
 
 The drawing runs in a child process (this file run as a script): raylib has one window per process.
-Skips when no window can be created (on Linux with no display CI sets RAYLIB_BACKEND=headless).
+Skips when no window can be created, except in CI (on Linux with no display CI sets RAYLIB_BACKEND=headless).
 """
 import json
 import os
@@ -179,6 +179,8 @@ class TestBpDraw(unittest.TestCase):
     proc = subprocess.run([sys.executable, os.path.abspath(__file__)], capture_output=True, text=True, timeout=300)
     cls.output = proc.stdout + proc.stderr
     if proc.returncode == NO_WINDOW:
+      if os.environ.get("CI"):  # CI always has a window (RAYLIB_BACKEND=headless): no window there is a failure
+        raise AssertionError(f"no window in CI: {cls.output.strip().splitlines()[-1]}")
       raise unittest.SkipTest(cls.output.strip().splitlines()[-1])
     line = next((ln for ln in proc.stdout.splitlines() if ln.startswith("RESULTS ")), None)
     cls.results = json.loads(line[len("RESULTS "):]) if line else None

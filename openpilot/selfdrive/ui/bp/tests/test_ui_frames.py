@@ -5,7 +5,7 @@ code runs, so this draws frames instead of checking imports or signatures.
 Each screen family runs in its own process (ui_frames_child.py): raylib has one window per process and the
 3X layout (BIG) is chosen at import. On the Mac it draws into a hidden window. On Linux with no display CI sets
 RAYLIB_BACKEND=headless (needs libegl1 and libgles2, as the unit test job installs).
-Skips when no window can be created.
+Skips when no window can be created, except in CI.
 """
 import concurrent.futures
 import json
@@ -42,6 +42,8 @@ class TestUiFrames(unittest.TestCase):
 
   def _results(self, family: str) -> dict:
     if family in self.no_window:
+      if os.environ.get("CI"):  # CI always has a window (RAYLIB_BACKEND=headless): no window there is a failure
+        self.fail(f"{family}: no window in CI: {self.no_window[family]}")
       self.skipTest(f"{family}: {self.no_window[family]}")
     results = self.results[family]
     self.assertIsNotNone(results, f"{family} child crashed:\n{self.output[family][-6000:]}")
