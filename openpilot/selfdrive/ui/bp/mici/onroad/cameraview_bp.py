@@ -24,8 +24,12 @@ class MiciCameraViewBP(MiciCameraView):
     self._bp_camera_param_counter += 1
     if self._bp_camera_param_counter >= 60:
       self._bp_camera_param_counter = 0
-      self._bp_hide_camera_view = self._bp_camera_params.get_bool("BPHideCameraView")
-      self._bp_rad_racer_theme = theme_pack.rad_racer_active(self._bp_camera_params)
+      self._refresh_bp_params()
+
+  def _refresh_bp_params(self):
+    """Rereads the cached settings, every 60 frames. Subclasses add theirs and call super()."""
+    self._bp_hide_camera_view = self._bp_camera_params.get_bool("BPHideCameraView")
+    self._bp_rad_racer_theme = theme_pack.rad_racer_active(self._bp_camera_params)
 
   def _should_hide_camera_view(self) -> bool:
     return (

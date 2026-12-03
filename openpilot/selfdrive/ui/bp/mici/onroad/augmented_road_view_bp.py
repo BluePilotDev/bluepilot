@@ -123,12 +123,11 @@ class MiciAugmentedRoadViewBP(MiciCameraViewBP, AugmentedRoadView, BlindspotRend
     if not self._swipe_detector.interacting():
       super()._handle_mouse_release(mouse_pos)
 
-  def _update_state(self):
-    super()._update_state()
-    # BluePilot: refresh cached settings on MiciCameraViewBP's 60-frame tick (its counter was just reset)
-    if self._bp_camera_param_counter == 0:
-      self._hide_onroad_fade = self._bp_params.get_bool("mici_hide_onroad_fade")
-      self._hide_onroad_border = self._bp_params.get_bool("BPHideOnroadBorder")
+  def _refresh_bp_params(self):
+    # BluePilot: cached settings, refreshed on MiciCameraViewBP's 60-frame tick
+    super()._refresh_bp_params()
+    self._hide_onroad_fade = self._bp_params.get_bool("mici_hide_onroad_fade")
+    self._hide_onroad_border = self._bp_params.get_bool("BPHideOnroadBorder")
 
   def _draw_bottom_fade(self):
     # Fade out bottom overlay (only when engaged). BluePilot: the filter keeps running while hidden,
@@ -182,7 +181,7 @@ class MiciAugmentedRoadViewBP(MiciCameraViewBP, AugmentedRoadView, BlindspotRend
       self._model_renderer.prepare_projection(self._content_rect)
       self._rad_racer_theme.render_background(self._content_rect, self._model_renderer)
     elif _scene is not None:
-      _scene.draw_background(self._content_rect, getattr(self, "_bp_hide_camera_view", False))
+      _scene.draw_background(self._content_rect, self._bp_hide_camera_view)
 
     # Model overlays
     self._model_renderer.render(self._content_rect)
@@ -215,7 +214,7 @@ class MiciAugmentedRoadViewBP(MiciCameraViewBP, AugmentedRoadView, BlindspotRend
     # hero_y_scale lifts the mascot above the MICI fade band + torque bar.
     if _scene is not None and not _rad_racer:
       _scene.hero_y_scale = 0.90
-      _scene.draw_foreground(self._content_rect, getattr(self, "_bp_hide_camera_view", False))
+      _scene.draw_foreground(self._content_rect, self._bp_hide_camera_view)
     self._alert_renderer.render(self._content_rect)
     self._hud_renderer.render(self._content_rect)
 

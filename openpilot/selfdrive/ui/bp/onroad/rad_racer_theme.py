@@ -64,6 +64,9 @@ class RadRacerTheme:
   EGO_CLUSTER_PAD = 6          # gap between ego sprite bottom and gauge cluster top
   LEAD_EGO_GAP = 14            # min gap between lead sprite bottom and ego sprite top
   LEAD_SPRITE_PX = (10.0, 5.0, 2.0)  # lead sprite pixel scale at dRel 5/40/100 m
+  # where the model renderer keeps its lead markers: the 3X's chevrons (_lead_vehicles), or the comma four's bars
+  # (_lead_bars; its _lead_vehicles are the 3X base's, unused there)
+  LEAD_BARS = False
 
   def __init__(self):
     self._loaded = False
@@ -153,8 +156,8 @@ class RadRacerTheme:
   @staticmethod
   def _path_point_at(model_renderer, distance_m: float) -> tuple[float, float, float] | None:
     """Sample the planned path at distance_m using live model data when available."""
-    z_off = getattr(model_renderer, "_path_offset_z", 0.0)
-    cam_off = getattr(model_renderer, "_camera_offset", 0.0)
+    z_off = model_renderer._path_offset_z
+    cam_off = model_renderer._camera_offset
     sm = ui_state.sm
 
     if sm.valid['modelV2'] and len(sm['modelV2'].position.x) >= 2:
@@ -247,16 +250,17 @@ class RadRacerTheme:
       leads = [radar_state.leadOne, radar_state.leadTwo]
       # Draw the farther lead first so the closer one overlaps it
       order = sorted(range(2), key=lambda i: -(leads[i].dRel if leads[i] and leads[i].present else 0.0))
-      # comma four: upstream's bars are _lead_bars (its _lead_vehicles are the 3X base's, unused there)
-      lead_vehicles = getattr(model_renderer, "_lead_bars", model_renderer._lead_vehicles)
+      lead_vehicles = model_renderer._lead_bars if self.LEAD_BARS else model_renderer._lead_vehicles
       for i in order:
         lead = leads[i]
         lv = lead_vehicles[i] if i < len(lead_vehicles) else None
         if not (lead and lead.present) or lv is None or lead.dRel > LEAD_MAX_DRAW_M:
           continue
-        if getattr(lv, "chevron", None):  # 3X: chevron tip x, chevron base y (screen coordinates)
-          cx, base_y = lv.chevron[1][0], lv.chevron[0][1]
-        elif len(getattr(lv, "bar", ())) and lv.d_filter.initialized:
+        if not self.LEAD_BARS:
+          if not lv.chevron:
+            continue
+          cx, base_y = lv.chevron[1][0], lv.chevron[0][1]  # 3X: chevron tip x, chevron base y (screen coordinates)
+        elif len(lv.bar) and lv.d_filter.initialized:
           # comma four: middle of the bar's far edge (corners 0 and 3), the lead's rear at road level;
           # the bar is relative to the rect, as upstream draws it. Upstream keeps a hidden lead's last
           # bar to fade it out; its distance filter is initialized only in frames that moved the bar.
