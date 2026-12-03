@@ -4,6 +4,7 @@ No window here: fonts and textures are stubbed, and each case stops before anyth
 """
 import unittest
 from types import SimpleNamespace
+from typing import cast
 from unittest import mock
 
 import numpy as np
@@ -136,7 +137,7 @@ class TestOnroadOverrides(OpenpilotTestCase):
     with mock.patch("raylib_nb.draw_rectangle_gradient_v"):
       hud._render(RECT)
     # BP7's sizes: border 30, button 192
-    (button_rect,), _ = hud._steering_wheel.render.call_args
+    (button_rect,), _ = steering_wheel.return_value.render.call_args
     self.assertEqual((button_rect.x, button_rect.y, button_rect.width, button_rect.height), (2160 - 30 - 192, 30, 192, 192))
 
   def _tici_hud_speed_drawn(self, true_v_ego_ui=False, brakes_on=False, params=None):
@@ -223,7 +224,7 @@ class TestOnroadOverrides(OpenpilotTestCase):
     renderer.set_transform(MICI_TRANSFORM)
     theme = RadRacerThemeMici()
     theme._loaded = True
-    theme._ego_tex = SimpleNamespace(width=24, height=12)
+    theme._ego_tex = cast(rl.Texture, SimpleNamespace(width=24, height=12))
     theme._lead_tex = [SimpleNamespace(width=16, height=8), SimpleNamespace(width=16, height=8)]
     return renderer, theme
 

@@ -13,7 +13,7 @@ from openpilot.bluepilot import jetlink_adapter
 from openpilot.common.params import Params
 from openpilot.common.test import OpenpilotTestCase
 from openpilot.selfdrive.ui.bp.lib import jetlink_settings
-from openpilot.system.ui.lib.application import gui_app, MouseEvent
+from openpilot.system.ui.lib.application import gui_app, MouseEvent, MousePos
 
 LINK = jetlink_settings.LINK_PARAM
 LABELS = [jetlink_settings.LINK_LABELS[m] for m in jetlink_adapter.SELECTABLE_MODES]
@@ -21,7 +21,7 @@ LABELS = [jetlink_settings.LINK_LABELS[m] for m in jetlink_adapter.SELECTABLE_MO
 
 def _tap(widget) -> None:
   """Press and release inside the widget in one frame, through Widget.render's event handling (drawing patched out)."""
-  pos = rl.Vector2(20, 20)
+  pos = MousePos(20, 20)
   events = [MouseEvent(pos, 0, True, False, True, 0.0), MouseEvent(pos, 0, False, True, False, 0.0)]
   with mock.patch.object(type(gui_app), "mouse_events", new_callable=mock.PropertyMock, return_value=events), \
        mock.patch.object(widget, "_render"):

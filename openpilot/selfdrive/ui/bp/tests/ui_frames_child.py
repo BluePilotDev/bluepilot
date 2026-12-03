@@ -16,6 +16,7 @@ import os
 import sys
 import time
 import traceback
+from typing import Any
 
 FAMILY = sys.argv[1]
 if FAMILY == "tici":
@@ -267,7 +268,7 @@ def feed(msgs: dict) -> None:
         sm.recv_time[service] = now
         sm.recv_frame[service] = sm.frame
     sm.frame += 1
-  sm.update = update  # ty: ignore[invalid-assignment]  # synthetic messages instead of sockets
+  sm.update = update  # synthetic messages instead of sockets
 
 
 def reset_theme_caches() -> None:
@@ -361,7 +362,7 @@ def main() -> None:
       layout = MiciMainLayout()
       onroad_view = layout._car_onroad_layout
     gui_app.pop_widgets_to(layout, instant=True)  # skip onboarding
-    view_cls = type(onroad_view)
+    view_cls: type[Any] = type(onroad_view)  # either device's road view; the checks below use each one's own attributes
     print("onroad view", view_cls.__module__, view_cls.__name__)
 
     # COUNTED wraps go on after the main layout exists, so module-level draw_polygon imports are all loaded
@@ -377,7 +378,7 @@ def main() -> None:
       if kwargs.get("gradient") is not None:
         calls["model path gradient"] += 1
       return renderer_draw_polygon(*args, **kwargs)
-    renderer_module.draw_polygon = model_path_polygon
+    renderer_module.draw_polygon = model_path_polygon  # ty: ignore[missing-attribute]  # counts the calls
     # polygons drawn by sunnypilot's lane-center line itself (BlendfulRenderer.draw returns early when lateral is off)
     from openpilot.selfdrive.ui.sunnypilot.onroad import blendful
     blendful_polygon = blendful.draw_polygon
@@ -396,7 +397,7 @@ def main() -> None:
         def counted_texture(*a, **k):
           calls["model source icon drawn"] += 1
           return draw_texture_ex(*a, **k)
-        rl.draw_texture_ex = counted_texture
+        rl.draw_texture_ex = counted_texture  # ty: ignore[invalid-assignment]  # counts the calls
         try:
           return draw_model_source(self, rect)
         finally:
@@ -493,7 +494,7 @@ def main() -> None:
             return positions[0]
 
           view.show_event()
-          rl.draw_texture_pro = capture
+          rl.draw_texture_pro = capture  # ty: ignore[invalid-assignment]  # records where the glyph lands
           try:
             start_x = sample_position(FRAMES)
             lead.yRel = -2.0
@@ -557,6 +558,7 @@ def main() -> None:
 
     if FAMILY == "mici":  # the main scroller's pages: BluePilot's Driving Models page right of home (alerts open on top now)
       def page_order():
+        assert isinstance(layout, MiciMainLayout)
         names = [type(item).__name__ for item in layout._scroller.items]
         expected = [type(w).__name__ for w in (layout._home_layout, layout._models_page,
                                                layout._car_onroad_layout, layout._body_onroad_layout)]
@@ -747,8 +749,8 @@ def draw_tici_settings(layout, draw, attempt, calls) -> None:
     try:
       params.put(size_key, 1, block=True)
       params.put_bool(enabled_key, True, block=True)
-      layout.open_settings(PanelType.BLUEPILOT)
-      page = settings._panels[PanelType.BLUEPILOT].instance
+      layout.open_settings(PanelType["BLUEPILOT"])
+      page = settings._panels[PanelType["BLUEPILOT"]].instance
       selector = page._radar_overlay_size_btn.action_item
       draw(selector, 1)
       pos = MousePos(selector.rect.x + selector.button_width / 2, selector.rect.y + selector.rect.height / 2)
@@ -767,7 +769,7 @@ def draw_tici_settings(layout, draw, attempt, calls) -> None:
         assert time.monotonic() < deadline, "Small was not saved"
         time.sleep(0.01)
       layout.open_settings(PanelType.DEVICE)
-      layout.open_settings(PanelType.BLUEPILOT)
+      layout.open_settings(PanelType["BLUEPILOT"])
       assert selector.selected_button == 0, f"reopening showed size index {selector.selected_button}, expected Small (0)"
     finally:
       for key, previous in ((size_key, previous_size), (enabled_key, previous_enabled)):
@@ -826,7 +828,7 @@ def draw_mici_settings(layout, draw, attempt) -> None:
       else:
         item._handle_mouse_release(rl.Vector2(0, 0))
     finally:
-      gui_app.push_widget = real_push  # ty: ignore[invalid-assignment]
+      gui_app.push_widget = real_push
     return pushed
 
   def visit(widget, path: str, press_all: bool, depth: int = 0) -> None:
