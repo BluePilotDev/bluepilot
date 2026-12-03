@@ -40,7 +40,7 @@ openpilot/sunnypilot/mads/state.py                                              
 openpilot/sunnypilot/mapd/mapd_installer.py                                            # crash reporting
 openpilot/sunnypilot/modeld_v2/modeld.py                                               # crash reporting; JetLink: the big model on a USB host
 openpilot/sunnypilot/models/manager.py                                                 # JetLink's big-model list
-openpilot/sunnypilot/selfdrive/car/intelligent_cruise_button_management/controller.py  # ICBM target cap at the cluster set speed
+openpilot/sunnypilot/selfdrive/car/intelligent_cruise_button_management/controller.py  # ICBM target cap at the cluster set speed; no curve targets under openpilot longitudinal on a Ford
 openpilot/sunnypilot/selfdrive/car/interfaces.py                                       # ICBM under openpilot longitudinal on a Ford (#344): the toggle applies
 openpilot/sunnypilot/selfdrive/controls/controlsd_ext.py                               # publishes the BPx settings to the car code
 openpilot/sunnypilot/selfdrive/controls/lib/blinker_pause_lateral.py                   # enable param can be chosen

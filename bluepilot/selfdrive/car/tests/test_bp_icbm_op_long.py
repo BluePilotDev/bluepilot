@@ -359,6 +359,107 @@ class TestLimitToCluster(OpenpilotTestCase):
     self.assertEqual((drive.target_mph, drive.pcm_mph, drive.presses), (60, 60, 0))
 
 
+class TestCurveTargets(OpenpilotTestCase):
+  """A Smart Cruise Control curve target pressed the cluster 44 -> 29 -> 50 in 6 s on a drive. Under openpilot
+  longitudinal the PCM's set speed is a ceiling, and openpilot slows for the curve with its own acceleration command."""
+
+  def _buttons(self, target_mph, source, cluster_mph=50, set_mph=50, assist_mph=None, assist_active=True, op_long=True):
+    CI, _ = setup_car(FORD.FORD_EXPEDITION_MK4, op_long=op_long, icbm=True)
+    icbm = IntelligentCruiseButtonManagement(CI.CP, CI.CP_SP)
+    icbm.cruise_button_timers = dict(icbm.cruise_button_timers)
+    CS = car.CarState.new_message()
+    CS.vEgo = 40 * CV.MPH_TO_MS
+    CS.vCruise = set_mph * CV.MPH_TO_KPH
+    CS.cruiseState.available = CS.cruiseState.enabled = True
+    CS.cruiseState.speed = CS.cruiseState.speedCluster = cluster_mph * CV.MPH_TO_MS
+    CC = car.CarControl.new_message()
+    CC.enabled = True
+    plan = custom.LongitudinalPlanSP.new_message()
+    plan.vTarget = target_mph * CV.MPH_TO_MS
+    plan.longitudinalPlanSource = source
+    if assist_mph is not None:
+      plan.speedLimit.assist.active = assist_active
+      plan.speedLimit.assist.vTarget = assist_mph * CV.MPH_TO_MS
+    buttons = []
+    for _ in range(300):
+      icbm.run(CS.as_reader(), CC.as_reader(), plan.as_reader(), False)
+      buttons.append(icbm.cruise_button)
+    return icbm.v_target, buttons
+
+  def test_a_curve_target_presses_nothing(self):
+    for source in ("sccVision", "sccMap"):
+      with self.subTest(source=source):
+        target, buttons = self._buttons(29, source)
+        self.assertEqual(target, 50)
+        self.assertEqual(set(buttons), {SendButtonState.none})
+
+  def test_a_cluster_left_low_is_walked_back_to_the_set_speed_in_the_curve(self):
+    target, buttons = self._buttons(29, "sccVision", cluster_mph=44)
+    self.assertEqual(target, 50)
+    self.assertEqual(buttons[-1], SendButtonState.increase)
+    self.assertNotIn(SendButtonState.decrease, buttons)
+
+  def test_speed_limit_assist_still_moves_the_cluster_in_a_curve(self):
+    target, buttons = self._buttons(29, "sccVision", assist_mph=45)
+    self.assertEqual(target, 45)
+    self.assertEqual(buttons[-1], SendButtonState.decrease)
+
+  def test_an_inactive_speed_limit_assist_target_is_ignored_in_a_curve(self):
+    target, buttons = self._buttons(29, "sccVision", assist_mph=35, assist_active=False)
+    self.assertEqual(target, 50)
+    self.assertEqual(set(buttons), {SendButtonState.none})
+
+  def test_the_set_speed_and_a_limit_move_the_cluster_as_before(self):
+    for source, target_mph in (("cruise", 42), ("speedLimitAssist", 35)):
+      with self.subTest(source=source):
+        target, buttons = self._buttons(target_mph, source, set_mph=target_mph)
+        self.assertEqual(target, target_mph)
+        self.assertEqual(buttons[-1], SendButtonState.decrease)
+
+  def test_an_unset_set_speed_in_a_curve_holds_the_cluster(self):
+    target, buttons = self._buttons(29, "sccVision", set_mph=255 * CV.KPH_TO_MPH)
+    self.assertEqual(target, 50)
+    self.assertEqual(set(buttons), {SendButtonState.none})
+
+  def test_entering_and_leaving_a_curve_presses_nothing_at_any_set_speed(self):
+    """The plan's target is a 32-bit float, and a set speed on a half (54.5 km/h, a 50 km/h sign plus 9%) rounded
+    to 55 on the straight and 54 in the curve."""
+    CI, _ = setup_car(FORD.FORD_EXPEDITION_MK4, op_long=True, icbm=True)
+    for metric in (True, False):
+      for set_kph in (t / 10 for t in range(330, 1300)):
+        icbm = IntelligentCruiseButtonManagement(CI.CP, CI.CP_SP)
+        icbm.is_metric = metric
+        CS = car.CarState.new_message()
+        CS.vCruise = set_kph
+        CS.vEgo = CS.cruiseState.speed = CS.cruiseState.speedCluster = set_kph * CV.KPH_TO_MS
+        CS.cruiseState.available = CS.cruiseState.enabled = True
+        CS = CS.as_reader()
+        straight = custom.LongitudinalPlanSP.new_message()
+        straight.vTarget = CS.vCruise * CV.KPH_TO_MS   # as the planner computes its cruise target
+        straight.longitudinalPlanSource = "cruise"
+        curve = custom.LongitudinalPlanSP.new_message()
+        curve.vTarget = 8.
+        curve.longitudinalPlanSource = "sccVision"
+        icbm.update_calculations(CS, straight.as_reader())
+        on_the_straight = icbm.v_target
+        icbm.update_calculations(CS, curve.as_reader())
+        self.assertEqual(icbm.v_target, on_the_straight, (metric, set_kph))
+        self.assertEqual(on_the_straight, round(straight.as_reader().vTarget * (CV.MS_TO_KPH if metric else CV.MS_TO_MPH)), (metric, set_kph))
+
+  def test_on_stock_acc_the_cluster_still_follows_a_curve_target(self):
+    # there the car's own ACC drives to the cluster set speed, so it has to come down for the curve
+    target, buttons = self._buttons(29, "sccVision", op_long=False)
+    self.assertEqual(target, 29)
+    self.assertEqual(buttons[-1], SendButtonState.decrease)
+
+  def test_a_build_that_is_not_bluepilot_is_upstream(self):
+    from openpilot.sunnypilot.selfdrive.car.intelligent_cruise_button_management import controller
+    with mock.patch.object(controller, "is_bluepilot", return_value=False):
+      target, buttons = self._buttons(29, "sccVision")
+    self.assertEqual(target, 29)
+    self.assertEqual(buttons[-1], SendButtonState.decrease)
+
+
 class TestAccelLimits(OpenpilotTestCase):
   def test_the_lower_set_speed(self):
     CS = car.CarState.new_message()

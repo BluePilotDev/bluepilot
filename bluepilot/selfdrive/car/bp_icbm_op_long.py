@@ -11,10 +11,16 @@ Nobody with openpilot longitudinal has the toggle on today (sunnypilot removes i
 it is switched on.
 
 The hooks that call this file: sunnypilot's car interfaces.py (the toggle), speed_limit_assist.py and events.py
-(Speed Limit Assist), controlsd.py (acceleration limits), and the settings that offer the toggle (ui_state.py, the
-comma 3X cruise page, sunnylink's cruise page)."""
+(Speed Limit Assist), controlsd.py (acceleration limits), ICBM's controller.py (the cluster target), and the settings
+that offer the toggle (ui_state.py, the comma 3X cruise page, sunnylink's cruise page)."""
+import numpy as np
+
 from openpilot.cereal import custom, messaging
+from openpilot.common.constants import CV
 from openpilot.common.params import Params
+
+LongitudinalPlanSource = custom.LongitudinalPlanSP.LongitudinalPlanSource
+CURVE_SOURCES = (LongitudinalPlanSource.sccVision, LongitudinalPlanSource.sccMap)
 
 OP_LONG_NOTE = ("With sunnypilot Longitudinal Control on a Ford: openpilot keeps the set speed and presses Set+/Set- until " +
                 "the truck's set speed matches it. Speed Limit Assist then changes the set speed itself, and the cluster " +
@@ -39,6 +45,26 @@ def accel_limit_cruise_speed(CS, v_cruise: float) -> float:
   whichever is lower."""
   pcm_set_speed = CS.cruiseState.speed
   return min(v_cruise, pcm_set_speed) if pcm_set_speed > 0 else v_cruise
+
+
+def cluster_target(CS, LP_SP) -> float:
+  """The speed (m/s) ICBM walks the PCM's set speed to while it manages it under openpilot longitudinal.
+
+  The PCM's set speed is only a ceiling there: openpilot slows for a curve through its own acceleration command.
+  Walking the cluster down to a Smart Cruise Control curve target and back up adds nothing to that (44 -> 29 -> 50
+  in 6 s on a drive), and near its set speed a Ford's PCM delivers only part of the acceleration openpilot asks for
+  on the way out of the curve. So while a curve target leads the plan, the target is openpilot's set speed, or
+  Speed Limit Assist's when that is active and lower. Any other plan target is used as it is.
+
+  The set speed is taken through the same 32-bit float the plan's own target is sent as: a set speed that falls on
+  a half (54.5 km/h) otherwise rounds to a different cluster value in a curve than on the straight before it."""
+  if LP_SP.longitudinalPlanSource not in CURVE_SOURCES:
+    return LP_SP.vTarget
+  target = float(np.float32(CS.vCruise * CV.KPH_TO_MS))
+  assist = LP_SP.speedLimit.assist
+  if assist.active and assist.vTarget > 0:
+    target = min(target, assist.vTarget)
+  return target
 
 
 class _DriveCarParamsSP:
