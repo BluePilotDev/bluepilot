@@ -1,10 +1,13 @@
+import numpy as np
 import raylib_nb as rl
 from opendbc.car.structs import car
+from openpilot.cereal import log
 from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.common.params import Params
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.selfdrive.ui.mici.onroad import SIDE_PANEL_WIDTH
 from openpilot.selfdrive.ui.mici.onroad.augmented_road_view import AugmentedRoadView
+from openpilot.selfdrive.ui.mici.onroad.long_indicator import LongIndicator
 from openpilot.selfdrive.ui.mici.onroad.navigation import PANEL_WIDTH
 from openpilot.selfdrive.ui.bp.mici.onroad.cameraview_bp import MiciCameraViewBP
 from openpilot.selfdrive.ui.bp.mici.onroad.model_renderer_bp import ModelRendererBP
@@ -27,6 +30,21 @@ from openpilot.selfdrive.ui.bp.lib import theme_scene
 MICI_BALL_BORDER_MARGIN = 25  # half of 50px MICI border thickness
 
 _SWIPE_DOWN_THRESHOLD = 80  # minimum downward travel (px) to trigger lateral debug
+LONG_INDICATOR_WIDTH = 92  # 7.1 centered the icons 46 px into the camera view; upstream centers them in the rect it gets
+
+
+class LongIndicatorBP(LongIndicator):
+  """Upstream's longitudinal indicator where and when 7.1 drew it: in a column on the camera view's left edge, only
+  while engaged with openpilot longitudinal (upstream now shows it all drive in its side panel), the car lit by the
+  planner's lead."""
+
+  def _render(self, rect: rl.Rectangle) -> None:
+    sm = ui_state.sm
+    if not ui_state.received_since_started('selfdriveState') or not sm['selfdriveState'].enabled or not ui_state.has_longitudinal_control:
+      self._alpha_filter.x = np.zeros(2)  # fades in again on the next engage
+      return
+    self.set_has_lead(sm.alive['longitudinalPlan'] and sm['longitudinalPlan'].hasLead)
+    super()._render(rl.Rectangle(rect.x, rect.y, LONG_INDICATOR_WIDTH, rect.height))
 
 
 class _VerticalSwipeDetector(Widget):
@@ -91,6 +109,7 @@ class MiciAugmentedRoadViewBP(MiciCameraViewBP, AugmentedRoadView, BlindspotRend
 
     # BluePilot: Add lead car complication widget
     self._complication = MiciComplication()
+    self._long_indicator = LongIndicatorBP()
 
     self._model_renderer = ModelRendererBP()
     self._lat_debug: LateralDebugMici | None = None
@@ -199,7 +218,9 @@ class MiciAugmentedRoadViewBP(MiciCameraViewBP, AugmentedRoadView, BlindspotRend
     self._driver_state_renderer.set_should_draw(should_draw_dmoji)
     self._driver_state_renderer.set_position(self._rect.x + 16, self._rect.y + 10)
     self._driver_state_renderer.render()
-    self._long_indicator.set_should_draw(not self._hud_renderer.drawing_top_icons())  # upstream
+    # hidden under alerts and the set speed (7.1)
+    self._long_indicator.set_should_draw(not self._hud_renderer.drawing_top_icons() and
+                                         ui_state.sm['selfdriveState'].alertSize == log.SelfdriveState.AlertSize.none)
     self._long_indicator.render(self._content_rect)
 
     # HUD and alerts

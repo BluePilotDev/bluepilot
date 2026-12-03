@@ -66,7 +66,6 @@ COUNTED = {
     ("openpilot.selfdrive.ui.bp.mici.onroad.hud_renderer_bp", "MiciHudRendererBP", "_draw_steering_wheel"),
     ("openpilot.selfdrive.ui.mici.onroad.hud_renderer", "HudRenderer", "_draw_model_source"),
     ("openpilot.selfdrive.ui.sunnypilot.onroad.blind_spot_indicators", "BlindSpotIndicators", "render"),
-    ("openpilot.selfdrive.ui.mici.onroad.long_indicator", "LongIndicator", "_render"),
     ("openpilot.selfdrive.ui.mici.onroad.navigation", "NavigationPanel", "_render"),
     ("openpilot.selfdrive.ui.bp.mici.onroad.complication", "MiciComplication", "_render_lead_speed"),
     ("openpilot.selfdrive.ui.bp.mici.onroad.complication", "MiciComplication", "_render_current_speed"),
@@ -103,10 +102,16 @@ def onroad_cases(family: str, theme_packs: list[str]) -> list[tuple[str, dict, d
        {"hybrid": True}, model + hud),
     ]
   else:
-    hud = ["MiciHudRendererBP._draw_steering_wheel", "HudRenderer._draw_model_source", "LongIndicator._render"]
+    # the longitudinal indicator as 7.1 drew it: only engaged with openpilot longitudinal, in the camera view's left
+    # column, the car lit by the planner's lead
+    hud = ["MiciHudRendererBP._draw_steering_wheel", "HudRenderer._draw_model_source", "!long indicator off its column"]
     cases = [
-      ("defaults", {}, {}, model + hud),
-      ("openpilot long", {}, {"op_long": True}, model + hud + ["ModelRenderer._draw_lead_indicator"]),
+      ("defaults", {}, {}, model + hud + ["!long indicator drawn"]),
+      ("openpilot long", {}, {"op_long": True, "set_speed_settled": True},
+       model + hud + ["ModelRenderer._draw_lead_indicator", "long indicator drawn", "long indicator lead lit"]),
+      ("openpilot long, planner has no lead", {}, {"op_long": True, "no_plan_lead": True, "set_speed_settled": True},
+       model + hud + ["long indicator drawn", "!long indicator lead lit"]),
+      ("openpilot long, disengaged", {}, {"op_long": True, "engaged": False}, hud + ["!long indicator drawn"]),
     ]
     cases += [
       ("navigation panel", {"NavigationEnabled": True, "NavDestination": {"latitude": 40.0, "longitude": -83.0}}, {},
@@ -235,7 +240,7 @@ def build_messages(opts: dict) -> dict:
     lead.dRel, lead.yRel, lead.vRel, lead.vLead = d, 0.5, -2.0, 23.0
 
   plan = msg("longitudinalPlan")
-  plan.hasLead = True
+  plan.hasLead = not opts.get("no_plan_lead")
 
   bp = msg("controllerStateBP")
   bp.activeLateralMode = "angle"
@@ -404,6 +409,29 @@ def main() -> None:
           rl.draw_texture_ex = draw_texture_ex
       HudRenderer._draw_model_source = model_source
 
+      # what the longitudinal indicator really draws: its icons centered 46 px into the camera view (7.1's column;
+      # the frames draw the view at x 0), and whether the lead car icon is lit
+      from openpilot.selfdrive.ui.mici.onroad.long_indicator import LongIndicator
+      long_render = LongIndicator._render
+
+      def long_indicator(self, rect):
+        draw_texture_ex = rl.draw_texture_ex
+
+        def placed(texture, pos, rotation, scale, tint):
+          if tint.a > 0:
+            calls["long indicator drawn"] += 1
+            if abs(pos.x + texture.width / 2 - 46) > 1:
+              calls["long indicator off its column"] += 1
+            if texture.id == self._icons[0][0].id and tint.a > 128:
+              calls["long indicator lead lit"] += 1
+          return draw_texture_ex(texture, pos, rotation, scale, tint)
+        rl.draw_texture_ex = placed  # ty: ignore[invalid-assignment]  # watches the calls
+        try:
+          return long_render(self, rect)
+        finally:
+          rl.draw_texture_ex = draw_texture_ex
+      LongIndicator._render = long_indicator
+
     # Fake camera frames
     from msgq.visionipc import VisionIpcServer
     from openpilot.cereal.visionipc import VisionStreamType
@@ -448,6 +476,8 @@ def main() -> None:
         def probe_right_edge():  # 3 px inside the road view's right edge (left of the navigation panel when shown)
           content = view._content_rect
           probed.append(pixel(content.x + content.width - 3, content.y + content.height / 2))
+        if opts.get("set_speed_settled"):  # the set speed shows for 2.5 s after engaging and hides the indicator: skip that
+          view._hud_renderer.drawing_top_icons = lambda: False
         if opts.get("red_right_edge"):  # the edge pulses on a 3 s cycle: start it at its brightest (0.75 s in)
           view._blindspot_pulse_start_time = time.monotonic() - 0.75
         draw(view, FRAMES, send_frame, probe_right_edge if opts.get("red_right_edge") else None)
