@@ -609,10 +609,10 @@ class PackScene(SceneBase):
     c = rl.Color(acc.r, acc.g, acc.b, a)
     fade = rl.Color(acc.r, acc.g, acc.b, 0)
     x0, y0, x1 = rect.x, rect.y, rect.x + rect.width
-    rl.draw_triangle(rl.Vector2(x0, y0), rl.Vector2(x0, y0 + h), rl.Vector2(x0 + w, y0), c)
-    rl.draw_triangle(rl.Vector2(x0 + w, y0), rl.Vector2(x0, y0 + h), rl.Vector2(x0 + w * 1.6, y0 + h * 0.35), fade)
-    rl.draw_triangle(rl.Vector2(x1, y0), rl.Vector2(x1 - w, y0), rl.Vector2(x1, y0 + h), c)
-    rl.draw_triangle(rl.Vector2(x1 - w, y0), rl.Vector2(x1 - w * 1.6, y0 + h * 0.35), rl.Vector2(x1, y0 + h), fade)
+    rl.draw_triangle_fan([rl.Vector2(x0, y0), rl.Vector2(x0, y0 + h), rl.Vector2(x0 + w, y0)], 3, c)
+    rl.draw_triangle_fan([rl.Vector2(x0 + w, y0), rl.Vector2(x0, y0 + h), rl.Vector2(x0 + w * 1.6, y0 + h * 0.35)], 3, fade)
+    rl.draw_triangle_fan([rl.Vector2(x1, y0), rl.Vector2(x1 - w, y0), rl.Vector2(x1, y0 + h)], 3, c)
+    rl.draw_triangle_fan([rl.Vector2(x1 - w, y0), rl.Vector2(x1 - w * 1.6, y0 + h * 0.35), rl.Vector2(x1, y0 + h)], 3, fade)
 
   # ---------------- passes
   def draw_background(self, rect, minimal: bool) -> None:

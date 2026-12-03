@@ -121,7 +121,7 @@ class DrivingModelsPageMici(Widget):
     """From the big model to the on-device one, which drives when the big one cannot."""
     x0, x1, head = x + 6, x + GAP - 6, 9
     rl.draw_line_ex(rl.Vector2(x0, cy), rl.Vector2(x1 - 2, cy), 3, ARROW_COLOR)
-    rl.draw_triangle(rl.Vector2(x1 - head, cy - head), rl.Vector2(x1 - head, cy + head), rl.Vector2(x1, cy), ARROW_COLOR)
+    rl.draw_triangle_fan([rl.Vector2(x1 - head, cy - head), rl.Vector2(x1 - head, cy + head), rl.Vector2(x1, cy)], 3, ARROW_COLOR)
 
   @staticmethod
   def _chip(text: str, tone: rl.Color, x: float, y: float, max_w: float, outline: bool = False,

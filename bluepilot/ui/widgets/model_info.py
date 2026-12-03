@@ -130,8 +130,8 @@ class ModelInfoWidget(Widget):
     if draw:
       lx = x + 44
       rl.draw_line_ex(rl.Vector2(lx, y + 6), rl.Vector2(lx, y + CONNECTOR_H - 18), 4, LINE_COLOR)
-      rl.draw_triangle(rl.Vector2(lx - 12, y + CONNECTOR_H - 20), rl.Vector2(lx, y + CONNECTOR_H - 6),
-                       rl.Vector2(lx + 12, y + CONNECTOR_H - 20), LINE_COLOR)
+      rl.draw_triangle_fan([rl.Vector2(lx - 12, y + CONNECTOR_H - 20), rl.Vector2(lx, y + CONNECTOR_H - 6),
+                            rl.Vector2(lx + 12, y + CONNECTOR_H - 20)], 3, LINE_COLOR)
       font = gui_app.font(FontWeight.NORMAL)
       size = measure_text_cached(font, LINK_TEXT, NOTE_SIZE)
       rl.draw_text_ex(font, LINK_TEXT, rl.Vector2(lx + 32, y + (CONNECTOR_H - size.y) / 2), NOTE_SIZE, 0, DIM_COLOR)
