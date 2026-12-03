@@ -35,26 +35,16 @@ class MiciCameraViewBP(MiciCameraView):
     )
 
   def _render(self, rect: rl.Rectangle):
+    MiciCameraView._render(self, rect)
+
+    # BluePilot: upstream draws the frame inside _render now (no _render_egl/_render_textures to skip), so paint over it.
+    # ponytail: the frame is still converted while hidden, the same CPU cost as showing it
     if self._should_hide_camera_view():
       self._calc_frame_matrix(rect)
       rl.draw_rectangle_rec(rect, rl.BLACK)
-
-    MiciCameraView._render(self, rect)
 
   def _draw_placeholder(self, rect: rl.Rectangle):
     if self._should_hide_camera_view():
       rl.draw_rectangle_rec(rect, rl.BLACK)
     else:
       super()._draw_placeholder(rect)
-
-  def _render_egl(self, src_rect: rl.Rectangle, dst_rect: rl.Rectangle) -> None:
-    if self._should_hide_camera_view():
-      return
-
-    MiciCameraView._render_egl(self, src_rect, dst_rect)
-
-  def _render_textures(self, src_rect: rl.Rectangle, dst_rect: rl.Rectangle) -> None:
-    if self._should_hide_camera_view():
-      return
-
-    MiciCameraView._render_textures(self, src_rect, dst_rect)
