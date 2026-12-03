@@ -1,4 +1,3 @@
-import numpy as np
 import raylib_nb as rl
 from opendbc.car.structs import car
 from openpilot.cereal import log
@@ -7,7 +6,6 @@ from openpilot.common.params import Params
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.selfdrive.ui.mici.onroad import SIDE_PANEL_WIDTH
 from openpilot.selfdrive.ui.mici.onroad.augmented_road_view import AugmentedRoadView
-from openpilot.selfdrive.ui.mici.onroad.long_indicator import LongIndicator
 from openpilot.selfdrive.ui.mici.onroad.navigation import PANEL_WIDTH
 from openpilot.selfdrive.ui.bp.mici.onroad.cameraview_bp import MiciCameraViewBP
 from openpilot.selfdrive.ui.bp.mici.onroad.model_renderer_bp import ModelRendererBP
@@ -17,6 +15,7 @@ from openpilot.selfdrive.ui.bp.onroad.driver_state_bp import DriverStateRenderer
 from openpilot.selfdrive.ui.bp.lib.dm_icon_style import DMIconStyle
 from openpilot.selfdrive.ui.bp.mici.onroad.complication import MiciComplication
 from openpilot.selfdrive.ui.bp.mici.onroad.confidence_ball_bp import ConfidenceBallMiciBP
+from openpilot.selfdrive.ui.bp.mici.onroad.long_indicator_bp import LongIndicatorBP
 from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus
 from openpilot.selfdrive.ui.bp.lib.ui_debug_logger import bp_ui_log
 # BluePilot: swipe-down shortcut to lateral debug screen
@@ -30,21 +29,6 @@ from openpilot.selfdrive.ui.bp.lib import theme_scene
 MICI_BALL_BORDER_MARGIN = 25  # half of 50px MICI border thickness
 
 _SWIPE_DOWN_THRESHOLD = 80  # minimum downward travel (px) to trigger lateral debug
-LONG_INDICATOR_WIDTH = 92  # 7.1 centered the icons 46 px into the camera view; upstream centers them in the rect it gets
-
-
-class LongIndicatorBP(LongIndicator):
-  """Upstream's longitudinal indicator where and when 7.1 drew it: in a column on the camera view's left edge, only
-  while engaged with openpilot longitudinal (upstream now shows it all drive in its side panel), the car lit by the
-  planner's lead."""
-
-  def _render(self, rect: rl.Rectangle) -> None:
-    sm = ui_state.sm
-    if not ui_state.received_since_started('selfdriveState') or not sm['selfdriveState'].enabled or not ui_state.has_longitudinal_control:
-      self._alpha_filter.x = np.zeros(2)  # fades in again on the next engage
-      return
-    self.set_has_lead(sm.alive['longitudinalPlan'] and sm['longitudinalPlan'].hasLead)
-    super()._render(rl.Rectangle(rect.x, rect.y, LONG_INDICATOR_WIDTH, rect.height))
 
 
 class _VerticalSwipeDetector(Widget):

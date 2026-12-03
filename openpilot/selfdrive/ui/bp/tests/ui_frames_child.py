@@ -103,12 +103,20 @@ def onroad_cases(family: str, theme_packs: list[str]) -> list[tuple[str, dict, d
     ]
   else:
     # the longitudinal indicator as 7.1 drew it: only engaged with openpilot longitudinal, in the camera view's left
-    # column, the car lit by the planner's lead
+    # column, the car lit by the planner's lead, green on an end-to-end plan, the bars blinking on a gas override and
+    # green for a moment after the personality changes
     hud = ["MiciHudRendererBP._draw_steering_wheel", "HudRenderer._draw_model_source", "!long indicator off its column"]
+    long_on = {"op_long": True, "set_speed_settled": True}
     cases = [
       ("defaults", {}, {}, model + hud + ["!long indicator drawn"]),
-      ("openpilot long", {}, {"op_long": True, "set_speed_settled": True},
-       model + hud + ["ModelRenderer._draw_lead_indicator", "long indicator drawn", "long indicator lead lit"]),
+      ("openpilot long", {}, long_on,
+       model + hud + ["ModelRenderer._draw_lead_indicator", "long indicator drawn", "long indicator lead lit",
+                      "!long indicator green car", "!long indicator green bars", "!long indicator bars blinked"]),
+      ("openpilot long, end-to-end plan", {}, {**long_on, "e2e": True},
+       model + hud + ["long indicator green car", "!long indicator lead lit"]),
+      ("openpilot long, gas override", {}, {**long_on, "gas_override": True}, model + hud + ["long indicator bars blinked"]),
+      ("openpilot long, personality changed", {}, {**long_on, "personality_change": True},
+       model + hud + ["long indicator green bars", "!long indicator bars blinked"]),
       ("openpilot long, planner has no lead", {}, {"op_long": True, "no_plan_lead": True, "set_speed_settled": True},
        model + hud + ["long indicator drawn", "!long indicator lead lit"]),
       ("openpilot long, disengaged", {}, {"op_long": True, "engaged": False}, hud + ["!long indicator drawn"]),
@@ -241,6 +249,11 @@ def build_messages(opts: dict) -> dict:
 
   plan = msg("longitudinalPlan")
   plan.hasLead = not opts.get("no_plan_lead")
+  if opts.get("e2e"):
+    plan.longitudinalPlanSource = log.LongitudinalPlan.LongitudinalPlanSource.e2e
+  events = msg("onroadEvents", 1 if opts.get("gas_override") else 0)  # built every case: a case's events stay otherwise
+  if opts.get("gas_override"):
+    events[0].name = log.OnroadEvent.EventName.gasPressedOverride
 
   bp = msg("controllerStateBP")
   bp.activeLateralMode = "angle"
@@ -410,27 +423,45 @@ def main() -> None:
       HudRenderer._draw_model_source = model_source
 
       # what the longitudinal indicator really draws: its icons centered 46 px into the camera view (7.1's column;
-      # the frames draw the view at x 0), and whether the lead car icon is lit
-      from openpilot.selfdrive.ui.mici.onroad.long_indicator import LongIndicator
-      long_render = LongIndicator._render
+      # the frames draw the view at x 0), whether the white lead car is lit, the green car and bars, and whether the
+      # lit bars dim on one frame (the gas-override blink). Its clock steps 0.1875 s a frame, half the blink period, so
+      # the blink alternates frame to frame.
+      from openpilot.selfdrive.ui.bp.mici.onroad.long_indicator_bp import LongIndicatorBP
+      long_render = LongIndicatorBP._render
 
       def long_indicator(self, rect):
-        draw_texture_ex = rl.draw_texture_ex
+        draw_texture_ex, get_time = rl.draw_texture_ex, rl.get_time
+        self._frames_watched = getattr(self, "_frames_watched", 0) + 1
+        now = 0.01 + 0.1875 * self._frames_watched
+        (car, car_green), bars = self._txt_lead_car, self._txt_distance
+        white_bars, green_bars = {w.id for w, _ in bars}, {g.id for _, g in bars}
+        bar_alphas = []
 
         def placed(texture, pos, rotation, scale, tint):
           if tint.a > 0:
             calls["long indicator drawn"] += 1
             if abs(pos.x + texture.width / 2 - 46) > 1:
               calls["long indicator off its column"] += 1
-            if texture.id == self._icons[0][0].id and tint.a > 128:
+            if texture.id == car.id and tint.a > 128:
               calls["long indicator lead lit"] += 1
+            if texture.id == car_green.id:
+              calls["long indicator green car"] += 1
+            if texture.id in green_bars:
+              calls["long indicator green bars"] += 1
+            if texture.id in white_bars:
+              bar_alphas.append(tint.a)
           return draw_texture_ex(texture, pos, rotation, scale, tint)
         rl.draw_texture_ex = placed  # ty: ignore[invalid-assignment]  # watches the calls
+        rl.get_time = lambda: now  # ty: ignore[invalid-assignment]  # a fixed clock
         try:
           return long_render(self, rect)
         finally:
-          rl.draw_texture_ex = draw_texture_ex
-      LongIndicator._render = long_indicator
+          rl.draw_texture_ex, rl.get_time = draw_texture_ex, get_time
+          if bar_alphas:
+            if max(bar_alphas) < 0.6 * getattr(self, "_bars_peak", 0):
+              calls["long indicator bars blinked"] += 1
+            self._bars_peak = max(bar_alphas)
+      LongIndicatorBP._render = long_indicator
 
     # Fake camera frames
     from msgq.visionipc import VisionIpcServer
@@ -467,7 +498,8 @@ def main() -> None:
         if opts.get("chestnut"):  # the chestnut is picked up when the car starts: pass through offroad first
           feed(build_messages({**opts, "started": False}))
           ui_state.update()
-        feed(build_messages(opts))
+        msgs = build_messages(opts)
+        feed(msgs)
         ui_state.update_params()
         view = view_cls()
         view.show_event()
@@ -480,7 +512,14 @@ def main() -> None:
           view._hud_renderer.drawing_top_icons = lambda: False
         if opts.get("red_right_edge"):  # the edge pulses on a 3 s cycle: start it at its brightest (0.75 s in)
           view._blindspot_pulse_start_time = time.monotonic() - 0.75
-        draw(view, FRAMES, send_frame, probe_right_edge if opts.get("red_right_edge") else None)
+        frame = [0]
+
+        def before_frame():
+          frame[0] += 1
+          if opts.get("personality_change") and frame[0] == 4:  # aggressive (one bar) to relaxed (three)
+            msgs["selfdriveState"].selfdriveState.personality = "relaxed"
+          send_frame()
+        draw(view, FRAMES, before_frame, probe_right_edge if opts.get("red_right_edge") else None)
         view.hide_event()
         for r, g, b in probed:
           calls[f"right edge rgb {r},{g},{b}"] += 1
