@@ -152,9 +152,12 @@ class Drive:
     self.enabled = True
     self.frames(100)
 
+  def clock(self):
+    """Speed Limit Assist times a confirming press on the wall clock: give it the simulated one."""
+    return mock.patch.object(speed_limit_assist, "time", NS(monotonic=lambda: self.frame * 0.01))
+
   def step(self, *button_events):
-    # Speed Limit Assist times a confirming press on the wall clock: give it the simulated one
-    with mock.patch.object(speed_limit_assist, "time", NS(monotonic=lambda: self.frame * 0.01)):
+    with self.clock():
       self._step(*button_events)
 
   def _step(self, *button_events):
@@ -236,6 +239,49 @@ class TestLimitToCluster(OpenpilotTestCase):
     drive.frames(1500)
     self.assertTrue(drive.sla.state in ACTIVE_STATES)
     self.assertEqual((drive.target_mph, drive.pcm_mph), (55, 55))
+
+  def early_tap(self, engage_mph, limit_mph):
+    """A Set- tap, and 100 ms after its release a lower limit appears."""
+    drive = Drive(engage_mph)
+    drive.tap(ButtonType.decelCruise)
+    drive.v_ego = drive.pcm_mph * CV.MPH_TO_MS
+    drive.frames(10)
+    drive.presses = 0
+    drive.limit_mph = limit_mph
+    drive.frames(60)
+    return drive
+
+  def test_a_press_from_before_the_limit_appeared_does_not_confirm_it(self):
+    drive = self.early_tap(45, 35)
+    self.assertEqual(drive.sla.state, SlaState.preActive)   # the prompt is up, and nothing has moved
+    self.assertEqual((drive.target_mph, drive.pcm_mph, drive.presses), (44, 44, 0))
+    self.assertEqual(round(drive.plan.vTarget * CV.MS_TO_MPH), 44)
+
+    drive.tap(ButtonType.decelCruise)                       # the press it asked for
+    drive.frames(600)
+    self.assertTrue(drive.sla.state in ACTIVE_STATES)
+    self.assertEqual((drive.target_mph, drive.pcm_mph), (35, 35))
+
+  def test_an_unconfirmed_limit_under_the_pcms_lowest_set_speed_does_not_slow_the_truck(self):
+    # the PCM's set speed cannot follow a limit under 20 mph, so here only openpilot's own command would act on it
+    drive = self.early_tap(21, 15)
+    self.assertEqual(drive.sla.state, SlaState.preActive)
+    drive.frames(1940)                                      # the prompt runs out unanswered
+    self.assertEqual(drive.sla.state, SlaState.inactive)
+    self.assertEqual((round(drive.plan.vTarget * CV.MS_TO_MPH), drive.pcm_mph, drive.presses), (20, 20, 0))
+
+  def test_outside_the_mode_a_release_is_kept_the_way_sunnypilot_keeps_it(self):
+    # sunnypilot keeps any +/- release for half a second, whether or not a prompt is showing. This test fails when
+    # sunnypilot stops doing that: then the hook in update_buttons has no purpose left and goes, with this test
+    for setup in ({"op_long": False}, {"icbm": False}):
+      with self.subTest(setup=setup):
+        drive = Drive(45, **setup)
+        self.assertNotEqual(drive.sla.state, SlaState.preActive)
+        drive.step((ButtonType.decelCruise, True))
+        drive.step((ButtonType.decelCruise, False))
+        with drive.clock():
+          drive.sla.update_buttons(drive.release_toggle)
+          self.assertTrue(drive.sla._get_button_release(False, True))
 
   def test_a_driver_press_moves_the_set_speed_with_the_cluster(self):
     drive = Drive(60)
@@ -363,7 +409,7 @@ class TestSettings(OpenpilotTestCase):
     with mock.patch.object(ui_state, "is_bluepilot", return_value=False):
       self.assertEqual(self.ui_cleanup(FORD.FORD_EXPEDITION_MK4), (False, False))
 
-  def cruise_page(self, car_name, has_long=True, offroad=True, bluepilot=True):
+  def cruise_page(self, car_name, has_long=True, offroad=True, bluepilot=True, drove_with_long=None, cleaned_up=True):
     """The comma 3X cruise page's state update, on a page that was never drawn, after the UI's own clean-up."""
     from openpilot.selfdrive.ui.sunnypilot import ui_state as ui_state_sp
     from openpilot.selfdrive.ui.sunnypilot.layouts.settings import cruise
@@ -382,11 +428,12 @@ class TestSettings(OpenpilotTestCase):
       if not bluepilot:
         for module in (sunnypilot_interfaces, ui_state_sp, cruise):
           stack.enter_context(mock.patch.object(module, "is_bluepilot", return_value=False))
-      CI, params = setup_car(car_name, op_long=has_long, icbm=True)
+      CI, params = setup_car(car_name, op_long=has_long if drove_with_long is None else drove_with_long, icbm=True)
       params.put_bool(TOGGLE, True, block=True)
       state: Any = NS(params=params, CP=CI.CP.as_reader(), CP_SP=convert_to_capnp(CI.CP_SP).as_reader(), has_icbm=True,
                       has_longitudinal_control=has_long, is_offroad=lambda: offroad)
-      ui_state_sp.UIStateSP._enforce_constraints(state)
+      if cleaned_up:
+        ui_state_sp.UIStateSP._enforce_constraints(state)
       page: Any = Page()
       stack.enter_context(mock.patch.object(cruise, "ui_state", state))
       stack.enter_context(mock.patch.object(cruise.Widget, "_update_state"))
@@ -429,6 +476,8 @@ class TestSettings(OpenpilotTestCase):
             self.assertEqual(page.intervals_description, page.unsupported)
     # with ICBM on stock ACC: offered while parked
     self.assertTrue(self.cruise_page(FORD.FORD_EXPEDITION_MK4, has_long=False).intervals_enabled)
+    # another brand just after alpha longitudinal is switched on, before the UI's clean-up: upstream's answer
+    self.assertTrue(self.cruise_page(HYUNDAI.HYUNDAI_SONATA, drove_with_long=False, cleaned_up=False).intervals_enabled)
     page = self.cruise_page(FORD.FORD_EXPEDITION_MK4, has_long=False, offroad=False)
     self.assertEqual((page.intervals_enabled, page.intervals_description), (False, page.supported))
 
@@ -473,11 +522,42 @@ class TestSettings(OpenpilotTestCase):
     self.assertFalse(enabled(brand="ford", has_longitudinal_control=True, offroad=False))
 
   def test_sunnylink_keeps_custom_acc_speed_intervals_as_they_were(self):
-    def enabled(has_long, pcm_cruise, has_icbm):
-      return self.sunnylink_enabled("id", "custom_acc_increments", has_longitudinal_control=has_long, pcm_cruise=pcm_cruise, has_icbm=has_icbm)
+    def enabled(has_long, pcm_cruise, has_icbm, brand="ford"):
+      return self.sunnylink_enabled("id", "custom_acc_increments", brand=brand, has_longitudinal_control=has_long, pcm_cruise=pcm_cruise,
+                                    has_icbm=has_icbm)
 
     self.assertFalse(enabled(has_long=True, pcm_cruise=True, has_icbm=True))    # the new combination: a Ford in the mode
     self.assertFalse(enabled(has_long=True, pcm_cruise=True, has_icbm=False))
     self.assertTrue(enabled(has_long=True, pcm_cruise=False, has_icbm=False))
     self.assertTrue(enabled(has_long=False, pcm_cruise=True, has_icbm=True))    # ICBM on stock ACC
     self.assertFalse(enabled(has_long=False, pcm_cruise=True, has_icbm=False))
+    # every other brand: upstream's rule, whatever the combination
+    for has_long in (True, False):
+      for pcm_cruise in (True, False):
+        for has_icbm in (True, False):
+          with self.subTest(has_long=has_long, pcm_cruise=pcm_cruise, has_icbm=has_icbm):
+            self.assertEqual(enabled(has_long, pcm_cruise, has_icbm, brand="hyundai"), (has_long and not pcm_cruise) or has_icbm)
+
+  def capabilities(self, car_name, op_long, alpha_now):
+    """What sunnylink is told about a parked car that last drove as given, with the alpha longitudinal toggle as it is now."""
+    from openpilot.sunnypilot.sunnylink.capabilities import generate_capabilities
+    CI, params = setup_car(car_name, op_long=op_long, icbm=True)
+    params.put("CarParamsPersistent", CI.CP.to_bytes(), block=True)
+    params.put("CarParamsSPPersistent", convert_to_capnp(CI.CP_SP).to_bytes(), block=True)
+    params.put_bool("AlphaLongitudinalEnabled", alpha_now, block=True)
+    return generate_capabilities(params)
+
+  def test_sunnylink_on_the_capabilities_the_device_reports(self):
+    def intervals(caps):
+      return self.sunnylink_enabled("id", "custom_acc_increments", **caps)
+
+    ford = self.capabilities(FORD.FORD_EXPEDITION_MK4, op_long=True, alpha_now=True)
+    self.assertEqual((ford["brand"], ford["has_longitudinal_control"], ford["pcm_cruise"], ford["has_icbm"]), ("ford", True, True, True))
+    self.assertFalse(intervals(ford))
+    self.assertTrue(self.sunnylink_enabled("key", TOGGLE, **ford))
+    self.assertTrue(intervals(self.capabilities(FORD.FORD_EXPEDITION_MK4, op_long=False, alpha_now=False)))
+
+    # another brand between switching alpha longitudinal on and its next drive: last drive's car, the new toggle
+    sonata = self.capabilities(HYUNDAI.HYUNDAI_SONATA, op_long=False, alpha_now=True)
+    self.assertEqual((sonata["brand"], sonata["has_longitudinal_control"], sonata["pcm_cruise"], sonata["has_icbm"]), ("hyundai", True, True, True))
+    self.assertTrue(intervals(sonata))    # as upstream's rule has it

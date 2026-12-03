@@ -44,7 +44,7 @@ openpilot/sunnypilot/selfdrive/car/intelligent_cruise_button_management/controll
 openpilot/sunnypilot/selfdrive/car/interfaces.py                                       # ICBM under openpilot longitudinal on a Ford (#344): the toggle applies
 openpilot/sunnypilot/selfdrive/controls/controlsd_ext.py                               # publishes the BPx settings to the car code
 openpilot/sunnypilot/selfdrive/controls/lib/blinker_pause_lateral.py                   # enable param can be chosen
-openpilot/sunnypilot/selfdrive/controls/lib/speed_limit/speed_limit_assist.py          # ICBM under openpilot longitudinal on a Ford (#344): Speed Limit Assist writes the limit into openpilot's set speed
+openpilot/sunnypilot/selfdrive/controls/lib/speed_limit/speed_limit_assist.py          # ICBM under openpilot longitudinal on a Ford (#344): Speed Limit Assist writes the limit into openpilot's set speed, and a press confirms a limit only while its prompt shows
 openpilot/sunnypilot/selfdrive/selfdrived/events.py                                    # Speed Limit Assist prompt direction on the comma four: sunnypilot#1961 ahead of upstream (#272); ICBM under openpilot longitudinal on a Ford (#344): the prompt asks for a press, not for 70/80
 openpilot/sunnypilot/sunnylink/capabilities.py                                         # platform capability for the settings schema
 openpilot/sunnypilot/sunnylink/docs/README.md                                          # platform capability

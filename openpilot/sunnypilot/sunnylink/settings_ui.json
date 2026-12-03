@@ -710,9 +710,19 @@
                     {
                       "type": "not",
                       "condition": {
-                        "type": "capability",
-                        "field": "has_longitudinal_control",
-                        "equals": true
+                        "type": "all",
+                        "conditions": [
+                          {
+                            "type": "capability",
+                            "field": "brand",
+                            "equals": "ford"
+                          },
+                          {
+                            "type": "capability",
+                            "field": "has_longitudinal_control",
+                            "equals": true
+                          }
+                        ]
                       }
                     }
                   ]

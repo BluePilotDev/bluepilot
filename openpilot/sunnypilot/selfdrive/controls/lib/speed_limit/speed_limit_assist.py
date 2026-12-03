@@ -95,7 +95,8 @@ class SpeedLimitAssist:
     self.pcm_op_long = CP.openpilotLongitudinalControl and CP.pcmCruise
     # BluePilot: while ICBM manages the PCM's set speed under openpilot longitudinal, openpilot owns the set speed as
     # on a car without PCM cruise: the limit is written into it, and there is no 70/80 ceiling to park the cluster at
-    if is_bluepilot() and icbm_manages_pcm_set_speed(CP, CP_SP):
+    self.bp_icbm_op_long = is_bluepilot() and icbm_manages_pcm_set_speed(CP, CP_SP)
+    if self.bp_icbm_op_long:
       self.pcm_op_long = False
     # End BluePilot
 
@@ -159,6 +160,12 @@ class SpeedLimitAssist:
   def update_buttons(self, release_toggle: int) -> None:
     released = self._release_toggle_prev ^ release_toggle
     self._release_toggle_prev = release_toggle
+    # BluePilot: in that mode a +/- press confirms a limit only while the prompt for it is showing. Kept for half a
+    # second, a press from just before the limit appeared would confirm it, and openpilot's own command follows a
+    # confirmed limit at once, also below the PCM's lowest set speed
+    if self.bp_icbm_op_long and self.state != SpeedLimitAssistState.preActive:
+      return
+    # End BluePilot
     if not released:
       return
     now = time.monotonic()
