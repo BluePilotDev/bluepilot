@@ -182,8 +182,8 @@ class TestOnroadOverrides(OpenpilotTestCase):
     """One 3X alert frame; returns (alert box rect, brightness hook calls)."""
     from openpilot.selfdrive.ui.bp.onroad.alert_renderer_bp import AlertRendererBP
     renderer = AlertRendererBP()
-    renderer.get_alert = mock.Mock(return_value=alert)
-    with (mock.patch.object(self.ui_state, "developer_ui", developer_ui),
+    with (mock.patch("openpilot.selfdrive.ui.bp.onroad.alert_renderer_bp.get_alert", return_value=alert),
+          mock.patch.object(self.ui_state, "developer_ui", developer_ui),
           mock.patch.object(self.ui_state, "onroad_brightness_handle_alerts") as hook,
           mock.patch.object(gui_app, "sunnypilot_ui", return_value=True),
           mock.patch.object(rl, "draw_rectangle_rounded") as box, mock.patch.object(rl, "draw_text_ex")):
