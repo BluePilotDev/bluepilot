@@ -264,6 +264,16 @@ class TestOnroadOverrides(OpenpilotTestCase):
   def test_mici_other_themes_keep_upstream_lead_bar(self):
     self.assertGreater(self._mici_bars_drawn(rad_racer=False), 0)
 
+  def test_confidence_ball_rests_at_the_bottom_while_disengaged(self):
+    from openpilot.selfdrive.ui.bp.mici.onroad.confidence_ball_bp import ConfidenceBallMiciBP
+    from openpilot.selfdrive.ui.ui_state import UIStatus
+    ball = ConfidenceBallMiciBP()
+    with mock.patch.object(self.ui_state, "status", UIStatus.DISENGAGED):
+      for _ in range(100):
+        ball._update_state()
+    # BluePilot's ball maps [-0.5, 1] onto the bar, so -0.5 is the bottom (upstream rests at 0, a third of the way up)
+    self.assertAlmostEqual(ball._confidence_filter.x, -0.5)
+
   def test_torque_bar_estimate_on_angle_control_cars(self):
     from openpilot.selfdrive.ui.bp.onroad.torque_bar_state_bp import TorqueBarStateBP
     state = TorqueBarStateBP()
