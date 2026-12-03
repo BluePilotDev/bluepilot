@@ -80,6 +80,38 @@ def _child() -> None:
   s = frame(scissored)
   out["text_scissored"] = {"center": ink(s, cx - 20, cy - 20, cx + 20, cy + 20), "corner": px(s, 2, 2), "outside": px(s, cx, cy - 50)}
 
+  # the UI's own font (smooth edges), unrotated: the same pixels as raylib's own draw_text_ex
+  from importlib.resources import as_file
+  from openpilot.system.ui.lib.application import FONT_DIR, FONT_SCALE
+  with as_file(FONT_DIR) as fonts:
+    codepoints = list(range(32, 127))
+    inter = rl.load_font_ex((fonts / "Inter-Bold.ttf").as_posix(), 200, codepoints, len(codepoints))
+  rl.set_texture_filter(inter.texture, rl.TextureFilter.TEXTURE_FILTER_BILINEAR)
+  direct = frame(lambda: rl.draw_text_ex(inter, "85%EV", rl.Vector2(100, 100), 34, 0, rl.WHITE))[::-1, :, 0].astype(int)
+  atlas = frame(lambda: draw_text_pro(inter, "85%EV", rl.Vector2(100, 100), rl.Vector2(0, 0), 0, 34, 0, rl.WHITE))[::-1, :, 0].astype(int)
+  out["text_vs_direct"] = {"direct": int(direct.sum()), "atlas": int(atlas.sum()), "mean_abs_diff": float(np.abs(direct - atlas).sum() / max(direct.sum(), 1))}
+
+  # "L" about its center: unrotated its top-right quadrant is empty; turned 90 degrees clockwise that empty quadrant is bottom right
+  lsize = measure_text_cached(inter, "L", 60)
+
+  def quadrants(screen) -> dict:
+    return {"tl": ink(screen, cx - 40, cy - 40, cx, cy), "tr": ink(screen, cx, cy - 40, cx + 40, cy),
+            "bl": ink(screen, cx - 40, cy, cx, cy + 40), "br": ink(screen, cx, cy, cx + 40, cy + 40)}
+  for rot in (0, 90):
+    s = frame(lambda rot=rot: draw_text_pro(inter, "L", rl.Vector2(cx, cy), rl.Vector2(lsize.x / FONT_SCALE / 2, lsize.y / FONT_SCALE / 2), rot, 60, 0,
+                                                rl.WHITE))
+    out[f"L{rot}"] = quadrants(s)
+
+  # a glyph seen for the first time inside a pushed transform: the transform still holds for what comes after
+  def pushed():
+    rl.rl_push_matrix()
+    rl.rl_translatef(300, 100, 0)
+    draw_text_pro(inter, "Q", rl.Vector2(50, 50), rl.Vector2(0, 0), 0, 40, 0, rl.WHITE)
+    rl.draw_rectangle(0, 0, 20, 20, rl.Color(255, 0, 0, 255))
+    rl.rl_pop_matrix()
+  s = frame(pushed)
+  out["text_pushed"] = {"translated": px(s, 310, 110), "untranslated": px(s, 10, 10), "glyph": ink(s, 340, 140, 400, 200)}
+
   # additive: a sprite whose left half is opaque white, tinted red at alpha 128, added over gray 100
   sprite = np.zeros((8, 8, 4), np.uint8)
   sprite[:, :4] = 255  # premultiplied: opaque white on the left, nothing on the right
@@ -101,6 +133,27 @@ def _child() -> None:
   out["add_twice"] = additive(0, times=2)
   out["add_clipped"] = additive(0, clip=rl.Rectangle(95, 0, 100, 200))
   out["add_then_drawn_over"] = additive(0, after=lambda: rl.draw_rectangle(80, 40, 40, 40, rl.Color(0, 200, 0, 255)))
+
+  # a sprite opaque only in its top-left quadrant, turned 90 degrees about its center: additive and raylib's own
+  # draw_texture_pro must agree on where that quadrant goes
+  corner = np.zeros((8, 8, 4), np.uint8)
+  corner[:4, :4] = 255
+  corner_tex = texture_from_rgba(corner, bilinear=False)
+  quads = {"tl": (110, 50), "tr": (130, 50), "bl": (110, 70), "br": (130, 70)}  # 40x40 centered on (120, 60)
+  for name, draw in (("pro", lambda: rl.draw_texture_pro(corner_tex, rl.Rectangle(0, 0, 8, 8), rl.Rectangle(120, 60, 40, 40),
+                                                          rl.Vector2(20, 20), 90, rl.WHITE)),
+                     ("additive", lambda: draw_texture_additive(corner, rl.Rectangle(120, 60, 40, 40), rl.Vector2(20, 20), 90,
+                                                                rl.WHITE, everywhere))):
+    s = frame(draw)
+    out[f"corner90_{name}"] = {q: px(s, x, y)[0] for q, (x, y) in quads.items()}
+
+  # nothing to draw: no error
+  try:
+    frame(lambda: draw_texture_additive(np.zeros((0, 0, 4), np.uint8), rl.Rectangle(5, 5, 10, 10), rl.Vector2(0, 0), 0, rl.WHITE, everywhere))
+    out["add_empty"] = None
+  except Exception as e:
+    rl.end_drawing()
+    out["add_empty"] = repr(e)
 
   # the New Year's ball-drop glow stretched far past the sprite's 96 px (ball_frac 0.2 on a 1080 tall rect: ~450 px)
   from types import SimpleNamespace
@@ -158,6 +211,36 @@ class TestBpDraw(unittest.TestCase):
     self.assertGreater(t["center"], 0, t)
     self.assertEqual(t["corner"], [0, 0, 0])  # nothing leaked to where the glyphs are cached, nothing drawn unclipped
     self.assertEqual(t["outside"], [0, 0, 0])  # the red wash after the text stayed inside the scissor
+
+  def test_text_pro_unrotated_matches_draw_text_ex(self):
+    # glyph edges keep their coverage: alpha applied once, not twice (that lost 7-11% of the ink)
+    t = self._r("text_vs_direct")
+    self.assertAlmostEqual(t["atlas"] / t["direct"], 1.0, delta=0.02, msg=t)
+    self.assertLess(t["mean_abs_diff"], 0.1, t)  # the same pixels, not just the same amount of ink
+
+  def test_text_pro_turns_clockwise_and_upright(self):
+    level, turned = self._r("L0"), self._r("L90")
+    for name, q in (("L0", level), ("L90", turned)):
+      with self.subTest(name):
+        total = sum(q.values())
+        empty = "tr" if name == "L0" else "br"
+        self.assertLess(q[empty], 0.05 * total, q)
+        for other in set(q) - {empty}:
+          self.assertGreater(q[other], 0.1 * total, q)
+
+  def test_text_pro_keeps_the_transform_when_caching_a_glyph(self):
+    t = self._r("text_pushed")
+    self.assertEqual(t["translated"], [255, 0, 0])
+    self.assertEqual(t["untranslated"], [0, 0, 0])
+    self.assertGreater(t["glyph"], 0, t)
+
+  def test_additive_turns_the_same_way_as_raylib(self):
+    pro, additive = self._r("corner90_pro"), self._r("corner90_additive")
+    self.assertEqual([q for q, r in pro.items() if r > 128], ["tr"], pro)  # top-left turned clockwise: top right
+    self.assertEqual(additive, pro)
+
+  def test_additive_with_nothing_to_draw(self):
+    self.assertIsNone(self._r("add_empty"))
 
   def test_additive_adds_tinted_texels_to_the_screen(self):
     a = self._r("add")

@@ -23,16 +23,21 @@ def texture_from_rgba(rgba: np.ndarray, bilinear: bool = True) -> rl.Texture:
 
 
 # ── rotated text ──────────────────────────────────────────────────────────────
-# Each glyph is drawn once into one shared render texture, then placed with draw_texture_pro, which rotates. One
-# texture for all of them: the software renderer has only 7 framebuffers, so one per string (upstream's
-# draw_text_rotated in sunnypilot's developer_ui) runs out and then draws unrotated at the top left.
+# Each glyph is drawn once into one shared atlas texture, then placed with draw_texture_pro, which rotates. One
+# texture for all of them: upstream's draw_text_rotated (sunnypilot's developer_ui) draws each string into a render
+# texture, but alpha blending into a render texture stores coverage squared (glyph edges thin out), and the software
+# renderer has only 7 framebuffers. So the atlas is a plain texture kept in numpy, straight alpha: white, alpha =
+# the glyph's coverage, read off the screen (_coverage).
 _ATLAS = 1024
-_atlas: rl.RenderTexture | None = None
+_atlas: rl.Texture | None = None
+_atlas_px = np.zeros((_ATLAS, _ATLAS, 4), np.uint8)
+_atlas_px[..., :3] = 255
 _glyphs: dict[tuple[int, str, int], tuple[rl.Rectangle, float, int]] = {}  # (font, char, size) -> source, advance, pad
 _pen = [0, 0, 0]  # the next free slot: x, y, and the tallest slot in its row
+_identity: rl.RenderTexture | None = None
 
-# A render texture is clipped by the screen's scissor, so glyphs are drawn with it off. raylib can't say what the
-# scissor is: track it (both paths, so this stays right whether it wraps gui_app's scaled version or is wrapped by it).
+# Glyphs are read off the screen with the scissor off. raylib can't say what the scissor is: track it (both paths,
+# so this stays right whether it wraps gui_app's scaled version or is wrapped by it).
 _scissor: tuple[int, int, int, int] | None = None
 _begin_scissor, _end_scissor = rl.begin_scissor_mode, rl.end_scissor_mode
 
@@ -52,6 +57,32 @@ def _end_scissor_tracked() -> None:
 vars(rl).update(begin_scissor_mode=_begin_scissor_tracked, end_scissor_mode=_end_scissor_tracked)
 
 
+def _coverage(font: rl.Font, ch: str, size: int, w: int, h: int, pad: int) -> np.ndarray:
+  """The glyph's coverage, (h, w) uint8, rows top down: drawn white on black into the screen's top-left corner with no
+  transform, read back, and the corner put back as it was."""
+  # ponytail: assumes one framebuffer pixel per unit with no transform, as on the devices; a HiDPI desktop window would
+  # read part of a larger glyph. Scale the read region by the framebuffer's scale if that ever matters.
+  global _identity
+  if _identity is None:
+    _identity = rl.load_render_texture(1, 1)  # noqa: TID251  # only to reset the transform, never drawn
+  scissor = _scissor
+  if scissor is not None:
+    _end_scissor()
+  rl.rl_push_matrix()
+  rl.begin_texture_mode(_identity)  # leaves the transform at identity until the pop
+  rl.end_texture_mode()
+  screen = rl.cpu.screen()  # rows bottom up; reading it lands every draw so far
+  corner = screen[-h:, :w].copy()
+  rl.draw_rectangle(0, 0, w, h, rl.BLACK)
+  getattr(rl, "_orig_draw_text_ex", rl.draw_text_ex)(font, ch, rl.Vector2(pad, pad), size, 0, rl.WHITE)
+  coverage = rl.cpu.screen()[-h:, :w, 0][::-1].copy()
+  screen[-h:, :w] = corner
+  rl.rl_pop_matrix()
+  if scissor is not None:
+    _begin_scissor(*scissor)
+  return coverage
+
+
 def _glyph(font: rl.Font, ch: str, size: int) -> tuple[rl.Rectangle, float, int]:
   global _atlas
   key = (font.texture.id, ch, size)
@@ -63,28 +94,19 @@ def _glyph(font: rl.Font, ch: str, size: int) -> tuple[rl.Rectangle, float, int]
   x, y, row_h = _pen
   if x + w > _ATLAS:
     x, y, row_h = 0, y + row_h, 0
-  fresh = _atlas is None or y + h > _ATLAS
-  if fresh:  # first glyph, or the atlas is full: start over
+  if y + h > _ATLAS:  # the atlas is full: start over
     _glyphs.clear()
+    _atlas_px[..., 3] = 0
     x, y, row_h = 0, 0, 0
-    if _atlas is None:
-      _atlas = rl.load_render_texture(_ATLAS, _ATLAS)  # noqa: TID251  # one for the whole UI, drawn into once per glyph
-      rl.set_texture_filter(_atlas.texture, rl.TextureFilter.TEXTURE_FILTER_BILINEAR)
-  assert _atlas is not None
 
-  scissor = _scissor
-  if scissor is not None:
-    _end_scissor()
-  rl.begin_texture_mode(_atlas)
-  if fresh:
-    rl.clear_background(rl.BLANK)
-  getattr(rl, "_orig_draw_text_ex", rl.draw_text_ex)(font, ch, rl.Vector2(x + pad, y + pad), size, 0, rl.WHITE)
-  rl.end_texture_mode()
-  if scissor is not None:
-    _begin_scissor(*scissor)
+  _atlas_px[y:y + h, x:x + w, 3] = _coverage(font, ch, size, w, h, pad)
+  if _atlas is None:
+    _atlas = texture_from_rgba(_atlas_px)
+  else:
+    rl.update_texture(_atlas, _atlas_px)
 
   _pen[:] = [x + w, y, max(row_h, h)]
-  glyph = (rl.Rectangle(x, _ATLAS - y - h, w, -h), advance, pad)  # render textures are stored bottom up: flip
+  glyph = (rl.Rectangle(x, y, w, h), advance, pad)
   _glyphs[key] = glyph
   return glyph
 
@@ -98,7 +120,7 @@ def draw_text_pro(font: rl.Font, text: str, position: rl.Vector2, origin: rl.Vec
   for ch in text:
     src, advance, pad = _glyph(font, ch, size)
     assert _atlas is not None
-    rl.draw_texture_pro(_atlas.texture, src, rl.Rectangle(position.x, position.y, src.width, -src.height),
+    rl.draw_texture_pro(_atlas, src, rl.Rectangle(position.x, position.y, src.width, src.height),
                         rl.Vector2(origin.x - pen + pad, origin.y + pad), rotation, tint)
     pen += advance + spacing
 
@@ -109,7 +131,7 @@ def draw_texture_additive(pixels: np.ndarray, dest: rl.Rectangle, origin: rl.Vec
   which rl.cpu can't blend. Adds straight into the screen with numpy, so it only clips to `clip` (pass the scissor
   rect) and ignores any rl_translatef. `pixels` = the texture as premultiplied RGBA, uint8, (h, w, 4).
   Samples the nearest texel (the 7.1 texture was bilinear)."""
-  if dest.width <= 0 or dest.height <= 0:
+  if dest.width <= 0 or dest.height <= 0 or pixels.size == 0:
     return
   screen = rl.cpu.screen()  # rows bottom up; reading it lands every raylib draw so far, so this adds on top of them
   sh, sw = screen.shape[:2]
@@ -135,7 +157,9 @@ def draw_texture_additive(pixels: np.ndarray, dest: rl.Rectangle, origin: rl.Vec
   texels = np.ascontiguousarray(pixels, dtype=np.uint8).view(np.uint32)[..., 0]
   dx = (np.arange(x0, x1, dtype=np.float32) + 0.5) / scale - dest.x
   dy = (np.arange(y1 - 1, y0 - 1, -1, dtype=np.float32) + 0.5) / scale - dest.y  # bottom up, like the screen
-  if rotation % 360 == 0:  # unrotated (all but spinning particles): columns and rows map on their own
+  # unrotated (bursts and the ball-drop glow; particle layers always rotate, seeded with a random angle): columns and
+  # rows map on their own
+  if rotation % 360 == 0:
     u = np.floor((dx + origin.x) * (tw / dest.width)).astype(np.int32)
     v = np.floor((dy + origin.y) * (th / dest.height)).astype(np.int32)
     texel = np.take(texels[v.clip(0, th - 1)], u.clip(0, tw - 1), axis=1)
