@@ -102,6 +102,18 @@ def _child() -> None:
   out["add_clipped"] = additive(0, clip=rl.Rectangle(95, 0, 100, 200))
   out["add_then_drawn_over"] = additive(0, after=lambda: rl.draw_rectangle(80, 40, 40, 40, rl.Color(0, 200, 0, 255)))
 
+  # the New Year's ball-drop glow stretched far past the sprite's 96 px (ball_frac 0.2 on a 1080 tall rect: ~450 px)
+  from types import SimpleNamespace
+  from openpilot.selfdrive.ui.bp.lib.theme_scene import PackScene, SceneSpec, _BallDropLayer
+  drop = _BallDropLayer({"ball_frac": 0.2, "top_frac": 0.1, "alpha_minimal": 255}, {})
+  scene = PackScene(SimpleNamespace(name="t"), SceneSpec(0, [], [], [], {}, balldrops=[drop]))
+  tall = rl.Rectangle(0, 0, gui_app.width, 1080)
+  s = frame(lambda: scene._draw_balldrops(tall, True))
+  glow_r = 1080 * 0.2 * 2.1 / 2
+  scale = s.shape[1] / gui_app.width
+  row = s[s.shape[0] - 1 - int(108 * scale), int((tall.width / 2 + 0.65 * glow_r) * scale):int((tall.width / 2 + 0.95 * glow_r) * scale), 0]
+  out["balldrop_halo"] = [int(v) for v in row]
+
   print("RESULTS " + json.dumps(out))
 
 
@@ -169,6 +181,13 @@ class TestBpDraw(unittest.TestCase):
     self.assertEqual(a["left"], [0, 200, 0])
     self.assertEqual(a["right"], [0, 200, 0])
 
+  def test_balldrop_glow_is_smooth_when_stretched(self):
+    # across the outer glow (0.65..0.95 of its radius) the 96 px sprite has ~14 texels: nearest sampling can change
+    # value at most ~15 times there, however wide it is drawn; a smooth falloff steps once per brightness level
+    halo = self._r("balldrop_halo")
+    self.assertEqual(halo, sorted(halo, reverse=True), halo)  # fades outward
+    changes = sum(a != b for a, b in zip(halo, halo[1:], strict=False))
+    self.assertGreater(changes, 20, halo)
 
 if __name__ == "__main__":
   _child()

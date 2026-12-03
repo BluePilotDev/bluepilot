@@ -595,7 +595,9 @@ class PackScene(SceneBase):
         pulse = 1.0 + 0.35 * math.sin((bd.phase - drop_end) / bd.hold * math.pi) \
                 * (0.6 + 0.4 * math.sin(bd.phase * 80.0))
       glow = size * 2.1 * pulse
-      draw_texture_additive(sprite_premultiplied("orb"), rl.Rectangle(px, cy, glow, glow),
+      # the glow's sprite is rendered at its largest drawn size (the pulse peaks at 1.35x), once: draw_texture_additive
+      # samples the nearest texel, so the 96 px sprite stretched this far showed steps
+      draw_texture_additive(sprite_premultiplied("orb", math.ceil(size * 2.1 * 1.35)), rl.Rectangle(px, cy, glow, glow),
                             rl.Vector2(glow / 2, glow / 2), 0.0,
                             rl.Color(tint[0], tint[1], tint[2], int(alpha * 0.30)), rect)
       rl.draw_texture_pro(tex, src, rl.Rectangle(px, cy, size, size),
