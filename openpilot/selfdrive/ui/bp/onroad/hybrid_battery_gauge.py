@@ -173,7 +173,7 @@ class HybridBatteryGauge(Widget):
 
     return width_scale * size_scale
 
-  def render(self, rect: rl.Rectangle = None, left_offset: int = 0, y_offset: float = 0.0) -> bool | int | None:
+  def render(self, rect: rl.Rectangle | None = None, left_offset: int = 0, y_offset: float = 0.0) -> bool | int | None:
     """Override render to accept left_offset and y_offset parameters."""
     if rect is not None:
       self.set_rect(rect)

@@ -355,6 +355,8 @@ def load_scene_spec(path, colors=None) -> SceneSpec | None:
 
 # ---------------------------------------------------------------------------- scene kinds
 class SceneBase:
+  hero_y_scale = 1.0  # hosts lower this to clear their chrome
+
   def replaces_road(self) -> bool:
     return False
 
@@ -637,7 +639,7 @@ class PackScene(SceneBase):
         continue
       tex = build_sprite(h.sprite)
       size = rect.height * h.size_frac
-      y_scale = getattr(self, "hero_y_scale", 1.0)   # hosts lower this to clear their chrome
+      y_scale = self.hero_y_scale
       x = rect.x + rect.width * h.x_frac              # stays centered — no lateral wander
       y = rect.y + rect.height * h.y_frac * y_scale + size * 0.04 * math.sin(h.phase)
       rot = 2.5 * math.sin(h.phase * 0.71)

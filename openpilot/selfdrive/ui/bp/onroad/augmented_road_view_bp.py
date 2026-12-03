@@ -55,6 +55,9 @@ class AugmentedRoadViewBP(CameraViewBP, AugmentedRoadView, BlindspotRendererMixi
   """BluePilot AugmentedRoadView with blindspot indicators, gauges, and BP renderers."""
 
   BLIND_SPOT_WIDTH = 250  # Wider for TICI's larger screen
+  # the BP renderers set in __init__, typed so their BP methods resolve
+  model_renderer: ModelRendererBP
+  _hud_renderer: HudRendererBP
 
   def __init__(self, *args, **kwargs):
     super().__init__(*args, **kwargs)

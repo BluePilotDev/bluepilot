@@ -115,7 +115,7 @@ class PowerflowGaugeArched(Widget):
       "outer_radius": outer_radius,
     }
 
-  def render(self, rect: rl.Rectangle = None, strip_drawn_by_view: bool = False, battery_visible: bool = False,
+  def render(self, rect: rl.Rectangle | None = None, strip_drawn_by_view: bool = False, battery_visible: bool = False,
              **kwargs) -> bool | int | None:
     """Render the gauge. When strip_drawn_by_view is True, the view has already drawn the steering strip (combo span).
     When battery_visible is False, powerflow uses 0° rotation (original); when True, uses ARCH_ROTATION_DEG (2° CW)."""
