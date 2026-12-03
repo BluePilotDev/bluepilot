@@ -10,7 +10,6 @@ README.md                                                                       
 docs/CONTRIBUTING.md                                                                   # BluePilot's contributing guide
 launch_chffrplus.sh                                                                    # boot logo
 launch_env.sh                                                                          # connect backend (comma / Konik / offline)
-panda                                                                                  # the pin bp-sunnypilot pairs with the sunnypilot opendbc sync that bp-full contains (bb6cef0d); the firmware build fails with bp-dev's older one
 opendbc_repo                                                                           # points at ford-op/opendbc bp-full (BluePilot's Ford car code), not bp-opendbc
 openpilot/cereal/custom.capnp                                                          # controllerStateBP, carStateBP and BluePilot's other structs
 openpilot/cereal/log.capnp                                                             # controllerStateBP, carStateBP in customReserved13/14

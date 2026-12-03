@@ -59,8 +59,7 @@ class MiciMainLayout(Scroller):
     ])
     # BluePilot: the Driving Models page (TICI's home card), right of home, offroad and only with a big model in play
     # (the page decides); tapping it opens the Models settings panel, and if it goes while in view home is shown. Added
-    # like the others (add_widget wraps its touch callback), then moved from the end to just after home: home stays the
-    # second page, where _render's first scroll expects it.
+    # like the others (add_widget wraps its touch callback), then moved from the end to just after home, the first page.
     if is_bluepilot():
       from openpilot.selfdrive.ui.bp.mici.layouts.driving_models_page import DrivingModelsPageMici
       self._models_page = DrivingModelsPageMici()

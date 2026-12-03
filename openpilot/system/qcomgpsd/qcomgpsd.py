@@ -184,11 +184,11 @@ def wait_for_modem():
 
 
 # BluePilot: diagnostics for the diag-port fault recovery below
-MODEM_STATE_PATH = "/dev/shm/modem"  # written by system/hardware/tici/modem.py
+MODEM_STATE_PATH = "/dev/shm/modem"  # the modem state file HARDWARE.get_modem_state() reads (written outside openpilot since AGNOS 20.1)
 
 
 def _read_modem_state() -> dict:
-  """Best-effort read of modem.py's shared state file. Used only to log which modem
+  """Best-effort read of the modem's shared state file. Used only to log which modem
   model/state was active when the diag serial port faulted (see main())."""
   try:
     with open(MODEM_STATE_PATH) as f:
@@ -259,8 +259,8 @@ def main() -> NoReturn:
 
   while 1:
     # BluePilot: the diag port (/dev/ttyUSB0) can drop out from under us if the modem
-    # resets/re-enumerates (e.g. the new modem.py daemon dialing/redialing PPP, or its
-    # EG25-specific NV writes in _configure_modem()). Previously this SerialException was
+    # resets/re-enumerates (e.g. the modem daemon dialing/redialing PPP, or its
+    # EG25-specific NV writes). Previously this SerialException was
     # unhandled here, crashed the whole process, and -- since qcomgpsd has no
     # restart_if_crash -- GPS stayed dead for the rest of the drive. Log enough to tell
     # which modem model/state was active, then reconnect instead of dying.
