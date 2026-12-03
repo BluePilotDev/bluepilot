@@ -144,6 +144,8 @@ class Drive:
     self.v_ego = engage_mph * CV.MPH_TO_MS
     self.limit_mph = 0
     self.release_toggle = 0
+    self.toggle_late = False   # the planner reads selfdrived's toggle one of its own samples late
+    self.toggle_seen = 0
     self.frame = 0
     self.presses = 0
     self.plan = custom.LongitudinalPlanSP.new_message()
@@ -168,7 +170,8 @@ class Drive:
     if self.frame % 5 == 0:  # plannerd, 20 Hz
       limit = self.limit_mph * CV.MPH_TO_MS
       v_cruise_cluster = min(self.helper.v_cruise_cluster_kph, 145) * CV.KPH_TO_MS
-      self.sla.update_buttons(self.release_toggle)
+      self.sla.update_buttons(self.toggle_seen if self.toggle_late else self.release_toggle)
+      self.toggle_seen = self.release_toggle
       self.sla.update(self.enabled, False, self.v_ego, 0., v_cruise_cluster, limit, limit, self.limit_mph > 0, 0., EventsSP())
       self.plan = custom.LongitudinalPlanSP.new_message()
       self.plan.speedLimit.resolver.speedLimitValid = self.limit_mph > 0
@@ -270,6 +273,58 @@ class TestLimitToCluster(OpenpilotTestCase):
     self.assertEqual(drive.sla.state, SlaState.inactive)
     self.assertEqual((round(drive.plan.vTarget * CV.MS_TO_MPH), drive.pcm_mph, drive.presses), (20, 20, 0))
 
+  def test_a_press_for_one_limit_does_not_confirm_the_next(self):
+    drive = Drive(21)
+    drive.limit_mph = 30
+    drive.frames(100)
+    self.assertEqual(drive.sla.state, SlaState.preActive)   # asks for Set+
+    drive.tap(ButtonType.decelCruise)                       # the driver lowers the set speed instead
+    drive.v_ego = drive.pcm_mph * CV.MPH_TO_MS
+    drive.frames(10)
+    drive.limit_mph = 15
+    drive.frames(2000)
+    self.assertFalse(drive.sla.state in ACTIVE_STATES)
+    self.assertEqual((round(drive.plan.vTarget * CV.MS_TO_MPH), drive.pcm_mph), (20, 20))
+
+    # the answer to a 25 prompt, and the limit becomes 15 before the planner has seen the release
+    drive = Drive(35)
+    drive.limit_mph = 25
+    drive.frames(100)
+    drive.step((ButtonType.decelCruise, True))
+    drive.frames(10)
+    drive.step((ButtonType.decelCruise, False))
+    drive.limit_mph = 15
+    drive.frames(60)
+    self.assertEqual(drive.sla.state, SlaState.preActive)   # the 15 is asked for in its own right
+    self.assertEqual(round(drive.plan.vTarget * CV.MS_TO_MPH), 35)
+
+  def test_a_release_from_before_the_prompt_that_reaches_the_planner_after_it_does_not_confirm(self):
+    drive = Drive(21)
+    drive.toggle_late = True
+    drive.step((ButtonType.decelCruise, True))
+    drive.frames(3)
+    drive.pcm_mph -= 1
+    drive.v_ego = drive.pcm_mph * CV.MPH_TO_MS
+    while drive.frame % 5 != 1:                             # release just after a planner sample, the limit with it
+      drive.step()
+    drive.step((ButtonType.decelCruise, False))
+    drive.limit_mph = 15
+    drive.frames(4)
+    self.assertEqual(drive.sla.state, SlaState.preActive)   # the planner has the limit, not yet the release
+    drive.frames(2000)
+    self.assertEqual(drive.sla.state, SlaState.inactive)
+    self.assertEqual((round(drive.plan.vTarget * CV.MS_TO_MPH), drive.pcm_mph), (20, 20))
+
+    # an answer to the prompt confirms it however late the planner reads it
+    drive = Drive(60)
+    drive.toggle_late = True
+    drive.limit_mph = 45
+    drive.frames(300)
+    drive.tap(ButtonType.decelCruise)
+    drive.frames(600)
+    self.assertTrue(drive.sla.state in ACTIVE_STATES)
+    self.assertEqual((drive.target_mph, drive.pcm_mph), (45, 45))
+
   def test_outside_the_mode_a_release_is_kept_the_way_sunnypilot_keeps_it(self):
     # sunnypilot keeps any +/- release for half a second, whether or not a prompt is showing. This test fails when
     # sunnypilot stops doing that: then the hook in update_buttons has no purpose left and goes, with this test
@@ -282,6 +337,13 @@ class TestLimitToCluster(OpenpilotTestCase):
         with drive.clock():
           drive.sla.update_buttons(drive.release_toggle)
           self.assertTrue(drive.sla._get_button_release(False, True))
+    # and so, with ICBM on stock ACC, a tap from just before a limit appears still confirms it
+    drive = Drive(45, op_long=False)
+    drive.tap(ButtonType.decelCruise)
+    drive.frames(10)
+    drive.limit_mph = 35
+    drive.frames(60)
+    self.assertTrue(drive.sla.state in ACTIVE_STATES)
 
   def test_a_driver_press_moves_the_set_speed_with_the_cluster(self):
     drive = Drive(60)

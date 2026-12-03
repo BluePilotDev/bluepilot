@@ -160,10 +160,11 @@ class SpeedLimitAssist:
   def update_buttons(self, release_toggle: int) -> None:
     released = self._release_toggle_prev ^ release_toggle
     self._release_toggle_prev = release_toggle
-    # BluePilot: in that mode a +/- press confirms a limit only while the prompt for it is showing. Kept for half a
-    # second, a press from just before the limit appeared would confirm it, and openpilot's own command follows a
-    # confirmed limit at once, also below the PCM's lowest set speed
-    if self.bp_icbm_op_long and self.state != SpeedLimitAssistState.preActive:
+    # BluePilot: in that mode a +/- release confirms a limit only if it arrives once the prompt has been up for a
+    # planner cycle, which a release from before the prompt cannot do on its way here. Kept for half a second from
+    # any time, a press from just before the limit appeared would confirm it, and openpilot's own command follows
+    # a confirmed limit at once, also below the PCM's lowest set speed
+    if self.bp_icbm_op_long and not (self.state == self._state_prev == SpeedLimitAssistState.preActive):
       return
     # End BluePilot
     if not released:
@@ -409,6 +410,10 @@ class SpeedLimitAssist:
 
     self.update_params()
     self.update_calculations(v_cruise_cluster)
+    # BluePilot: in that mode a release kept for one limit does not confirm the next one
+    if self.bp_icbm_op_long and self.speed_limit_final_last_conv != self.prev_speed_limit_final_last_conv:
+      self._plus_hold = self._minus_hold = 0.
+    # End BluePilot
 
     self._state_prev = self.state
     if self.pcm_op_long:
