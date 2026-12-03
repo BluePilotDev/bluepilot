@@ -43,11 +43,9 @@ class NetworkCard(Widget):
     self._net_carrier_ssid = carrier_ssid
     self._net_strength = max(0, min(5, strength))
 
-  def _handle_mouse_release(self, mouse_pos: MousePos) -> bool:
+  def _handle_mouse_release(self, mouse_pos: MousePos) -> None:
     if self._on_click:
       self._on_click()
-      return True
-    return False
 
   def _render(self, rect: rl.Rectangle) -> None:
     # Determine if pressed for visual feedback

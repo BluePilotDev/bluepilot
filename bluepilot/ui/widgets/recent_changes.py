@@ -78,9 +78,8 @@ class _CloseButton(Widget):
     super().__init__()
     self._callback = callback
 
-  def _handle_mouse_release(self, mouse_pos: MousePos) -> bool:
+  def _handle_mouse_release(self, mouse_pos: MousePos) -> None:
     self._callback()
-    return True
 
   def _render(self, rect: rl.Rectangle):
     cx = int(rect.x + rect.width / 2)

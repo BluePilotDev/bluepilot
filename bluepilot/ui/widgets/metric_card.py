@@ -4,7 +4,7 @@ Reusable card component for displaying metrics (CPU, GPU, Memory, Vehicle, Conne
 """
 
 import raylib_nb as rl
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from openpilot.system.ui.lib.application import gui_app, FontWeight
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.widgets import Widget
@@ -19,11 +19,7 @@ class MetricData:
   main_value: str = ""
   left_value: str = ""
   right_value: str = ""
-  color: rl.Color = None
-
-  def __post_init__(self):
-    if self.color is None:
-      self.color = BPColors.GOOD
+  color: rl.Color = field(default_factory=lambda: BPColors.GOOD)
 
 
 class MetricCard(Widget):
@@ -46,9 +42,9 @@ class MetricCard(Widget):
     """Update the metric data"""
     self._data = data
 
-  def update_values(self, label: str = None, main_value: str = None,
-                    left_value: str = None, right_value: str = None,
-                    color: rl.Color = None):
+  def update_values(self, label: str | None = None, main_value: str | None = None,
+                    left_value: str | None = None, right_value: str | None = None,
+                    color: rl.Color | None = None):
     """Update individual values"""
     if label is not None:
       self._data.label = label

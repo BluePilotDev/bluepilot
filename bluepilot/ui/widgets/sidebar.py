@@ -153,7 +153,7 @@ class SidebarBP(Widget):
     """Compatibility property for main.py"""
     return self._is_visible
 
-  def set_visible(self, visible: bool):
+  def set_visible(self, visible: bool):  # ty: ignore[incompatible-method-override]  # main.py passes only a bool
     """Compatibility method for main.py"""
     self._is_visible = visible
     if visible:
@@ -161,10 +161,10 @@ class SidebarBP(Widget):
     else:
       self.hide_event()
 
-  def set_callbacks(self, on_settings: Callable = None, on_flag: Callable = None,
-                    on_info: Callable = None, on_debug: Callable = None,
-                    on_network: Callable = None, open_settings: Callable = None,
-                    on_bluepilot: Callable = None):
+  def set_callbacks(self, on_settings: Callable | None = None, on_flag: Callable | None = None,
+                    on_info: Callable | None = None, on_debug: Callable | None = None,
+                    on_network: Callable | None = None, open_settings: Callable | None = None,
+                    on_bluepilot: Callable | None = None):
     """Set button callbacks - supports both old and new API"""
     self._on_settings_click = on_settings
     self._on_flag_click = on_flag
