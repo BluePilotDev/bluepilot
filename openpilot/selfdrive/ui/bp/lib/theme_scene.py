@@ -28,6 +28,7 @@ camera counts are scaled by camera_count_scale and camera_alpha applies.
 This module is UI-only but must import without raylib_nb (unit tests parse and simulate
 scenes on any machine); raylib_nb is imported inside draw methods only.
 """
+import functools
 import json
 import math
 import os
@@ -42,6 +43,7 @@ MAX_PARTICLES_CAMERA = 24
 MAX_BURST_POOL = 64
 MAX_DECOR = 12
 _SPEED_REF_MS = 30.0          # vEgo giving full speed_scale effect
+_REF_HEIGHT_PX = 1080.0       # scene.json sizes are px at this view height
 
 _MODES = ("fall", "rise", "wander", "flutter")
 _ANCHORS = ("top_edge", "top_left", "top_right", "bottom_left", "bottom_right")
@@ -353,6 +355,31 @@ def load_scene_spec(path, colors=None) -> SceneSpec | None:
   return SceneSpec(sky_tint, particles, bursts, decor, d.get("foreground") or {}, backdrops, balldrops, heroes)
 
 
+@functools.cache
+def _sprite_api():
+  """The drawing modules, imported once on first draw (this module must import without raylib_nb)."""
+  import raylib_nb as rl
+  from openpilot.bluepilot.ui.lib.bp_draw import draw_texture_additive
+  from openpilot.selfdrive.ui.bp.lib.theme_scene_assets import build_sprite, sprite_premultiplied
+  return rl, draw_texture_additive, build_sprite, sprite_premultiplied
+
+
+def _draw_sprite(sprite, x, y, size, rotation, tint, alpha, clip, additive, sprite_px=None):
+  """One square sprite centered on (x, y), `size` px wide, rotated by `rotation` degrees. Additive sprites are added
+  into the screen (bp_draw.draw_texture_additive, clipped to `clip`), the rest drawn normally. `sprite_px` = the
+  additive sprite's own pixel size (default: the asset default)."""
+  rl, draw_texture_additive, build_sprite, sprite_premultiplied = _sprite_api()
+  dst = rl.Rectangle(x, y, size, size)
+  origin = rl.Vector2(size / 2, size / 2)
+  color = rl.Color(tint[0], tint[1], tint[2], alpha)
+  if additive:
+    pixels = sprite_premultiplied(sprite) if sprite_px is None else sprite_premultiplied(sprite, sprite_px)
+    draw_texture_additive(pixels, dst, origin, rotation, color, clip)
+  else:
+    tex = build_sprite(sprite)
+    rl.draw_texture_pro(tex, rl.Rectangle(0, 0, tex.width, tex.height), dst, origin, rotation, color)
+
+
 # ---------------------------------------------------------------------------- scene kinds
 class SceneBase:
   hero_y_scale = 1.0  # hosts lower this to clear their chrome
@@ -422,10 +449,7 @@ class PackScene(SceneBase):
 
   # ---------------- draw helpers
   def _draw_particles(self, rect, minimal: bool, front_pass: bool):
-    import raylib_nb as rl
-    from openpilot.bluepilot.ui.lib.bp_draw import draw_texture_additive
-    from openpilot.selfdrive.ui.bp.lib.theme_scene_assets import build_sprite, sprite_premultiplied
-    scale = rect.height / 1080.0
+    scale = rect.height / _REF_HEIGHT_PX
     for layer in self.spec.particles:
       n_total = layer.count if minimal else max(1, int(layer.count * layer.camera_count_scale))
       split = int(round(n_total * layer.depth_split))
@@ -433,11 +457,6 @@ class PackScene(SceneBase):
       if lo >= hi:
         continue
       alpha = layer.minimal_alpha if minimal else layer.camera_alpha
-      tex = build_sprite(layer.sprite)
-      tex2 = build_sprite("bat2") if layer.sprite == "bat" else None
-      add = sprite_premultiplied(layer.sprite) if layer.blend_additive else None
-      add2 = sprite_premultiplied("bat2") if layer.blend_additive and tex2 is not None else None
-      src = rl.Rectangle(0, 0, tex.width, tex.height)
       for p in layer.particles[lo:hi]:
         sway = math.sin(p[4]) * (layer.sway_amp[0] + (layer.sway_amp[1] - layer.sway_amp[0]) * p[8])
         x = rect.x + ((p[0] + sway) % 1.0) * rect.width
@@ -445,30 +464,16 @@ class PackScene(SceneBase):
         # back-pass particles render smaller + dimmer for depth
         size = p[2] * scale * (1.0 if front_pass else 0.72)
         a = int(alpha * (1.0 if front_pass else 0.7))
-        tint = layer.tints[int(p[7])]
-        alt = tex2 is not None and p[4] > math.pi
-        t = tex2 if alt else tex
-        dst = rl.Rectangle(x, y, size, size)
-        pixels = add2 if alt else add
-        if pixels is not None:
-          draw_texture_additive(pixels, dst, rl.Vector2(size / 2, size / 2), p[6],
-                                rl.Color(tint[0], tint[1], tint[2], a), rect)
-        else:
-          rl.draw_texture_pro(t, src, dst, rl.Vector2(size / 2, size / 2), p[6],
-                              rl.Color(tint[0], tint[1], tint[2], a))
+        # bats flap: the second frame for the second half of each sway cycle
+        sprite = "bat2" if layer.sprite == "bat" and p[4] > math.pi else layer.sprite
+        _draw_sprite(sprite, x, y, size, p[6], layer.tints[int(p[7])], a, rect, layer.blend_additive)
 
   def _draw_bursts(self, rect, minimal: bool):
-    import raylib_nb as rl
-    from openpilot.bluepilot.ui.lib.bp_draw import draw_texture_additive
-    from openpilot.selfdrive.ui.bp.lib.theme_scene_assets import build_sprite, sprite_premultiplied
-    scale = rect.height / 1080.0
+    scale = rect.height / _REF_HEIGHT_PX
     for b in self.spec.bursts:
       if not b.pool:
         continue
       alpha = b.minimal_alpha if minimal else b.camera_alpha
-      tex = build_sprite("spark")
-      src = rl.Rectangle(0, 0, tex.width, tex.height)
-      add = sprite_premultiplied("spark") if b.blend_additive else None
       for p in b.pool:
         fade = max(0.0, 1.0 - p[4] / p[5])
         a = int(alpha * fade * fade)
@@ -476,12 +481,8 @@ class PackScene(SceneBase):
           continue
         size = p[7] * scale * (0.6 + 0.4 * fade)
         tint = b.tints[int(p[6]) % len(b.tints)]
-        dst = rl.Rectangle(rect.x + p[0] * rect.width, rect.y + p[1] * rect.height, size, size)
-        if add is not None:
-          draw_texture_additive(add, dst, rl.Vector2(size / 2, size / 2), 0.0, rl.Color(tint[0], tint[1], tint[2], a), rect)
-        else:
-          rl.draw_texture_pro(tex, src, dst, rl.Vector2(size / 2, size / 2), 0.0,
-                              rl.Color(tint[0], tint[1], tint[2], a))
+        _draw_sprite("spark", rect.x + p[0] * rect.width, rect.y + p[1] * rect.height, size, 0.0, tint, a, rect,
+                     b.blend_additive)
 
   def _draw_decor(self, rect, minimal: bool):
     import raylib_nb as rl
@@ -565,8 +566,6 @@ class PackScene(SceneBase):
 
   def _draw_balldrops(self, rect, minimal: bool):
     import raylib_nb as rl
-    from openpilot.bluepilot.ui.lib.bp_draw import draw_texture_additive
-    from openpilot.selfdrive.ui.bp.lib.theme_scene_assets import build_sprite, sprite_premultiplied
     for bd in self.spec.balldrops:
       alpha = bd.alpha_minimal if minimal else bd.alpha_camera
       if alpha <= 0:
@@ -587,8 +586,6 @@ class PackScene(SceneBase):
       rl.draw_rectangle(int(px - size * 0.5), int(y_top - size * 0.62), int(size), max(2, int(pole_w * 0.7)),
                         rl.Color(pt[0], pt[1], pt[2], int(alpha * 0.8)))   # crossbar at the pole top
       cy = rect.y + rect.height * y_frac
-      tex = build_sprite("orb")
-      src = rl.Rectangle(0, 0, tex.width, tex.height)
       tint = bd.tint
       pulse = 1.0
       if holding:
@@ -597,12 +594,8 @@ class PackScene(SceneBase):
       glow = size * 2.1 * pulse
       # the glow's sprite is rendered at its largest drawn size (the pulse peaks at 1.35x), once: draw_texture_additive
       # samples the nearest texel, so the 96 px sprite stretched this far showed steps
-      draw_texture_additive(sprite_premultiplied("orb", math.ceil(size * 2.1 * 1.35)), rl.Rectangle(px, cy, glow, glow),
-                            rl.Vector2(glow / 2, glow / 2), 0.0,
-                            rl.Color(tint[0], tint[1], tint[2], int(alpha * 0.30)), rect)
-      rl.draw_texture_pro(tex, src, rl.Rectangle(px, cy, size, size),
-                          rl.Vector2(size / 2, size / 2), 0.0,
-                          rl.Color(tint[0], tint[1], tint[2], alpha))
+      _draw_sprite("orb", px, cy, glow, 0.0, tint, int(alpha * 0.30), rect, True, sprite_px=math.ceil(size * 2.1 * 1.35))
+      _draw_sprite("orb", px, cy, size, 0.0, tint, alpha, rect, False)
 
   def _draw_corner_accents(self, rect, minimal: bool):
     import raylib_nb as rl
