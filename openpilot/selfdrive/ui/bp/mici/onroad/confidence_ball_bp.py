@@ -1,5 +1,6 @@
 import raylib_nb as rl
 from openpilot.common.params import Params
+from openpilot.selfdrive.ui.mici.onroad import SIDE_PANEL_WIDTH
 from openpilot.selfdrive.ui.mici.onroad.confidence_ball import ConfidenceBall
 from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus
 # BluePilot: gradient circle kept in a BP module (CPU gradient since upstream removed shaders)
@@ -136,7 +137,7 @@ class ConfidenceBallBP(ConfidenceBall):
 
 
 class ConfidenceBallMiciBP(ConfidenceBallBP):
-  BALL_WIDTH = 60
+  BALL_WIDTH = SIDE_PANEL_WIDTH  # the beam fills the side panel the road view gives the ball
   def __init__(self):
     ConfidenceBallBP.__init__(self, radius=24, width=self.BALL_WIDTH, align_right=False)
 

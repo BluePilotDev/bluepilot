@@ -1,7 +1,7 @@
 import numpy as np
 import raylib_nb as rl
 from openpilot.common.params import Params
-from openpilot.selfdrive.ui.mici.onroad.model_renderer import ModelRenderer, CLIP_MARGIN
+from openpilot.selfdrive.ui.mici.onroad.model_renderer import ModelRenderer, CLIP_MARGIN, _faded
 from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.system.ui.lib.polygon import draw_polygon, Gradient
@@ -70,19 +70,16 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
     # BluePilot: Rad Racer theme draws the path ribbon in _draw_rad_racer_road
     if self._rad_racer:
       return
+    # the colored paths fade out on disengaging, as upstream's own path does (self._visible)
     if ui_state.rainbow_path:
-      draw_rainbow_polygon(self._rect, self._path.projected_points, rainbow_v=self._rainbow_v)
-    elif (themed_gradient := self._themed_path_gradient()) is not None:
-      # BluePilot: theme pack path colors replace the throttle/no-throttle gradient
-      if not self._path.projected_points.size:
+      if self._visible >= 1e-2:
+        draw_rainbow_polygon(self._rect, self._path.projected_points, rainbow_v=self._rainbow_v, alpha=0.6 * self._visible)
+    elif (gradient := self._themed_path_gradient() or self._custom_path_gradient) is not None:
+      # BluePilot: theme pack path colors, else the chosen model path color, replace the throttle/no-throttle gradient
+      if not self._path.projected_points.size or self._visible < 1e-2:
         return
       path_pts = self._path.projected_points + np.array([self._rect.x, self._rect.y], dtype=np.float32)
-      draw_polygon(self._rect, path_pts, gradient=themed_gradient)
-    elif self._custom_path_gradient is not None:
-      if not self._path.projected_points.size:
-        return
-      path_pts = self._path.projected_points + np.array([self._rect.x, self._rect.y], dtype=np.float32)
-      draw_polygon(self._rect, path_pts, gradient=self._custom_path_gradient)
+      draw_polygon(self._rect, path_pts, gradient=_faded(gradient, self._visible))
     else:
       super()._draw_path()
 

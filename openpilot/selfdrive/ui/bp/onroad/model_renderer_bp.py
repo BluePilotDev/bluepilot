@@ -164,6 +164,7 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
       # BluePilot: Refresh cached params (avoids per-frame disk I/O)
       self._refresh_bp_params()
     self._counter += 1
+    self._path_half_width = self._get_path_half_width()
 
     if sm.updated['carParams']:
       self._longitudinal_control = sm['carParams'].openpilotLongitudinalControl

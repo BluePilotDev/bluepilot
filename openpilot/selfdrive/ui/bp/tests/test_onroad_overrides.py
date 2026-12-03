@@ -81,6 +81,44 @@ class TestOnroadOverrides(OpenpilotTestCase):
       renderer._render(RECT)
     draw_path.assert_called_once_with()
 
+  def test_tici_path_narrows_while_lateral_is_inactive(self):
+    # upstream's _render sets the path's half width each frame (0.9 m steering, 0.4 m not)
+    from openpilot.selfdrive.ui.bp.onroad.model_renderer_bp import ModelRendererBP
+    renderer = self._plain_model_renderer(ModelRendererBP)
+    renderer._transform_dirty = False
+    with mock.patch.object(ModelRendererBP, "_lateral_active", False):
+      for _ in range(30):
+        renderer._render(RECT)
+    self.assertLess(renderer._path_half_width, 0.5)
+
+  def _mici_colored_path_alphas(self, visible: float, rainbow: bool = False) -> list[list[int]]:
+    """The alphas of every path polygon BluePilot's comma four renderer draws with a custom path color."""
+    from openpilot.selfdrive.ui.bp.mici.onroad import model_renderer_bp
+    from openpilot.bluepilot.ui.lib import bp_shaders
+    renderer = self._plain_model_renderer(model_renderer_bp.ModelRendererBP)
+    renderer._rect = MICI_RECT
+    renderer._path.projected_points = np.array([[100.0, 200.0], [120.0, 100.0], [140.0, 100.0], [160.0, 200.0]], dtype=np.float32)
+    renderer._custom_path_gradient = model_renderer_bp.model_path_gradient("#FF334B")
+    renderer._visible = visible
+    drawn: list[list[int]] = []
+
+    def polygon(rect, points, color=None, gradient=None):
+      drawn.append([c.a for c in gradient.colors] if gradient is not None else [color.a if color is not None else 0])
+    with mock.patch.object(model_renderer_bp, "draw_polygon", polygon), mock.patch.object(bp_shaders, "draw_polygon", polygon), \
+         mock.patch.object(self.ui_state, "rainbow_path", rainbow):
+      renderer._draw_path()
+    return drawn
+
+  def test_mici_colored_path_fades_with_engagement(self):
+    for rainbow in (False, True):
+      with self.subTest(rainbow=rainbow):
+        full = self._mici_colored_path_alphas(1.0, rainbow)
+        half = self._mici_colored_path_alphas(0.5, rainbow)
+        self.assertEqual(len(full), 1)
+        self.assertEqual(len(half), 1)
+        self.assertAlmostEqual(max(half[0]), max(full[0]) / 2, delta=1)
+        self.assertEqual(self._mici_colored_path_alphas(0.0, rainbow), [])  # disengaged: hidden, as upstream's path
+
   def _tici_path_edge_renderer(self):
     from openpilot.selfdrive.ui.bp.onroad.model_renderer_bp import ModelRendererBP
     renderer = ModelRendererBP.__new__(ModelRendererBP)
@@ -277,6 +315,19 @@ class TestOnroadOverrides(OpenpilotTestCase):
         ball._update_state()
     # BluePilot's ball maps [-0.5, 1] onto the bar, so -0.5 is the bottom (upstream rests at 0, a third of the way up)
     self.assertAlmostEqual(ball._confidence_filter.x, -0.5)
+
+  def test_mici_mads_beam_fills_the_side_panel(self):
+    from openpilot.selfdrive.ui.bp.mici.onroad.confidence_ball_bp import ConfidenceBallMiciBP
+    from openpilot.selfdrive.ui.mici.onroad import SIDE_PANEL_WIDTH
+    from openpilot.selfdrive.ui.ui_state import UIStatus
+    ball = ConfidenceBallMiciBP()
+    ball.set_rect(rl.Rectangle(536 - SIDE_PANEL_WIDTH, 0, SIDE_PANEL_WIDTH, 240))  # where the road view puts it
+    with mock.patch.object(self.ui_state, "status", UIStatus.LAT_ONLY), \
+         mock.patch.object(ball, "draw_mads_beam") as beam, mock.patch.object(ball, "_draw_circle") as circle:
+      ball._render(None)
+    x, _, width, _, _ = beam.call_args.args
+    self.assertEqual((x, width), (536 - SIDE_PANEL_WIDTH, SIDE_PANEL_WIDTH))
+    self.assertEqual(circle.call_args.args[0] + 24, 536)  # the ball sits against the screen's right edge, as in 7.1
 
   def test_torque_bar_estimate_on_angle_control_cars(self):
     from openpilot.selfdrive.ui.bp.onroad.torque_bar_state_bp import TorqueBarStateBP
