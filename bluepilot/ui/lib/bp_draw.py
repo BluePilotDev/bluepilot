@@ -36,8 +36,15 @@ _glyphs: dict[tuple[int, str, int], tuple[rl.Rectangle, float, int]] = {}  # (fo
 _pen = [0, 0, 0]  # the next free slot: x, y, and the tallest slot in its row
 _identity: rl.RenderTexture | None = None
 
-# Glyphs are read off the screen with the scissor off. raylib can't say what the scissor is: track it (both paths,
-# so this stays right whether it wraps gui_app's scaled version or is wrapped by it).
+# Glyphs are read off the screen with the scissor off (_coverage draws each one into the screen's top-left corner,
+# which an active scissor would clip), then the scissor is put back. raylib_nb has no getter for the active scissor
+# rect, so this module tracks it itself.
+#
+# PROCESS-WIDE PATCH: importing bp_draw replaces rl.begin_scissor_mode and rl.end_scissor_mode on the shared raylib_nb
+# module (the vars(rl).update below). From then on every raylib user in the process, upstream code included, goes
+# through these wrappers. They only record the rect (or clear it) and call the original; nothing else changes. The
+# order against gui_app's own scaling patch doesn't matter: whichever wraps the other, the rect recorded here is the
+# one the function below it takes, so putting it back with _begin_scissor restores the same clip.
 _scissor: tuple[int, int, int, int] | None = None
 _begin_scissor, _end_scissor = rl.begin_scissor_mode, rl.end_scissor_mode
 

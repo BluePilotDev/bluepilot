@@ -161,6 +161,9 @@ different UI code.
   `bluepilot/web` and commit the result.
 - **The UI must hold its frame rate.** Read params, files and USB state on a timer or on a state change, outside the
   per-frame draw.
+- **`bp_draw` patches raylib for the whole process.** Importing `bluepilot/ui/lib/bp_draw.py` wraps
+  `rl.begin_scissor_mode` / `rl.end_scissor_mode` (they record the rect, then call the original): keep that in mind
+  when a scissor bug shows up anywhere, upstream code included.
 - **Spelling.** American spellings; codespell runs in `static analysis`.
 
 ### What catches each mistake
