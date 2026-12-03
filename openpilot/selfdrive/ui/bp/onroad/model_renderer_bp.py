@@ -53,6 +53,7 @@ from openpilot.selfdrive.ui.bp.onroad.rad_racer_road import (
 
 class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
   """BluePilot ModelRenderer with enhanced lane lines, path smoothing, and radar overlay."""
+  chevron_metrics: ChevronMetricsBP
 
   def __init__(self):
     super().__init__()

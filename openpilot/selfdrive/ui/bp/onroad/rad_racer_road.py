@@ -7,10 +7,12 @@ mixin only touches the attribute contract both ModelRenderer families share:
 _road_edges, _road_edge_stds, _lane_lines, _lane_line_probs, _path, _rect,
 _map_to_screen, and the host-managed _dash_phase (advanced with vEgo by the host class).
 """
+from typing import TYPE_CHECKING, Any
+
 import numpy as np
 import raylib_nb as rl
 
-from openpilot.selfdrive.ui.onroad.model_renderer import MAX_DRAW_DISTANCE
+from openpilot.selfdrive.ui.onroad.model_renderer import MAX_DRAW_DISTANCE, ModelPoints
 from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus
 from openpilot.system.ui.lib.polygon import draw_polygon
 
@@ -29,6 +31,17 @@ RAD_RACER_CURB_WHITE = rl.Color(255, 255, 255, 255)
 
 class RadRacerRoadMixin:
   """8-bit road rendering for ModelRenderer subclasses (see module docstring)."""
+  # the host's attributes this reads (declarations only)
+  _road_edges: list[ModelPoints]
+  _road_edge_stds: np.ndarray
+  _lane_lines: list[ModelPoints]
+  _lane_line_probs: np.ndarray
+  _path: ModelPoints
+  _rect: rl.Rectangle
+  _dash_phase: float
+
+  if TYPE_CHECKING:  # the host's method (a definition here would shadow it at runtime)
+    def _map_to_screen(self, in_x, in_y, in_z) -> Any: ...
 
   def _rad_racer_road_color(self) -> rl.Color:
     """Green when lateral control is engaged, dim gray otherwise (safety cue)."""

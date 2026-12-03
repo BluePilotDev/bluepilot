@@ -100,6 +100,7 @@ class RadRacerTheme:
 
   def render_background(self, rect: rl.Rectangle, model_renderer):
     self._ensure_loaded()
+    assert self._skyline_tex is not None  # set by _ensure_loaded
 
     horizon_y = self._horizon_y(rect, model_renderer)
     skyline_scroll = self._update_skyline_scroll(rect, model_renderer)
@@ -189,6 +190,7 @@ class RadRacerTheme:
         side = -side
       new_signs.append((d, side))
     self._signs = sorted(new_signs, reverse=True)  # draw far signs first
+    assert self._sign_tex is not None  # set by _ensure_loaded
 
     for d, side in self._signs:
       base = model_renderer._map_to_screen(d, side * SIGN_LATERAL_M, 0.0)
@@ -224,6 +226,7 @@ class RadRacerTheme:
 
   def render_foreground(self, rect: rl.Rectangle, model_renderer, cluster_top: float):
     self._ensure_loaded()
+    assert self._ego_tex is not None  # set by _ensure_loaded
 
     ego_w = self._ego_tex.width * self.EGO_CAR_PX
     ego_h = self._ego_tex.height * self.EGO_CAR_PX
@@ -264,6 +267,7 @@ class RadRacerTheme:
         base_y = min(float(base_y), max_lead_bottom)
         px = float(np.interp(lead.dRel, [5.0, 40.0, 100.0], self.LEAD_SPRITE_PX))
         tex = self._lead_tex[i]
+        assert tex is not None  # set by _ensure_loaded
         w, h = tex.width * px, tex.height * px
         src = rl.Rectangle(0, 0, tex.width, tex.height)
         dst = rl.Rectangle(cx - w / 2, base_y - h, w, h)
