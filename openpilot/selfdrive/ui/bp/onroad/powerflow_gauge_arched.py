@@ -12,6 +12,7 @@ from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.widgets import Widget
 from openpilot.selfdrive.ui.mici.onroad.torque_bar import arc_bar_pts
 from openpilot.system.ui.lib.polygon import draw_polygon
+from openpilot.bluepilot.ui.lib.bp_draw import draw_text_pro
 from openpilot.selfdrive.ui.bp.lib.hev_text import hev_engine_on_reason_text, hev_power_flow_text
 
 # Constants
@@ -276,7 +277,7 @@ class PowerflowGaugeArched(Widget):
           char_rotation = char_angle + 90
           char_size_single = measure_text_cached(self._font_bold, char_text, font_size)
           char_origin = rl.Vector2(char_size_single.x / 2, char_size_single.y / 2)
-          rl.draw_text_pro(
+          draw_text_pro(
             self._font_bold,
             char_text,
             rl.Vector2(char_x, char_y),
@@ -312,7 +313,7 @@ class PowerflowGaugeArched(Widget):
           char_rotation = char_angle + 90
           char_size_single = measure_text_cached(self._font_bold, char_text, font_size)
           char_origin = rl.Vector2(char_size_single.x / 2, char_size_single.y / 2)
-          rl.draw_text_pro(
+          draw_text_pro(
             self._font_bold,
             char_text,
             rl.Vector2(char_x, char_y),

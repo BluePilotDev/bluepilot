@@ -19,6 +19,7 @@ from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.ui.mici.onroad.torque_bar import arc_bar_pts
 from openpilot.system.ui.lib.polygon import draw_polygon
+from openpilot.bluepilot.ui.lib.bp_draw import draw_text_pro
 
 # Match powerflow arch so battery segment aligns (same center, radius, line height)
 POWERFLOW_RADIUS = 3400
@@ -239,7 +240,7 @@ class HybridBatteryGaugeArched(Widget):
       # Center text at (soc_x, soc_y); draw_text_pro uses origin for rotation center
       soc_origin = rl.Vector2(soc_size.x / 2, soc_size.y / 2)
       soc_rotation = soc_angle_deg + 90  # tangent to arc
-      rl.draw_text_pro(
+      draw_text_pro(
         self._font_bold,
         soc_text,
         rl.Vector2(soc_x, soc_y),
@@ -274,7 +275,7 @@ class HybridBatteryGaugeArched(Widget):
       a_y = va_center_y + (half_total - a_size.x / 2) * tangent_y
       v_origin = rl.Vector2(v_size.x / 2, v_size.y / 2)
       a_origin = rl.Vector2(a_size.x / 2, a_size.y / 2)
-      rl.draw_text_pro(
+      draw_text_pro(
         self._font_bold,
         voltage_text,
         rl.Vector2(v_x, v_y),
@@ -285,7 +286,7 @@ class HybridBatteryGaugeArched(Widget):
         TEXT_COLOR
       )
       amps_color = CHARGING_COLOR if amps > 0 else DISCHARGING_COLOR if amps < 0 else TEXT_COLOR
-      rl.draw_text_pro(
+      draw_text_pro(
         self._font_bold,
         amps_text,
         rl.Vector2(a_x, a_y),
