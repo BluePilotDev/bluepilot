@@ -5,7 +5,10 @@ All art is original pixel art inspired by late-80s NES racing games. Sprites and
 glyphs are built once as raylib textures (point-filtered so scaling stays crisp)
 the first time they are requested, which must happen after the GL window exists.
 """
+import numpy as np
 import raylib_nb as rl
+
+from openpilot.bluepilot.ui.lib.bp_draw import texture_from_rgba
 
 # --- NES-style palette (sampled from reference footage) ---
 PURPLE = rl.Color(108, 36, 255, 255)        # gauge cluster body
@@ -129,15 +132,12 @@ def _color_tuple(c: rl.Color) -> tuple[int, int, int, int]:
 def build_texture(rows: list[str], cmap: dict[str, rl.Color]) -> rl.Texture:
   """Build a point-filtered texture from a pixel map. Requires an active GL context."""
   w, h = len(rows[0]), len(rows)
-  img = rl.gen_image_color(w, h, rl.Color(0, 0, 0, 0))
+  img = np.zeros((h, w, 4), np.uint8)
   for y, row in enumerate(rows):
     for x, ch in enumerate(row):
       if ch != '.':
-        rl.image_draw_pixel(img, x, y, cmap[ch])
-  tex = rl.load_texture_from_image(img)
-  rl.unload_image(img)
-  rl.set_texture_filter(tex, rl.TextureFilter.TEXTURE_FILTER_POINT)
-  return tex
+        img[y, x] = _color_tuple(cmap[ch])
+  return texture_from_rgba(img, bilinear=False)
 
 
 def build_ego_car_texture() -> rl.Texture:
@@ -157,11 +157,11 @@ def build_skyline_texture(width: int = 512, height: int = 56, seed: int = 1986) 
   """Procedural pixel city skyline: blue buildings with tan windows and a suspension bridge."""
   import random
   rng = random.Random(seed)
-  img = rl.gen_image_color(width, height, rl.Color(0, 0, 0, 0))
+  img = np.zeros((height, width, 4), np.uint8)
 
   def px(x, y, c):
     if 0 <= x < width and 0 <= y < height:
-      rl.image_draw_pixel(img, x, y, c)
+      img[y, x] = _color_tuple(c)
 
   # Buildings across the strip
   x = 0
@@ -212,10 +212,7 @@ def build_skyline_texture(width: int = 512, height: int = 56, seed: int = 1986) 
     if rng.random() < 0.12:
       px(gx, height - 2, WHITE)
 
-  tex = rl.load_texture_from_image(img)
-  rl.unload_image(img)
-  rl.set_texture_filter(tex, rl.TextureFilter.TEXTURE_FILTER_POINT)
-  return tex
+  return texture_from_rgba(img, bilinear=False)
 
 
 class PixelFont:

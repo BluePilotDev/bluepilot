@@ -6,8 +6,10 @@ import colorsys
 import math
 from collections.abc import Callable
 
+import numpy as np
 import raylib_nb as rl
 
+from openpilot.bluepilot.ui.lib.bp_draw import texture_from_rgba
 from openpilot.common.params import Params
 from openpilot.selfdrive.ui.bp.lib.model_path_color_bp import (
   MIN_VISIBLE_VALUE,
@@ -85,7 +87,7 @@ class ModelPathColorDialogBP(Widget):
   def _get_wheel_texture(cls, size: int) -> rl.Texture:
     if texture := cls._wheel_texture_cache.get(size):
       return texture
-    image = rl.gen_image_color(size, size, rl.BLANK)
+    image = np.zeros((size, size, 4), np.uint8)
     center = (size - 1) / 2
     radius = size / 2
     for y in range(size):
@@ -96,10 +98,8 @@ class ModelPathColorDialogBP(Widget):
           continue
         hue = (math.atan2(dy, dx) / (2 * math.pi)) % 1.0
         r, g, b = colorsys.hsv_to_rgb(hue, saturation, 1.0)
-        rl.image_draw_pixel(image, x, y, rl.Color(round(r * 255), round(g * 255), round(b * 255), 255))
-    texture = rl.load_texture_from_image(image)
-    rl.set_texture_filter(texture, rl.TextureFilter.TEXTURE_FILTER_BILINEAR)
-    rl.unload_image(image)
+        image[y, x] = (round(r * 255), round(g * 255), round(b * 255), 255)
+    texture = texture_from_rgba(image)
     cls._wheel_texture_cache[size] = texture
     return texture
 
@@ -255,8 +255,10 @@ class ModelPathColorDialogBP(Widget):
     cursor = rl.Vector2(self._wheel_rect.x + self._wheel_rect.width / 2 + math.cos(angle) * radius,
                        self._wheel_rect.y + self._wheel_rect.height / 2 + math.sin(angle) * radius)
     cursor_r = 18 if self._is_big else 7
-    rl.draw_circle_lines(int(cursor.x), int(cursor.y), cursor_r + 3, rl.BLACK)
-    rl.draw_circle_lines(int(cursor.x), int(cursor.y), cursor_r, rl.WHITE)
+    # a 1 px circle outline, as rl.draw_circle_lines drew it
+    center = rl.Vector2(int(cursor.x), int(cursor.y))
+    rl.draw_ring(center, cursor_r + 2.5, cursor_r + 3.5, 0, 360, 36, rl.BLACK)
+    rl.draw_ring(center, cursor_r - 0.5, cursor_r + 0.5, 0, 360, 36, rl.WHITE)
 
     full_rgb = colorsys.hsv_to_rgb(self._hue, self._saturation, 1.0)
     top = rl.Color(*(round(c * 255) for c in full_rgb), 255)
@@ -353,9 +355,8 @@ class ModelPathColorDialogBP(Widget):
   def _handle_mouse_press(self, mouse_pos: MousePos):
     if self._mode != "picker":
       return
-    if rl.check_collision_point_circle(mouse_pos, rl.Vector2(self._wheel_rect.x + self._wheel_rect.width / 2,
-                                                              self._wheel_rect.y + self._wheel_rect.height / 2),
-                                       self._wheel_rect.width / 2):
+    if math.hypot(mouse_pos.x - (self._wheel_rect.x + self._wheel_rect.width / 2),
+                  mouse_pos.y - (self._wheel_rect.y + self._wheel_rect.height / 2)) <= self._wheel_rect.width / 2:
       self._drag_target = "wheel"
       self._set_from_wheel(mouse_pos)
     elif rl.check_collision_point_rec(rl.Vector2(mouse_pos.x, mouse_pos.y), self._value_rect):

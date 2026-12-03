@@ -7,11 +7,9 @@ draw_texture_pro tint); a few sprites (garland, poppy, flags, the hero mascots)
 bake their own colors because they are multi-color by nature.
 
 The field math is GL-free and unit-testable (render_sprite returns numpy arrays);
-only build_sprite touches raylib_nb, uploading via an in-memory PNG.
+only the build_* functions touch raylib_nb, uploading the pixels as a texture.
 """
 import math
-import struct
-import zlib
 from functools import cache
 
 import numpy as np
@@ -1013,68 +1011,39 @@ SPRITE_NAMES = frozenset({
 })
 
 
-def _png_bytes(rgb: np.ndarray, alpha: np.ndarray) -> bytes:
-  """Minimal in-memory PNG encoder (RGBA8) — avoids per-pixel GL image writes."""
+def _rgba(rgb: np.ndarray, alpha: np.ndarray) -> np.ndarray:
+  """(h, w, 4) uint8 RGBA from the float fields."""
   h, w = alpha.shape
   rgba = np.empty((h, w, 4), dtype=np.uint8)
   rgba[..., :3] = np.clip(rgb * 255.0, 0, 255).astype(np.uint8)
   rgba[..., 3] = np.clip(alpha * 255.0, 0, 255).astype(np.uint8)
-  raw = b"".join(b"\x00" + rgba[i].tobytes() for i in range(h))
+  return rgba
 
-  def chunk(tag: bytes, data: bytes) -> bytes:
-    return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data))
 
-  ihdr = struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)
-  return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr)
-          + chunk(b"IDAT", zlib.compress(raw, 6)) + chunk(b"IEND", b""))
+def _texture(rgb: np.ndarray, alpha: np.ndarray):
+  """Upload as a bilinear texture. Requires the window."""
+  from openpilot.bluepilot.ui.lib.bp_draw import texture_from_rgba
+  return texture_from_rgba(_rgba(rgb, alpha))
 
 
 @cache
 def build_backdrop(style: str):
-  """Backdrop band as a texture (bilinear). Requires GL."""
-  import raylib_nb as rl
-  rgb, a = render_backdrop(style)
-  png = _png_bytes(rgb, a)
-  img = rl.load_image_from_memory(".png", png, len(png))
-  tex = rl.load_texture_from_image(img)
-  rl.unload_image(img)
-  rl.set_texture_filter(tex, rl.TextureFilter.TEXTURE_FILTER_BILINEAR)
-  return tex
+  """Backdrop band as a texture (bilinear). Requires the window."""
+  return _texture(*render_backdrop(style))
 
 
 @cache
 def build_celestial(kind: str):
-  import raylib_nb as rl
-  rgb, a = render_celestial(kind)
-  png = _png_bytes(rgb, a)
-  img = rl.load_image_from_memory(".png", png, len(png))
-  tex = rl.load_texture_from_image(img)
-  rl.unload_image(img)
-  rl.set_texture_filter(tex, rl.TextureFilter.TEXTURE_FILTER_BILINEAR)
-  return tex
+  return _texture(*render_celestial(kind))
 
 
 @cache
 def build_rainbow():
-  import raylib_nb as rl
-  rgb, a = render_rainbow()
-  png = _png_bytes(rgb, a)
-  img = rl.load_image_from_memory(".png", png, len(png))
-  tex = rl.load_texture_from_image(img)
-  rl.unload_image(img)
-  rl.set_texture_filter(tex, rl.TextureFilter.TEXTURE_FILTER_BILINEAR)
-  return tex
+  return _texture(*render_rainbow())
 
 
 @cache
 def build_sprite(name: str, size: int = SPRITE_SIZE):
   """Sprite as an rl.Texture (bilinear — these are smooth art, not pixel art).
-  Requires an active GL context. Cached per (name, size)."""
-  import raylib_nb as rl
-  rgb, a = render_sprite(name, size)
-  png = _png_bytes(rgb, a)
-  img = rl.load_image_from_memory(".png", png, len(png))
-  tex = rl.load_texture_from_image(img)
-  rl.unload_image(img)
-  rl.set_texture_filter(tex, rl.TextureFilter.TEXTURE_FILTER_BILINEAR)
-  return tex
+  Requires the window. Cached per (name, size)."""
+  return _texture(*render_sprite(name, size))
