@@ -18,7 +18,7 @@ from openpilot.system.ui.widgets import Widget
 from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.ui.mici.onroad.torque_bar import arc_bar_pts
-from openpilot.system.ui.lib.shader_polygon import draw_polygon
+from openpilot.system.ui.lib.polygon import draw_polygon
 
 # Match powerflow arch so battery segment aligns (same center, radius, line height)
 POWERFLOW_RADIUS = 3400

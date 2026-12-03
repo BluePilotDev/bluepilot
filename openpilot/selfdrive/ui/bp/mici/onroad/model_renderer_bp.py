@@ -4,8 +4,8 @@ from openpilot.common.params import Params
 from openpilot.selfdrive.ui.mici.onroad.model_renderer import ModelRenderer, CLIP_MARGIN
 from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus
 from openpilot.system.ui.lib.application import gui_app
-from openpilot.system.ui.lib.shader_polygon import draw_polygon, Gradient
-# BluePilot: Rainbow shader moved to BP module after upstream removal
+from openpilot.system.ui.lib.polygon import draw_polygon, Gradient
+# BluePilot: rainbow path kept in a BP module (CPU gradient since upstream removed shaders)
 from openpilot.bluepilot.ui.lib.bp_shaders import draw_rainbow_polygon
 # BluePilot: Rad Racer 8-bit road, shared with the TICI renderer
 from openpilot.selfdrive.ui.bp.onroad.rad_racer_road import RadRacerRoadMixin, RAD_RACER_DASH_LEN_M, RAD_RACER_GAP_LEN_M

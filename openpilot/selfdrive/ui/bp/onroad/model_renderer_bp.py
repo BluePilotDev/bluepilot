@@ -6,8 +6,8 @@ from openpilot.selfdrive.ui.onroad.model_renderer import ModelRenderer, LeadVehi
 from openpilot.selfdrive.ui.bp.onroad.chevron_metrics_bp import ChevronMetricsBP
 from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus
 from openpilot.system.ui.lib.application import gui_app
-from openpilot.system.ui.lib.shader_polygon import draw_polygon, Gradient
-# BluePilot: Rainbow shader moved to BP module after upstream removal
+from openpilot.system.ui.lib.polygon import draw_polygon, Gradient
+# BluePilot: rainbow path kept in a BP module (CPU gradient since upstream removed shaders)
 from openpilot.bluepilot.ui.lib.bp_shaders import draw_rainbow_polygon
 from openpilot.selfdrive.ui.bp.lib.ui_debug_logger import bp_ui_log
 # BluePilot: seasonal theme packs (colors.json overrides for road colors)
@@ -444,7 +444,7 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
     return rl.Color(255, 0, 0, 255)
 
   def _rainbow_lane_lines_active(self, sm) -> bool:
-    """Return true when inner lane lines should use the rainbow shader."""
+    """Return true when inner lane lines should use the rainbow gradient."""
     if not self._rainbow_lane_lines or self._disable_lane_line_status_color:
       return False
 

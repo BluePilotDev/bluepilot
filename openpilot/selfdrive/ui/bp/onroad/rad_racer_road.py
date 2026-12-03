@@ -12,7 +12,7 @@ import raylib_nb as rl
 
 from openpilot.selfdrive.ui.onroad.model_renderer import MAX_DRAW_DISTANCE
 from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus
-from openpilot.system.ui.lib.shader_polygon import draw_polygon
+from openpilot.system.ui.lib.polygon import draw_polygon
 
 RAD_RACER_ROAD_EDGE_WIDTH = 0.24       # solid outer lines (meters, half-width)
 RAD_RACER_DASH_HALF_WIDTH = 0.09       # dashed lane line quad half-width (meters)

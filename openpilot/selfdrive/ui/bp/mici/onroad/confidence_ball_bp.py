@@ -2,7 +2,7 @@ import raylib_nb as rl
 from openpilot.common.params import Params
 from openpilot.selfdrive.ui.mici.onroad.confidence_ball import ConfidenceBall
 from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus
-# BluePilot: GPU circle shader moved to BP module after upstream removal
+# BluePilot: gradient circle kept in a BP module (CPU gradient since upstream removed shaders)
 from openpilot.bluepilot.ui.lib.bp_shaders import draw_shader_circle_gradient
 
 class ConfidenceBallBP(ConfidenceBall):
@@ -126,7 +126,7 @@ class ConfidenceBallBP(ConfidenceBall):
                       top_dot_color, bottom_dot_color)
 
   def _draw_circle(self, cx: float, cy: float, radius: float, top: rl.Color, bottom: rl.Color):
-    """Use GPU shader for smooth anti-aliased circle on TICI's larger display."""
+    """Gradient circle, top color to bottom color."""
     draw_shader_circle_gradient(cx, cy, radius, top, bottom)
 
 
