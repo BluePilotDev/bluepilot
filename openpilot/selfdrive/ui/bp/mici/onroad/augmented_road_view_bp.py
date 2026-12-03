@@ -71,6 +71,8 @@ class MiciAugmentedRoadViewBP(MiciCameraViewBP, AugmentedRoadView, BlindspotRend
   """BluePilot MICI AugmentedRoadView with blindspot indicators, BP HUD, and complication."""
 
   BLIND_SPOT_WIDTH = 125  # Narrower for MICI's smaller screen
+  # the BP renderer set in __init__, typed so its BP methods resolve
+  _model_renderer: ModelRendererBP
 
   def __init__(self, *args, **kwargs):
     super().__init__(*args, **kwargs)
@@ -136,10 +138,10 @@ class MiciAugmentedRoadViewBP(MiciCameraViewBP, AugmentedRoadView, BlindspotRend
   def _render(self, rect):
     """Override render to place confidence ball on left, offset driver state, and conditionally hide border."""
     bp_ui_log.tick()  # refresh BPUIDebugLog enabled state (mirrors TICI; MICI had no tick, so the toggle was inert)
-    # Draw text if not onroad (upstream)
+    # Draw text if not onroad (upstream's text, which is a label and a sublabel now; no side panel on the left here)
     if not ui_state.started:
       rl.draw_rectangle_rec(self.rect, rl.BLACK)
-      self._offroad_label.render(self._rect)
+      self._render_offroad_text(self._rect)
       return
 
     self._switch_stream_if_needed(ui_state.sm)
