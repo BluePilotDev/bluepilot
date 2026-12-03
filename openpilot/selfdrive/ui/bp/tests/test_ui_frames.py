@@ -49,25 +49,31 @@ class TestUiFrames(unittest.TestCase):
     self.assertIsNotNone(results, f"{family} child crashed:\n{self.output[family][-6000:]}")
     return results
 
-  def _check(self, family: str, prefix: str, minimum: int):
+  def _check(self, family: str, prefix: str, expected: int):
     results = self._results(family)
     cases = {name: r for name, r in results.items() if name.startswith(prefix)}
-    self.assertGreaterEqual(len(cases), minimum)
+    # an exact count, so a screen family that stops being drawn fails here
+    self.assertEqual(len(cases), expected, f"{family} {prefix}: the case count changed. If a screen was added or removed "
+                     + f"on purpose, update the number in this test; otherwise a case went missing. Drawn: {sorted(cases)}")
     for name, r in cases.items():
       with self.subTest(family=family, case=name):
         self.assertIsNone(r["error"], f"{family} {name}:\n{r['error']}")
 
+  # theme pack cases: one per folder in openpilot/selfdrive/assets/bp_themes (11), plus any user packs in /data/bp_themes
   def test_tici_onroad(self):
-    self._check("tici", "onroad/", 25)
+    # onroad_cases: 5 3X-only + 15 shared + 11 theme packs; vision overlay motion, main layout, controls debug panel
+    self._check("tici", "onroad/", 5 + 15 + 11 + 3)
 
   def test_tici_settings(self):
-    self._check("tici", "settings/", 15)
+    # one per settings panel (15 sunnypilot + BLUEPILOT + BP_PORTAL), radar overlay size, Lanefull locked
+    self._check("tici", "settings/", 17 + 1 + 1)
 
   def test_mici_onroad(self):
-    self._check("mici", "onroad/", 25)
+    # onroad_cases: 16 comma four-only + 15 shared + 11 theme packs; main layout
+    self._check("mici", "onroad/", 16 + 15 + 11 + 1)
 
   def test_mici_settings(self):
-    self._check("mici", "settings/", 50)
+    self._check("mici", "settings/", 98)
 
   def test_mici_home_pages(self):
     # the page order, the Driving Models page in each state, the page gone while in view, its tap
