@@ -244,9 +244,11 @@ class RadRacerTheme:
       leads = [radar_state.leadOne, radar_state.leadTwo]
       # Draw the farther lead first so the closer one overlaps it
       order = sorted(range(2), key=lambda i: -(leads[i].dRel if leads[i] and leads[i].present else 0.0))
+      # comma four: upstream's bars are _lead_bars (its _lead_vehicles are the 3X base's, unused there)
+      lead_vehicles = getattr(model_renderer, "_lead_bars", model_renderer._lead_vehicles)
       for i in order:
         lead = leads[i]
-        lv = model_renderer._lead_vehicles[i] if i < len(model_renderer._lead_vehicles) else None
+        lv = lead_vehicles[i] if i < len(lead_vehicles) else None
         if not (lead and lead.present) or lv is None or lead.dRel > LEAD_MAX_DRAW_M:
           continue
         if getattr(lv, "chevron", None):  # 3X: chevron tip x, chevron base y (screen coordinates)

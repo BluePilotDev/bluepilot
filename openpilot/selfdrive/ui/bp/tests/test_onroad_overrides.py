@@ -22,6 +22,8 @@ ROAD_Z = 1.2  # camera height: the road is 1.2 m below it
 
 class _SM(dict):
   valid = {"radarState": True}
+  updated = {"modelV2": False}
+  frame = 0  # upstream's StatusFade steps once per frame
 
 
 class _HudSM(dict):
@@ -36,7 +38,8 @@ def _lead_frame(present=True, available=True, d_rel=40.0):
   return _SM(longitudinalPlan=SimpleNamespace(longitudinalPlanSource=None),
              radarState=SimpleNamespace(leadOne=lead, leadTwo=no_lead),
              selfdriveState=SimpleNamespace(enabled=available, engageable=available),
-             carState=SimpleNamespace(brakePressed=False))
+             carState=SimpleNamespace(brakePressed=False, vEgo=0.0),
+             modelV2=SimpleNamespace(leadsV3=[], velocity=SimpleNamespace(x=[]), position=SimpleNamespace(x=[])))
 
 
 class TestOnroadOverrides(OpenpilotTestCase):
@@ -227,7 +230,7 @@ class TestOnroadOverrides(OpenpilotTestCase):
   def _lead_sprites(self, renderer, theme, sm):
     """Run upstream's lead update for one frame, then the theme's foreground; return the lead sprites' rects."""
     with mock.patch.object(self.ui_state, "sm", sm), mock.patch.object(rl, "draw_texture_pro") as draw:
-      renderer._update_leads(sm)
+      renderer._update_lead_bars(sm, sm['selfdriveState'].enabled)  # upstream passes openpilot_available()
       theme.render_foreground(MICI_RECT, renderer, MICI_RECT.y + MICI_RECT.height - 4)
     return [args[2] for args, _ in draw.call_args_list if any(args[0] is t for t in theme._lead_tex)]
 
