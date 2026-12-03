@@ -1,12 +1,14 @@
 """ICBM under openpilot longitudinal on a Ford (bp_icbm_op_long.py, #344): the toggle applies and is kept, Speed
 Limit Assist writes the limit into openpilot's set speed, the acceleration limits use the lower set speed, and every
 other car, a Ford without the toggle, and a build that is not BluePilot stay as they are."""
+import contextlib
 import json
 import os
 from types import SimpleNamespace as NS
 from typing import Any
 from unittest import mock
 
+from opendbc.car import gen_empty_fingerprint
 from opendbc.car.car_helpers import interfaces
 from opendbc.car.ford.values import CAR as FORD
 from opendbc.car.hyundai.values import CAR as HYUNDAI
@@ -38,16 +40,16 @@ SETTINGS_UI = os.path.join(os.path.dirname(sunnypilot_interfaces.__file__), "../
 
 
 def setup_car(car_name, op_long: bool, icbm: bool):
-  """The car interface as card sets it up at the start of a drive."""
+  """The car interface as card builds it at the start of a drive. op_long is the alpha longitudinal toggle."""
   params = Params()
   params.put_bool(TOGGLE, icbm, block=True)
   params.put("SpeedLimitMode", int(Mode.assist), block=True)
   params.put_bool("IsMetric", False, block=True)
   CarInterface = interfaces[car_name]
-  CP = CarInterface.get_non_essential_params(car_name)
-  CP_SP = CarInterface.get_non_essential_params_sp(CP, car_name)
+  CP = CarInterface.get_params(car_name, gen_empty_fingerprint(), [], op_long, False, False)
+  CP_SP = CarInterface.get_params_sp(CP, car_name, gen_empty_fingerprint(), [], op_long, False, False)
+  assert CP.openpilotLongitudinalControl == op_long, car_name
   CI = CarInterface(CP, CP_SP)
-  CI.CP.openpilotLongitudinalControl = op_long
   sunnypilot_interfaces.setup_interfaces(CI, params)
   return CI, params
 
@@ -135,6 +137,9 @@ class Drive:
     self.helper = VCruiseHelper(self.CI.CP, self.CI.CP_SP)
     self.sla = SpeedLimitAssist(self.CI.CP, self.CI.CP_SP)
     self.icbm = IntelligentCruiseButtonManagement(self.CI.CP, self.CI.CP_SP)
+    # card and selfdrived are separate processes, each with its own copy of sunnypilot's button timers
+    self.helper.enable_button_timers = dict(self.helper.enable_button_timers)
+    self.icbm.cruise_button_timers = dict(self.icbm.cruise_button_timers)
     self.pcm_mph = engage_mph
     self.v_ego = engage_mph * CV.MPH_TO_MS
     self.limit_mph = 0
@@ -358,11 +363,11 @@ class TestSettings(OpenpilotTestCase):
     with mock.patch.object(ui_state, "is_bluepilot", return_value=False):
       self.assertEqual(self.ui_cleanup(FORD.FORD_EXPEDITION_MK4), (False, False))
 
-  def cruise_page(self, car_name, has_long=True):
-    """The comma 3X cruise page's state update, on a page that was never drawn: (toggle enabled, its description)."""
+  def cruise_page(self, car_name, has_long=True, offroad=True, bluepilot=True):
+    """The comma 3X cruise page's state update, on a page that was never drawn, after the UI's own clean-up."""
+    from openpilot.selfdrive.ui.sunnypilot import ui_state as ui_state_sp
     from openpilot.selfdrive.ui.sunnypilot.layouts.settings import cruise
-    CI, params = setup_car(car_name, op_long=has_long, icbm=True)
-    params.put_bool(TOGGLE, True, block=True)
+
     class Page(cruise.CruiseLayout):
       """The page without its widgets: each one it reaches for is a stand-in that records what it is told."""
       def __init__(self):
@@ -373,50 +378,78 @@ class TestSettings(OpenpilotTestCase):
         object.__setattr__(self, name, widget)
         return widget
 
-    page: Any = Page()
-    state = NS(params=params, CP=CI.CP.as_reader(), CP_SP=convert_to_capnp(CI.CP_SP).as_reader(), has_icbm=True,
-               has_longitudinal_control=has_long, is_offroad=lambda: True)
-    with mock.patch.object(cruise, "ui_state", state), mock.patch.object(cruise.Widget, "_update_state"):
+    with contextlib.ExitStack() as stack:
+      if not bluepilot:
+        for module in (sunnypilot_interfaces, ui_state_sp, cruise):
+          stack.enter_context(mock.patch.object(module, "is_bluepilot", return_value=False))
+      CI, params = setup_car(car_name, op_long=has_long, icbm=True)
+      params.put_bool(TOGGLE, True, block=True)
+      state: Any = NS(params=params, CP=CI.CP.as_reader(), CP_SP=convert_to_capnp(CI.CP_SP).as_reader(), has_icbm=True,
+                      has_longitudinal_control=has_long, is_offroad=lambda: offroad)
+      ui_state_sp.UIStateSP._enforce_constraints(state)
+      page: Any = Page()
+      stack.enter_context(mock.patch.object(cruise, "ui_state", state))
+      stack.enter_context(mock.patch.object(cruise.Widget, "_update_state"))
       cruise.CruiseLayout._update_state(page)
-    return page.icbm_toggle.action_item.set_enabled.call_args.args[0], page.icbm_toggle.set_description.call_args.args[0], params.get_bool(TOGGLE)
+    return NS(icbm_enabled=page.icbm_toggle.action_item.set_enabled.call_args.args[0],
+              icbm_description=page.icbm_toggle.set_description.call_args.args[0], icbm_kept=params.get_bool(TOGGLE),
+              intervals_enabled=page.custom_acc_toggle.action_item.set_enabled.call_args.args[0],
+              intervals_description=page.custom_acc_toggle.set_description.call_args.args[0],
+              unsupported=cruise.tr(cruise.ACC_PCMCRUISE_DISABLED_DESCRIPTION), supported=cruise.tr(cruise.ACC_ENABLED_DESCRIPTION))
 
   def test_the_comma_3x_page_offers_the_toggle_on_a_ford_under_openpilot_longitudinal_and_says_what_it_does(self):
-    enabled, description, kept = self.cruise_page(FORD.FORD_EXPEDITION_MK4)
-    self.assertTrue(enabled and kept)
-    self.assertTrue(description.endswith(bp_icbm_op_long.OP_LONG_NOTE))
+    page = self.cruise_page(FORD.FORD_EXPEDITION_MK4)
+    self.assertTrue(page.icbm_enabled and page.icbm_kept)
+    self.assertTrue(page.icbm_description.endswith(bp_icbm_op_long.OP_LONG_NOTE))
 
-    enabled, description, kept = self.cruise_page(FORD.FORD_EXPEDITION_MK4, has_long=False)
-    self.assertTrue(enabled and kept)
-    self.assertFalse(bp_icbm_op_long.OP_LONG_NOTE in description)
+    page = self.cruise_page(FORD.FORD_EXPEDITION_MK4, has_long=False)
+    self.assertTrue(page.icbm_enabled and page.icbm_kept)
+    self.assertFalse(bp_icbm_op_long.OP_LONG_NOTE in page.icbm_description)
+
+    self.assertFalse(self.cruise_page(FORD.FORD_EXPEDITION_MK4, offroad=False).icbm_enabled)  # changed only while parked
 
   def test_the_comma_3x_page_still_disables_it_on_another_brand(self):
-    enabled, description, kept = self.cruise_page(HYUNDAI.HYUNDAI_SONATA)
-    self.assertFalse(enabled or kept)
-    self.assertFalse(bp_icbm_op_long.OP_LONG_NOTE in description)
+    page = self.cruise_page(HYUNDAI.HYUNDAI_SONATA)
+    self.assertFalse(page.icbm_enabled or page.icbm_kept)
+    self.assertFalse(bp_icbm_op_long.OP_LONG_NOTE in page.icbm_description)
 
   def test_the_comma_3x_page_of_a_build_that_is_not_bluepilot_is_upstream(self):
-    from openpilot.selfdrive.ui.sunnypilot.layouts.settings import cruise
-    with mock.patch.object(cruise, "is_bluepilot", return_value=False):
-      enabled, description, kept = self.cruise_page(FORD.FORD_EXPEDITION_MK4)
-    self.assertFalse(enabled or kept)
-    self.assertFalse(bp_icbm_op_long.OP_LONG_NOTE in description)
+    page = self.cruise_page(FORD.FORD_EXPEDITION_MK4, bluepilot=False)
+    self.assertFalse(page.icbm_enabled or page.icbm_kept)
+    self.assertFalse(bp_icbm_op_long.OP_LONG_NOTE in page.icbm_description)
 
-  def test_sunnylink_offers_the_toggle_on_a_ford_under_openpilot_longitudinal(self):
-    def holds(rule, caps):
+  def test_custom_acc_speed_intervals_stay_as_they_were(self):
+    # under openpilot longitudinal with PCM cruise: unavailable and said to be, with ICBM on as on upstream
+    for bluepilot in (True, False):
+      for offroad in (True, False):
+        with self.subTest(bluepilot=bluepilot, offroad=offroad):
+          page = self.cruise_page(FORD.FORD_EXPEDITION_MK4, offroad=offroad, bluepilot=bluepilot)
+          self.assertFalse(page.intervals_enabled)
+          if not offroad:
+            self.assertEqual(page.intervals_description, page.unsupported)
+    # with ICBM on stock ACC: offered while parked
+    self.assertTrue(self.cruise_page(FORD.FORD_EXPEDITION_MK4, has_long=False).intervals_enabled)
+    page = self.cruise_page(FORD.FORD_EXPEDITION_MK4, has_long=False, offroad=False)
+    self.assertEqual((page.intervals_enabled, page.intervals_description), (False, page.supported))
+
+  @staticmethod
+  def sunnylink_enabled(field, value, **caps):
+    """Whether sunnylink lets the setting with that field (key or id) be changed on a parked car with these capabilities."""
+    def holds(rule):
       kind = rule["type"]
       if kind == "offroad_only":
-        return caps["offroad"]
+        return caps.get("offroad", True)
       if kind == "capability":
         return caps[rule["field"]] == rule["equals"]
       if kind == "not":
-        return not holds(rule["condition"], caps)
+        return not holds(rule["condition"])
       if kind in ("any", "all"):
-        return (any if kind == "any" else all)(holds(r, caps) for r in rule["conditions"])
+        return (any if kind == "any" else all)(holds(r) for r in rule["conditions"])
       raise AssertionError(f"a rule type this test does not know: {kind}")
 
     def find(node):
       if isinstance(node, dict):
-        if node.get("key") == TOGGLE:
+        if node.get(field) == value:
           return node
         node = list(node.values())
       for child in node if isinstance(node, list) else []:
@@ -427,12 +460,24 @@ class TestSettings(OpenpilotTestCase):
 
     with open(SETTINGS_UI) as f:
       item = find(json.load(f))
+    return all(holds(rule) for rule in item["enablement"])
 
+  def test_sunnylink_offers_the_toggle_on_a_ford_under_openpilot_longitudinal(self):
     def enabled(**caps):
-      return all(holds(rule, {"offroad": True, **caps}) for rule in item["enablement"])
+      return self.sunnylink_enabled("key", TOGGLE, **caps)
 
     self.assertTrue(enabled(brand="ford", has_longitudinal_control=True))
     self.assertTrue(enabled(brand="ford", has_longitudinal_control=False))
     self.assertTrue(enabled(brand="hyundai", has_longitudinal_control=False))
     self.assertFalse(enabled(brand="hyundai", has_longitudinal_control=True))
     self.assertFalse(enabled(brand="ford", has_longitudinal_control=True, offroad=False))
+
+  def test_sunnylink_keeps_custom_acc_speed_intervals_as_they_were(self):
+    def enabled(has_long, pcm_cruise, has_icbm):
+      return self.sunnylink_enabled("id", "custom_acc_increments", has_longitudinal_control=has_long, pcm_cruise=pcm_cruise, has_icbm=has_icbm)
+
+    self.assertFalse(enabled(has_long=True, pcm_cruise=True, has_icbm=True))    # the new combination: a Ford in the mode
+    self.assertFalse(enabled(has_long=True, pcm_cruise=True, has_icbm=False))
+    self.assertTrue(enabled(has_long=True, pcm_cruise=False, has_icbm=False))
+    self.assertTrue(enabled(has_long=False, pcm_cruise=True, has_icbm=True))    # ICBM on stock ACC
+    self.assertFalse(enabled(has_long=False, pcm_cruise=True, has_icbm=False))

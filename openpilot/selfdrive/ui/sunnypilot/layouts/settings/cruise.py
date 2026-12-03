@@ -159,6 +159,11 @@ class CruiseLayout(Widget):
 
       if has_long or has_icbm:
         self.custom_acc_toggle.action_item.set_enabled(((has_long and not ui_state.CP.pcmCruise) or has_icbm) and ui_state.is_offroad())
+        # BluePilot: the intervals stay unavailable under openpilot longitudinal with PCM cruise, also now that ICBM can
+        # be on there (a Ford): the set speed follows the cluster after a driver press (bp_cluster_set_speed.py)
+        if has_long and ui_state.CP.pcmCruise:
+          self.custom_acc_toggle.action_item.set_enabled(False)
+        # End BluePilot
         self.scc_v_toggle.action_item.set_enabled(True)
         self.scc_m_toggle.action_item.set_enabled(True)
       else:

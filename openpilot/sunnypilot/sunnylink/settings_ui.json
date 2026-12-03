@@ -700,9 +700,22 @@
                   ]
                 },
                 {
-                  "type": "capability",
-                  "field": "has_icbm",
-                  "equals": true
+                  "type": "all",
+                  "conditions": [
+                    {
+                      "type": "capability",
+                      "field": "has_icbm",
+                      "equals": true
+                    },
+                    {
+                      "type": "not",
+                      "condition": {
+                        "type": "capability",
+                        "field": "has_longitudinal_control",
+                        "equals": true
+                      }
+                    }
+                  ]
                 }
               ]
             }

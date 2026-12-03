@@ -75,9 +75,19 @@ sections:
           type: capability
           field: pcm_cruise
           equals: true
-    - type: capability
-      field: has_icbm
-      equals: true
+    # BluePilot: ICBM can now be on under openpilot longitudinal (a Ford), where the intervals stay unavailable;
+    # upstream's rule is the "has_icbm" alone
+    - type: all
+      conditions:
+      - type: capability
+        field: has_icbm
+        equals: true
+      - type: not
+        condition:
+          type: capability
+          field: has_longitudinal_control
+          equals: true
+    # End BluePilot
   items:
   - key: CustomAccIncrementsEnabled
     widget: toggle
