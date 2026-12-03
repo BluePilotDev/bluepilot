@@ -555,10 +555,10 @@ def main() -> None:
       wrap("bluepilot.ui.widgets.debug.other_debug_panel", "DebugDataCard", "_render")
       attempt("onroad/controls debug panel", debug_panel)
 
-    if FAMILY == "mici":  # the main scroller's pages: BluePilot's Driving Models page right of home, home still second
+    if FAMILY == "mici":  # the main scroller's pages: BluePilot's Driving Models page right of home (alerts open on top now)
       def page_order():
         names = [type(item).__name__ for item in layout._scroller.items]
-        expected = [type(w).__name__ for w in (layout._alerts_layout, layout._home_layout, layout._models_page,
+        expected = [type(w).__name__ for w in (layout._home_layout, layout._models_page,
                                                layout._car_onroad_layout, layout._body_onroad_layout)]
         if names != expected:
           raise AssertionError(f"pages {names}, expected {expected}")
@@ -761,14 +761,14 @@ def draw_tici_settings(layout, draw, attempt, calls) -> None:
         draw(selector, 1)
       finally:
         gui_app.mouse_events.clear()
-      assert selector.get_selected_button() == 0, "tapping Small did not select it"
+      assert selector.selected_button == 0, "tapping Small did not select it"
       deadline = time.monotonic() + 1
       while params.get(size_key) != 0:
         assert time.monotonic() < deadline, "Small was not saved"
         time.sleep(0.01)
       layout.open_settings(PanelType.DEVICE)
       layout.open_settings(PanelType.BLUEPILOT)
-      assert selector.get_selected_button() == 0, f"reopening showed size index {selector.get_selected_button()}, expected Small (0)"
+      assert selector.selected_button == 0, f"reopening showed size index {selector.selected_button}, expected Small (0)"
     finally:
       for key, previous in ((size_key, previous_size), (enabled_key, previous_enabled)):
         if previous is None:
