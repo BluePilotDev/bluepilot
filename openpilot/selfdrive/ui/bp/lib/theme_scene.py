@@ -423,7 +423,8 @@ class PackScene(SceneBase):
   # ---------------- draw helpers
   def _draw_particles(self, rect, minimal: bool, front_pass: bool):
     import raylib_nb as rl
-    from openpilot.selfdrive.ui.bp.lib.theme_scene_assets import build_sprite
+    from openpilot.bluepilot.ui.lib.bp_draw import draw_texture_additive
+    from openpilot.selfdrive.ui.bp.lib.theme_scene_assets import build_sprite, sprite_premultiplied
     scale = rect.height / 1080.0
     for layer in self.spec.particles:
       n_total = layer.count if minimal else max(1, int(layer.count * layer.camera_count_scale))
@@ -434,8 +435,8 @@ class PackScene(SceneBase):
       alpha = layer.minimal_alpha if minimal else layer.camera_alpha
       tex = build_sprite(layer.sprite)
       tex2 = build_sprite("bat2") if layer.sprite == "bat" else None
-      if layer.blend_additive:
-        rl.begin_blend_mode(rl.BlendMode.BLEND_ADDITIVE)
+      add = sprite_premultiplied(layer.sprite) if layer.blend_additive else None
+      add2 = sprite_premultiplied("bat2") if layer.blend_additive and tex2 is not None else None
       src = rl.Rectangle(0, 0, tex.width, tex.height)
       for p in layer.particles[lo:hi]:
         sway = math.sin(p[4]) * (layer.sway_amp[0] + (layer.sway_amp[1] - layer.sway_amp[0]) * p[8])
@@ -445,16 +446,21 @@ class PackScene(SceneBase):
         size = p[2] * scale * (1.0 if front_pass else 0.72)
         a = int(alpha * (1.0 if front_pass else 0.7))
         tint = layer.tints[int(p[7])]
-        t = tex2 if (tex2 is not None and p[4] > math.pi) else tex
+        alt = tex2 is not None and p[4] > math.pi
+        t = tex2 if alt else tex
         dst = rl.Rectangle(x, y, size, size)
-        rl.draw_texture_pro(t, src, dst, rl.Vector2(size / 2, size / 2), p[6],
-                            rl.Color(tint[0], tint[1], tint[2], a))
-      if layer.blend_additive:
-        rl.end_blend_mode()
+        pixels = add2 if alt else add
+        if pixels is not None:
+          draw_texture_additive(pixels, dst, rl.Vector2(size / 2, size / 2), p[6],
+                                rl.Color(tint[0], tint[1], tint[2], a), rect)
+        else:
+          rl.draw_texture_pro(t, src, dst, rl.Vector2(size / 2, size / 2), p[6],
+                              rl.Color(tint[0], tint[1], tint[2], a))
 
   def _draw_bursts(self, rect, minimal: bool):
     import raylib_nb as rl
-    from openpilot.selfdrive.ui.bp.lib.theme_scene_assets import build_sprite
+    from openpilot.bluepilot.ui.lib.bp_draw import draw_texture_additive
+    from openpilot.selfdrive.ui.bp.lib.theme_scene_assets import build_sprite, sprite_premultiplied
     scale = rect.height / 1080.0
     for b in self.spec.bursts:
       if not b.pool:
@@ -462,8 +468,7 @@ class PackScene(SceneBase):
       alpha = b.minimal_alpha if minimal else b.camera_alpha
       tex = build_sprite("spark")
       src = rl.Rectangle(0, 0, tex.width, tex.height)
-      if b.blend_additive:
-        rl.begin_blend_mode(rl.BlendMode.BLEND_ADDITIVE)
+      add = sprite_premultiplied("spark") if b.blend_additive else None
       for p in b.pool:
         fade = max(0.0, 1.0 - p[4] / p[5])
         a = int(alpha * fade * fade)
@@ -472,10 +477,11 @@ class PackScene(SceneBase):
         size = p[7] * scale * (0.6 + 0.4 * fade)
         tint = b.tints[int(p[6]) % len(b.tints)]
         dst = rl.Rectangle(rect.x + p[0] * rect.width, rect.y + p[1] * rect.height, size, size)
-        rl.draw_texture_pro(tex, src, dst, rl.Vector2(size / 2, size / 2), 0.0,
-                            rl.Color(tint[0], tint[1], tint[2], a))
-      if b.blend_additive:
-        rl.end_blend_mode()
+        if add is not None:
+          draw_texture_additive(add, dst, rl.Vector2(size / 2, size / 2), 0.0, rl.Color(tint[0], tint[1], tint[2], a), rect)
+        else:
+          rl.draw_texture_pro(tex, src, dst, rl.Vector2(size / 2, size / 2), 0.0,
+                              rl.Color(tint[0], tint[1], tint[2], a))
 
   def _draw_decor(self, rect, minimal: bool):
     import raylib_nb as rl
@@ -559,7 +565,8 @@ class PackScene(SceneBase):
 
   def _draw_balldrops(self, rect, minimal: bool):
     import raylib_nb as rl
-    from openpilot.selfdrive.ui.bp.lib.theme_scene_assets import build_sprite
+    from openpilot.bluepilot.ui.lib.bp_draw import draw_texture_additive
+    from openpilot.selfdrive.ui.bp.lib.theme_scene_assets import build_sprite, sprite_premultiplied
     for bd in self.spec.balldrops:
       alpha = bd.alpha_minimal if minimal else bd.alpha_camera
       if alpha <= 0:
@@ -588,11 +595,9 @@ class PackScene(SceneBase):
         pulse = 1.0 + 0.35 * math.sin((bd.phase - drop_end) / bd.hold * math.pi) \
                 * (0.6 + 0.4 * math.sin(bd.phase * 80.0))
       glow = size * 2.1 * pulse
-      rl.begin_blend_mode(rl.BlendMode.BLEND_ADDITIVE)
-      rl.draw_texture_pro(tex, src, rl.Rectangle(px, cy, glow, glow),
-                          rl.Vector2(glow / 2, glow / 2), 0.0,
-                          rl.Color(tint[0], tint[1], tint[2], int(alpha * 0.30)))
-      rl.end_blend_mode()
+      draw_texture_additive(sprite_premultiplied("orb"), rl.Rectangle(px, cy, glow, glow),
+                            rl.Vector2(glow / 2, glow / 2), 0.0,
+                            rl.Color(tint[0], tint[1], tint[2], int(alpha * 0.30)), rect)
       rl.draw_texture_pro(tex, src, rl.Rectangle(px, cy, size, size),
                           rl.Vector2(size / 2, size / 2), 0.0,
                           rl.Color(tint[0], tint[1], tint[2], alpha))

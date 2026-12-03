@@ -22,7 +22,7 @@ def _child() -> None:
   import numpy as np
   from openpilot.system.ui.lib.application import gui_app
   from openpilot.system.ui.lib.text_measure import measure_text_cached
-  from openpilot.bluepilot.ui.lib.bp_draw import draw_text_pro, texture_from_rgba
+  from openpilot.bluepilot.ui.lib.bp_draw import draw_text_pro, draw_texture_additive, texture_from_rgba
 
   rl.set_config_flags(rl.ConfigFlags.FLAG_WINDOW_HIDDEN)
   rl.init_window(gui_app.width, gui_app.height, "bp draw")
@@ -80,6 +80,27 @@ def _child() -> None:
   s = frame(scissored)
   out["text_scissored"] = {"center": ink(s, cx - 20, cy - 20, cx + 20, cy + 20), "corner": px(s, 2, 2), "outside": px(s, cx, cy - 50)}
 
+  # additive: a sprite whose left half is opaque white, tinted red at alpha 128, added over gray 100
+  sprite = np.zeros((8, 8, 4), np.uint8)
+  sprite[:, :4] = 255  # premultiplied: opaque white on the left, nothing on the right
+  red = rl.Color(255, 0, 0, 128)
+  everywhere = rl.Rectangle(0, 0, gui_app.width, gui_app.height)
+
+  def additive(rotation: float, times: int = 1, clip: rl.Rectangle = everywhere, after=None):
+    def draw():
+      rl.draw_rectangle(0, 0, gui_app.width, gui_app.height, rl.Color(100, 100, 100, 255))
+      for _ in range(times):
+        draw_texture_additive(sprite, rl.Rectangle(100, 60, 40, 40), rl.Vector2(20, 20), rotation, red, clip)
+      if after:
+        after()
+    s = frame(draw)
+    return {"left": px(s, 90, 60), "right": px(s, 110, 60), "outside": px(s, 130, 60)}
+
+  out["add"] = additive(0)
+  out["add_rotated"] = additive(180)
+  out["add_twice"] = additive(0, times=2)
+  out["add_clipped"] = additive(0, clip=rl.Rectangle(95, 0, 100, 200))
+  out["add_then_drawn_over"] = additive(0, after=lambda: rl.draw_rectangle(80, 40, 40, 40, rl.Color(0, 200, 0, 255)))
 
   print("RESULTS " + json.dumps(out))
 
@@ -125,6 +146,29 @@ class TestBpDraw(unittest.TestCase):
     self.assertGreater(t["center"], 0, t)
     self.assertEqual(t["corner"], [0, 0, 0])  # nothing leaked to where the glyphs are cached, nothing drawn unclipped
     self.assertEqual(t["outside"], [0, 0, 0])  # the red wash after the text stayed inside the scissor
+
+  def test_additive_adds_tinted_texels_to_the_screen(self):
+    a = self._r("add")
+    self.assertEqual(a["left"], [228, 100, 100])  # 100 + 255 * 128 / 255 in red; alpha blending would give 177, 50, 50
+    self.assertEqual(a["right"], [100, 100, 100])  # transparent texels add nothing
+    self.assertEqual(a["outside"], [100, 100, 100])
+
+  def test_additive_rotates_about_its_origin(self):
+    a = self._r("add_rotated")
+    self.assertEqual(a["left"], [100, 100, 100])
+    self.assertEqual(a["right"], [228, 100, 100])
+
+  def test_additive_saturates(self):
+    self.assertEqual(self._r("add_twice")["left"], [255, 100, 100])
+
+  def test_additive_stays_inside_the_clip(self):
+    self.assertEqual(self._r("add_clipped")["left"], [100, 100, 100])
+
+  def test_raylib_draws_after_additive_land_on_top(self):
+    a = self._r("add_then_drawn_over")
+    self.assertEqual(a["left"], [0, 200, 0])
+    self.assertEqual(a["right"], [0, 200, 0])
+
 
 if __name__ == "__main__":
   _child()

@@ -1047,3 +1047,11 @@ def build_sprite(name: str, size: int = SPRITE_SIZE):
   """Sprite as an rl.Texture (bilinear — these are smooth art, not pixel art).
   Requires the window. Cached per (name, size)."""
   return _texture(*render_sprite(name, size))
+
+
+@cache
+def sprite_premultiplied(name: str, size: int = SPRITE_SIZE) -> np.ndarray:
+  """The sprite as premultiplied RGBA, uint8: the pixels bp_draw.draw_texture_additive adds."""
+  rgba = _rgba(*render_sprite(name, size))
+  rgba[..., :3] = np.rint(rgba[..., :3] * (rgba[..., 3:] / 255.0))
+  return rgba
