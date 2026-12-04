@@ -6,6 +6,7 @@ Centralized configuration for the backend server
 
 import os
 import shutil
+import sys
 import logging
 from pathlib import Path
 
@@ -70,46 +71,39 @@ RATE_LIMIT_REQUESTS_PER_SECOND_OFFROAD = 30  # 30 req/s when parked - allows fas
 RATE_LIMIT_REQUESTS_PER_SECOND_ONROAD = 30   # 30 req/s when driving - allows settings management
 
 # FFmpeg binary detection
-def find_ffmpeg_binary():
-    """Find ffmpeg binary with fallback paths for different systems"""
-    # Try standard PATH lookup first
-    ffmpeg_path = shutil.which('ffmpeg')
-    if ffmpeg_path:
-        logger.info(f"Found ffmpeg in PATH: {ffmpeg_path}")
-        return ffmpeg_path
-
-    # Try common installation paths for Comma devices and Ubuntu
-    fallback_paths = [
-        '/usr/bin/ffmpeg',
-        '/usr/local/bin/ffmpeg',
-        '/data/openpilot/third_party/ffmpeg',  # Comma device custom install
-        '/opt/homebrew/bin/ffmpeg',  # macOS
+def _find_binary(name):
+    """Find an executable: PATH first, then the places comma devices and dev machines keep it."""
+    found = shutil.which(name)
+    if found:
+        return found
+    candidates = [
+        f'/usr/bin/{name}',
+        f'/usr/local/bin/{name}',
+        os.path.join(os.path.dirname(sys.executable), name),
+        f'/usr/local/venv/bin/{name}',  # comma device venv
+        f'/data/openpilot/third_party/{name}',
+        f'/opt/homebrew/bin/{name}',  # macOS
     ]
+    return next((p for p in candidates if os.path.isfile(p) and os.access(p, os.X_OK)), None)
 
-    for path in fallback_paths:
-        if os.path.exists(path) and os.access(path, os.X_OK):
-            logger.info(f"Found ffmpeg at fallback path: {path}")
-            return path
 
+def find_ffmpeg_binary():
+    """Find the ffmpeg binary"""
+    path = _find_binary('ffmpeg')
+    if path:
+        logger.info(f"Found ffmpeg: {path}")
+        return path
     logger.error("FFmpeg binary not found! Video playback will not work.")
     logger.error("Install with: apt-get install ffmpeg")
     return None
 
 
 def find_ffprobe_binary():
-    """Find ffprobe binary with fallback paths"""
-    ffprobe_path = shutil.which('ffprobe')
-    if ffprobe_path:
-        logger.info(f"Found ffprobe in PATH: {ffprobe_path}")
-        return ffprobe_path
-
-    # Try common paths
-    common_paths = ['/usr/bin/ffprobe', '/usr/local/bin/ffprobe']
-    for path in common_paths:
-        if os.path.exists(path):
-            logger.info(f"Found ffprobe at: {path}")
-            return path
-
+    """Find the ffprobe binary"""
+    path = _find_binary('ffprobe')
+    if path:
+        logger.info(f"Found ffprobe: {path}")
+        return path
     logger.warning("ffprobe not found - HLS playlists will use estimated durations")
     return None
 

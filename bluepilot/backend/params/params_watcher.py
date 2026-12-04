@@ -112,34 +112,20 @@ class ParamsWatcher:
             logger.exception("Error updating params cache")
 
     def _read_param_value(self, key: str) -> Any:
-        """Read a param value using the Params instance"""
+        """A param's value as broadcast to the web app (JSON-friendly); None if unset or unreadable.
+
+        Params.get returns the declared type, so no guessing is needed. TIME values (datetime)
+        aren't JSON and stay unbroadcast (None).
+        """
         try:
-            # Try boolean first
-            if key.endswith(("Enabled", "Toggle")) or key in ["IsOffroad", "Passive"]:
-                return self.params.get_bool(key)
-
-            # Try getting as string
-            value = self.params.get(key, encoding='utf-8')
-
-            if value is None or value == b'':
-                return None
-
-            if isinstance(value, bytes):
-                value = value.decode('utf-8', errors='replace')
-
-            # Try to parse as number
-            if value.isdigit():
-                return int(value)
-
-            try:
-                return float(value)
-            except ValueError:
-                pass
-
-            return value
-
+            value = self.params.get(key)
         except Exception:
             return None
+        if isinstance(value, bytes):
+            value = value.decode('utf-8', errors='replace')
+        if value in (None, '') or not isinstance(value, (bool, int, float, str, dict, list)):
+            return None
+        return value
 
     def _check_for_changes(self):
         """Check for changes in params directory"""

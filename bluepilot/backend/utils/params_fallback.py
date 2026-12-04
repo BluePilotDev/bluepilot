@@ -28,7 +28,7 @@ def get_params_with_defaults(defaults: dict[str, Any] | None = None):
         def get_bool(self, key: str):
             return bool(self._params.get(key, False))
 
-        def get(self, key: str, encoding=None):
+        def get(self, key: str):
             value = self._params.get(key, "")
             if encoding and isinstance(value, str):
                 return value.encode(encoding)

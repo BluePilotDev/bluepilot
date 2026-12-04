@@ -3194,8 +3194,8 @@ class WebRoutesHandler(BaseHTTPRequestHandler):
                                 }, 500)
                         else:
                             # Return current state
-                            current_username = params.get('GithubUsername', encoding='utf-8')
-                            current_keys = params.get('GithubSshKeys', encoding='utf-8')
+                            current_username = params.get('GithubUsername')
+                            current_keys = params.get('GithubSshKeys')
                             has_keys = bool(current_keys)
 
                             self.send_json_response({
