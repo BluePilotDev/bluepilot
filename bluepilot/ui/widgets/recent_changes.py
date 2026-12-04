@@ -6,7 +6,7 @@ Auto-shown when BP version changes (after update). Ported from Qt BPRecentChange
 
 import json
 import os
-import pyray as rl
+import raylib_nb as rl
 
 from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
@@ -78,9 +78,8 @@ class _CloseButton(Widget):
     super().__init__()
     self._callback = callback
 
-  def _handle_mouse_release(self, mouse_pos: MousePos) -> bool:
+  def _handle_mouse_release(self, mouse_pos: MousePos) -> None:
     self._callback()
-    return True
 
   def _render(self, rect: rl.Rectangle):
     cx = int(rect.x + rect.width / 2)

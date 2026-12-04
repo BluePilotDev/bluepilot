@@ -23,6 +23,11 @@ class Status(NamedTuple):
   mode: str = 'usb'
 
 
+def shown(badge: Badge | None) -> Badge:
+  assert badge is not None
+  return badge
+
+
 class TestChestnutBadge(unittest.TestCase):
   def test_big_model_driving_shows_watts_and_temperature(self):
     self.assertEqual(chestnut_badge('active', WORKING, NO_FAULTS), Badge(Level.GOOD, "142W", "71°"))
@@ -33,9 +38,9 @@ class TestChestnutBadge(unittest.TestCase):
   def test_hot_before_the_overheat_alert(self):
     for t in (ChestnutTelemetry(150., 91., 60.), ChestnutTelemetry(150., 70., 86.)):
       with self.subTest(t=t):
-        self.assertEqual(chestnut_badge('active', t, NO_FAULTS).level, Level.WARN)
-    self.assertEqual(chestnut_badge('active', ChestnutTelemetry(176., 97., 80.), NO_FAULTS).label, "HOT 97°")
-    self.assertEqual(chestnut_badge('active', WORKING, ChestnutFaults(overheated=True)).level, Level.WARN)
+        self.assertEqual(shown(chestnut_badge('active', t, NO_FAULTS)).level, Level.WARN)
+    self.assertEqual(shown(chestnut_badge('active', ChestnutTelemetry(176., 97., 80.), NO_FAULTS)).label, "HOT 97°")
+    self.assertEqual(shown(chestnut_badge('active', WORKING, ChestnutFaults(overheated=True))).level, Level.WARN)
 
   def test_faults_by_hardwared_s_alerts(self):
     cases = {
@@ -69,8 +74,8 @@ class TestChestnutBadge(unittest.TestCase):
     self.assertEqual(egpu_badge.heat_fraction(ChestnutTelemetry(0., 40., 30.)), 0.0)
     self.assertEqual(egpu_badge.heat_fraction(ChestnutTelemetry(0., 120., 30.)), 1.0)
     # no reading, no bar; a hot GPU keeps its label
-    self.assertIsNone(chestnut_badge('active', ChestnutTelemetry(), NO_FAULTS, bar=True).fill)
-    self.assertEqual(chestnut_badge('active', ChestnutTelemetry(176., 97., 80.), NO_FAULTS, bar=True).label, "HOT 97°")
+    self.assertIsNone(shown(chestnut_badge('active', ChestnutTelemetry(), NO_FAULTS, bar=True)).fill)
+    self.assertEqual(shown(chestnut_badge('active', ChestnutTelemetry(176., 97., 80.), NO_FAULTS, bar=True)).label, "HOT 97°")
 
 
 class TestJetlinkBadge(unittest.TestCase):
@@ -100,7 +105,7 @@ class TestJetlinkBadge(unittest.TestCase):
     self.assertIsNone(jetlink_badge(None, None))
     self.assertIsNone(jetlink_badge(Status('off'), None))
     self.assertIsNone(jetlink_badge(Status('connecting', shown=False), None))
-    self.assertEqual(jetlink_badge(Status('unavailable', shown=False, reason="USB 2 port"), None).level, Level.FAULT)
+    self.assertEqual(shown(jetlink_badge(Status('unavailable', shown=False, reason="USB 2 port"), None)).level, Level.FAULT)
 
 
 class TestVisible(unittest.TestCase):
@@ -159,7 +164,7 @@ class TestBadgeReader(unittest.TestCase):
     self.assertIsNone(self.reader.update())
     self.params.values[egpu_badge.OVERHEATED_ALERT] = {'text': 'Chestnut overheated.', 'extra': ''}
     self.now[0] += egpu_badge.SLOW_PERIOD_S
-    self.assertEqual(self.reader.update().level, Level.WARN)
+    self.assertEqual(shown(self.reader.update()).level, Level.WARN)
 
   def test_a_chestnut_gone_from_the_port_is_no_usb(self):
     self.reader.update()

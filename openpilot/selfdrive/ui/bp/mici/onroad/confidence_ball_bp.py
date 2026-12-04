@@ -1,13 +1,16 @@
-import pyray as rl
+import raylib_nb as rl
 from openpilot.common.params import Params
+from openpilot.selfdrive.ui.mici.onroad import SIDE_PANEL_WIDTH
 from openpilot.selfdrive.ui.mici.onroad.confidence_ball import ConfidenceBall
 from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus
-# BluePilot: GPU circle shader moved to BP module after upstream removal
+# BluePilot: gradient circle kept in a BP module (CPU gradient since upstream removed shaders)
 from openpilot.bluepilot.ui.lib.bp_shaders import draw_shader_circle_gradient
 
 class ConfidenceBallBP(ConfidenceBall):
-  def __init__(self, demo: bool = False, radius: float=24, width: float = 60, align_right: bool = True):
-    ConfidenceBall.__init__(self, demo=demo)
+  def __init__(self, radius: float=24, width: float = 60, align_right: bool = True):
+    ConfidenceBall.__init__(self)
+    # BluePilot: rest below zero confidence while disengaged (upstream rests at 0); _render maps [-0.5, 1]
+    self._confidence_filter.x = -0.5
     self._align_right = align_right
     self._width = width
     self._status_dot_radius = radius
@@ -20,7 +23,10 @@ class ConfidenceBallBP(ConfidenceBall):
     return bool(self._params.get("BPShowMadsBeam", return_default=True))
 
   def _update_state(self):
-    super()._update_state()
+    if ui_state.status == UIStatus.DISENGAGED:
+      self._confidence_filter.update(-0.5)
+    else:
+      super()._update_state()
     self._param_counter += 1
     if self._param_counter >= 60:
       self._param_counter = 0
@@ -83,10 +89,10 @@ class ConfidenceBallBP(ConfidenceBall):
     mads_status = ui_state.status in (UIStatus.LAT_ONLY, UIStatus.LONG_ONLY)
 
     # confidence zones; with the beam off, MADS colors the ball as sunnypilot does
-    if mads_status and not self._show_mads_beam and not self._demo:
-      top_dot_color = bottom_dot_color = self.get_lat_long_dot_color()
+    if mads_status and not self._show_mads_beam:
+      top_dot_color = bottom_dot_color = self.MADS_DOT_COLORS[ui_state.status]
 
-    elif mads_status or ui_state.status == UIStatus.ENGAGED or self._demo:
+    elif mads_status or ui_state.status == UIStatus.ENGAGED:
       if self._confidence_filter.x > 0.5:
         top_dot_color = rl.Color(0, 255, 204, 255)
         bottom_dot_color = rl.Color(0, 255, 38, 255)
@@ -114,7 +120,7 @@ class ConfidenceBallBP(ConfidenceBall):
 
     # MADS beam (teal bar) only when LAT_ONLY or LONG_ONLY; no bar when ENGAGED
     if mads_status and self._show_mads_beam:
-      color = self.get_lat_long_dot_color()
+      color = self.MADS_DOT_COLORS[ui_state.status]
       color = rl.Color(color.r, color.g, color.b, 150)  # Set alpha for faded background
       self.draw_mads_beam(int(content_rect.x),
                           int(content_rect.y),
@@ -126,14 +132,14 @@ class ConfidenceBallBP(ConfidenceBall):
                       top_dot_color, bottom_dot_color)
 
   def _draw_circle(self, cx: float, cy: float, radius: float, top: rl.Color, bottom: rl.Color):
-    """Use GPU shader for smooth anti-aliased circle on TICI's larger display."""
+    """Gradient circle, top color to bottom color."""
     draw_shader_circle_gradient(cx, cy, radius, top, bottom)
 
 
 class ConfidenceBallMiciBP(ConfidenceBallBP):
-  BALL_WIDTH = 60
-  def __init__(self, demo: bool = False):
-    ConfidenceBallBP.__init__(self, demo=demo, radius=24, width=self.BALL_WIDTH, align_right=False)
+  BALL_WIDTH = SIDE_PANEL_WIDTH  # the beam fills the side panel the road view gives the ball
+  def __init__(self):
+    ConfidenceBallBP.__init__(self, radius=24, width=self.BALL_WIDTH, align_right=False)
 
 TICI_CONFIDENCE_BALL_R = 50
 TICI_CONFIDENCE_BALL_MARGIN = 5
@@ -141,5 +147,5 @@ TICI_CONFIDENCE_BALL_W = TICI_CONFIDENCE_BALL_R * 2 + TICI_CONFIDENCE_BALL_MARGI
 
 class ConfidenceBallTiciBP(ConfidenceBallBP):
   BALL_WIDTH = TICI_CONFIDENCE_BALL_W
-  def __init__(self, demo: bool = False):
-    ConfidenceBallBP.__init__(self, demo=demo, radius=TICI_CONFIDENCE_BALL_R, width=self.BALL_WIDTH, align_right=False)
+  def __init__(self):
+    ConfidenceBallBP.__init__(self, radius=TICI_CONFIDENCE_BALL_R, width=self.BALL_WIDTH, align_right=False)

@@ -5,7 +5,7 @@ the comma 3X's road view (scale 1) and the comma four's (MICI_SCALE). What it sh
 update() once a frame, before anything that gives way to the badge (the comma four's model-source icon); then
 draw(right, bottom) at the corner the view picks (the comma four's sits above its torque bar).
 """
-import pyray as rl
+import raylib_nb as rl
 
 from openpilot.selfdrive.ui.bp.lib.egpu_badge import Badge, BadgeReader, Level
 from openpilot.system.ui.lib.application import gui_app, FontWeight

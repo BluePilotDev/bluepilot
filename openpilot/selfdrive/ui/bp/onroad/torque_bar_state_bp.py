@@ -1,5 +1,6 @@
 import numpy as np
 from opendbc.car import ACCELERATION_DUE_TO_GRAVITY
+from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.selfdrive.ui.ui_state import ui_state
 
 
@@ -16,6 +17,7 @@ class TorqueBarStateBP:
 
   roll_compensation_max_weight = ROLL_COMPENSATION_MAX_WEIGHT
   default_max_lateral_accel = DEFAULT_MAX_LAT_ACCEL_BP
+  _torque_filter: FirstOrderFilter  # the renderer's (declaration only)
 
   def _update_torque_filter_bp(self) -> None:
     if ui_state.sm['controlsState'].lateralControlState.which() == 'angleState':

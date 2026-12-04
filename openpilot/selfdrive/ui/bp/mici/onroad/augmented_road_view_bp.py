@@ -1,5 +1,6 @@
-import pyray as rl
+import raylib_nb as rl
 from opendbc.car.structs import car
+from openpilot.cereal import log
 from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.common.params import Params
 from openpilot.system.ui.lib.application import gui_app
@@ -15,6 +16,7 @@ from openpilot.selfdrive.ui.bp.lib.dm_icon_style import DMIconStyle
 from openpilot.selfdrive.ui.bp.mici.onroad.complication import MiciComplication, ComplicationType, FONT_SIZE as COMPLICATION_FONT_SIZE
 from openpilot.selfdrive.ui.bp.onroad.egpu_badge_bp import EgpuBadgeBP, MICI_SCALE as EGPU_BADGE_SCALE
 from openpilot.selfdrive.ui.bp.mici.onroad.confidence_ball_bp import ConfidenceBallMiciBP
+from openpilot.selfdrive.ui.bp.mici.onroad.long_indicator_bp import LongIndicatorBP
 from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus
 from openpilot.selfdrive.ui.bp.lib.ui_debug_logger import bp_ui_log
 # BluePilot: swipe-down shortcut to lateral debug screen
@@ -88,7 +90,12 @@ def egpu_badge_corner(rect: rl.Rectangle, complication_on: bool) -> tuple[float,
 class MiciAugmentedRoadViewBP(MiciCameraViewBP, AugmentedRoadView, BlindspotRendererMixin):
   """BluePilot MICI AugmentedRoadView with blindspot indicators, BP HUD, and complication."""
 
+  # the BP HUD set in __init__, typed so its BP attributes resolve
+  _hud_renderer: MiciHudRendererBP
+
   BLIND_SPOT_WIDTH = 125  # Narrower for MICI's smaller screen
+  # the BP renderer set in __init__, typed so its BP methods resolve
+  _model_renderer: ModelRendererBP
 
   def __init__(self, *args, **kwargs):
     super().__init__(*args, **kwargs)
@@ -107,6 +114,7 @@ class MiciAugmentedRoadViewBP(MiciCameraViewBP, AugmentedRoadView, BlindspotRend
 
     # BluePilot: Add lead car complication widget
     self._complication = MiciComplication()
+    self._long_indicator = LongIndicatorBP()
 
     # BluePilot: external GPU badge (chestnut, JetLink), right side above the torque bar (BPEgpuBadge)
     self._egpu_badge = EgpuBadgeBP(EGPU_BADGE_SCALE)
@@ -139,12 +147,11 @@ class MiciAugmentedRoadViewBP(MiciCameraViewBP, AugmentedRoadView, BlindspotRend
     if not self._swipe_detector.interacting():
       super()._handle_mouse_release(mouse_pos)
 
-  def _update_state(self):
-    super()._update_state()
-    # BluePilot: refresh cached settings on MiciCameraViewBP's 60-frame tick (its counter was just reset)
-    if self._bp_camera_param_counter == 0:
-      self._hide_onroad_fade = self._bp_params.get_bool("mici_hide_onroad_fade")
-      self._hide_onroad_border = self._bp_params.get_bool("BPHideOnroadBorder")
+  def _refresh_bp_params(self):
+    # BluePilot: cached settings, refreshed on MiciCameraViewBP's 60-frame tick
+    super()._refresh_bp_params()
+    self._hide_onroad_fade = self._bp_params.get_bool("mici_hide_onroad_fade")
+    self._hide_onroad_border = self._bp_params.get_bool("BPHideOnroadBorder")
 
   def _render_egpu_badge(self) -> None:
     """The external GPU badge at the road view's right edge, clear of the torque bar and the lower-right display."""
@@ -164,10 +171,10 @@ class MiciAugmentedRoadViewBP(MiciCameraViewBP, AugmentedRoadView, BlindspotRend
   def _render(self, rect):
     """Override render to place confidence ball on left, offset driver state, and conditionally hide border."""
     bp_ui_log.tick()  # refresh BPUIDebugLog enabled state (mirrors TICI; MICI had no tick, so the toggle was inert)
-    # Draw text if not onroad (upstream)
+    # Draw text if not onroad (upstream's text, which is a label and a sublabel now; no side panel on the left here)
     if not ui_state.started:
       rl.draw_rectangle_rec(self.rect, rl.BLACK)
-      self._offroad_label.render(self._rect)
+      self._render_offroad_text(self._rect)
       return
 
     self._switch_stream_if_needed(ui_state.sm)
@@ -205,7 +212,7 @@ class MiciAugmentedRoadViewBP(MiciCameraViewBP, AugmentedRoadView, BlindspotRend
       self._model_renderer.prepare_projection(self._content_rect)
       self._rad_racer_theme.render_background(self._content_rect, self._model_renderer)
     elif _scene is not None:
-      _scene.draw_background(self._content_rect, getattr(self, "_bp_hide_camera_view", False))
+      _scene.draw_background(self._content_rect, self._bp_hide_camera_view)
 
     # Model overlays
     self._model_renderer.render(self._content_rect)
@@ -225,7 +232,9 @@ class MiciAugmentedRoadViewBP(MiciCameraViewBP, AugmentedRoadView, BlindspotRend
     self._driver_state_renderer.set_should_draw(should_draw_dmoji)
     self._driver_state_renderer.set_position(self._rect.x + 16, self._rect.y + 10)
     self._driver_state_renderer.render()
-    self._long_indicator.set_should_draw(not self._hud_renderer.drawing_top_icons())  # upstream
+    # hidden under alerts and the set speed (7.1)
+    self._long_indicator.set_should_draw(not self._hud_renderer.drawing_top_icons() and
+                                         ui_state.sm['selfdriveState'].alertSize == log.SelfdriveState.AlertSize.none)
     self._long_indicator.render(self._content_rect)
 
     # HUD and alerts
@@ -236,7 +245,7 @@ class MiciAugmentedRoadViewBP(MiciCameraViewBP, AugmentedRoadView, BlindspotRend
     # hero_y_scale lifts the mascot above the MICI fade band + torque bar.
     if _scene is not None and not _rad_racer:
       _scene.hero_y_scale = 0.90
-      _scene.draw_foreground(self._content_rect, getattr(self, "_bp_hide_camera_view", False))
+      _scene.draw_foreground(self._content_rect, self._bp_hide_camera_view)
     # BluePilot: the external GPU badge, under alerts; while shown it stands in for the HUD's chestnut icon
     self._render_egpu_badge()
     self._alert_renderer.render(self._content_rect)

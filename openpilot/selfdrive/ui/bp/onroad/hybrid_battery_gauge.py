@@ -8,7 +8,7 @@ Displays a horizontal battery gauge with:
 - Color coding: Green for charging (positive amps), Red for discharging (negative amps)
 """
 import traceback
-import pyray as rl
+import raylib_nb as rl
 from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.selfdrive.ui.sunnypilot.onroad.developer_ui import get_bottom_dev_ui_offset
 from openpilot.selfdrive.ui.ui_state import ui_state
@@ -110,8 +110,8 @@ class HybridBatteryGauge(Widget):
         bp_ui_log.visibility("HybridBattery", False, reason="no_recv_frame")
         return False
       recv_frame = sm.recv_frame["carStateBP"]
-      if recv_frame < ui_state.started_frame:
-        bp_ui_log.visibility("HybridBattery", False, reason=f"stale_frame recv={recv_frame} started={ui_state.started_frame}")
+      if recv_frame < ui_state._started_frame:
+        bp_ui_log.visibility("HybridBattery", False, reason=f"stale_frame recv={recv_frame} started={ui_state._started_frame}")
         return False
       car_state_bp = sm['carStateBP']
       available = car_state_bp.hybridBattery.dataAvailable
@@ -173,7 +173,7 @@ class HybridBatteryGauge(Widget):
 
     return width_scale * size_scale
 
-  def render(self, rect: rl.Rectangle = None, left_offset: int = 0, y_offset: float = 0.0) -> bool | int | None:
+  def render(self, rect: rl.Rectangle | None = None, left_offset: float = 0, y_offset: float = 0.0) -> bool | int | None:
     """Override render to accept left_offset and y_offset parameters."""
     if rect is not None:
       self.set_rect(rect)
@@ -183,7 +183,7 @@ class HybridBatteryGauge(Widget):
     self._draw_background_flag = True
     return super().render(rect)
 
-  def render_at(self, rect: rl.Rectangle, left_offset: int = 0, draw_background: bool = True,
+  def render_at(self, rect: rl.Rectangle, left_offset: float = 0, draw_background: bool = True,
                 x_offset: float = 0.0, y_offset: float = 0.0) -> None:
     """Render at specified rect with optional background control for shared container."""
     if rect is not None:
@@ -196,7 +196,7 @@ class HybridBatteryGauge(Widget):
     if self._should_render():
       self._render(rect)
 
-  def get_bounding_rect(self, rect: rl.Rectangle, left_offset: int = 0,
+  def get_bounding_rect(self, rect: rl.Rectangle, left_offset: float = 0,
                        x_offset: float = 0.0, y_offset: float = 0.0):
     """Return the background box rect if gauge would be visible, else None.
 

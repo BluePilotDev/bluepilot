@@ -7,7 +7,7 @@ header matching the old Qt OffroadHomeSP layout.
 
 import os
 import time
-import pyray as rl
+import raylib_nb as rl
 from collections.abc import Callable
 
 from openpilot.selfdrive.ui.layouts.home import HomeLayout, HomeLayoutState, HEAD_BUTTON_FONT_SIZE, SPACING

@@ -38,6 +38,7 @@ concurrency:
 env:
   CI: 1
   PYTHONPATH: ${{ github.workspace }}
+  RAYLIB_BACKEND: headless  # the Driving Models tests import the UI; raylib_nb needs no display this way (as tests.yaml)
 
 jobs:
   jetlink:
