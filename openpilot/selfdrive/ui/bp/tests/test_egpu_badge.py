@@ -144,7 +144,7 @@ class TestBadgeReader(unittest.TestCase):
     self.state = mock.patch.object(egpu_badge.ui_state, 'chestnut_state', mock.Mock(value='active'), create=True)
     self.state.start()
     self.addCleanup(self.state.stop)
-    self.reader._read_telemetry = lambda: WORKING  # ty: ignore[invalid-assignment]  # no chestnutState socket here
+    self.reader._read_telemetry = lambda: WORKING  # no chestnutState socket here
 
   def test_chestnut_badge_and_params_on_a_timer(self):
     self.assertEqual(self.reader.update(), Badge(Level.GOOD, "142W", "71°"))

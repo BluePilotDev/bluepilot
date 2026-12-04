@@ -544,6 +544,7 @@ def main() -> None:
     packs = sorted(theme_pack.list_packs())
     defaults = {k: params.get(k) for k in DISPLAY_PARAMS}
     from opendbc.car.structs import car
+    had_chestnut = [False]  # the last case drove with a chestnut
     for name, case_params, opts, required in onroad_cases(FAMILY, packs):
       def run(case_params=case_params, opts=opts, required=required):
         for k, v in defaults.items():
@@ -557,10 +558,12 @@ def main() -> None:
         put("CarParams", cp.to_bytes())
         put("CarParamsPersistent", cp.to_bytes())
         reset_theme_caches()
-        # ui_state picks up the chestnut (or its absence) only offroad: pass through offroad first, so a case with a
-        # chestnut does not leave one behind for the next
-        feed(build_messages({**opts, "started": False}))
-        ui_state.update()
+        # ui_state picks up the chestnut (or its absence) only offroad: pass through offroad first when a case adds a
+        # chestnut or the last one left one behind (other cases stay onroad: the long indicator counts from the start)
+        if opts.get("chestnut") or had_chestnut[0]:
+          feed(build_messages({**opts, "started": False}))
+          ui_state.update()
+        had_chestnut[0] = bool(opts.get("chestnut"))
         msgs = build_messages(opts)
         feed(msgs)
         ui_state.update_params()
