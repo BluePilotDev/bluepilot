@@ -110,10 +110,15 @@ class BluePilotLayout(Widget):
       ("custom_profile_curv", self._custom_profile),
       ("enable_lane_positioning_ang", self._enable_lane_positioning_ang),
       ("enable_lane_full_mode_ang", self._enable_lane_full_mode_ang),
+      ("BPHighwaySmoothing", self._highway_smoothing),
       ("disable_BP_lat_UI", self._disable_BP_lat),
       ("disable_BP_long_UI", self._disable_BP_long),
       ("disable_downhill_comp_UI", self._disable_dowhill_comp),
+      ("BPLongRegenBlend", self._regen_blend),
+      ("BPSoftApproach", self._soft_approach),
+      ("BPSmoothFollow", self._smooth_follow),
       ("disable_ford_radar_UI", self._disable_ford_radar),
+      ("BPRawRadar", self._raw_radar),
       ("BpShowLateralControl", self._show_lateral_control),
       ("BPUIDebugLog", self._ui_debug_log),
       (jetlink_settings.CHARGE_PHONE_PARAM, self._jetlink_charge_phone),
@@ -613,6 +618,26 @@ class BluePilotLayout(Widget):
       icon="chffr_wheel.png"
     )
 
+    # Highway smoothing (opendbc/sunnypilot/car/ford/highway_smoothing_bp.py)
+    self._highway_smoothing = toggle_item(
+      lambda: tr("Highway Smoothing"),
+      lambda: tr("Above 40 mph, damp the small, quick steering corrections that make the car weave on a straight road. " +
+                 "Real curves, lane changes, blinkers and your own steering are not smoothed. Adds a little lag to small corrections."),
+      initial_state=self._safe_get_bool(self._params, "BPHighwaySmoothing"),
+      callback=lambda state: self._toggle_callback(state, "BPHighwaySmoothing"),
+      icon="chffr_wheel.png"
+    )
+    self._highway_smoothing_gain = float_control_item(
+      lambda: tr("Highway Smoothing Strength"),
+      lambda: tr("0.1 = strongest smoothing, 1.0 = none. Start at 0.7 and lower it if the weave remains."),
+      param="BPHighwaySmoothingGain",
+      min_value=0.1,
+      max_value=1.0,
+      step=0.05,
+      enabled=lambda: self._safe_get_bool(self._params, "BPHighwaySmoothing"),
+      icon="chffr_wheel.png"
+    )
+
     # Lane centering trim — angle mode's "advanced lane positioning" (curvature-domain trim,
     # see lane_center_trim.py). Mirrors the curv-mode items below, one-to-one, but scoped to
     # its own _ang params.
@@ -671,6 +696,31 @@ class BluePilotLayout(Widget):
       icon="chffr_wheel.png"
     )
 
+    # Regen coasting: gentle decel via regen (stock-like), brake flag only for real braking
+    self._regen_blend = toggle_item(
+      lambda: tr("Regen Coasting (Stock-Like Decel)"),
+      lambda: tr("Slow with regen like stock Ford ACC and use the friction brakes only for firmer braking. Turning it on takes effect after a restart."),
+      initial_state=self._safe_get_bool(self._params, "BPLongRegenBlend"),
+      callback=lambda state: self._toggle_callback(state, "BPLongRegenBlend"),
+      icon="chffr_wheel.png"
+    )
+
+    self._soft_approach = toggle_item(
+      lambda: tr("Soft Highway Approach"),
+      lambda: tr("On the highway, ease toward a far slower car with the decel the time to impact needs plus a margin, instead of braking hard for the following gap. Emergencies are unchanged."),  # noqa: E501
+      initial_state=self._safe_get_bool(self._params, "BPSoftApproach"),
+      callback=lambda state: self._toggle_callback(state, "BPSoftApproach"),
+      icon="chffr_wheel.png"
+    )
+
+    self._smooth_follow = toggle_item(
+      lambda: tr("Smooth Following (Closer Gap)"),
+      lambda: tr("Behind a car that speeds up and slows down (a bus), follow its average speed instead of every wobble, and keep a slightly closer follow time. Hard braking and cut-ins are unchanged."),  # noqa: E501
+      initial_state=self._safe_get_bool(self._params, "BPSmoothFollow"),
+      callback=lambda state: self._toggle_callback(state, "BPSmoothFollow"),
+      icon="chffr_wheel.png"
+    )
+
     # Disable downhill compensation toggle
     self._disable_dowhill_comp = toggle_item(
       lambda: tr("Disable Downhill Compensation"),
@@ -686,6 +736,17 @@ class BluePilotLayout(Widget):
       lambda: tr("Ignore the vehicle radar and drive leads exclusively from the vision model. Requires reboot."),
       initial_state=self._safe_get_bool(self._params, "disable_ford_radar_UI"),
       callback=lambda state: self._toggle_callback(state, "disable_ford_radar_UI"),
+      icon="chffr_wheel.png"
+    )
+
+    # Raw Delphi radar for CAN-FD Fords (bluepilot/selfdrive/controls/radar)
+    self._raw_radar = toggle_item(
+      lambda: tr("Full Radar Tracking (CAN-FD Fords)"),
+      lambda: tr("Track every radar return, not just the one object Ford's collision system picks, so stopped cars ahead are seen " +
+                 "sooner and braking starts earlier and gentler. Mach-E, F-150, Lightning and Ranger. Ignored when Ford radar is " +
+                 "disabled. Takes effect on the next drive."),
+      initial_state=self._safe_get_bool(self._params, "BPRawRadar"),
+      callback=lambda state: self._toggle_callback(state, "BPRawRadar"),
       icon="chffr_wheel.png"
     )
 
@@ -768,6 +829,8 @@ class BluePilotLayout(Widget):
       self._low_speed_curv_factor,
       self._high_speed_curv_factor,
       self._high_speed_dampening,
+      self._highway_smoothing,
+      self._highway_smoothing_gain,
       self._lane_change_factor_high_ang,
       self._enable_lane_positioning_ang,
       self._enable_lane_full_mode_ang,
@@ -857,8 +920,12 @@ class BluePilotLayout(Widget):
       ]) +
       _section(tr("Longitudinal Tuning"), tr("BP long control, downhill, radar"), "icons/speed_limit.png", [
         self._disable_BP_long,
+        self._regen_blend,
+        self._soft_approach,
+        self._smooth_follow,
         self._disable_dowhill_comp,
         self._disable_ford_radar,
+        self._raw_radar,
       ]) +
       lateral_section +
       _section(tr("JetLink"), tr("Big model on a USB-C computer"), "icons/link.png", [
@@ -1039,12 +1106,11 @@ class BluePilotLayout(Widget):
     self._hybrid_gauge_style_btn.action_item.set_selected_button(style_idx)
     plat_idx = PrimaryLateralControl(ui_state.params.get("FordPrefLateralControl", return_default=True) or 0)
     self._primary_lateral_control_btn.action_item.set_selected_button(plat_idx)
-    custom_prof = fresh["custom_profile_curv"] if "custom_profile_curv" in fresh else self._safe_get_bool(ui_state.params, "custom_profile_curv")
-    lane_pos = (fresh["enable_lane_positioning_curv"] if "enable_lane_positioning_curv" in fresh
-                else self._safe_get_bool(ui_state.params, "enable_lane_positioning_curv"))
-    lane_pos_ang = (fresh["enable_lane_positioning_ang"] if "enable_lane_positioning_ang" in fresh
-                    else self._safe_get_bool(ui_state.params, "enable_lane_positioning_ang"))
-    pause_lc = fresh["BlinkerPauseLaneChange"] if "BlinkerPauseLaneChange" in fresh else self._safe_get_bool(ui_state.params, "BlinkerPauseLaneChange")
+    custom_prof = fresh.get("custom_profile_curv") if "custom_profile_curv" in fresh else self._safe_get_bool(ui_state.params, "custom_profile_curv")
+    lane_pos = fresh.get("enable_lane_positioning_curv") if "enable_lane_positioning_curv" in fresh else self._safe_get_bool(ui_state.params, "enable_lane_positioning_curv")  # noqa: E501
+    lane_pos_ang = fresh.get("enable_lane_positioning_ang") if "enable_lane_positioning_ang" in fresh else self._safe_get_bool(ui_state.params, "enable_lane_positioning_ang")  # noqa: E501
+    hw_smooth = fresh.get("BPHighwaySmoothing") if "BPHighwaySmoothing" in fresh else self._safe_get_bool(ui_state.params, "BPHighwaySmoothing")
+    pause_lc = fresh.get("BlinkerPauseLaneChange") if "BlinkerPauseLaneChange" in fresh else self._safe_get_bool(ui_state.params, "BlinkerPauseLaneChange")
     is_angle = (plat_idx == PrimaryLateralControl.angle)
     is_curv = not is_angle
     # Lane changes on the cluster need the BlueCruise UI
@@ -1056,6 +1122,8 @@ class BluePilotLayout(Widget):
     self._low_speed_curv_factor.action_item.set_enabled(is_angle)
     self._high_speed_curv_factor.action_item.set_enabled(is_angle)
     self._high_speed_dampening.action_item.set_enabled(is_angle)
+    self._highway_smoothing.action_item.set_enabled(is_angle)
+    self._highway_smoothing_gain.action_item.set_enabled(is_angle and hw_smooth)
     self._lane_change_factor_high_ang.action_item.set_enabled(is_angle)
     self._enable_lane_positioning_ang.action_item.set_enabled(is_angle)
     self._enable_lane_full_mode_ang.action_item.set_enabled(is_angle and lane_pos_ang and not self._blendful_locked)

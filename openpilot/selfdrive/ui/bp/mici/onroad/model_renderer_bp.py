@@ -16,10 +16,13 @@ from openpilot.selfdrive.ui.bp.lib.model_path_color_bp import (
   model_path_gradient,
   normalize_model_path_color,
 )
+# BluePilot: hatched blind spot lane (shared with the TICI renderer)
+from openpilot.selfdrive.ui.bp.onroad.blindspot_path import BlindspotPathMixin
 
-class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
+class ModelRendererBP(BlindspotPathMixin, RadRacerRoadMixin, ModelRenderer):
   def __init__(self):
     super().__init__()
+    self._init_blindspot_path()
     self._bp_params = Params()
     self._rainbow_v = 20
     self._disable_lane_line_status_color = self._bp_params.get_bool("BPDisableLaneLineStatusColor")
@@ -32,6 +35,12 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
     # BluePilot: BP 6.0 model-path color selector, including literal #RRGGBB values.
     self._model_path_color = normalize_model_path_color(self._bp_params.get(MODEL_PATH_COLOR_PARAM, return_default=True))
     self._custom_path_gradient = model_path_gradient(self._model_path_color)
+
+  def _render(self, rect: rl.Rectangle):
+    super()._render(rect)
+    # BluePilot: hatched blind spot lane on top of the road (the Rad Racer theme replaces the road)
+    if not self._rad_racer:
+      self._draw_blindspot_paths()
 
   def prepare_projection(self, rect: rl.Rectangle) -> None:
     """Set clip region so _map_to_screen works before render().
@@ -92,7 +101,7 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
     """Bottom-to-top path gradient from the active theme pack, or None.
 
     PathEdge tints the near end, Path carries the ribbon and fades out at the horizon —
-    same alpha profile as the stock throttle gradient so depth perception is unchanged.
+    same alpha profile as the stock path gradient so depth perception is unchanged.
     """
     if self._theme_pack is None:
       return None

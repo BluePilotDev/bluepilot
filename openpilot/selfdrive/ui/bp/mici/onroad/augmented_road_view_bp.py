@@ -14,6 +14,14 @@ from openpilot.selfdrive.ui.bp.mici.onroad.hud_renderer_bp import MiciHudRendere
 from openpilot.selfdrive.ui.bp.onroad.driver_state_bp import DriverStateRendererBP
 from openpilot.selfdrive.ui.bp.lib.dm_icon_style import DMIconStyle
 from openpilot.selfdrive.ui.bp.mici.onroad.complication import MiciComplication
+from openpilot.selfdrive.ui.bp.mici.onroad.egpu_watts_icon import EgpuWattsIcon
+from openpilot.selfdrive.ui.bp.mici.onroad.battery_temp_icon import BatteryTempIcon
+from openpilot.selfdrive.ui.bp.lib.egpu_link import EgpuLinkWatchdog
+from openpilot.bluepilot import jetlink_adapter
+from openpilot.selfdrive.ui.mici.widgets.dialog import BigConfirmationDialog
+from openpilot.system.ui.lib.multilang import tr
+from openpilot.common.swaglog import cloudlog
+from openpilot.selfdrive.ui.bp.mici.onroad.alert_renderer_bp import MiciAlertRendererBP
 from openpilot.selfdrive.ui.bp.mici.onroad.confidence_ball_bp import ConfidenceBallMiciBP
 from openpilot.selfdrive.ui.bp.mici.onroad.long_indicator_bp import LongIndicatorBP
 from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus
@@ -30,6 +38,8 @@ MICI_BALL_BORDER_MARGIN = 25  # half of 50px MICI border thickness
 
 _SWIPE_DOWN_THRESHOLD = 80  # minimum downward travel (px) to trigger lateral debug
 
+
+PARAM_REFRESH_FRAMES = 60  # display params are re-read about once a second
 
 class _VerticalSwipeDetector(Widget):
   """Transparent overlay that detects swipe-down gestures.
@@ -80,6 +90,10 @@ class MiciAugmentedRoadViewBP(MiciCameraViewBP, AugmentedRoadView, BlindspotRend
     super().__init__(*args, **kwargs)
     self._init_blindspot()
     self._bp_params = Params()
+    # display toggles, re-read about once a second (PARAM_REFRESH_FRAMES) rather than every frame
+    self._hide_fade = False
+    self._hide_border = False
+    self._param_frame_counter = PARAM_REFRESH_FRAMES
     self._fade_alpha_filter = FirstOrderFilter(0, 0.1, 1 / gui_app.target_fps)
     self._hide_onroad_fade = self._bp_params.get_bool("mici_hide_onroad_fade")
     self._hide_onroad_border = self._bp_params.get_bool("BPHideOnroadBorder")
@@ -94,6 +108,14 @@ class MiciAugmentedRoadViewBP(MiciCameraViewBP, AugmentedRoadView, BlindspotRend
     # BluePilot: Add lead car complication widget
     self._complication = MiciComplication()
     self._long_indicator = LongIndicatorBP()
+    # BluePilot: eGPU badge with live wattage, upper right above the complication
+    self._egpu_icon = EgpuWattsIcon()
+    # BluePilot: HV battery temperature icon on the left edge, between the DM ring and the steering wheel
+    self._battery_temp_icon = BatteryTempIcon()
+    # BluePilot: offer a reboot (parked) when the eGPU came up missing or below SuperSpeed
+    self._egpu_link = EgpuLinkWatchdog()
+    # BluePilot: alert text steps around the eGPU badge
+    self._alert_renderer = MiciAlertRendererBP()
 
     self._model_renderer = ModelRendererBP()
     self._lat_debug: LateralDebugMici | None = None
@@ -101,6 +123,33 @@ class MiciAugmentedRoadViewBP(MiciCameraViewBP, AugmentedRoadView, BlindspotRend
 
     # BluePilot: Rad Racer 8-bit theme (MICI-scaled; no gauge cluster on the small screen)
     self._rad_racer_theme = RadRacerThemeMici()
+
+  def _refresh_display_params(self):
+    self._param_frame_counter += 1
+    if self._param_frame_counter >= PARAM_REFRESH_FRAMES:
+      self._param_frame_counter = 0
+      self._hide_fade = self._bp_params.get_bool("mici_hide_onroad_fade")
+      self._hide_border = self._bp_params.get_bool("BPHideOnroadBorder")
+
+  def _check_egpu_link(self):
+    try:
+      sm = ui_state.sm
+      # a JetLink host on the port is not a missing Chestnut
+      compiled = ui_state.chestnut_compiled and not jetlink_adapter.link_on()
+      problem = self._egpu_link.update(ui_state.started, sm['deviceState'].usbState, compiled,
+                                       ui_state.chestnut_active, sm['carState'])
+    except Exception:
+      cloudlog.exception("bp egpu link check failed")
+      return
+    if problem is None:
+      return
+    icon = gui_app.texture("icons_mici/settings/device/reboot.png", 64, 64)
+    # the main layout pops this when the car leaves standstill
+    # short title: the slider fits ~3 short lines; the full detail goes to the log
+    title = tr("eGPU not found. reboot to fix?") if problem == "missing" else tr("eGPU slow. reboot to fix?")
+    gui_app.push_widget(BigConfirmationDialog(
+      title, icon,
+      confirm_callback=lambda: self._bp_params.put_bool("DoReboot", True, block=False)))
 
   def _on_swipe_down(self):
     if not ui_state.is_onroad():
@@ -140,6 +189,7 @@ class MiciAugmentedRoadViewBP(MiciCameraViewBP, AugmentedRoadView, BlindspotRend
   def _render(self, rect):
     """Override render to place confidence ball on left, offset driver state, and conditionally hide border."""
     bp_ui_log.tick()  # refresh BPUIDebugLog enabled state (mirrors TICI; MICI had no tick, so the toggle was inert)
+    self._check_egpu_link()  # BluePilot: runs offroad too (the eGPU reboot offer is for a parked car)
     # Draw text if not onroad (upstream's text, which is a label and a sublabel now; no side panel on the left here)
     if not ui_state.started:
       rl.draw_rectangle_rec(self.rect, rl.BLACK)
@@ -215,6 +265,7 @@ class MiciAugmentedRoadViewBP(MiciCameraViewBP, AugmentedRoadView, BlindspotRend
     if _scene is not None and not _rad_racer:
       _scene.hero_y_scale = 0.90
       _scene.draw_foreground(self._content_rect, self._bp_hide_camera_view)
+    self._alert_renderer.set_reserved_right(self._egpu_icon.reserved_right())
     self._alert_renderer.render(self._content_rect)
     self._hud_renderer.render(self._content_rect)
 
@@ -232,6 +283,9 @@ class MiciAugmentedRoadViewBP(MiciCameraViewBP, AugmentedRoadView, BlindspotRend
 
     # BluePilot: Lead car complication widget
     self._complication.render(self._content_rect)
+    self._egpu_icon.render(self._content_rect)
+    self._battery_temp_icon.set_hud_busy(self._hud_renderer.drawing_top_icons())
+    self._battery_temp_icon.render(self._content_rect)
 
     if show_navigation:  # upstream: the navigation panel takes the confidence ball's place
       self._navigation.render(rl.Rectangle(self._content_rect.x + self._content_rect.width, self.rect.y, PANEL_WIDTH, self.rect.height))

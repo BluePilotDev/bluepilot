@@ -49,14 +49,17 @@ MINIMAL_VIEW_NEUTRAL_LANE_COLOR = rl.Color(185, 205, 225, 255)
 from openpilot.selfdrive.ui.bp.onroad.rad_racer_road import (
   RadRacerRoadMixin, RAD_RACER_ROAD_EDGE_WIDTH, RAD_RACER_DASH_LEN_M, RAD_RACER_GAP_LEN_M,
 )
+# BluePilot: hatched blind spot lane (shared with the MICI renderer)
+from openpilot.selfdrive.ui.bp.onroad.blindspot_path import BlindspotPathMixin
 
 
-class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
+class ModelRendererBP(BlindspotPathMixin, RadRacerRoadMixin, ModelRenderer):
   """BluePilot ModelRenderer with enhanced lane lines, path smoothing, and radar overlay."""
   chevron_metrics: ChevronMetricsBP
 
   def __init__(self):
     super().__init__()
+    self._init_blindspot_path()
     self._bp_params = Params()
     self._rainbow_v = 1.0
 
@@ -203,6 +206,9 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
     self._draw_lane_lines()
     self._draw_path()
     self.blendful.draw(self._rect)  # sunnypilot's lane-center line, as upstream's _render draws it
+    # BluePilot: hatched blind spot lane on top of the road (the Rad Racer theme replaces the road)
+    if not self._rad_racer:
+      self._draw_blindspot_paths()
 
     # BluePilot: In Rad Racer theme, leads are drawn as sprites by RadRacerTheme
     if render_lead_indicator and radar_state and not self._rad_racer:
@@ -538,7 +544,7 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
     if ui_state.rainbow_path:
       draw_rainbow_polygon(self._rect, self._path.projected_points, rainbow_v=self._rainbow_v)
     elif (themed_gradient := self._themed_path_gradient()) is not None:
-      # BluePilot: theme pack path colors replace the throttle/no-throttle gradient
+      # BluePilot: theme pack path colors replace the stock path gradient
       draw_polygon(self._rect, self._path.projected_points, gradient=themed_gradient)
     elif self._custom_path_gradient is not None:
       draw_polygon(self._rect, self._path.projected_points, gradient=self._custom_path_gradient)
