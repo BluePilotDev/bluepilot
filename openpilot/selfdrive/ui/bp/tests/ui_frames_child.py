@@ -75,6 +75,27 @@ COUNTED = {
     ("openpilot.selfdrive.ui.bp.onroad.rad_racer_theme", "RadRacerTheme", "render_foreground"),
     ("openpilot.selfdrive.ui.bp.onroad.blindspot_renderer", "BlindspotRendererMixin", "_draw_blindspot_screen_edges"),
     ("openpilot.selfdrive.ui.bp.mici.onroad.confidence_ball_bp", "ConfidenceBallBP", "draw_mads_beam"),
+    # the power-flow gauge's two drawings (its _render runs every frame and returns early when the gauge is off)
+    ("openpilot.selfdrive.ui.bp.mici.onroad.powerflow_gauge", "MiciPowerflowGauge", "draw_vertical_gauge"),
+    ("openpilot.selfdrive.ui.bp.mici.onroad.powerflow_gauge", "MiciPowerflowGauge", "draw_circular_gauge"),
+  ],
+}
+
+# The torque bar's draw methods run every frame and return early (3X: setting off, faded out) or draw transparent
+# (comma four: disengaged), so each counts only its draws with a visible color: (module, class, method, label,
+# module holding the draw calls, the draw calls).
+TORQUE_BAR_DRAWS = {
+  "tici": [
+    ("openpilot.selfdrive.ui.bp.onroad.torque_bar_renderer_bp", "TorqueBarRendererBP", "render", "torque bar arc drawn",
+     "openpilot.selfdrive.ui.bp.onroad.torque_bar_renderer_bp", ("draw_polygon",)),
+    ("openpilot.selfdrive.ui.bp.onroad.torque_bar_renderer_bp", "TorqueBarRendererBP", "render_strip", "torque bar strip drawn",
+     "raylib_nb", ("draw_rectangle_rounded",)),
+    ("openpilot.selfdrive.ui.bp.onroad.torque_bar_renderer_bp", "TorqueBarRendererBP", "render_strip_arched",
+     "torque bar arched strip drawn", "openpilot.selfdrive.ui.bp.onroad.torque_bar_renderer_bp", ("draw_polygon",)),
+  ],
+  "mici": [  # upstream's drawing (TorqueBar._render), with BluePilot's torque math
+    ("openpilot.selfdrive.ui.bp.mici.onroad.torque_bar_bp", "TorqueBarBP", "_render", "torque bar drawn",
+     "openpilot.selfdrive.ui.mici.onroad.torque_bar", ("draw_polygon",)),
   ],
 }
 
@@ -83,7 +104,8 @@ DISPLAY_PARAMS = ("FordPrefShowRadarLeadOverlay", "BPThemePack", "BPThemeAutoSea
                   "BPSteeringWheelIconStyle", "BPAnimateSteeringWheel", "BpShowLateralControl", "BlindSpot",
                   "ShowBlindspotOverlay", "ShowBrakeStatus", "BPRainbowLines", "BPHideCameraView", "BPHideOnroadBorder",
                   "mici_hide_onroad_fade", "FordPrefHybridBatteryStatus", "FordPrefHybridPowerFlow", "FordPrefGaugeStyle", "RainbowMode",
-                  "NavigationEnabled", "NavDestination", "CustomModelPathColor", "BPShowMadsBeam")
+                  "NavigationEnabled", "NavDestination", "CustomModelPathColor", "BPShowMadsBeam", "TorqueBar",
+                  "FordPrefHybridPowerFlowAlternate")
 
 
 def onroad_cases(family: str, theme_packs: list[str]) -> list[tuple[str, dict, dict, list[str]]]:
@@ -92,14 +114,21 @@ def onroad_cases(family: str, theme_packs: list[str]) -> list[tuple[str, dict, d
   if family == "tici":
     hud = ["HudRendererBP._render", "SteeringWheelBP._render"]
     lead = ["ModelRendererBP._update_leads", "ChevronMetricsBP.draw_lead_status"]
+    hybrid = {"FordPrefHybridBatteryStatus": True, "FordPrefHybridPowerFlow": True}
     cases = [
-      ("defaults", {}, {}, model + hud + lead),
+      ("defaults", {}, {}, model + hud + lead + ["!torque bar arc drawn"]),
       ("lead overlay off, openpilot long", {"FordPrefShowRadarLeadOverlay": False}, {"op_long": True},
        model + hud + ["ModelRendererBP._update_leads", "ModelRendererBP._draw_lead_indicator", "ChevronMetricsBP.draw_lead_status"]),
       ("lead overlay on, openpilot long", {}, {"op_long": True}, model + hud + lead),
       ("hybrid gauges flat", {"FordPrefHybridBatteryStatus": True, "FordPrefHybridPowerFlow": True}, {"hybrid": True}, model + hud),
       ("hybrid gauges arched", {"FordPrefHybridBatteryStatus": True, "FordPrefHybridPowerFlow": True, "FordPrefGaugeStyle": 1},
        {"hybrid": True}, model + hud),
+      # with a hybrid gauge up the bar moves into the gauge container as a strip (flat) or an arc over the gauge (arched)
+      ("torque bar", {"TorqueBar": True}, {}, model + hud + ["torque bar arc drawn"]),
+      ("torque bar, hybrid gauges flat", {**hybrid, "TorqueBar": True}, {"hybrid": True},
+       model + hud + ["torque bar strip drawn", "!torque bar arc drawn"]),
+      ("torque bar, hybrid gauges arched", {**hybrid, "FordPrefGaugeStyle": 1, "TorqueBar": True}, {"hybrid": True},
+       model + hud + ["torque bar arched strip drawn", "!torque bar arc drawn"]),
     ]
   else:
     # the longitudinal indicator as 7.1 drew it: only engaged with openpilot longitudinal, in the camera view's left
@@ -108,7 +137,13 @@ def onroad_cases(family: str, theme_packs: list[str]) -> list[tuple[str, dict, d
     hud = ["MiciHudRendererBP._draw_steering_wheel", "HudRenderer._draw_model_source", "!long indicator off its column"]
     long_on = {"op_long": True, "set_speed_settled": True}
     cases = [
-      ("defaults", {}, {}, model + hud + ["!long indicator drawn"]),
+      # upstream's comma four bar ignores the TorqueBar setting: drawn while engaged either way
+      ("defaults", {}, {}, model + hud + ["!long indicator drawn", "torque bar drawn", "!MiciPowerflowGauge.draw_vertical_gauge"]),
+      ("torque bar", {"TorqueBar": True}, {}, model + hud + ["torque bar drawn"]),
+      ("hybrid power flow", {"FordPrefHybridPowerFlow": True}, {"hybrid": True},
+       model + hud + ["MiciPowerflowGauge.draw_vertical_gauge", "!MiciPowerflowGauge.draw_circular_gauge"]),
+      ("hybrid power flow, around the wheel", {"FordPrefHybridPowerFlow": True, "FordPrefHybridPowerFlowAlternate": True},
+       {"hybrid": True}, model + hud + ["MiciPowerflowGauge.draw_circular_gauge", "!MiciPowerflowGauge.draw_vertical_gauge"]),
       ("openpilot long", {}, long_on,
        model + hud + ["ModelRenderer._draw_lead_indicator", "long indicator drawn", "long indicator lead lit",
                       "!long indicator green car", "!long indicator green bars", "!long indicator bars blinked"]),
@@ -386,6 +421,9 @@ def main() -> None:
     # COUNTED wraps go on after the main layout exists, so module-level draw_polygon imports are all loaded
     for spec in COUNTED[FAMILY]:
       wrap(*spec)
+    for modname, clsname, meth, label, draw_modname, draw_names in TORQUE_BAR_DRAWS[FAMILY]:
+      count_visible_draws(getattr(importlib.import_module(modname), clsname), meth, label,
+                          importlib.import_module(draw_modname), draw_names, calls)
     renderer_module = importlib.import_module(
       "openpilot.selfdrive.ui.bp.onroad.model_renderer_bp" if FAMILY == "tici"
       else "openpilot.selfdrive.ui.bp.mici.onroad.model_renderer_bp"
@@ -690,6 +728,30 @@ def main() -> None:
   # and raylib's close_window log (flushed C stdout) would land on the same line
   print("RESULTS " + json.dumps(results), flush=True)
   rl.close_window()
+
+
+def count_visible_draws(owner, meth: str, label: str, module, names, calls) -> None:
+  """While owner.meth runs, count `label` for each call to one of `names` on `module` with a visible color (alpha > 0)."""
+  original = getattr(owner, meth)
+
+  def watched(*a, **k):
+    saved = {n: getattr(module, n) for n in names}
+
+    def watch(f):
+      def draw(*da, **dk):
+        colors = [c for v in (*da, *dk.values()) for c in (getattr(v, "colors", None) or [v])]  # a Gradient's too
+        if any(getattr(c, "a", 0) > 0 for c in colors):
+          calls[label] += 1
+        return f(*da, **dk)
+      return draw
+    for n, f in saved.items():
+      setattr(module, n, watch(f))
+    try:
+      return original(*a, **k)
+    finally:
+      for n, f in saved.items():
+        setattr(module, n, f)
+  setattr(owner, meth, watched)
 
 
 def jetlink_status(phase: str, **fields):
