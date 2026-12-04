@@ -23,7 +23,6 @@ import sys
 import time
 import signal
 import atexit
-from pathlib import Path
 from typing import override
 from datetime import datetime, timedelta, UTC
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -98,6 +97,8 @@ from bluepilot.backend.config import (
 # Core server components
 from bluepilot.backend.core import ServerState
 from bluepilot.backend.core import process_manager, lifecycle
+
+from bluepilot.backend.params.settings_panels import list_panels, portal_panels
 
 # Network utilities
 from bluepilot.backend.network import (
@@ -1961,82 +1962,22 @@ class WebRoutesHandler(BaseHTTPRequestHandler):
                 self.send_json_response(result)
 
             elif path == '/api/panels':
-                # List all available panel configurations
+                # List the settings panels (built from the Sunnylink settings schema)
                 try:
-                    panel_dir = Path(__file__).parent.parent.parent / 'selfdrive' / 'ui' / 'bluepilot' / 'menus'
-                    panel_files = sorted(panel_dir.glob('bp_*_panel.json'))
-
-                    # Exclude network panel as requested
-                    exclude_panels = ['bp_network_panel.json']
-
-                    # Define Qt settings order (matching selfdrive/ui/bluepilot/qt/offroad/settings.cc)
-                    panel_order = [
-                        'bp_device_panel',
-                        'bp_toggles_panel',
-                        'bp_steering_panel',
-                        'bp_cruise_panel',
-                        'bp_visuals_panel',
-                        'bp_display_panel',
-                        'bp_vehicle_panel',
-                        'bp_developer_panel',
-                    ]
-
-                    # Load panel data
-                    panel_data_map = {}
-                    for panel_file in panel_files:
-                        if panel_file.name in exclude_panels:
-                            continue
-
-                        try:
-                            with open(panel_file) as f:
-                                panel_data = json.load(f)
-                                panel_data_map[panel_file.stem] = {
-                                    'id': panel_file.stem,  # e.g., 'bp_device_panel'
-                                    'name': panel_data.get('menuName', panel_file.stem),
-                                    'description': panel_data.get('menuDescription', ''),
-                                    'icon': panel_data.get('menuIcon', '')
-                                }
-                        except Exception as e:
-                            logger.warning(f"Failed to load panel {panel_file.name}: {e}")
-
-                    # Sort panels according to Qt order
-                    panels = []
-                    for panel_id in panel_order:
-                        if panel_id in panel_data_map:
-                            panels.append(panel_data_map[panel_id])
-
-                    # Add any panels not in the order list (for extensibility)
-                    for panel_id, panel_info in panel_data_map.items():
-                        if panel_id not in panel_order:
-                            panels.append(panel_info)
-
-                    self.send_json_response({
-                        'success': True,
-                        'panels': panels
-                    })
+                    self.send_json_response({'success': True, 'panels': list_panels(portal_panels())})
                 except Exception as e:
                     logger.error(f"Error listing panels: {e}", exc_info=True)
                     self.send_json_response({'success': False, 'error': str(e)}, 500)
 
             elif path.startswith('/api/panels/'):
-                # Get specific panel configuration
+                # Get one settings panel configuration
                 panel_id = path.split('/api/panels/')[1].strip('/')
-
                 try:
-                    panel_dir = Path(__file__).parent.parent.parent / 'selfdrive' / 'ui' / 'bluepilot' / 'menus'
-                    panel_file = panel_dir / f'{panel_id}.json'
-
-                    if not panel_file.exists():
+                    panel = portal_panels().get(panel_id)
+                    if panel is None:
                         self.send_json_response({'success': False, 'error': 'Panel not found'}, 404)
                         return
-
-                    with open(panel_file) as f:
-                        panel_data = json.load(f)
-
-                    self.send_json_response({
-                        'success': True,
-                        'panel': panel_data
-                    })
+                    self.send_json_response({'success': True, 'panel': panel})
                 except Exception as e:
                     logger.error(f"Error loading panel {panel_id}: {e}", exc_info=True)
                     self.send_json_response({'success': False, 'error': str(e)}, 500)

@@ -30,8 +30,6 @@ def get_params_with_defaults(defaults: dict[str, Any] | None = None):
 
         def get(self, key: str):
             value = self._params.get(key, "")
-            if encoding and isinstance(value, str):
-                return value.encode(encoding)
             return value if isinstance(value, str) else str(value)
 
         def put(self, key: str, value):
