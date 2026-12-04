@@ -71,11 +71,19 @@ def _bundle_is_valid_locally(bundle: custom.ModelManagerSP.ModelBundle) -> bool:
              for file_name, expected_hash in _bundle_artifacts(bundle))
 
 
+# BluePilot: hand-installed models. A ref starting with this prefix marks a bundle that is in no catalog,
+# so only its local files are checked. Selecting any model in the picker overwrites the bundle, mark included.
+CUSTOM_REF_PREFIX = "cust:"
+# End BluePilot
+
+
 def _bundle_needs_reset(active_bundle: custom.ModelManagerSP.ModelBundle, available_bundles: list[custom.ModelManagerSP.ModelBundle] | None) -> bool:
   if active_bundle is None:
     return False
 
-  if available_bundles is not None:
+  # BluePilot: no catalog checks for a hand-installed model
+  if available_bundles is not None and not (active_bundle.ref or "").startswith(CUSTOM_REF_PREFIX):
+  # End BluePilot
     matching_bundle = None
     for bundle in available_bundles:
       if active_bundle.ref and bundle.ref:

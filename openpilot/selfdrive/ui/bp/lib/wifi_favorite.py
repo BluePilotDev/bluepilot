@@ -68,6 +68,11 @@ class WifiFavoriteManager:
         if Params is None:
           continue
 
+        # BluePilot: no favorite-network scans while driving (IsOffroad is cleared at manager start, so unset reads as onroad)
+        if not Params().get_bool("IsOffroad"):
+          continue
+        # End BluePilot
+
         # Check if DBus is available
         if self._wifi_manager._router_main is None:
           continue
