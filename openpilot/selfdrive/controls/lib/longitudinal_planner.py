@@ -10,13 +10,16 @@ from openpilot.selfdrive.modeld.constants import ModelConstants
 from openpilot.selfdrive.controls.lib.accel_boost import AccelBoost
 from openpilot.selfdrive.controls.lib.curve_speed import CurveSpeed
 from openpilot.selfdrive.controls.lib.longcontrol import LongCtrlState
-from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import LongitudinalMpc, LongitudinalPlanSource
+from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import LongitudinalMpc, LongitudinalPlanSource, get_T_FOLLOW  # BluePilot: get_T_FOLLOW
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import T_IDXS as T_IDXS_MPC
 from openpilot.selfdrive.controls.lib.drive_helpers import CONTROL_N, get_accel_from_plan, should_stop, smooth_value
 from openpilot.selfdrive.car.cruise import V_CRUISE_MAX, V_CRUISE_UNSET
 from openpilot.common.swaglog import cloudlog
 
 from openpilot.sunnypilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPlannerSP
+# BluePilot: feature gate
+from openpilot.common.bluepilot import is_bluepilot
+# End BluePilot
 
 J_CRUISE_VALS = [1.6, 1.2, 0.8, 0.6]
 J_CRUISE_BP = [0., 10.0, 25., 40.]
@@ -42,6 +45,19 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     self.dt = dt
     self.accel_boost = AccelBoost()
     self.curve_speed = CurveSpeed(dt)
+
+    # BluePilot: shorter follow gap while changing lanes (BPLaneChangeCloseGap), soft approach to a far lead (BPSoftApproach)
+    self.lane_change_gap = None
+    self.soft_approach = None
+    self.follow_smooth = None
+    if is_bluepilot():
+      from openpilot.bluepilot.selfdrive.controls.lane_change_gap_bp import LaneChangeGapPlanner
+      from openpilot.bluepilot.selfdrive.controls.approach_decel_bp import SoftApproachPlanner
+      self.lane_change_gap = LaneChangeGapPlanner()
+      self.soft_approach = SoftApproachPlanner()
+      from openpilot.bluepilot.selfdrive.controls.follow_smooth_bp import FollowSmoothPlanner
+      self.follow_smooth = FollowSmoothPlanner()
+    # End BluePilot
 
     self.v_desired_filter = FirstOrderFilter(init_v, 2.0, self.dt)
     self.a_cruise = init_a
@@ -90,7 +106,13 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     self.mpc.set_weights(prev_accel_constraint, personality=personality)
     if self.CP.openpilotLongitudinalControl:
       self.mpc.set_cur_state(self.v_desired_filter.x, self.output_a_target)
-      self.mpc.update(sm['modelV2'], sm['radarState'], personality=personality)
+      # BluePilot: follow-time override while changing lanes (None = stock), and smoother, slightly closer following (BPSmoothFollow)
+      t_follow = self.lane_change_gap.t_follow(sm, personality) if self.lane_change_gap is not None else None
+      radar_state = sm['radarState']
+      if self.follow_smooth is not None:
+        radar_state, t_follow = self.follow_smooth.update(sm, get_T_FOLLOW(personality), t_follow)
+      self.mpc.update(sm['modelV2'], radar_state, personality=personality, t_follow=t_follow)
+      # End BluePilot
     else:
       self.mpc.set_cur_state(v_ego, sm['carState'].aEgo)
       self.mpc.update(None, sm['radarState'], personality=personality)
@@ -110,6 +132,12 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     action_t =  self.CP.longitudinalActuatorDelay + DT_MDL
     output_a_target_mpc = get_accel_from_plan(self.v_desired_trajectory, self.a_desired_trajectory, CONTROL_N_T_IDX,
                                               action_t=action_t)
+    # BluePilot: on the highway a far lead closing slowly gets the decel time-to-impact needs (plus a margin), not the
+    # follow-gap panic that ended on the friction brakes. Emergencies are untouched (approach_decel_bp.py).
+    if self.soft_approach is not None:
+      output_a_target_mpc = self.soft_approach.cap_mpc_request(
+        sm, output_a_target_mpc, self.mpc.source, (LongitudinalPlanSource.lead0, LongitudinalPlanSource.lead1))
+    # End BluePilot
     output_should_stop_mpc = should_stop(v_ego, output_a_target_mpc)
     curve_offset = self.curve_speed.update(sm['modelV2'], sm['vehicleParameters'].roll)
     output_a_target_e2e = sm['modelV2'].action.desiredAcceleration + curve_offset
@@ -123,6 +151,14 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     candidates = [(output_a_target_mpc, self.mpc.source, output_should_stop_mpc),
                   (self.a_cruise, LongitudinalPlanSource.cruise, cruise_should_stop),
                   (output_a_target_e2e, LongitudinalPlanSource.e2e, output_should_stop_e2e)]
+
+    # BluePilot: curve speed limit (BPCurveSpeedLimit). The cruise candidate above is floored at A_CRUISE_MIN
+    # (-0.5), too gentle for a curve entered too fast, so its brake request is one more candidate. The min()
+    # below can only lower the accel.
+    curve_accel = self.scc.curve_accel
+    if curve_accel < 0.0:
+      candidates.append((curve_accel, LongitudinalPlanSource.cruise, False))
+    # End BluePilot
 
     output_a_target, self.mpc.source, _ = min(candidates, key=lambda c: c[0])
     self.output_should_stop = any(should_stop for _, _, should_stop in candidates)
