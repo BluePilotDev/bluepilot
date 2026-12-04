@@ -4,7 +4,7 @@ Draws configurable line graphs with grid, scale, time markers, and legend.
 """
 
 import collections
-import pyray as rl
+import raylib_nb as rl
 from dataclasses import dataclass
 from openpilot.system.ui.lib.application import gui_app, FontWeight
 from openpilot.system.ui.widgets import Widget
@@ -270,10 +270,8 @@ class TimeSeriesGraph(Widget):
         x1, y1 = points[i]
         x2, y2 = points[i + 1]
         # Two triangles to fill the area between line and base
-        rl.draw_triangle(rl.Vector2(x1, y1), rl.Vector2(x2, base_y),
-                         rl.Vector2(x2, y2), fill_color)
-        rl.draw_triangle(rl.Vector2(x1, y1), rl.Vector2(x1, base_y),
-                         rl.Vector2(x2, base_y), fill_color)
+        rl.draw_triangle_fan([rl.Vector2(x1, y1), rl.Vector2(x2, base_y), rl.Vector2(x2, y2)], 3, fill_color)
+        rl.draw_triangle_fan([rl.Vector2(x1, y1), rl.Vector2(x1, base_y), rl.Vector2(x2, base_y)], 3, fill_color)
 
     # Draw line segments
     for i in range(len(points) - 1):

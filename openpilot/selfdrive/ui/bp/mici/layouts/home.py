@@ -1,4 +1,4 @@
-import pyray as rl
+import raylib_nb as rl
 from openpilot.system.ui.widgets.label import UnifiedLabel
 from openpilot.system.ui.lib.application import FontWeight
 # BluePilot: extend sunnypilot's home, which upstream's _render relies on (chestnut icons)

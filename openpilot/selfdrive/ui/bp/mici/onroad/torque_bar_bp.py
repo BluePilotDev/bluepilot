@@ -10,9 +10,6 @@ class TorqueBarBP(TorqueBarStateBP, TorqueBar):
   """
 
   def _update_state(self):
-    if self._demo:
-      return
-
     try:
       self._update_torque_filter_bp()
     except (KeyError, AttributeError):

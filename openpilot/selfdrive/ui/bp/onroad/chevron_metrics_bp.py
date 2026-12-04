@@ -1,5 +1,5 @@
 import numpy as np
-import pyray as rl
+import raylib_nb as rl
 from openpilot.common.constants import CV
 from openpilot.common.params import Params
 from openpilot.selfdrive.ui.ui_state import ui_state
@@ -203,7 +203,7 @@ class ChevronMetricsBP(ChevronMetrics):
                      rl.Vector2(box.x, base_y),
                      rl.Vector2(box.x + box.width, base_y)]
       else:
-        chevron = lead_vehicle.glow
+        chevron = [rl.Vector2(x, y) for x, y in lead_vehicle.glow]
 
       # Draw triangle connecting chevron to boxes (drawn before boxes are on screen,
       # so z-order is: filled triangle behind, boxes on top)

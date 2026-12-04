@@ -1,4 +1,4 @@
-import pyray as rl
+import raylib_nb as rl
 
 from openpilot.cereal.visionipc import VisionStreamType
 from openpilot.common.params import Params
@@ -24,8 +24,12 @@ class MiciCameraViewBP(MiciCameraView):
     self._bp_camera_param_counter += 1
     if self._bp_camera_param_counter >= 60:
       self._bp_camera_param_counter = 0
-      self._bp_hide_camera_view = self._bp_camera_params.get_bool("BPHideCameraView")
-      self._bp_rad_racer_theme = theme_pack.rad_racer_active(self._bp_camera_params)
+      self._refresh_bp_params()
+
+  def _refresh_bp_params(self):
+    """Rereads the cached settings, every 60 frames. Subclasses add theirs and call super()."""
+    self._bp_hide_camera_view = self._bp_camera_params.get_bool("BPHideCameraView")
+    self._bp_rad_racer_theme = theme_pack.rad_racer_active(self._bp_camera_params)
 
   def _should_hide_camera_view(self) -> bool:
     return (
@@ -35,26 +39,16 @@ class MiciCameraViewBP(MiciCameraView):
     )
 
   def _render(self, rect: rl.Rectangle):
+    MiciCameraView._render(self, rect)
+
+    # BluePilot: upstream draws the frame inside _render now (no _render_egl/_render_textures to skip), so paint over it.
+    # ponytail: the frame is still converted while hidden, the same CPU cost as showing it
     if self._should_hide_camera_view():
       self._calc_frame_matrix(rect)
       rl.draw_rectangle_rec(rect, rl.BLACK)
-
-    MiciCameraView._render(self, rect)
 
   def _draw_placeholder(self, rect: rl.Rectangle):
     if self._should_hide_camera_view():
       rl.draw_rectangle_rec(rect, rl.BLACK)
     else:
       super()._draw_placeholder(rect)
-
-  def _render_egl(self, src_rect: rl.Rectangle, dst_rect: rl.Rectangle) -> None:
-    if self._should_hide_camera_view():
-      return
-
-    MiciCameraView._render_egl(self, src_rect, dst_rect)
-
-  def _render_textures(self, src_rect: rl.Rectangle, dst_rect: rl.Rectangle) -> None:
-    if self._should_hide_camera_view():
-      return
-
-    MiciCameraView._render_textures(self, src_rect, dst_rect)
