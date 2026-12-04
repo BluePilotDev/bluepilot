@@ -327,6 +327,8 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"enable_lane_full_mode_ang", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"custom_path_offset_ang", {PERSISTENT | BACKUP, FLOAT, "0.0"}},
     {"lane_centering_strength_ang", {PERSISTENT | BACKUP, FLOAT, "0.25"}},
+    {"BPHighwaySmoothing", {PERSISTENT | BACKUP, BOOL, "0"}},
+    {"BPHighwaySmoothingGain", {PERSISTENT | BACKUP, FLOAT, "0.7"}},
 
     // BluePilot (BPx): BluePilot's own settings
     {"ShowBlindspotOverlay", {PERSISTENT | BACKUP, BOOL, "1"}},
@@ -346,6 +348,16 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"BPLateralSchemeParamsMigratedV1", {PERSISTENT | BACKUP, STRING, "0"}},
     {"disable_BP_long_UI", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"disable_downhill_comp_UI", {PERSISTENT | BACKUP, BOOL, "0"}},
+    {"BPLongRegenBlend", {PERSISTENT | BACKUP, BOOL, "0"}},  // BluePilot: regen-first decel for op long (longitudinal_ext.py)
+    {"BPLaunchBoost", {PERSISTENT | BACKUP, BOOL, "1"}},  // BluePilot: launch from a stop with at least 0.6 m/s^2 until rolling (longitudinal_ext.py)
+    {"BPCurveSpeedLimit", {PERSISTENT | BACKUP, BOOL, "0"}},  // BluePilot: slow for curves the steering can't hold (curve_limit_bp.py, SCC-V slot)
+    {"BPCurveLearnComfort", {PERSISTENT | BACKUP, BOOL, "0"}},  // BluePilot: also learn the driver's comfortable lateral accel (curve_comfort_bp.py)
+    {"BPCurveComfortData", {PERSISTENT, JSON}},  // BluePilot: the learned curvature -> lateral accel table
+    {"BPSoftApproach", {PERSISTENT | BACKUP, BOOL, "1"}},  // BluePilot: highway approach to a far lead uses the time-to-impact decel, not the follow-gap panic (approach_decel_bp.py)
+    {"BPSmoothFollow", {PERSISTENT | BACKUP, BOOL, "0"}},  // BluePilot: average the lead's speed/accel and follow a little closer (follow_smooth_bp.py)
+    {"BPFollowGapScale", {PERSISTENT | BACKUP, FLOAT, "0.75"}},  // BluePilot: follow time as a fraction of the personality's, 0.6-1.0 (floored at 1.0 s) (follow_smooth_bp.py)
+    {"BPLaneChangeCloseGap", {PERSISTENT | BACKUP, BOOL, "0"}},  // BluePilot: shorter follow gap while signaling out of the lane (lane_change_gap_bp.py)
+    {"BPRawRadar", {PERSISTENT | BACKUP, BOOL, "0"}},  // BluePilot: raw Delphi MRR radar for CAN-FD Fords (bluepilot/selfdrive/controls/radar)
     {"disable_ford_radar_UI", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"vbatt_pause_charging", {PERSISTENT | BACKUP, FLOAT, "11.8"}},
     {"show_lead_speed", {PERSISTENT | BACKUP, BOOL, "1"}},
@@ -368,6 +380,8 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"BPThemePack", {PERSISTENT | BACKUP, STRING}},
     {"BPThemeAutoSeasonal", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"BPRainbowLines", {PERSISTENT | BACKUP, BOOL, "0"}},
+    {"BPShowEgpuWatts", {PERSISTENT | BACKUP, BOOL, "1"}},  // BluePilot: MICI eGPU wattage badge
+    {"BPShowBatteryTemp", {PERSISTENT | BACKUP, BOOL, "0"}},  // BluePilot: MICI HV battery temperature icon with coolant heating/cooling arrow (bp/mici/onroad/battery_temp_icon.py)
     {"BPShowConfidenceBall", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"BPShowMadsBeam", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"BPAnimateSteeringWheel", {PERSISTENT | BACKUP, BOOL, "1"}},
@@ -385,6 +399,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"BlinkerPauseLaneChange", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"EnableWebRoutesServer", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"BPPortalPort", {PERSISTENT | BACKUP, INT, "8088"}},
+
     {"BPConnectBackend", {PERSISTENT | BACKUP, INT, "0"}},
     {"BPUseKonik", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"BPActiveBackend", {PERSISTENT, STRING}},

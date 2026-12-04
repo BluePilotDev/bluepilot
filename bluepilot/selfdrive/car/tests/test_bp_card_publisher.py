@@ -140,3 +140,44 @@ class TestNotBluePilotCarCode(OpenpilotTestCase):
     publish_controller_state_bp(CI, pm)
     publish_car_state_bp(CI, pm, True)
     self.assertEqual(pm.sent, {})
+
+
+# BluePilot (bp-gpu): carStateBP.longitudinal -- friction brake vs regen, from what the controller sent in ACCDATA
+INACTIVE_GAS = -5.0
+
+
+class TestLongitudinalIndicator(OpenpilotTestCase):
+  def test_friction_and_regen_from_what_was_sent_to_the_car(self):
+    cases = [
+      (True, INACTIVE_GAS, True, 0.0),    # the brake flag is on: propulsion is inactive (never gas and brake together)
+      (False, -0.6, False, 0.6),          # a regen request: gas is the negative propulsion request
+      (False, -1.5, False, 1.5),
+      (False, 0.4, False, 0.0),           # accelerating
+      (False, INACTIVE_GAS, False, 0.0),  # long off / propulsion inactive without the brake flag: not braking
+      (False, 0.0, False, 0.0),
+    ]
+    for brake, gas, friction, regen in cases:
+      with self.subTest(brake=brake, gas=gas):
+        got_friction, got_regen = bp_card_publisher.longitudinal_indicator(brake, gas)
+        self.assertEqual(got_friction, friction)
+        self.assertAlmostEqual(got_regen, regen)
+
+  def _send(self, CC):
+    CI = _ford(car_state_bp=TestCarStateBP.CAR_STATE_BP)
+    CI.CC = CC
+    pm = _PM()
+    publish_car_state_bp(CI, pm, True)
+    return pm.sent["carStateBP"].carStateBP.longitudinal
+
+  def test_the_publisher_fills_it_from_the_controller(self):
+    lng = self._send(SimpleNamespace(bp_brake_actuate=False, gas=-0.9))
+    self.assertFalse(lng.frictionBrake)
+    self.assertAlmostEqual(lng.regenDecel, 0.9, places=5)
+    lng = self._send(SimpleNamespace(bp_brake_actuate=True, gas=INACTIVE_GAS))
+    self.assertTrue(lng.frictionBrake)
+    self.assertEqual(lng.regenDecel, 0.0)
+
+  def test_a_controller_without_the_attributes_publishes_not_braking(self):
+    lng = self._send(SimpleNamespace())
+    self.assertFalse(lng.frictionBrake)
+    self.assertEqual(lng.regenDecel, 0.0)

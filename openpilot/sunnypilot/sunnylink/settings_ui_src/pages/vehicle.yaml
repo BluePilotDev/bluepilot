@@ -78,6 +78,27 @@ sections:
     - type: param
       key: FordPrefLateralControl
       equals: 1
+  - key: BPHighwaySmoothing
+    widget: toggle
+    title: '[Lateral Tuning] Highway Smoothing (Angle)'
+    description: >-
+      Above 40 mph, damp the small, quick steering corrections that make the car weave on a straight road. Real
+      curves, lane changes, blinkers and your own steering are not smoothed. Adds a little lag to small corrections.
+    visibility:
+    - type: param
+      key: FordPrefLateralControl
+      equals: 1
+  - key: BPHighwaySmoothingGain
+    widget: option
+    title: '[Lateral Tuning] Highway Smoothing Strength (Angle)'
+    description: 0.1 = strongest smoothing, 1.0 = none. Start at 0.7 and lower it if the weave remains.
+    min: 0.1
+    max: 1.0
+    step: 0.05
+    visibility:
+    - type: param
+      key: FordPrefLateralControl
+      equals: 1
   - key: lane_change_factor_high_ang
     widget: option
     title: '[Lateral Tuning] Lane Change Factor High (Angle)'
@@ -559,6 +580,11 @@ sections:
     widget: toggle
     title: '[Longitudinal Tuning] Bypass BP Longitudinal Control'
     description: Use stock longitudinal logic instead of BluePilot TTC/coasting tuning.
+  - key: BPLongRegenBlend
+    widget: toggle
+    needs_onroad_cycle: true
+    title: '[Longitudinal Tuning] Regen Coasting (Stock-Like Decel)'
+    description: Slow with regen like stock Ford ACC, down to -0.9 m/s^2, and use the friction brakes only for firmer braking. Turning it on takes effect after a restart; turning it off is immediate.
   - key: disable_downhill_comp_UI
     widget: toggle
     title: '[Longitudinal Tuning] Disable Downhill Compensation'
@@ -567,6 +593,11 @@ sections:
     widget: toggle
     title: '[Longitudinal Tuning] Disable Ford Radar (Vision-Only Leads)'
     description: Ignore the vehicle radar and drive leads exclusively from the vision model. Requires reboot.
+    needs_onroad_cycle: true
+  - key: BPRawRadar
+    widget: toggle
+    title: '[Longitudinal Tuning] Full Radar Tracking (CAN-FD Fords)'
+    description: Track every radar return, not just the one object Ford's collision system picks, so stopped cars ahead are seen sooner and braking starts earlier and gentler. Mach-E, F-150, Lightning and Ranger. Ignored when Ford radar is disabled.
     needs_onroad_cycle: true
   # --- Lateral Tuning ---
   # Mirrors the on-device BluePilot menu: disable toggle and mode selector up top, mode-agnostic

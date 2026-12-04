@@ -577,6 +577,11 @@ struct ControllerStateBP @0xcd96dafb67a082d0 {
   curvatureDeviationLimited @3 :Bool;
   humanTurnLateralPaused @4 :Bool;  # angle mode: lateral forced inactive (mode 0) during a manual turn
   stallBlipActive @5 :Bool;  # angle mode: brief mode-0 pulse resetting PSCM authority after a post-override stall
+  # BluePilot: which path armed the mode-0 pulse (0 = none, 1 = hand-off after a sustained
+  # press/release, 2 = reactive stall detector) -- distinguishes the two blip paths in rlogs.
+  stallBlipSource @56 :UInt8;
+  # BluePilot: pulses fired in the current stall episode (0-3); 3 = the detector gave up.
+  stallBlipEpisodeCount @57 :UInt8;
 
   # BluePilot: full BluePilot-menu settings snapshot, for PlotJuggler/route analysis without
   # reading logs. "bms" = BluePilot Menu Setting. One field per on-device menu item (TICI + MICI
@@ -666,6 +671,7 @@ struct CarStateBP @0xb057204d7deadf3f {
   hybridBattery @1 :HybridBattery;
   brakeLightStatus @2 :BrakeLightStatus;
   gps @3 :Gps;
+  longitudinal @4 :Longitudinal;
 
   # Ford APIM GPS; ubloxd's fallback when the u-blox has no fix
   struct Gps {
@@ -704,11 +710,19 @@ struct CarStateBP @0xb057204d7deadf3f {
     socMinPerc @5 :Float32;
     socMaxPerc @6 :Float32;
     socActual @7 :Float32;
+    packTempC @8 :Float32;  # BattTrac_Te_Actl (0x24C)
+    coolantTempC @9 :Float32;  # BattTracClnt_Te_Actl (0x24B): battery coolant; above the pack = heating it, below = cooling it
+    thermalDataAvailable @10 :Bool;  # false on a sensor fault/unknown code or without battery data
   }
 
   struct BrakeLightStatus {
     dataAvailable @0 :Bool;
     brakeLightsOn @1 :Bool;
+  }
+
+  struct Longitudinal {
+    frictionBrake @0 :Bool;  # openpilot is requesting the friction brakes
+    regenDecel @1 :Float32;  # m/s^2 of regen deceleration being requested (0 when not regen braking)
   }
 }
 
