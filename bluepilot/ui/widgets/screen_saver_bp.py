@@ -1,14 +1,15 @@
 """
 BluePilot: bouncing BluePilot logo screensaver.
 
-Same behaviour as sunnypilot's ScreenSaverSP (bounce, recolor on every edge hit, tap to dismiss,
+Same behavior as sunnypilot's ScreenSaverSP (bounce, recolor on every edge hit, tap to dismiss,
 timeout) but draws the BluePilot logo -- the white-on-transparent spinner artwork, tinted with the
 current hue -- instead of the "sunnypilot" text. Falls back to the text "bluepilot" if the logo
 can't be loaded.
 """
+import random
 import time
 
-import pyray as rl
+import raylib_nb as rl
 
 from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
@@ -86,7 +87,7 @@ class ScreenSaverBP(ScreenSaverSP):
 
     hit = hit_x or hit_y
     if hit and not self._hit_last_frame:
-      while self._hue_dist((new_hue := rl.get_random_value(0, 360)), self._hue) < 120:
+      while self._hue_dist((new_hue := random.randint(0, 360)), self._hue) < 120:
         pass
       self._hue = new_hue
       self.color = rl.color_from_hsv(self._hue, 1, 1)
