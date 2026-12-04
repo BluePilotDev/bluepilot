@@ -55,7 +55,6 @@ openpilot/sunnypilot/system/statsd.py                                           
 openpilot/system/athena/registration.py                                                # dongle ID per connect backend
 openpilot/system/hardware/fan_controller.py                                            # fan setpoint 77C
 openpilot/system/hardware/hardwared.py                                                 # JetLink's host powers off before the comma does
-openpilot/system/manager/build.py                                                      # re-syncs the venv when uv.lock changes
 openpilot/system/manager/manager.py                                                    # crash reporting
 openpilot/system/manager/process.py                                                    # crash reporting
 openpilot/system/manager/process_config.py                                             # BluePilot soundd, portal and route preprocessor
