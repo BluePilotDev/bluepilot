@@ -1,15 +1,17 @@
 import unittest
 from types import SimpleNamespace
+from typing import cast
 from unittest import mock
 
 from bluepilot.ui.layouts.home_bp import HomeLayout, HomeLayoutBP
+from openpilot.common.params import Params
 
 
 class TestHomeVersionBadge(unittest.TestCase):
   def badge(self, **params):
     home = HomeLayoutBP.__new__(HomeLayoutBP)
     home._bp_version = "8.0.0"
-    home.params = SimpleNamespace(get=params.get)
+    home.params = cast(Params, SimpleNamespace(get=params.get))
     with mock.patch.object(HomeLayout, "_get_version_text", return_value="upstream text"):
       self.assertEqual(home._get_version_text(), "upstream text")
     return home._badge_parts
