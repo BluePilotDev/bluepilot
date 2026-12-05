@@ -13,12 +13,40 @@ releasing, and a job does the rest. Only repo admins can push `v*` tags.
 
 A version number is `MAJOR.MINOR.PATCH`. `7.2.0` is a **new version**; `7.2.1` is a **patch** to it.
 
+## Changelog and version draft
+
+Open a milestone named `BluePilot X.Y.0` and put a tracking issue titled
+`[BP X.Y] [Release] Prepare BluePilot X.Y.0 version and release notes` in that milestone and the
+[BluePilot Development project](https://github.com/orgs/BluePilotDev/projects/2). The first tracker is
+[#385 for BluePilot 8.0.0](https://github.com/BluePilotDev/bluepilot/issues/385).
+
+Link a tracking issue from each PR. Use `Closes #123` when the PR completes the issue or `Refs #123` if
+more PRs are needed. Assign both the issue and PR to the target milestone and the Project for release work.
+Include a short note that tells owners what changed. Use the on-device categories and append a device tag
+(`|C3X` or `|C4`) when the change applies to one device.
+
+```markdown
+## Release note
+
+- fixes: Restore onroad fade controls|C4
+```
+
+Write `none` under the heading for internal changes. The workflow reads merged PRs in the milestone whose
+changes are on `bp-dev` since its current release tag. It reports missing notes and issue links. Once there
+is an owner-facing note, it opens or refreshes a draft on `chore/changelog-X.Y.0` with the milestone
+version in `BPVERSION` and the notes grouped in `BP_CHANGES.json`. Review the wording and scope, add the
+draft itself to the Project, then mark it ready to take over the branch. If the milestone changes after
+that handoff, update the notes during release review.
+
+The workflow can be dispatched with `dry_run` enabled to report what it would prepare. A maintainer
+merges the release preparation PR and tags the release. Patch versions use the patch process below.
+
 ## Releasing a new version (7.2.0)
 
 Before starting: if a large upstream sync is waiting that should not be in this version, disable the `upstream sync`
 workflow in ford-op/bp-sunnypilot, and turn it back on after the tag.
 
-1. **Open a pull request into `bp-dev`** that:
+1. **Take over the changelog draft or open a release preparation PR into `bp-dev`** that:
    - sets `BPVERSION` to `7.2.0`. The device's home screen shows this file, so until it merges every build still
      shows the old version;
    - adds a `7.2.0` entry to `BP_CHANGES.json`. This is the "recent changes" dialog every device shows after the
