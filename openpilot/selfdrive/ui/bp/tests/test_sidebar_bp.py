@@ -80,5 +80,23 @@ class TestSidebarChestnut(OpenpilotTestCase):
         self.assertEqual(self._frame(ChestnutState.READY, started=started)[1], self._frame(ChestnutState.DISCONNECTED, started=started)[1])
 
 
+class TestActiveSsid(unittest.TestCase):
+  """The network card's SSID, read from `nmcli -t -f active,ssid dev wifi list` (AGNOS 20.6 has no iwgetid)."""
+
+  def test_the_active_line(self):
+    from bluepilot.ui.widgets.sidebar import active_ssid
+    out = "no:Home-IoT\nno:\nyes:Home\nno:Home\n"
+    self.assertEqual(active_ssid(out), "Home")
+
+  def test_escaped_colon_and_backslash(self):
+    from bluepilot.ui.widgets.sidebar import active_ssid
+    self.assertEqual(active_ssid("yes:Cafe\\:5G\\\\x\n"), "Cafe:5G\\x")
+
+  def test_none_active(self):
+    from bluepilot.ui.widgets.sidebar import active_ssid
+    self.assertEqual(active_ssid("no:Home\nno:Other\n"), "")
+    self.assertEqual(active_ssid(""), "")
+
+
 if __name__ == "__main__":
   unittest.main()
