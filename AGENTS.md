@@ -253,11 +253,25 @@ When a mistake repeats, add its row here, and add a check for it if one can be w
 
 ### Issue and PR titles
 
-- Describe the issue in plain language, such as `Comma four hangs on the boot logo`. Classify issues with
-  labels such as `bug`, `enhancement`, `ui`, or `upstream`.
-- For PRs, describe one change in a short title that works as a squash commit message. An area prefix is
-  optional, for example `UI: fix startup progress on comma four`.
-- Use milestones for release scope and treat title text as review context.
+- For release integration issues and PRs, use `[BP <major>.<minor>] [<area>] <description>`, for example
+  `[BP 8.0] [UI] Keep the parked camera preview in view on comma four`. Use one area tag and keep it
+  consistent across an issue and its related PRs.
+- Choose the area that best describes the change.
+
+  | Tag | Area |
+  |---|---|
+  | `[Boot]` | Device startup, boot screens and spinner |
+  | `[Docs]` | Documentation and contributor instructions |
+  | `[Ford]` | Ford-specific behavior and vehicle data |
+  | `[JetLink]` | JetLink, external models and host telemetry |
+  | `[Maps]` | Map data, map processes and map overlays |
+  | `[Release]` | Release metadata and packaging |
+  | `[UI]` | Screens, controls and visual behavior |
+
+- Describe the issue in plain language and classify it with labels such as `bug`, `enhancement`, `ui`, or
+  `upstream`. Keep the PR description in the title short enough to work as a squash commit subject.
+- Use the full release version for the milestone, for example `BluePilot 8.0.0`. Titles outside release
+  integration can use an optional area prefix, for example `UI: fix startup progress on comma four`.
 
 ### Proposed docs-only auto-merge
 
