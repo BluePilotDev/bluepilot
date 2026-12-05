@@ -5,12 +5,15 @@ read from the ready build itself (updated's finalized copy) against the installe
 - BluePilot: the new build's BP_CHANGES.json entries newer than the installed BPVERSION, up to the new BPVERSION, and
   the commits between the installed commit and the new one (a dev branch keeps its BPVERSION, so its commits are all
   that tells what changed).
-- Upstream: the sunnypilot releases in the new build's CHANGELOG.md above the installed one's newest, and the
-  openpilot releases in its RELEASES.md above the installed one's newest.
+- SP: the sunnypilot releases in the new build's CHANGELOG.md above the installed one's newest; with none newer, its
+  newest, which is what upstream's update view and Software panel show (updated's UpdaterNewReleaseNotes is that
+  release). When the build can't be read, that param itself.
+- OP: the openpilot releases in the new build's RELEASES.md the same way (its newest when none is newer).
 - AGNOS: the new build's launch_env.sh version, when it is not the one running.
 
 load() reads files and runs git: call it off the UI thread (UpdateAlertBP does, once per update).
 """
+import html
 import json
 import os
 import re
@@ -66,7 +69,7 @@ class Release:
   date: str = ""
   agnos: str = ""
   sections: tuple[Section, ...] = ()
-  installed: bool = False                 # no newer release in the update: this one is what runs now
+  installed: bool = False                 # no newer release in the update: this one is what runs now too
 
 
 @dataclass(frozen=True)
@@ -84,8 +87,8 @@ class UpdateNotes:
   bp: tuple[Release, ...] = ()
   commits: tuple[Commit, ...] = ()
   commits_total: int = 0
-  upstream: tuple[Release, ...] = ()
-  fallback: str = ""                      # updated's release notes as plain lines, when the new build can't be read
+  sp: tuple[Release, ...] = ()
+  op: tuple[Release, ...] = ()
   errors: tuple[str, ...] = field(default=())
 
   @property
@@ -217,6 +220,56 @@ def parse_changelog(text: str, source: str) -> list[Release]:
   return releases
 
 
+_TAG = re.compile(r"<\s*(/?)\s*([a-zA-Z0-9]+)[^>]*>|([^<]+)")
+
+
+def html_to_markdown(text: str) -> str:
+  """updated's release notes (openpilot/common/markdown.parse_markdown's HTML) back to the markdown it came from, so
+  parse_changelog reads them as it reads CHANGELOG.md."""
+  lines: list[str] = []
+  buf: list[str] = []
+  prefix, depth = "", 0
+
+  def flush(suffix: str = ""):
+    nonlocal prefix
+    body = html.unescape("".join(buf)).strip()
+    if body:
+      lines.append(prefix + body + suffix)
+    buf.clear()
+    prefix = ""
+
+  for closing, tag, chunk in _TAG.findall(text or ""):
+    tag = tag.lower()
+    if chunk:
+      buf.append(chunk.replace("\n", " "))
+    elif tag == "ul":
+      flush()
+      depth = depth + (-1 if closing else 1)
+    elif tag == "li" and not closing:
+      flush()
+      prefix = "  " * max(depth - 1, 0) + "* "
+    elif tag in ("li", "p") or tag.startswith("h") and not closing:
+      flush()
+    elif tag.startswith("h") and closing:
+      flush()
+      lines.append("=" * 8)
+    elif tag == "br":
+      flush()
+  flush()
+  return "\n".join(lines) + "\n"
+
+
+def stock_release(notes: str, source: str = "sunnypilot") -> tuple[Release, ...]:
+  """updated's release notes (HTML) as a release; its plain lines under "Release notes" when they have no version
+  header; () when empty."""
+  md = html_to_markdown(notes)
+  releases = parse_changelog(md, source)
+  if releases:
+    return (releases[0],)
+  items = tuple(Item(ln.lstrip("*- ").strip()) for ln in md.splitlines() if ln.strip() and not _RULE.match(ln.strip()))
+  return (Release(source, "", sections=(Section("Release notes", INFO, items),)),) if items else ()
+
+
 def newer_releases(new: list[Release], installed: list[Release]) -> tuple[Release, ...]:
   """The releases in the new file above the installed file's newest; none newer: the newest, marked installed."""
   if not new:
@@ -261,8 +314,9 @@ def _load_json(path: str) -> dict:
     return {}
 
 
-def load(new_root: str, cur_root: str, cur_commit: str, agnos_running: str, fallback: str = "") -> UpdateNotes:
-  """Everything the update view shows. new_root: updated's finalized copy; cur_root: the running install."""
+def load(new_root: str, cur_root: str, cur_commit: str, agnos_running: str, stock_notes: str = "") -> UpdateNotes:
+  """Everything the update view shows. new_root: updated's finalized copy; cur_root: the running install;
+  stock_notes: updated's UpdaterNewReleaseNotes (HTML), for when the new build's CHANGELOG.md can't be read."""
   errors = []
   bp_from, bp_to = read_bp_version(cur_root), read_bp_version(new_root)
   changes = _load_json(os.path.join(new_root, "BP_CHANGES.json"))
@@ -271,14 +325,15 @@ def load(new_root: str, cur_root: str, cur_commit: str, agnos_running: str, fall
   bp = bp_releases(changes, bp_from, bp_to)
   commits, total = git_commits(new_root, cur_commit)
 
-  upstream: list[Release] = []
-  for name, source in (("CHANGELOG.md", "sunnypilot"), ("RELEASES.md", "openpilot")):
+  def releases(name: str, source: str) -> tuple[Release, ...]:
     new = parse_changelog(_read(os.path.join(new_root, name)), source)
     cur = parse_changelog(_read(os.path.join(cur_root, name)), source)
-    upstream.extend(newer_releases(new, cur))
+    return newer_releases(new, cur)
+
+  sp = releases("CHANGELOG.md", "sunnypilot") or stock_release(stock_notes)
+  op = releases("RELEASES.md", "openpilot")
 
   agnos_to = read_agnos_version(new_root)
   if not agnos_running or agnos_to == agnos_running:  # unknown (a PC) or the same: no flash to tell of
     agnos_to = ""
-  return UpdateNotes(bp_from, bp_to, agnos_running, agnos_to, bp, commits, total, tuple(upstream), fallback,
-                     tuple(errors))
+  return UpdateNotes(bp_from, bp_to, agnos_running, agnos_to, bp, commits, total, sp, op, tuple(errors))

@@ -1002,14 +1002,16 @@ UPDATE_VIEW_CHANGELOG = """sunnypilot Version 2026.003.000 (2026-12-01)
 
 
 def draw_update_view(layout, draw, attempt, snap) -> None:
-  """The 3X home's update view (UpdateAlertBP) in each state it can show: a release with BluePilot and upstream notes
-  and an AGNOS flash (each tab), a dev build that keeps its version (its commits), a new build it can't read
-  (updated's release notes), and while the notes are read. The home opens it on an update."""
+  """The 3X home's update view (UpdateAlertBP) in each state it can show: a release with BluePilot, sunnypilot and
+  openpilot notes and an AGNOS flash (each tab), a dev build that keeps its versions (its commits; sunnypilot's notes
+  still shown, as upstream's view shows them), a new build it can't read (updated's release notes), and while the
+  notes are read. The home opens it on an update."""
   import shutil
   import subprocess
   import tempfile
   from openpilot.common.basedir import BASEDIR
-  from openpilot.selfdrive.ui.bp.widgets.update_alert_bp import UpdateAlertBP, BLUEPILOT, UPSTREAM
+  from openpilot.common.markdown import parse_markdown
+  from openpilot.selfdrive.ui.bp.widgets.update_alert_bp import UpdateAlertBP, BLUEPILOT, SP, OP
   from openpilot.selfdrive.ui.layouts.home import HomeLayoutState
   from openpilot.selfdrive.ui.ui_state import ui_state
   params = ui_state.params
@@ -1057,11 +1059,12 @@ def draw_update_view(layout, draw, attempt, snap) -> None:
     head = subprocess.run(["git", "rev-parse", "HEAD~6"], cwd=BASEDIR, capture_output=True, text=True).stdout.strip()
     return {
       "release, BluePilot": (release, "8.0 / bp-current / d41e2a9 / Dec 06", "", b"", BLUEPILOT),
-      "release, upstream": (release, "8.0 / bp-current / d41e2a9 / Dec 06", "", b"", UPSTREAM),
+      "release, SP": (release, "8.0 / bp-current / d41e2a9 / Dec 06", "", b"", SP),
+      "release, OP": (release, "8.0 / bp-current / d41e2a9 / Dec 06", "", b"", OP),
       "dev build": (BASEDIR, "8.0 / bp-8.0-tony-dev / 29e908b / Dec 05", head, b"", BLUEPILOT),
+      "dev build, SP": (BASEDIR, "8.0 / bp-8.0-tony-dev / 29e908b / Dec 05", head, b"", SP),
       "unreadable build": (os.path.join(tmp, "missing"), "8.0 / bp-current / d41e2a9 / Dec 06", "",
-                           b"<h1>2026.003.000</h1><ul><li>ui: faster settings</li><li>sunnylink: retry uploads</li></ul>",
-                           UPSTREAM),
+                           parse_markdown(UPDATE_VIEW_CHANGELOG.split("\n\n", 1)[0]).encode(), SP),
     }
 
   try:
@@ -1075,12 +1078,16 @@ def draw_update_view(layout, draw, attempt, snap) -> None:
         n = view._notes
         if not view._rows:
           raise AssertionError(f"no rows drawn: {n}")
+        if view._tab != tab or tab not in view.tabs():
+          raise AssertionError(f"tab {tab} not shown: tabs {view.tabs()}")
+        if tab != BLUEPILOT and not any(kind == "section" for _, _, kind, _ in view._rows):
+          raise AssertionError(f"no notes under the release headers: {view._rows}")
         if name.startswith("release") and (not n.bp or n.bp[0].version != "8.0.1" or n.agnos_to != "21.0"
-                                           or n.upstream[0].version != "2026.003.000"):
+                                           or n.sp[0].version != "2026.003.000" or not n.op):
           raise AssertionError(f"release notes read as {n}")
-        if name == "dev build" and (not n.commits or not n.bp or not n.bp[0].installed):
+        if name.startswith("dev build") and (not n.commits or not n.bp or not n.bp[0].installed or not n.sp[0].installed):
           raise AssertionError(f"dev build read as {n}")
-        if name == "unreadable build" and (n.bp or n.upstream or not n.fallback):
+        if name == "unreadable build" and (n.bp or n.op or not n.sp or n.sp[0].version != "2026.003.000"):
           raise AssertionError(f"unreadable build read as {n}")
       attempt(f"home/update view, {name}", run)
 

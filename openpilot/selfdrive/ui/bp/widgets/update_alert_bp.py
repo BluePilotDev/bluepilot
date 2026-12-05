@@ -4,8 +4,9 @@ Close and a Reboot and Update button). It fills the home's content area with two
 
 - left, the update: the version it brings, the branch and build date, installed against new (version and commit),
   how many commits, whether it flashes AGNOS, and Reboot and Update / Later;
-- right, its notes in two tabs: BluePilot (the new build's BP_CHANGES.json entries since the installed version, then
-  its commits) and Upstream (the sunnypilot and openpilot releases it adds, from its CHANGELOG.md and RELEASES.md).
+- right, its notes in tabs: BluePilot (the new build's BP_CHANGES.json entries since the installed version, then its
+  commits), SP (sunnypilot's release notes, the ones upstream's update view shows, and any newer releases the update
+  skips over, from its CHANGELOG.md) and, when the build has openpilot release notes, OP (from its RELEASES.md).
 
 The notes come from updated's finalized copy of the new build (lib/update_notes.py), read on a thread once per update,
 never per frame. Reboot and Update does what upstream's does: reboot, and the manager swaps in the new build.
@@ -20,7 +21,7 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.ui.bp.lib import home_cards as hc
 from openpilot.selfdrive.ui.bp.lib import update_notes as un
 from openpilot.selfdrive.ui.bp.lib.driving_models_draw import fit, tint
-from openpilot.selfdrive.ui.bp.lib.updater_reader import os_version, plain_notes
+from openpilot.selfdrive.ui.bp.lib.updater_reader import os_version
 from openpilot.selfdrive.ui.widgets.offroad_alerts import UpdateAlert
 from openpilot.system.ui.lib.application import gui_app, FontWeight, FONT_SCALE, MousePos
 from openpilot.system.ui.lib.text_measure import measure_text_cached
@@ -83,8 +84,8 @@ SHA_SIZE = 38
 COMMIT_SIZE = 40
 COMMIT_H = 62
 
-BLUEPILOT, UPSTREAM = 0, 1
-TAB_LABELS = ("BluePilot", "Upstream")
+BLUEPILOT, SP, OP = 0, 1, 2
+TAB_LABELS = {BLUEPILOT: "BluePilot", SP: "SP", OP: "OP"}
 
 
 def fit_size(font, text: str, size: int, smallest: int, width: float) -> int:
@@ -131,7 +132,7 @@ class UpdateAlertBP(UpdateAlert):
     self._lock = threading.Lock()
 
     self._tab = BLUEPILOT
-    self._tab_rects: list[rl.Rectangle] = []
+    self._tab_rects: list[tuple[int, rl.Rectangle]] = []
     self._rows: list[tuple[float, float, str, object]] = []
     self._rows_key: tuple | None = None
     self._content_h = 0.0
@@ -145,7 +146,7 @@ class UpdateAlertBP(UpdateAlert):
   def show_event(self):
     super().show_event()
     notes = self._notes
-    self._tab = BLUEPILOT if notes is None or notes.has_bp or not notes.upstream else UPSTREAM
+    self._tab = BLUEPILOT if notes is None or notes.has_bp or not notes.sp else SP
 
   def refresh(self) -> bool:
     """The home's refresh (every 10 s and on show): whether an update is ready; a new one starts reading its notes."""
@@ -161,14 +162,14 @@ class UpdateAlertBP(UpdateAlert):
   def _start_load(self, key: str) -> None:
     self._loading = True
     cur_commit = self.params.get("GitCommit") or hc.version_parts(self._cur_description)[2]
-    fallback = plain_notes(self.params.get("UpdaterNewReleaseNotes"))
+    stock = self._stock_notes()
 
     def run():
       try:
-        notes = un.load(self.new_root, self.cur_root, cur_commit, self._agnos_running(), fallback)
+        notes = un.load(self.new_root, self.cur_root, cur_commit, self._agnos_running(), stock)
       except Exception:
         cloudlog.exception("update view: reading the new build's notes")
-        notes = un.UpdateNotes(fallback=fallback, errors=("unreadable",))
+        notes = un.UpdateNotes(sp=un.stock_release(stock), errors=("unreadable",))
       with self._lock:
         self._notes, self._loaded_for, self._loading = notes, key, False
 
@@ -178,10 +179,25 @@ class UpdateAlertBP(UpdateAlert):
     """Reads the notes on this thread (the frame tests)."""
     self.refresh()
     cur_commit = self.params.get("GitCommit") or ""
-    self._notes = un.load(self.new_root, self.cur_root, cur_commit, self._agnos_running(),
-                          plain_notes(self.params.get("UpdaterNewReleaseNotes")))
+    self._notes = un.load(self.new_root, self.cur_root, cur_commit, self._agnos_running(), self._stock_notes())
     self._loaded_for, self._loading = self._new_description, False
     self._rows_key = None
+
+  def _stock_notes(self) -> str:
+    """updated's UpdaterNewReleaseNotes: the notes upstream's update view and Software panel show."""
+    raw = self.params.get("UpdaterNewReleaseNotes") or b""
+    return raw.decode("utf-8", "replace") if isinstance(raw, bytes) else str(raw)
+
+  def tabs(self) -> list[int]:
+    """The tabs shown: OP only when the new build has openpilot release notes."""
+    n = self._notes
+    return [BLUEPILOT, SP] + ([OP] if n is not None and n.op else [])
+
+  def _releases(self, tab: int) -> tuple[un.Release, ...]:
+    n = self._notes
+    if n is None:
+      return ()
+    return {BLUEPILOT: n.bp, SP: n.sp, OP: n.op}.get(tab, ())
 
   def _agnos_running(self) -> str:
     return os_version() if self.agnos_running is None else self.agnos_running
@@ -196,9 +212,9 @@ class UpdateAlertBP(UpdateAlert):
 
   def _handle_mouse_release(self, mouse_pos: MousePos):
     super()._handle_mouse_release(mouse_pos)
-    for i, r in enumerate(self._tab_rects):
-      if rl.check_collision_point_rec(rl.Vector2(mouse_pos.x, mouse_pos.y), r) and i != self._tab:
-        self._tab = i
+    for tab, r in self._tab_rects:
+      if rl.check_collision_point_rec(rl.Vector2(mouse_pos.x, mouse_pos.y), r) and tab != self._tab:
+        self._tab = tab
         self.scroll_panel.set_offset(0)
 
   # -- drawing -------------------------------------------------------------------------------------------------------
@@ -294,6 +310,8 @@ class UpdateAlertBP(UpdateAlert):
       self._draw_centered(body, "Reading the new build's notes", DIM)
       return
 
+    if self._tab not in self.tabs():
+      self._tab = BLUEPILOT
     key = (id(n), self._tab, int(w))
     if key != self._rows_key:
       self._rows, self._content_h = self._layout_rows(n, self._tab, w)
@@ -302,7 +320,8 @@ class UpdateAlertBP(UpdateAlert):
       if not n.bp_to:
         empty = "The new build's notes can't be read"
       else:
-        empty = "No BluePilot notes in this build" if self._tab == BLUEPILOT else "No upstream notes in this build"
+        empty = {BLUEPILOT: "No BluePilot notes in this build", SP: "No sunnypilot notes in this build"}.get(
+          self._tab, "No openpilot notes in this build")
       self._draw_centered(body, empty, DIM)
       return
 
@@ -324,26 +343,34 @@ class UpdateAlertBP(UpdateAlert):
   def _draw_tabs(self, rect: rl.Rectangle) -> None:
     rl.draw_rectangle_rounded(rect, 0.5, 12, TILE_BG)
     font = gui_app.font(FontWeight.SEMI_BOLD)
-    seg_w = (rect.width - TAB_INSET * 2) / len(TAB_LABELS)
-    self._tab_rects = []
+    tabs = self.tabs()
     n = self._notes
-    for i, label in enumerate(TAB_LABELS):
-      seg = rl.Rectangle(rect.x + TAB_INSET + i * seg_w, rect.y + TAB_INSET, seg_w, rect.height - 2 * TAB_INSET)
-      self._tab_rects.append(rl.Rectangle(rect.x + i * rect.width / len(TAB_LABELS), rect.y, rect.width / len(TAB_LABELS),
-                                          rect.height))
-      active = i == self._tab
+    counts, widths = [], []
+    for tab in tabs:
+      count = len([r for r in self._releases(tab) if not r.installed])
+      if n is not None and tab == BLUEPILOT and not count:
+        count = n.commits_total
+      badge = max(56, measure_text_cached(font, str(count) if count < 100 else "99+", CHIP_SIZE).x + 28) + 14 if count else 0
+      counts.append(count)
+      widths.append(measure_text_cached(font, TAB_LABELS[tab], TAB_SIZE).x + badge + 60)
+    inner = rect.width - 2 * TAB_INSET
+    extra = max(0.0, (inner - sum(widths)) / len(tabs))
+    widths = [wd + extra for wd in widths] if extra else [inner / len(tabs)] * len(tabs)
+    self._tab_rects = []
+    sx = rect.x + TAB_INSET
+    for tab, count, seg_w in zip(tabs, counts, widths, strict=True):
+      label = TAB_LABELS[tab]
+      seg = rl.Rectangle(sx, rect.y + TAB_INSET, seg_w, rect.height - 2 * TAB_INSET)
+      self._tab_rects.append((tab, rl.Rectangle(sx, rect.y, seg_w, rect.height)))
+      sx += seg_w
+      active = tab == self._tab
       if active:
         rl.draw_rectangle_rounded(seg, 0.5, 12, BPColors.ACCENT)
-      count = 0
-      if n is not None:
-        count = len([r for r in (n.bp if i == BLUEPILOT else n.upstream) if not r.installed])
-        if i == BLUEPILOT and not count:
-          count = n.commits_total
-      text = fit(font, label, TAB_SIZE, seg.width - 40 - (110 if count else 0))
-      size = measure_text_cached(font, text, TAB_SIZE)
       badge_w = 0.0
       if count:
         badge_w = max(56, measure_text_cached(font, str(count) if count < 100 else "99+", CHIP_SIZE).x + 28) + 14
+      text = fit(font, label, TAB_SIZE, seg.width - 40 - badge_w)
+      size = measure_text_cached(font, text, TAB_SIZE)
       tx = seg.x + (seg.width - size.x - badge_w) / 2
       rl.draw_text_ex(font, text, rl.Vector2(tx, seg.y + (seg.height - size.y) / 2), TAB_SIZE, 0, rl.WHITE if active else DIM)
       if count:
@@ -364,17 +391,21 @@ class UpdateAlertBP(UpdateAlert):
   # rows: laid out once per notes, tab and width; drawn each frame with the scroll offset
 
   @staticmethod
-  def _item_lines(item: un.Item, w: float) -> tuple[list[str], float]:
-    """The item's wrapped lines, and the width its meta or device tags take on the right of the first line."""
+  def _item_lines(item: un.Item, w: float) -> tuple[list[str], float, bool]:
+    """The item's wrapped lines; the width its device tags take on the right of the first line; and whether its meta
+    (PR and author) goes on a line of its own under the text, when the last line has no room for it on the right."""
     normal = gui_app.font(FontWeight.NORMAL)
     semi = gui_app.font(FontWeight.SEMI_BOLD)
     trailer = 0.0
-    if item.meta:
-      trailer = measure_text_cached(normal, item.meta, META_SIZE).x + 24
-    elif item.tags:
+    if item.tags:
       trailer = sum(measure_text_cached(semi, t, CHIP_SIZE - 4).x + 2 * 14 + 10 for t in item.tags) + 14
     text_w = w - INDENT * (1 + item.depth) - trailer
-    return wrap_text(normal, item.text, ITEM_SIZE, int(max(text_w, 200))), trailer
+    lines = wrap_text(normal, item.text, ITEM_SIZE, int(max(text_w, 200)))
+    meta_below = False
+    if item.meta and lines:
+      room = text_w - measure_text_cached(normal, lines[-1], ITEM_SIZE).x
+      meta_below = room < measure_text_cached(normal, item.meta, META_SIZE).x + 32
+    return lines, trailer, meta_below
 
   def _layout_rows(self, n: un.UpdateNotes, tab: int, w: float) -> tuple[list, float]:
     rows: list[tuple[float, float, str, object]] = []
@@ -385,10 +416,7 @@ class UpdateAlertBP(UpdateAlert):
       rows.append((y, h, kind, payload))
       y += h
 
-    releases = list(n.bp if tab == BLUEPILOT else n.upstream)
-    if tab == UPSTREAM and not releases and n.fallback:
-      items = tuple(un.Item(ln.lstrip("- ").strip()) for ln in n.fallback.splitlines() if ln.strip())
-      releases = [un.Release("sunnypilot", "", sections=(un.Section("Release notes", un.INFO, items),))]
+    releases = list(self._releases(tab))
 
     line_h = ITEM_SIZE * FONT_SCALE
 
@@ -397,13 +425,12 @@ class UpdateAlertBP(UpdateAlert):
         if rows:
           add("gap", 28)
         add("release", RELEASE_SIZE * FONT_SCALE + 26, rel)
-        if rel.installed and rel.source != "BluePilot":
-          continue  # upstream's release that runs now: its notes are not this update's
         for sec in rel.sections:
           add("section", SECTION_SIZE * FONT_SCALE + 22, sec)
           for item in sec.items:
-            lines, trailer = self._item_lines(item, w)
-            add("item", len(lines) * line_h + ITEM_GAP, (item, lines, trailer, sec.tone))
+            lines, trailer, meta_below = self._item_lines(item, w)
+            h = len(lines) * line_h + (META_SIZE * FONT_SCALE if meta_below else 0) + ITEM_GAP
+            add("item", h, (item, lines, trailer, sec.tone, meta_below))
           add("gap", 12)
 
     def add_commits():
@@ -454,7 +481,7 @@ class UpdateAlertBP(UpdateAlert):
       cy = y + (RELEASE_SIZE * FONT_SCALE - CHIP_H) / 2
       right = x + w
       if rel.installed:
-        cx += self._chip(cx, cy, "same version" if rel.source == "BluePilot" else "no change", DIM, right=right) + 12
+        cx += self._chip(cx, cy, "unchanged", DIM, right=right) + 12
       if rel.agnos:
         cx += self._chip(cx, cy, f"AGNOS {rel.agnos}", BPColors.CHANGES_AGNOS, right=right) + 12
       if rel.date:
@@ -472,7 +499,7 @@ class UpdateAlertBP(UpdateAlert):
       color = TONES.get(sec.tone, DIM)
       rl.draw_text_ex(semi, fit(semi, sec.title, SECTION_SIZE, w - 26), rl.Vector2(x + 26, y + 8), SECTION_SIZE, 0, color)
     elif kind == "item":
-      item, lines, trailer, tone = payload
+      item, lines, trailer, tone, meta_below = payload
       color = TONES.get(tone, DIM)
       line_h = ITEM_SIZE * FONT_SCALE
       ix = x + INDENT * (1 + item.depth)
@@ -484,7 +511,11 @@ class UpdateAlertBP(UpdateAlert):
         rl.draw_text_ex(normal, line, rl.Vector2(ix, y + i * line_h), ITEM_SIZE, 0, TEXT)
       if item.meta:
         ms = measure_text_cached(normal, item.meta, META_SIZE)
-        rl.draw_text_ex(normal, item.meta, rl.Vector2(x + w - ms.x, y + (line_h - ms.y) / 2), META_SIZE, 0, DIM)
+        if meta_below:
+          rl.draw_text_ex(normal, item.meta, rl.Vector2(ix, y + len(lines) * line_h), META_SIZE, 0, DIM)
+        else:
+          last = y + (len(lines) - 1) * line_h
+          rl.draw_text_ex(normal, item.meta, rl.Vector2(x + w - ms.x, last + (line_h - ms.y) / 2), META_SIZE, 0, DIM)
       elif item.tags:
         tx = x + w
         for tag in reversed(item.tags):

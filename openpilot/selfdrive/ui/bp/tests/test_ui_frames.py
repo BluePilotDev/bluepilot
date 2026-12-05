@@ -90,8 +90,9 @@ class TestUiFrames(unittest.TestCase):
     self._check("tici", "home/driving models", 2 * 6)
 
   def test_tici_update_view(self):
-    # a release (each tab), a dev build, a build it can't read, while it reads, and the home opening it
-    self._check("tici", "home/update view", 4 + 1 + 1)
+    # a release (each of its three tabs), a dev build (BluePilot and SP tabs), a build it can't read, while it reads,
+    # and the home opening it
+    self._check("tici", "home/update view", 3 + 2 + 1 + 1 + 1)
 
   def test_tici_bluepilot_settings_page_drawn_with_sections_open(self):
     calls = self._results("tici")["settings/BLUEPILOT"]["calls"]

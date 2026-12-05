@@ -4,6 +4,7 @@ import os
 import tempfile
 import unittest
 
+from openpilot.common.markdown import parse_markdown
 from openpilot.selfdrive.ui.bp.lib import update_notes as un
 
 SP_NEW = """sunnypilot Version 2026.003.000 (2026-12-01)
@@ -113,16 +114,30 @@ class TestUpdateNotes(unittest.TestCase):
       n = un.load(new, cur, "", "20.6")
       self.assertEqual((n.bp_from, n.bp_to, n.agnos_from, n.agnos_to), ("8.0.0", "8.0.2", "20.6", "21.0"))
       self.assertEqual([r.version for r in n.bp], ["8.0.2", "8.0.1"])
-      self.assertEqual([(r.source, r.version, r.installed) for r in n.upstream],
-                       [("sunnypilot", "2026.003.000", False), ("openpilot", "0.11.3", True)])
+      self.assertEqual([(r.version, r.installed) for r in n.sp], [("2026.003.000", False)])
+      self.assertEqual([(r.version, r.installed) for r in n.op], [("0.11.3", True)])
+      self.assertTrue(n.op[0].sections)  # the release that runs now still has its notes
       self.assertEqual(n.commits, ())  # not a git repo
       self.assertEqual(un.load(new, cur, "", "21.0").agnos_to, "")  # already running it
       self.assertEqual(un.load(new, cur, "", "").agnos_to, "")      # unknown: no flash claimed
 
-  def test_load_missing_build(self):
-    n = un.load("/nonexistent/finalized", "/nonexistent/cur", "abc", "20.6", fallback="- notes")
-    self.assertEqual((n.bp, n.upstream, n.commits, n.bp_to), ((), (), (), ""))
-    self.assertEqual(n.fallback, "- notes")
+  def test_load_missing_build_uses_updateds_notes(self):
+    stock = parse_markdown(SP_NEW.split("\n\n", 1)[0])  # what updated puts in UpdaterNewReleaseNotes
+    n = un.load("/nonexistent/finalized", "/nonexistent/cur", "abc", "20.6", stock)
+    self.assertEqual((n.bp, n.op, n.commits, n.bp_to), ((), (), (), ""))
+    self.assertEqual(n.sp, tuple(un.parse_changelog(SP_NEW, "sunnypilot")))
+
+  def test_stock_notes_read_as_the_changelog(self):
+    for text in (SP_NEW, SP_OLD, OP):
+      with self.subTest(text=text[:30]):
+        source = "openpilot" if text is OP else "sunnypilot"
+        first = text.split("\n\n")[0]
+        self.assertEqual(un.stock_release(parse_markdown(first), source), tuple(un.parse_changelog(first, source)[:1]))
+
+  def test_stock_notes_without_a_version(self):
+    rel = un.stock_release("<ul><li>one</li><li>two &amp; three</li></ul>")[0]
+    self.assertEqual([i.text for i in rel.sections[0].items], ["one", "two & three"])
+    self.assertEqual(un.stock_release(""), ())
 
 
 if __name__ == "__main__":
