@@ -86,6 +86,16 @@ The exact files and the reasons are in [AGENTS.md](../AGENTS.md#a-feature-in-two
 Open pull requests against `bp-dev` and fill in the [template](../.github/pull_request_template.md). The setup guide
 is in [tools/](../tools/).
 
+Link a BluePilot tracking issue in every PR. Use the GitHub **Development** sidebar, `Closes #123` if the PR
+completes the issue, or `Refs #123` on its own line when the issue tracks several PRs. For release work, assign
+the PR and its issue to the same `BluePilot MAJOR.MINOR.PATCH` milestone and add both to the
+[BluePilot Development Project](https://github.com/orgs/BluePilotDev/projects/2). A release title tag such as
+`[BP 8.0]` must match the milestone's major and minor version.
+
+The **PR metadata** status verifies the issue link and release milestone. Project assignment is checked in review.
+The workflow rechecks PR and issue edits and reconciles open PRs on a schedule. A maintainer can also run
+**BluePilot PR metadata** from the Actions tab and enter a PR number to recheck it.
+
 To update a pull request, merge `bp-dev` into your branch. Don't rebase or force-push: pull requests are squashed on
 merge, and a force-push breaks the review comments.
 
@@ -96,9 +106,10 @@ A pull request that gets merged has:
 
 * **One purpose.** Every changed line serves it. A feature and an unrelated fix are two pull requests.
 * **A description that says why**, what changes for users who leave the feature off, and how it was tested.
-* **All six required checks green**: `build release`, `static analysis`, `unit tests`, `process replay`,
-  `install smoke`, `bluepilot-hooks`. A fork's checks start after a maintainer approves the run.
-* **A `## Validation` checklist** at the end of the description, listing the six checks and any device or drive
+* **Required checks passing**: `build release`, `static analysis`, `unit tests`, `process replay`,
+  `install smoke`, `bluepilot-hooks`, and `PR metadata`. A fork's build and test checks start after a
+  maintainer approves the run.
+* **A `## Validation` checklist** at the end of the description, listing the required checks and any device or drive
   check, with only the passed ones ticked.
 * **Evidence for driving changes**: the route, the car, the device, and what the logs show. Say plainly what was and
   wasn't driven. A change to what the car does is off by default unless it fixes existing behavior.
