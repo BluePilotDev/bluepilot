@@ -269,7 +269,7 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
         self._rendered_world.palette = self._sky.palette(self._scene_sky)
       self._update_map_roads(v_ego, yaw_rate)
       self._rendered_world.draw(self._rect, self._scene_model, self._scene_leads(radar_state), self._scene_opts,
-                                self._paint_scene_path, self._path_half_w)
+                                self._paint_scene_path, self._path_half_w, lane_change=lane_change)
     else:
       if self._map_roads.active:
         self._stop_map_roads()
