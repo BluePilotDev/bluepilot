@@ -101,9 +101,9 @@ Use a GitHub milestone for each planned major or minor build, named for the rele
 that release. Link related component PRs and the pins that bring them into BluePilot. Keep future-build
 changes on topic branches until they belong in the next release scope.
 
-Use the [BluePilot Development project](https://github.com/orgs/BluePilotDev/projects/2) for public work
-that needs coordination around ownership, progress, or blockers. When a tracked item has a release
-milestone, use the matching saved view. The milestone records the intended release scope.
+Add scheduled public issues and their PRs to the [BluePilot Development project](https://github.com/orgs/BluePilotDev/projects/2).
+Use the saved view for the target milestone. The milestone records the intended release scope and the
+Project shows ownership, status, and blockers. An unscheduled issue can stay in the backlog until triage.
 
 Before tagging, the release maintainer reviews the exact `bp-dev` candidate against the previous release.
 Check that the required milestone PRs are present and account for upstream syncs, dependency pin changes,
@@ -268,6 +268,8 @@ When a mistake repeats, add its row here, and add a check for it if one can be w
 ## Pull requests
 
 - Keep one purpose per PR and use the appropriate base branch above. Send upstream fixes to their owning project.
+- Every PR needs a linked tracking issue. Use `Closes #123` when the PR completes the issue or `Refs #123`
+  for a partial change. One issue can track multiple independently reviewable PRs for the same feature or fix.
 - The description says why, what changes for users who leave the feature off, and how it was tested.
 - End the description with a `## Validation` checklist of the six checks plus any device or drive check. Tick only
   what has passed.
@@ -308,10 +310,10 @@ When a mistake repeats, add its row here, and add a check for it if one can be w
 
 ### Workflow review
 
-Before marking a PR ready, verify the owning repository, target branch, topic branch prefix, and validation
-notes. For release integration, check that the issue and related PR titles use matching release and area
-tags and that scheduled work has the right milestone. Check Project assignment when the work needs
-coordination, including cross-repo changes or QA handoffs.
+Before marking a PR ready, verify the linked issue, owning repository, target branch, topic branch prefix,
+and validation notes. For release integration, check that the issue and PR titles use matching release and
+area tags, and that both have the target milestone and appear in the Project. Confirm any release deferral
+with the maintainer before marking the PR ready.
 
 Reviewers check these conventions before approval. Maintainers can correct titles, milestones, and Project
 tracking, or ask the author to fix the branch, scope, or validation evidence.
