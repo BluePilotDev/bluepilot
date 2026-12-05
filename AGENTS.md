@@ -261,15 +261,17 @@ When a mistake repeats, add its row here, and add a check for it if one can be w
   | Tag | Area |
   |---|---|
   | `[Boot]` | Device startup, boot screens and spinner |
+  | `[CI]` | Build and test workflows |
   | `[Docs]` | Documentation and contributor instructions |
   | `[Ford]` | Ford-specific behavior and vehicle data |
   | `[JetLink]` | JetLink, external models and host telemetry |
   | `[Maps]` | Map data, map processes and map overlays |
+  | `[Portal]` | BluePilot web portal and its backend |
   | `[Release]` | Release metadata and packaging |
   | `[UI]` | Screens, controls and visual behavior |
 
 - Describe the issue in plain language and classify it with labels such as `bug`, `enhancement`, `ui`, or
-  `upstream`. Keep the PR description in the title short enough to work as a squash commit subject.
+  `upstream`. Keep PR titles short enough to serve as squash commit subjects.
 - Use the full release version for the milestone, for example `BluePilot 8.0.0`. Titles outside release
   integration can use an optional area prefix, for example `UI: fix startup progress on comma four`.
 
