@@ -131,7 +131,7 @@ class TestPanelView(unittest.TestCase):
     v = view(s=s)
     self.assertEqual((v.title, v.tone, v.action_text), ("Check failed", hc.BAD, "Check again"))
     self.assertEqual(v.detail, "fatal: unable to access: Could not resolve host")
-    self.assertIn("Cloning into x", v.error)
+    self.assertTrue("Cloning into x" in v.error, v.error)
     self.assertEqual(facts(v)["Failures"].value, "2 in a row")
 
   def test_failure_shows_the_named_reason(self):
@@ -139,7 +139,7 @@ class TestPanelView(unittest.TestCase):
                                    "reason": "Origin refused this device's SSH key"})
     v = view(s=s)
     self.assertEqual((v.title, v.detail), ("Check failed", "Origin refused this device's SSH key"))
-    self.assertIn("Permission denied", v.error)  # the full text, a tap away
+    self.assertTrue("Permission denied" in v.error, v.error)  # the full text, a tap away
     card, _ = uv.card_view(v, "5 min ago")
     self.assertEqual(card.facts[2], hc.Fact("Reason", "Origin refused this device's SSH key", hc.BAD))
 
@@ -203,7 +203,8 @@ class TestCardView(unittest.TestCase):
     self.assertEqual(self.rows(view(s=status(failures=1, error={"text": "fatal: x"})))["Reason"].value, "fatal: x")
 
   def test_origin_for_a_local_build(self):
-    self.assertIn("Origin", self.rows(view(s=status(check={"result": st.KEPT_LOCAL, "ahead": 2}))))
+    rows = self.rows(view(s=status(check={"result": st.KEPT_LOCAL, "ahead": 2})))
+    self.assertTrue("Origin" in rows, rows)
 
   def test_ready_reviews_through_the_home(self):
     card, _ = uv.card_view(view(params(update_available=True, new_description="8.0 / bp-dev / d41e2a9 / Dec 06")),
