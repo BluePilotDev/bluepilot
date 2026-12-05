@@ -708,6 +708,7 @@ def main() -> None:
 
     if FAMILY == "tici":
       draw_tici_software_panel(layout, draw, attempt)
+      draw_home_card_layout(layout, draw, attempt)
     else:
       draw_mici_software_panel(layout, draw, attempt)
 
@@ -1030,6 +1031,35 @@ def updater_state(name: str):
   finally:
     for k in UPDATER_KEYS:
       params.remove(k)
+
+
+def draw_home_card_layout(layout, draw, attempt) -> None:
+  from bluepilot.ui.widgets.software_card import SoftwareCard
+  from openpilot.selfdrive.ui.lib.prime_state import PrimeType
+  from openpilot.selfdrive.ui.ui_state import ui_state
+
+  for name, prime in (("paired", PrimeType.NONE), ("unpaired", PrimeType.UNPAIRED)):
+    def home_run(prime=prime):
+      home = layout._home_layout
+      real = ui_state.prime_state.prime_type
+      try:
+        ui_state.prime_state.prime_type = prime
+        drawn = {"software": 0, "models": 0}
+        sw, mi = home._software._render, home._model_info._render
+        home._software._render = lambda r: (drawn.__setitem__("software", drawn["software"] + 1), sw(r))[1]
+        home._model_info._render = lambda r: (drawn.__setitem__("models", drawn["models"] + 1), mi(r))[1]
+        draw(home, 3, rect=rl.Rectangle(0, 0, 1700, 1080))
+        paired = prime != PrimeType.UNPAIRED
+        if not drawn["software"] == (3 if paired else 0) or not drawn["models"]:
+          raise AssertionError(f"drawn {drawn} paired {paired}")
+        left = home.left_column_rect
+        if home._drive_stats.preferred_height() + SoftwareCard.preferred_height() + 25 > left.height:
+          raise AssertionError(f"the two cards need more than the column's {left.height}")
+      finally:
+        ui_state.prime_state.prime_type = real
+        home._software.__dict__.pop("_render", None)
+        home._model_info.__dict__.pop("_render", None)
+    attempt(f"home/cards, {name}", home_run)
 
 
 def draw_tici_software_panel(layout, draw, attempt) -> None:

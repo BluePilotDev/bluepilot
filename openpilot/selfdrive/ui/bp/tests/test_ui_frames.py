@@ -86,6 +86,9 @@ class TestUiFrames(unittest.TestCase):
     # the page order, the Driving Models page in each state, the page gone while in view, its tap
     self._check("mici", "home/", 1 + 6 + 1 + 1)
 
+  def test_tici_home_card_layout(self):
+    self._check("tici", "home/cards, ", 2)
+
   def test_tici_driving_models_card(self):
     self._check("tici", "home/driving models", 2 * 6)
 
