@@ -238,6 +238,11 @@ class TestPrBody(SyncRepo):
     self.assertEqual(validation, [f"- [ ] {c}" for c in
                                   ("build release", "static analysis", "unit tests", "process replay", "install smoke", "bluepilot-hooks")])
 
+  def test_bp_dev_sync_links_the_issue_and_lists_the_metadata_check(self):
+    body = bpx.pr_body(self.summary(target="bp-dev"))
+    self.assertRegex(body, r"(?m)^Refs #225$")
+    self.assertRegex(body, r"(?m)^- \[ \] PR metadata$")
+
 
 class TestIssueBody(unittest.TestCase):
   T, P = "b" * 40, "c" * 40
@@ -366,7 +371,7 @@ class TestWaitChecks(unittest.TestCase):
   HEAD = "d" * 40
   NAMES = ("build", "test")
 
-  def wait(self, polls, head=HEAD):
+  def wait(self, polls, head=HEAD, names=NAMES):
     """polls: one list of checks per poll; the last one repeats."""
     seen = []
     def checks(args):
@@ -374,7 +379,7 @@ class TestWaitChecks(unittest.TestCase):
       return json.dumps(polls[min(len(seen), len(polls)) - 1])
     gh = FakeGh({("pr", "view"): head, ("pr", "checks"): checks})
     with mock.patch.object(bpx, "gh", gh), mock.patch.object(bpx.time, "sleep"):
-      return bpx.wait_checks("tok", "o/r", "5", self.HEAD, self.NAMES, minutes=1)
+      return bpx.wait_checks("tok", "o/r", "5", self.HEAD, names, minutes=1)
 
   def test_all_pass(self):
     self.assertEqual(self.wait([[check("build", "pass"), check("test", "pass")]]), ("pass", ""))
@@ -384,6 +389,13 @@ class TestWaitChecks(unittest.TestCase):
 
   def test_a_missing_check_waits(self):
     self.assertEqual(self.wait([[check("build", "pass")]])[0], "timeout")
+
+  def test_waits_for_the_metadata_commit_status(self):
+    names = (*self.NAMES, bpx.PR_METADATA_CHECK)
+    normal = [check("build", "pass"), check("test", "pass")]
+    self.assertEqual(self.wait([normal], names=names)[0], "timeout")
+    self.assertEqual(self.wait([[*normal, check(bpx.PR_METADATA_CHECK, "pass", "")]], names=names)[0], "pass")
+    self.assertEqual(self.wait([[*normal, check(bpx.PR_METADATA_CHECK, "fail", "")]], names=names)[0], "fail")
 
   def test_a_duplicate_still_pending_waits_until_both_pass(self):
     pending = [check("build", "pass"), check("test", "pass"), check("test", "pending")]
