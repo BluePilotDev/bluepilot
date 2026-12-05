@@ -5,7 +5,7 @@ camera frames over the cable and drives on the big model's output. The comma's o
 model is ready, and takes back over whenever the link drops or falls behind.
 
 JetLink is [zoompilot/jetlink](https://github.com/zoompilot/jetlink) by Zeph Leggett, MIT-licensed. BluePilot carries
-it as the `jetlink_repo` submodule, pinned to v0.9.0. **It is experimental.** If the link drops or lags while
+it as the `jetlink_repo` submodule, pinned to v0.10.4. **It is experimental.** If the link drops or lags while
 engaged, the comma says **TAKE CONTROL** and stays engaged on the small model. Be ready to take over.
 
 - [For owners](#for-owners): what you need, setting it up, what the comma shows, what to do.
@@ -99,7 +99,7 @@ as no chestnut is fitted. The model that runs when you have not picked one is Je
 
 | What | Where |
 |---|---|
-| JetLink, pinned to v0.9.0 (API 4) | `jetlink_repo` (submodule), linked as `jetlink` by `launch_chffrplus.sh` |
+| JetLink, pinned to v0.10.4 (API 4) | `jetlink_repo` (submodule), linked as `jetlink` by `launch_chffrplus.sh` |
 | The adapter: JetLink's hooks, or every hook answering as the link off when JetLink is missing, too old or another API | `bluepilot/jetlink_adapter/__init__.py` |
 | The big-model list in sunnypilot's model manager, and a stale pick carried over | `bluepilot/jetlink_adapter/catalog.py`, wired in `openpilot/sunnypilot/models/manager.py` |
 | modelDataV2BP, what both modelds publish | `bluepilot/jetlink_adapter/telemetry.py` |
