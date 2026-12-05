@@ -4,6 +4,8 @@ import numpy as np
 import raylib_nb as rl
 
 from openpilot.selfdrive.ui.bp.onroad.rendered_world import (
+  PATH_END_STEPS,
+  forward_path, round_far_end,
   CAM_HEIGHT, FOG_MAX, NEAR_X, XS, ChaseCamera, RenderedWorld, SceneModel, SceneSmoother, dashed_lines,
   edge_bounds, fog_t, repeating, road_bounds,
 )
@@ -12,6 +14,12 @@ from openpilot.selfdrive.ui.bp.onroad.rendered_world import (
 def straight(offset: float, n: int = 33, length: float = 192.0) -> np.ndarray:
   x = np.linspace(0.0, length, n, dtype=np.float32)
   return np.stack([x, np.full(n, offset, dtype=np.float32)], axis=-1)
+
+
+def right_turn(radius: float = 10.0, n: int = 33) -> np.ndarray:
+  """A path turning right on a circle until it heads back toward you (170 degrees): x, y, z."""
+  a = np.linspace(0.0, np.radians(170.0), n, dtype=np.float32)
+  return np.stack([radius * np.sin(a), radius * (1.0 - np.cos(a)), np.zeros(n, dtype=np.float32)], axis=-1)
 
 
 def three_lane_model() -> SceneModel:
@@ -207,7 +215,16 @@ class TestPath(unittest.TestCase):
     self.assertAlmostEqual(float(left[0][1]), float(self.cam.project(NEAR_X, -0.9)[1]), places=3)
     self.assertAlmostEqual(float(left[-1][1]), float(self.cam.project(100.0, -0.9)[1]), places=3)
     inside = int(np.sum((self.model.path[:, 0] > NEAR_X) & (self.model.path[:, 0] < 100.0)))
-    self.assertEqual(len(left), inside + 2)
+    self.assertEqual(len(left), inside + 2 + PATH_END_STEPS)  # and the rounded end's corner points
+
+  def test_each_drawn_point_has_its_distance(self):
+    at = RenderedWorld.path_ribbon_at(self.cam, self.model, 150.0, None, 0.9)
+    assert at is not None
+    ribbon, xs = at
+    self.assertEqual(len(xs), len(ribbon) // 2)          # one per left-edge point, the rounded end's included
+    self.assertAlmostEqual(float(xs[0]), NEAR_X)         # the path starts ahead of you, not at the model's first point
+    self.assertAlmostEqual(float(xs[-1]), 100.0)
+    self.assertTrue(np.all(np.diff(xs) >= 0.0))
 
   def test_the_path_stops_short_of_the_lead_car(self):
     ribbon = RenderedWorld.path_ribbon(self.cam, self.model, 150.0, 30.0, 0.9)
@@ -216,6 +233,59 @@ class TestPath(unittest.TestCase):
 
   def test_no_path_under_a_lead_at_your_bumper(self):
     self.assertIsNone(RenderedWorld.path_ribbon(self.cam, self.model, 150.0, 2.0, 0.9))
+
+  def test_a_sharp_turn_ends_the_path_where_it_swings_sideways(self):
+    self.model.path = right_turn()
+    ribbon = RenderedWorld.path_ribbon(self.cam, self.model, 150.0, None, 0.9)
+    assert ribbon is not None
+    last = forward_path(self.model.path)[-1]
+    self.assertLess(float(last[0]), 10.0)  # the 10 m radius turn: past about 75 degrees at under 10 m ahead
+    self.assertGreater(float(last[0]), 8.0)
+    # nothing of it is drawn farther ahead than that (its outer side reaches half its width beyond)
+    self.assertGreaterEqual(float(ribbon[:, 1].min()), float(self.cam.project(float(last[0]) + 0.9, 0.0)[1]) - 1e-3)
+
+  def test_the_path_keeps_its_width_in_a_curve(self):
+    x = np.linspace(0.0, 60.0, 33, dtype=np.float32)
+    self.model.path = np.column_stack([x, x, np.zeros(33, dtype=np.float32)])  # heading 45 degrees right
+    ribbon = RenderedWorld.path_ribbon(self.cam, self.model, 150.0, None, 0.9)
+    assert ribbon is not None
+    left = ribbon[:len(ribbon) // 2]
+    px = float(x[x > NEAR_X][0])  # the first model point past NEAR_X
+    py = px
+    across = 0.9 / np.sqrt(2.0)  # 0.9 m at right angles to the path, not 0.9 m sideways
+    np.testing.assert_allclose(left[1], self.cam.project(px + across, py - across), atol=1e-3)
+
+  def test_a_straight_path_is_unchanged_by_the_turn_rule(self):
+    np.testing.assert_array_equal(forward_path(self.model.path), self.model.path)
+
+
+class TestRoundedPathEnd(unittest.TestCase):
+  # a straight strip 100 px wide on screen, bottom (near) to top (far)
+  LEFT = np.array([[950.0, 1000.0], [950.0, 700.0], [950.0, 400.0]], dtype=np.float32)
+  RIGHT = np.array([[1050.0, 1000.0], [1050.0, 700.0], [1050.0, 400.0]], dtype=np.float32)
+
+  def test_the_end_stays_where_it_was_and_its_corners_come_in(self):
+    left, right = round_far_end(self.LEFT, self.RIGHT, frac=0.5, steps=4)
+    self.assertEqual(len(left), len(right))
+    self.assertAlmostEqual(float(left[-1][1]), 400.0, places=3)
+    self.assertAlmostEqual(float(right[-1][1]), 400.0, places=3)
+    self.assertAlmostEqual(float(left[-1][0]), 975.0, places=3)   # in by the radius, 0.5 of the 50 px half-width
+    self.assertAlmostEqual(float(right[-1][0]), 1025.0, places=3)
+    self.assertTrue(np.all(np.diff(left[:, 1]) < 0))  # still runs near to far: no fold
+    np.testing.assert_allclose(left[:2], self.LEFT[:2])  # the rest of the strip is untouched
+
+  def test_a_short_last_segment_keeps_the_corner_inside_it(self):
+    left = self.LEFT.copy()
+    right = self.RIGHT.copy()
+    left[-1, 1] = right[-1, 1] = 690.0  # last segment only 10 px long
+    out_l, _ = round_far_end(left, right, frac=0.5, steps=4)
+    corner_start = out_l[-5]  # the first of the corner's 5 points
+    self.assertTrue(690.0 < float(corner_start[1]) < 700.0)  # starts within the 10 px segment, not behind it
+    self.assertAlmostEqual(float(out_l[-1][0]), 959.0, places=3)  # radius held to 0.9 of the segment
+
+  def test_nothing_to_round_on_a_single_pair(self):
+    left, right = round_far_end(self.LEFT[:1], self.RIGHT[:1])
+    np.testing.assert_array_equal(left, self.LEFT[:1])
 
 
 class TestMotion(unittest.TestCase):

@@ -46,6 +46,9 @@ DASH_PERIOD, DASH_LEN = 12.0, 3.0
 LANE_BEYOND_M = 2.5       # m of road beyond a line that makes it a line between lanes (drawn dashed when asked)
 LINE_HALF_W = 0.075
 PATH_HALF_W = 0.9
+PATH_END_ROUND = 0.45     # the path's far corners are rounded with this fraction of its half-width there (on screen)
+PATH_END_STEPS = 5        # points along each rounded corner
+PATH_MAX_HEADING = np.radians(75.0)  # a sharp turn: past this heading the path is no longer drawn by distance ahead
 LANE_LINE_MIN_PROB = 0.4   # a line this sure is drawn in full and holds the road wide enough for it
 LANE_LINE_FADE_FROM = 0.1   # below this a line is not drawn; between the two it fades
 EDGE_TAU = 0.8            # s: how slowly the road's width follows the model's road edges
@@ -150,8 +153,23 @@ def line_y(line: np.ndarray, xs: np.ndarray) -> np.ndarray:
   return np.interp(xs, line[:, 0], line[:, 1]).astype(np.float32)
 
 
+def forward_path(path: np.ndarray) -> np.ndarray:
+  """The path up to where it stops heading forward.
+
+  The road and path are drawn by distance ahead (one sideways offset per distance). In a sharp turn the path swings
+  past 90 degrees and comes back toward you, and read that way it zigzags. So it ends where its heading first passes
+  PATH_MAX_HEADING or its distance ahead stops growing. Its first two points are always kept (stopped, they can
+  share one distance).
+  """
+  if path.shape[0] < 3:
+    return path
+  dx, dy = np.diff(path[:, 0]), np.diff(path[:, 1])
+  turned = np.nonzero((dx <= 0) | (np.abs(np.arctan2(dy, dx)) > PATH_MAX_HEADING))[0]
+  return path if len(turned) == 0 else path[:max(2, int(turned[0]) + 1)]
+
+
 Edges = tuple[np.ndarray, np.ndarray]
-PathPainter = Callable[[np.ndarray], None]
+PathPainter = Callable[[np.ndarray, np.ndarray], None]
 
 
 def has_road_edges(model: SceneModel) -> bool:
@@ -298,6 +316,35 @@ def repeating(phase: float, spacing: float, offset: float, x_min: float, x_max: 
   return np.arange(first, x_max, spacing, dtype=np.float32)
 
 
+def round_far_end(left: np.ndarray, right: np.ndarray, frac: float = PATH_END_ROUND,
+                  steps: int = PATH_END_STEPS) -> tuple[np.ndarray, np.ndarray]:
+  """Round the far corners of a ribbon's end (left and right edges as screen points, near to far).
+
+  Done on screen, not on the road: the path's end is far away, where a rounding in road meters would be squashed
+  flat by perspective. The corners get a radius of frac of the end's half-width, kept within the last segment, so
+  the ribbon still ends where it did and stays a strip of left/right pairs that draw_polygon fills.
+  """
+  if len(left) < 2 or len(right) < 2 or frac <= 0.0:
+    return left, right
+  end_l, end_r = left[-1].astype(np.float64), right[-1].astype(np.float64)
+  center, half = (end_l + end_r) / 2, (end_r - end_l) / 2
+  half_w = float(np.hypot(half[0], half[1]))
+  ahead = center - (left[-2] + right[-2]) / 2
+  seg = float(np.hypot(ahead[0], ahead[1]))
+  if half_w < 1.0 or seg < 1e-3:
+    return left, right
+  across = half / half_w
+  fwd = np.array([across[1], -across[0]])
+  if fwd @ ahead < 0:
+    fwd = -fwd
+  r = min(frac * half_w, 0.9 * seg)
+  phi = np.linspace(0.0, np.pi / 2, steps + 1)[:, None]
+  base = center - fwd * r
+  inset, rise = across * r * (1.0 - np.cos(phi)), fwd * r * np.sin(phi)
+  cap_l, cap_r = base - half + inset + rise, base + half - inset + rise
+  return (np.vstack([left[:-1], cap_l]).astype(np.float32), np.vstack([right[:-1], cap_r]).astype(np.float32))
+
+
 class RenderedWorld:
   """Draws the rendered world into a view rectangle. One per ModelRendererBP."""
 
@@ -335,10 +382,11 @@ class RenderedWorld:
       self._draw_road(rect, cam, xs, bounds)
       self._draw_seams(cam, model)
     lead_d = min((ld.d_rel for ld in leads), default=None) if opts.lead_vehicle else None
-    ribbon = self.path_ribbon(cam, model, max_x, lead_d, path_half_w)
-    if ribbon is not None:
+    drawn_path = self.path_ribbon_at(cam, model, max_x, lead_d, path_half_w)
+    if drawn_path is not None:
+      ribbon, ribbon_x = drawn_path
       if paint_path is not None:
-        paint_path(ribbon)
+        paint_path(ribbon, ribbon_x)
       else:
         draw_polygon(rect, ribbon, rl.Color(255, 255, 255, 40))
     self._draw_lane_lines(rect, cam, model, xs, max_x, opts.dashed_lines)
@@ -388,23 +436,41 @@ class RenderedWorld:
       self._quad(quad, rl.Color(*SEAM, int(255 * 0.05 * (1.0 - float(fog_t(x)) / FOG_MAX))))
 
   @staticmethod
-  def path_ribbon(cam: ChaseCamera, model: SceneModel, max_x: float, lead_d: float | None,
-                  half_w: float) -> np.ndarray | None:
-    """The path as a screen polygon, from the bottom of the view to its end (short of the lead car). It keeps the
-    model's own path points, so a color per point (the camera view's acceleration colors) still lines up."""
+  def path_ribbon_at(cam: ChaseCamera, model: SceneModel, max_x: float, lead_d: float | None,
+                     half_w: float) -> tuple[np.ndarray, np.ndarray] | None:
+    """The path as a screen polygon, from the bottom of the view to its end (short of the lead car, where a sharp
+    turn swings it sideways), and each left-edge
+    point's distance ahead, so a color per distance (the camera view's acceleration colors) lines up with it. Its
+    width is kept across the path, so it does not thin in a curve."""
     path = model.path
     if path.shape[0] < 2:
       return None
     end = min(max_x, model.path_max_x)
     if lead_d is not None:
       end = min(end, lead_d - 1.0)
+    path = forward_path(path)
+    if path.shape[0] < model.path.shape[0]:  # a sharp turn: the path ends where it swings sideways
+      end = min(end, float(path[-1, 0]))
     if end <= NEAR_X + 0.5:
       return None
     inside = path[(path[:, 0] > NEAR_X) & (path[:, 0] < end)]
     xs = np.concatenate([[NEAR_X], inside[:, 0], [end]]).astype(np.float32)
     ys = np.concatenate([line_y(path, np.array([NEAR_X], dtype=np.float32)), inside[:, 1],
                          line_y(path, np.array([end], dtype=np.float32))]).astype(np.float32)
-    return np.vstack([cam.project(xs, ys - half_w), cam.project(xs, ys + half_w)[::-1]]).astype(np.float32)
+    tx, ty = np.gradient(xs), np.gradient(ys)
+    norm = np.maximum(np.hypot(tx, ty), 1e-6)
+    nx, ny = -ty / norm * half_w, tx / norm * half_w  # across the path, toward its right
+    left, right = round_far_end(cam.project(xs - nx, ys - ny), cam.project(xs + nx, ys + ny))
+    # the rounded end replaces the last point with a few, all at the end's distance
+    left_x = xs if len(left) == len(xs) else np.concatenate([xs[:-1], np.full(len(left) - len(xs) + 1, xs[-1])])
+    return np.vstack([left, right[::-1]]).astype(np.float32), left_x.astype(np.float32)
+
+  @classmethod
+  def path_ribbon(cls, cam: ChaseCamera, model: SceneModel, max_x: float, lead_d: float | None,
+                  half_w: float) -> np.ndarray | None:
+    """The polygon of path_ribbon_at."""
+    at = cls.path_ribbon_at(cam, model, max_x, lead_d, half_w)
+    return None if at is None else at[0]
 
   def _draw_lane_lines(self, rect, cam: ChaseCamera, model: SceneModel, xs: np.ndarray, max_x: float,
                        dashed_option: bool) -> None:
