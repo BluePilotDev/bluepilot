@@ -143,7 +143,7 @@ from bluepilot.backend.system import get_system_metrics
 # Params management
 from bluepilot.backend.params.params_manager import (
     get_all_params, get_param_value,
-    set_param_value, search_params, READONLY_PARAMS, CRITICAL_PARAMS,
+    set_param_value, search_params, is_param_name, READONLY_PARAMS, CRITICAL_PARAMS,
     backup_param_keys, export_backup_params, restore_backup_params
 )
 from bluepilot.backend.params.params_watcher import ParamsWatcher
@@ -1378,6 +1378,12 @@ class WebRoutesHandler(BaseHTTPRequestHandler):
                         self.send_json_response({
                             'success': False,
                             'error': 'Parameter key required'
+                        }, 400)
+                        return
+                    if not is_param_name(param_key):
+                        self.send_json_response({
+                            'success': False,
+                            'error': 'Invalid parameter key'
                         }, 400)
                         return
 
@@ -3109,6 +3115,12 @@ class WebRoutesHandler(BaseHTTPRequestHandler):
                             self.send_json_response({
                                 'success': False,
                                 'error': 'Missing required field: params (list)'
+                            }, 400)
+                            return
+                        if not isinstance(params_list, list) or not all(is_param_name(k) for k in params_list):
+                            self.send_json_response({
+                                'success': False,
+                                'error': 'Invalid parameter key'
                             }, 400)
                             return
 
