@@ -56,7 +56,12 @@ COUNTED = {
     ("openpilot.selfdrive.ui.bp.onroad.rendered_world", "RenderedWorld", "draw"),
     ("openpilot.selfdrive.ui.bp.onroad.rendered_world", "RenderedWorld", "_draw_road"),
     ("openpilot.selfdrive.ui.bp.onroad.rendered_world", "RenderedWorld", "_draw_lane_lines"),
-    ("openpilot.selfdrive.ui.bp.onroad.rendered_world", "RenderedWorld", "_draw_posts"),
+    ("openpilot.selfdrive.ui.bp.onroad.rendered_world", "RenderedWorld", "_draw_roadside"),
+    ("openpilot.selfdrive.ui.bp.onroad.rendered_world", "RenderedWorld", "_draw_hills"),
+    ("openpilot.selfdrive.ui.bp.onroad.rendered_world", "RenderedWorld", "_draw_tree"),
+    ("openpilot.selfdrive.ui.bp.onroad.rendered_world", "RenderedWorld", "_draw_stars"),
+    ("openpilot.selfdrive.ui.bp.onroad.rendered_world", "RenderedWorld", "_draw_headlights"),
+    ("openpilot.selfdrive.ui.bp.onroad.rendered_world", "RenderedWorld", "_draw_grass"),
     ("openpilot.selfdrive.ui.bp.onroad.rendered_world", "RenderedWorld", "draw_lead_vehicle"),
     ("openpilot.selfdrive.ui.bp.widgets.section_header", "CollapsibleSectionHeader", "_render"),
     ("openpilot.selfdrive.ui.bp.widgets.float_control_item", "FloatControlAction", "_render"),
@@ -111,7 +116,7 @@ DISPLAY_PARAMS = ("FordPrefShowRadarLeadOverlay", "BPThemePack", "BPThemeAutoSea
                   "mici_hide_onroad_fade", "FordPrefHybridBatteryStatus", "FordPrefHybridPowerFlow", "FordPrefGaugeStyle", "RainbowMode",
                   "NavigationEnabled", "NavDestination", "CustomModelPathColor", "BPShowMadsBeam", "TorqueBar",
                   "FordPrefHybridPowerFlowAlternate", "BPDrivingScene", "BPSceneRoadMotion",
-                  "BPSceneDashedLines", "BPSceneLeadVehicle")
+                  "BPSceneDashedLines", "BPSceneLeadVehicle", "BPSceneScenery", "BPSceneGround", "BPSceneSky")
 
 
 def onroad_cases(family: str, theme_packs: list[str]) -> list[tuple[str, dict, dict, list[str]]]:
@@ -139,7 +144,7 @@ def onroad_cases(family: str, theme_packs: list[str]) -> list[tuple[str, dict, d
     # The rendered world replaces the minimal view's lines and chevron with its own scene; its path is drawn by the
     # camera view's path code (_draw_path), so the colors match
     world = {"BPHideCameraView": True, "BPDrivingScene": 1}
-    scene = ["RenderedWorld.draw", "RenderedWorld._draw_road", "RenderedWorld._draw_lane_lines", "RenderedWorld._draw_posts",
+    scene = ["RenderedWorld.draw", "RenderedWorld._draw_road", "RenderedWorld._draw_lane_lines", "RenderedWorld._draw_roadside",
              "!ModelRendererBP._draw_lane_lines", "!BlendfulRenderer.draw"]
     cases += [
       ("rendered world", world, {}, scene + hud + lead + ["RenderedWorld.draw_lead_vehicle"]),
@@ -150,6 +155,14 @@ def onroad_cases(family: str, theme_packs: list[str]) -> list[tuple[str, dict, d
       ("rendered world, dashed lines, parts off",
        {**world, "BPSceneDashedLines": True, "BPSceneRoadMotion": False, "BPSceneLeadVehicle": False},
        {}, scene + hud + ["!RenderedWorld.draw_lead_vehicle"]),
+      ("rendered scenery day", {**world, "BPSceneScenery": True, "BPSceneSky": 1}, {},
+       scene + ["RenderedWorld._draw_hills", "RenderedWorld._draw_tree", "!RenderedWorld._draw_stars"]),
+      ("rendered scenery dusk", {**world, "BPSceneScenery": True, "BPSceneSky": 2}, {},
+       scene + ["RenderedWorld._draw_stars", "RenderedWorld._draw_headlights"]),
+      ("rendered scenery night", {**world, "BPSceneScenery": True, "BPSceneSky": 3}, {},
+       scene + ["RenderedWorld._draw_stars", "RenderedWorld._draw_headlights"]),
+      ("rendered grass only", {**world, "BPSceneGround": True}, {},
+       scene + ["RenderedWorld._draw_grass", "!RenderedWorld._draw_hills"]),
       ("rendered world, disengaged", world, {"engaged": False}, ["RenderedWorld.draw"] + hud),
       ("rendered world, camera view on", {"BPDrivingScene": 1}, {}, model + hud + ["!RenderedWorld.draw"]),
       ("rendered world under rad racer", {**world, "BPThemePack": "rad_racer"}, {},

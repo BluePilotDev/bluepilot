@@ -49,9 +49,10 @@ MINIMAL_VIEW_NEUTRAL_LANE_COLOR = rl.Color(185, 205, 225, 255)
 from openpilot.selfdrive.ui.bp.onroad.rad_racer_road import (
   RadRacerRoadMixin, RAD_RACER_ROAD_EDGE_WIDTH, RAD_RACER_DASH_LEN_M, RAD_RACER_GAP_LEN_M,
 )
+from openpilot.selfdrive.ui.bp.onroad.scenic_sky import SKY_AUTO, SkyClock
 from openpilot.selfdrive.ui.bp.onroad.rendered_world import (
   PATH_HALF_W,
-  DRIVING_SCENE_RENDERED, RenderedWorld, SceneLead, SceneModel, SceneOptions,
+  DRIVING_SCENE_SCENIC, DRIVING_SCENES_DRAWN, migrate_scenic_scene, RenderedWorld, SceneLead, SceneModel, SceneOptions,
 )
 
 
@@ -93,10 +94,13 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
     self._custom_path_gradient = model_path_gradient(self._model_path_color)
     # BluePilot: rendered world, the drawn road scene for the Minimal Driving View (BPDrivingScene)
     self._rendered_world = RenderedWorld()
+    self._sky = SkyClock(self._bp_params)
+    self._scene_sky = SKY_AUTO
     self._path_half_w = PATH_HALF_W
     self._driving_scene = 0
     self._scene_opts = SceneOptions()
     self._scene_model = SceneModel()
+    migrate_scenic_scene(self._bp_params)
     self._read_scene_params()
 
     # BluePilot: Lead position smoothing filters to reduce radar jitter
@@ -159,12 +163,18 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
       road_motion=flag("BPSceneRoadMotion"),
       dashed_lines=flag("BPSceneDashedLines"),
       lead_vehicle=flag("BPSceneLeadVehicle"),
+      ground=flag("BPSceneGround"),
+      scenery=flag("BPSceneScenery") or self._driving_scene == DRIVING_SCENE_SCENIC,
     )
+    try:
+      self._scene_sky = int(self._bp_params.get("BPSceneSky", return_default=True) or 0)
+    except (TypeError, ValueError):
+      self._scene_sky = SKY_AUTO
 
   @property
   def rendered_world_active(self) -> bool:
     """The rendered world replaces the plain Minimal Driving View; Rad Racer, a road of its own, wins over it."""
-    return self._hide_camera_view and self._driving_scene == DRIVING_SCENE_RENDERED and not self._rad_racer
+    return self._hide_camera_view and self._driving_scene in DRIVING_SCENES_DRAWN and not self._rad_racer
 
   def _render(self, rect: rl.Rectangle):
     sm = ui_state.sm
@@ -242,7 +252,11 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
     if rendered_world:
       # BluePilot: the rendered world draws the road, lines, path and leads itself
       v_ego = sm['carState'].vEgo if sm.valid['carState'] else 0.0
-      self._rendered_world.advance(v_ego, 1 / gui_app.target_fps, self._scene_opts.road_motion)
+      yaw_rate = float(model.orientationRate.z[0]) if len(model.orientationRate.z) else 0.0
+      self._rendered_world.advance(v_ego, 1 / gui_app.target_fps, self._scene_opts.road_motion, yaw_rate)
+      if self._scene_opts.scenery:
+        self._sky.update(sm, ui_state.light_sensor)
+        self._rendered_world.palette = self._sky.palette(self._scene_sky)
       self._rendered_world.draw(self._rect, self._scene_model, self._scene_leads(radar_state), self._scene_opts,
                                 self._paint_scene_path, self._path_half_w)
     else:
