@@ -18,6 +18,7 @@ from openpilot.selfdrive.ui.bp.onroad.power_flow_gauge import PowerFlowGauge
 from openpilot.selfdrive.ui.bp.onroad.powerflow_gauge_arched import PowerflowGaugeArched, POWERFLOW_ANGLE_SPAN
 from openpilot.selfdrive.ui.bp.onroad.torque_bar_renderer_bp import TorqueBarRendererBP
 from openpilot.selfdrive.ui.bp.onroad.rad_racer_theme import RadRacerTheme
+from openpilot.selfdrive.ui.bp.onroad.egpu_badge_bp import EgpuBadgeBP
 from openpilot.selfdrive.ui.bp.mici.onroad.confidence_ball_bp import ConfidenceBallTiciBP
 from openpilot.selfdrive.ui.onroad.driver_state import BTN_SIZE
 from openpilot.selfdrive.ui.sunnypilot.onroad.developer_ui import DeveloperUiState, get_bottom_dev_ui_offset
@@ -46,6 +47,10 @@ SHARED_BORDER_THICKNESS = 2.0  # Power flow mode-colored border thickness
 # Torque crown strip (thin torque bar integrated into the top of the shared container)
 TORQUE_STRIP_HEIGHT = 11   # Height of the torque strip inside shared container
 TORQUE_STRIP_GAP = 3       # Gap between strip bottom and gauge content top
+
+# BluePilot: the external GPU badge's distance from the road view's corner
+EGPU_BADGE_MARGIN = 20
+DEV_UI_RIGHT_W = 230.0  # the developer UI's right column (184 px plus its margins)
 
 # Full screen reference for sidebar detection
 FULL_CONTENT_WIDTH = 2100.0
@@ -91,6 +96,9 @@ class AugmentedRoadViewBP(CameraViewBP, AugmentedRoadView, BlindspotRendererMixi
 
     # BluePilot: Rad Racer 8-bit theme (drawing host; selection lives in theme_scene)
     self._rad_racer_theme = RadRacerTheme()
+
+    # BluePilot: external GPU badge (chestnut, JetLink), lower right (BPEgpuBadge)
+    self._egpu_badge = EgpuBadgeBP()
 
   def update_fade_out_bottom_overlay(self, _content_rect):
     """BluePilot: Skip sunnypilot's 3X fade overlay (its texture is the comma four's) — causes unwanted black gradient at bottom."""
@@ -218,6 +226,9 @@ class AugmentedRoadViewBP(CameraViewBP, AugmentedRoadView, BlindspotRendererMixi
         torque_rect = rl.Rectangle(ui_rect.x, ui_rect.y, ui_rect.width, ui_rect.height - get_bottom_dev_ui_offset())
       self._torque_bar.render(torque_rect, gauge_height_offset=gauge_height_offset)
 
+    # BluePilot: the external GPU badge, under alerts
+    self._render_egpu_badge(ui_rect)
+
     # BluePilot: theme scene foreground — decor + near particles over the HUD, under alerts.
     if _scene is not None and not _scene.replaces_hud():
       _scene.draw_foreground(self._content_rect, getattr(self, "_bp_hide_camera_view", False))
@@ -269,6 +280,9 @@ class AugmentedRoadViewBP(CameraViewBP, AugmentedRoadView, BlindspotRendererMixi
     # Driver monitor floats bottom-left of the road view, just above the gauge cluster
     self.driver_state_renderer.render(self._rad_racer_theme.driver_monitor_rect(content_rect))
 
+    # BluePilot: the external GPU badge, under alerts, above the gauge cluster like the driver monitor
+    self._render_egpu_badge(self._rad_racer_theme.driver_monitor_rect(content_rect))
+
     # Alerts always on top
     self.alert_renderer.render(content_rect)
 
@@ -277,6 +291,18 @@ class AugmentedRoadViewBP(CameraViewBP, AugmentedRoadView, BlindspotRendererMixi
 
     if not self._hide_onroad_border:
       self._draw_border(rect)
+
+  def _render_egpu_badge(self, rect: rl.Rectangle) -> None:
+    """The external GPU badge in the bottom-right corner, clear of the developer UI's right column and bottom bar,
+    and left of the driver monitor where a right-hand-drive car puts it there."""
+    if self._egpu_badge.update() is None:
+      return
+    right = rect.x + rect.width - EGPU_BADGE_MARGIN
+    if ui_state.developer_ui in (DeveloperUiState.RIGHT, DeveloperUiState.BOTH):
+      right -= DEV_UI_RIGHT_W
+    if self.driver_state_renderer.is_rhd:
+      right -= BTN_SIZE + EGPU_BADGE_MARGIN
+    self._egpu_badge.draw(right, rect.y + rect.height - EGPU_BADGE_MARGIN - get_bottom_dev_ui_offset())
 
   def _get_dm_center_y(self, content_rect: rl.Rectangle) -> float:
     """Get the driver monitor face icon's vertical center Y coordinate.
