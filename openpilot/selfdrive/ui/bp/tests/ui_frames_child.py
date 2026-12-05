@@ -57,6 +57,7 @@ COUNTED = {
     ("openpilot.selfdrive.ui.bp.onroad.rendered_world", "RenderedWorld", "_draw_road"),
     ("openpilot.selfdrive.ui.bp.onroad.rendered_world", "RenderedWorld", "_draw_lane_lines"),
     ("openpilot.selfdrive.ui.bp.onroad.rendered_world", "RenderedWorld", "_draw_roadside"),
+    ("openpilot.selfdrive.ui.bp.onroad.rendered_world", "RenderedWorld", "_draw_side_roads"),
     ("openpilot.selfdrive.ui.bp.onroad.rendered_world", "RenderedWorld", "_draw_hills"),
     ("openpilot.selfdrive.ui.bp.onroad.rendered_world", "RenderedWorld", "_draw_tree"),
     ("openpilot.selfdrive.ui.bp.onroad.rendered_world", "RenderedWorld", "_draw_stars"),
@@ -116,7 +117,7 @@ DISPLAY_PARAMS = ("FordPrefShowRadarLeadOverlay", "BPThemePack", "BPThemeAutoSea
                   "mici_hide_onroad_fade", "FordPrefHybridBatteryStatus", "FordPrefHybridPowerFlow", "FordPrefGaugeStyle", "RainbowMode",
                   "NavigationEnabled", "NavDestination", "CustomModelPathColor", "BPShowMadsBeam", "TorqueBar",
                   "FordPrefHybridPowerFlowAlternate", "BPDrivingScene", "BPSceneRoadMotion",
-                  "BPSceneDashedLines", "BPSceneLeadVehicle", "BPSceneScenery", "BPSceneGround", "BPSceneSky")
+                  "BPSceneDashedLines", "BPSceneLeadVehicle", "BPSceneScenery", "BPSceneGround", "BPSceneSky", "BPSceneMapRoads")
 
 
 def onroad_cases(family: str, theme_packs: list[str]) -> list[tuple[str, dict, dict, list[str]]]:
@@ -163,6 +164,11 @@ def onroad_cases(family: str, theme_packs: list[str]) -> list[tuple[str, dict, d
        scene + ["RenderedWorld._draw_stars", "RenderedWorld._draw_headlights"]),
       ("rendered grass only", {**world, "BPSceneGround": True}, {},
        scene + ["RenderedWorld._draw_grass", "!RenderedWorld._draw_hills"]),
+      ("scenery with map roads", {**world, "BPSceneScenery": True, "BPSceneMapRoads": True}, {"map_roads": True},
+       scene + ["RenderedWorld._draw_side_roads", "RenderedWorld._draw_hills"]),
+      ("map roads without scenery", {**world, "BPSceneMapRoads": True}, {"map_roads": True},
+       scene + ["RenderedWorld._draw_side_roads", "!RenderedWorld._draw_hills"]),
+      ("map roads off", world, {"map_roads": True}, scene + ["!RenderedWorld._draw_side_roads"]),
       ("rendered world, disengaged", world, {"engaged": False}, ["RenderedWorld.draw"] + hud),
       ("rendered world, camera view on", {"BPDrivingScene": 1}, {}, model + hud + ["!RenderedWorld.draw"]),
       ("rendered world under rad racer", {**world, "BPThemePack": "rad_racer"}, {},
@@ -341,6 +347,20 @@ def build_messages(opts: dict) -> dict:
     hd.dataAvailable = True
     hd.throttleDemandPercent, hd.throttleThresholdPercent = 30.0, 60.0
   return msgs
+
+
+def map_ahead_message():
+  """What bp_map_ahead sends with three roads ahead (the UI's own socket is not read in this test)."""
+  from openpilot.cereal import messaging
+  m = messaging.new_message('mapAheadBP')
+  m.mapAheadBP.status = "matched"
+  roads = m.mapAheadBP.init('sideRoads', 4)
+  for r, (d, angle, lanes, one_way, i) in zip(roads, ((25.0, -90.0, 2, False, 1), (25.0, 90.0, 2, False, 1),
+                                                    (45.0, 22.0, 1, True, 2), (70.0, -60.0, 0, False, 3)), strict=True):
+    r.distance, r.angleDeg, r.lanes, r.oneWay, r.id = d, angle, lanes, one_way, i
+  m.mapAheadBP.sideRoads[2].shapeAlong = [0.0, 30.0, 60.0, 90.0]  # the ramp curves away; the rest are straight
+  m.mapAheadBP.sideRoads[2].shapeRight = [0.0, 8.0, 24.0, 48.0]
+  return m
 
 
 def feed(msgs: dict) -> None:
@@ -558,6 +578,7 @@ def main() -> None:
     packs = sorted(theme_pack.list_packs())
     defaults = {k: params.get(k) for k in DISPLAY_PARAMS}
     from opendbc.car.structs import car
+    from openpilot.selfdrive.ui.bp.onroad.map_roads_bp import MapRoads
     for name, case_params, opts, required in onroad_cases(FAMILY, packs):
       def run(case_params=case_params, opts=opts, required=required):
         for k, v in defaults.items():
@@ -571,6 +592,8 @@ def main() -> None:
         put("CarParams", cp.to_bytes())
         put("CarParamsPersistent", cp.to_bytes())
         reset_theme_caches()
+        map_ahead = map_ahead_message() if opts.get("map_roads") else None
+        MapRoads.poll = lambda self: map_ahead.mapAheadBP if map_ahead is not None else None  # ty: ignore[invalid-assignment]
         if opts.get("chestnut"):  # the chestnut is picked up when the car starts: pass through offroad first
           feed(build_messages({**opts, "started": False}))
           ui_state.update()

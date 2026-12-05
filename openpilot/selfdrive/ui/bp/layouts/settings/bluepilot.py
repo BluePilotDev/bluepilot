@@ -99,6 +99,7 @@ class BluePilotLayout(Widget):
       ("BPSceneLeadVehicle", self._scene_lead_vehicle),
       ("BPSceneGround", self._scene_ground),
       ("BPSceneScenery", self._scene_scenery),
+      ("BPSceneMapRoads", self._scene_map_roads),
       ("BPRainbowLines", self._rainbow_lane_lines),
       ("ShowBlindspotOverlay", self._show_blindspot),
       ("ShowBrakeStatus", self._show_brake_status),
@@ -219,6 +220,14 @@ class BluePilotLayout(Widget):
       button_width=180,
       callback=self._set_scene_sky,
       selected_index=self._get_scene_sky(self._params),
+      icon="monitoring.png"
+    )
+    self._scene_map_roads = toggle_item(
+      lambda: tr("Roads From the Map"),
+      lambda: tr("Rendered only: draw the side streets, crossings and ramps ahead from the maps downloaded for " +
+                 "speed limits (OSM). Needs a GPS fix and downloaded maps for where you are."),
+      initial_state=self._safe_get_bool(self._params, "BPSceneMapRoads"),
+      callback=lambda state: self._toggle_callback(state, "BPSceneMapRoads"),
       icon="monitoring.png"
     )
     self._scene_road_motion = toggle_item(
@@ -908,6 +917,7 @@ class BluePilotLayout(Widget):
         self._scene_dashed_lines,
         self._scene_lead_vehicle,
         self._scene_ground,
+        self._scene_map_roads,
       ]) +
       _section(tr("Visuals"), tr("Theme, gauges, overlays"), sp_icons + "icon_visuals.png", [
         self._hide_onroad_border,
@@ -1140,6 +1150,7 @@ class BluePilotLayout(Widget):
     self._scene_ground.action_item.set_enabled(rendered and not scenery)
     self._scene_sky_btn.action_item.set_selected_button(self._get_scene_sky(ui_state.params))
     self._scene_sky_btn.action_item.set_enabled(rendered and scenery)
+    self._scene_map_roads.action_item.set_enabled(rendered)
     # Angle-mode items: always visible (Angle Tuning section), grayed out when curvature mode is active
     self._low_speed_curv_factor.action_item.set_enabled(is_angle)
     self._high_speed_curv_factor.action_item.set_enabled(is_angle)
