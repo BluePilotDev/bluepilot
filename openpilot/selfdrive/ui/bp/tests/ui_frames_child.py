@@ -1021,7 +1021,9 @@ def updater_state(name: str):
 def draw_tici_software_panel(layout, draw, attempt) -> None:
   """BluePilot's Software panel on the 3X in each updater state: the title, the progress, the main button and the
   actions under the history match the status."""
+  from unittest import mock
   from openpilot.selfdrive.ui.bp.layouts.settings import software_bp as sb
+  from openpilot.selfdrive.ui.bp.lib.comma_utility import DownloadState, comma_utility
   from openpilot.selfdrive.ui.bp.lib import updater_view as uv
   from openpilot.selfdrive.ui.layouts.main import MainState, PanelType
   settings = layout._layouts[MainState.SETTINGS]
@@ -1050,6 +1052,19 @@ def draw_tici_software_panel(layout, draw, attempt) -> None:
         if want.action == uv.INSTALL and v.action_text != "Install":
           raise AssertionError(v.action_text)
     attempt(f"settings/software panel, {name}", run)
+
+  for state in DownloadState:
+    def run_utility(state=state):
+      with mock.patch.object(comma_utility, "state", state):
+        layout.open_settings(PanelType.SOFTWARE)
+        draw(layout, 3)
+        panel = settings._panels[PanelType.SOFTWARE].instance
+        target = next((target for target in panel._targets if target[0] == sb.COMMA_UTILITY), None)
+        assert (target is not None) == (state is not DownloadState.DOWNLOADING)
+        if target is not None:
+          assert target[2] == comma_utility.start
+    attempt(f"settings/software comma utility, {state.name}", run_utility)
+
   layout.open_settings(PanelType.DEVICE)
 
 
@@ -1057,6 +1072,8 @@ def draw_mici_software_panel(layout, draw, attempt) -> None:
   """BluePilot's Software panel on the comma four: the status card after the version in each updater state, the restart
   button before uninstall, and the history page it opens."""
   from openpilot.system.ui.lib.application import gui_app
+  from unittest import mock
+  from openpilot.selfdrive.ui.bp.lib.comma_utility import DownloadState, comma_utility
   from openpilot.selfdrive.ui.bp.mici.layouts.settings.software_mici import SoftwareLayoutMiciBP, UpdaterHistoryMici
   real_push = gui_app.push_widget
 
@@ -1064,7 +1081,8 @@ def draw_mici_software_panel(layout, draw, attempt) -> None:
     panel = SoftwareLayoutMiciBP()
     items = panel._scroller._items
     names = [getattr(i, "text", type(i).__name__) for i in items]
-    if items[1] is not panel._status or names[-2] != "restart updater" or "uninstall" not in names[-1]:
+    if (items[1] is not panel._status or names[-3] != "restart updater"
+        or items[-2] is not panel._utility_button or "uninstall" not in names[-1]):
       raise AssertionError(f"items {names}")
   attempt("settings/software mici, order", order)
 
@@ -1099,6 +1117,19 @@ def draw_mici_software_panel(layout, draw, attempt) -> None:
         finally:
           gui_app.pop_widgets_to(layout, instant=True)
     attempt(f"settings/software mici, {name}", run)
+
+  values = ("Download to /data", "Downloading…", "Saved to /data", "Failed. Tap to retry.")
+  for state, value in zip(DownloadState, values, strict=True):
+    def run_utility(state=state, value=value):
+      with mock.patch.object(comma_utility, "state", state):
+        panel = SoftwareLayoutMiciBP()
+        button = panel._utility_button
+        panel._update_state()
+        draw(button, 3, rect=rl.Rectangle(0, 0, button.rect.width, button.rect.height))
+        assert button.get_value() == value
+        assert button.enabled == (state is not DownloadState.DOWNLOADING)
+        assert button._click_callback == comma_utility.start
+    attempt(f"settings/software comma utility, {state.name}", run_utility)
 
 
 def draw_tici_settings(layout, draw, attempt, calls) -> None:

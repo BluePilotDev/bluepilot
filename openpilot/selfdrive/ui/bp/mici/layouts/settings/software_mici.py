@@ -14,6 +14,7 @@ import raylib_nb as rl
 from openpilot.bluepilot.system.updated import status as st
 from openpilot.selfdrive.ui.bp.lib import home_cards as hc
 from openpilot.selfdrive.ui.bp.lib import updater_view as uv
+from openpilot.selfdrive.ui.bp.lib.comma_utility import DownloadState, comma_utility
 from openpilot.selfdrive.ui.bp.lib.driving_models_draw import fit
 from openpilot.selfdrive.ui.bp.lib.updater_reader import UpdaterReader
 from openpilot.selfdrive.ui.layouts.settings.software import time_ago
@@ -21,6 +22,7 @@ from openpilot.selfdrive.ui.mici.layouts.settings.software import SoftwareLayout
 from openpilot.selfdrive.ui.mici.widgets.button import BigButton
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.lib.application import FontWeight, gui_app
+from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.lib.wrap_text import wrap_text
 from openpilot.system.ui.widgets import Widget
 from openpilot.system.ui.widgets.scroller import NavScroller
@@ -136,12 +138,26 @@ class SoftwareLayoutMiciBP(SoftwareLayoutMici):
     restart = BigButton("restart updater", "", gui_app.texture("icons_mici/settings/device/reboot.png", 64, 64))
     restart.set_click_callback(self._restart)
     restart.set_enabled(lambda: ui_state.is_offroad() and not self._status.disabled)
+    self._utility_button = BigButton(tr("Comma Utility"), tr("Download to /data"))
+    self._utility_button.set_click_callback(comma_utility.start)
+    self._utility_button.set_enabled(comma_utility.can_start)
     items = self._scroller._items.copy()
     items.insert(1, self._status)                # after the version
-    items.insert(len(items) - 1, restart)        # before uninstall
+    items[-1:-1] = [restart, self._utility_button]  # before uninstall
     self._scroller._items.clear()
     for item in items:
       self._scroller.add_widget(item)
+
+  def _update_state(self):
+    super()._update_state()
+    value = {
+      DownloadState.READY: tr("Download to /data"),
+      DownloadState.DOWNLOADING: tr("Downloading…"),
+      DownloadState.SAVED: tr("Saved to /data"),
+      DownloadState.FAILED: tr("Failed. Tap to retry."),
+    }[comma_utility.state]
+    if self._utility_button.get_value() != value:
+      self._utility_button.set_value(value)
 
   def _open_history(self) -> None:
     gui_app.push_widget(UpdaterHistoryMici(self._status.history))
