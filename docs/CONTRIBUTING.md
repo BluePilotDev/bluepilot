@@ -153,10 +153,10 @@ A pull request that gets merged has:
 
 - **One purpose.** Split unrelated work. For changes past a few hundred lines, look for independent parts.
 - **A description that says why**, what changes for users who leave the feature off, and how it was tested.
-- **A `## Validation` checklist** at the end, with the [required checks](CODING_STANDARDS.md#required-checks)
-  and any device or driving checks. Mark the checks that passed.
-- **Driving or UI evidence where applicable.** Follow the [driving requirements](SAFETY.md#driving-changes-in-bluepilot)
-  and [UI test requirements](CODING_STANDARDS.md#tests).
+- **A `## Validation` checklist** at the end. Include the [required CI checks](CODING_STANDARDS.md#required-checks)
+  on every PR. Add manual checks for the device, vehicle, and conditions affected by the change.
+- **Physical validation where applicable.** Follow the [device and vehicle validation guide](CODING_STANDARDS.md#device-and-vehicle-validation)
+  and the [driving requirements](SAFETY.md#driving-changes-in-bluepilot). Mark manual checks after completing them.
 - **An author who can explain the change.** Follow the [AI policy](AI_POLICY.md) for testing and disclosure.
 
 Keep formatting changes with the code they affect. Keep BluePilot additions in BluePilot files where possible.

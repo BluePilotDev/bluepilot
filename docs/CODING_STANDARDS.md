@@ -61,14 +61,31 @@ Tests are `unittest.TestCase` classes. The runner collects with `unittest.TestLo
 `test_*` function, or a class that is not a `TestCase`) is never collected, and `bluepilot/tests/test_test_files.py`
 fails the check for a test file that contributes no tests. Put tests in a `tests/` folder beside the code.
 
-UI code fails only when it is drawn, so two tests stand in for a device:
+The Linux `unit tests` job runs two headless UI checks:
 
 - `openpilot/selfdrive/ui/bp/tests/test_ui_classes.py` checks every BluePilot UI class against its upstream base.
-- `openpilot/selfdrive/ui/bp/tests/test_ui_frames.py` draws frames for both devices. Add a new widget or page to it,
-  in each state it can show.
+- `openpilot/selfdrive/ui/bp/tests/test_ui_frames.py` draws the comma 3X (`tici`) and comma four (`mici`) layouts
+  in separate processes within the same job. Cover the relevant states on each affected layout when adding or
+  changing a widget or page.
 
-Then look at it on a device, and say in the PR which device you saw it on. The comma 3X and the comma four run
-different UI code.
+### Device and vehicle validation
+
+Add manual device checks when a PR changes UI or behavior that needs verification on hardware. Use the
+affected device families to choose the checks.
+
+| Change | Automated coverage | Manual evidence |
+|---|---|---|
+| comma 3X only | Exercise the `tici` path. | Verify the changed behavior on a comma 3X. |
+| comma four only | Exercise the `mici` path. | Verify the changed behavior on a comma four. |
+| Shared UI or hardware-dependent behavior | Exercise both paths when the change reaches both devices. | Verify the behavior on both affected models. |
+
+Add vehicle and network conditions when they affect the outcome. For a Ford-only settings dialog, use a
+parked Ford with the affected device. For an upload, verify the result with working internet and fully offline.
+Turning Wi-Fi off can leave cellular or tethered internet available, so record the actual connection.
+
+Record the tested build, device, conditions, and observed outcome in the PR. Check off hardware rows after
+validation on the target device. Follow the [driving requirements](SAFETY.md#driving-changes-in-bluepilot)
+when a change affects driving behavior.
 
 ## Things that have already gone wrong
 
