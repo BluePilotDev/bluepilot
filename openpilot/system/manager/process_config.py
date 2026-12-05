@@ -205,6 +205,12 @@ if is_bluepilot():
   procs += [
     RestartingPythonProcess(jetlink_adapter.OWNER, jetlink_adapter.__name__, jetlink_adapter.should_run),
   ]
+  # BluePilot: publish downloaded map roads for the rendered driving view when enabled
+  from openpilot.bluepilot.selfdrive.map_ahead import gate as map_ahead_gate
+  procs += [
+    RestartingPythonProcess(map_ahead_gate.PROCESS, "openpilot.bluepilot.selfdrive.map_ahead.map_aheadd",
+                            map_ahead_gate.should_run),
+  ]
 
   # BluePilot: keep updated's manager entry and conditions while publishing BluePilot progress and history.
   from openpilot.bluepilot.system.updated import process as bp_updated
