@@ -279,6 +279,15 @@ When a mistake repeats, add its row here, and add a check for it if one can be w
 - Use the full release version for the milestone, for example `BluePilot 8.0.0`. Titles outside release
   integration can use an optional area prefix, for example `UI: fix startup progress on comma four`.
 
+### Workflow review
+
+Before marking a PR ready, verify the owning repository, target branch, topic branch prefix, and validation
+notes. For release integration, check that the issue and related PR titles use matching release and area
+tags, that the milestone is correct, and that the items appear in the matching Project view.
+
+Reviewers check these conventions before approval. Maintainers can correct titles, milestones, and Project
+tracking, or ask the author to fix the branch, scope, or validation evidence.
+
 ### Proposed docs-only auto-merge
 
 This is a proposal. Activation requires a separate maintainer decision. Start with a dry run that reports
