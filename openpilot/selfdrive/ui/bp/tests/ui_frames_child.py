@@ -720,6 +720,7 @@ def main() -> None:
       draw_home_software(layout, draw, attempt)
     draw_driving_models(layout, draw, attempt, calls, wrap, feed)
     if FAMILY == "tici":
+      draw_update_view(layout, draw, attempt, lambda name: None)
       draw_tici_settings(layout, draw, attempt, calls)
     else:
       draw_mici_settings(layout, draw, attempt)
@@ -983,6 +984,129 @@ def draw_home_software(layout, draw, attempt) -> None:
         home._software.__dict__.pop("_render", None)
         home._model_info.__dict__.pop("_render", None)
     attempt(f"home/cards, {name}", home_run)
+
+
+UPDATE_VIEW_CHANGELOG = """sunnypilot Version 2026.003.000 (2026-12-01)
+========================
+* What's Changed (sunnypilot/sunnypilot)
+  * ui: faster settings by @dev in https://github.com/sunnypilot/sunnypilot/pull/1900
+  * sunnylink: retry uploads by @dev in https://github.com/sunnypilot/sunnypilot/pull/1901
+* Full Changelog: https://github.com/sunnypilot/sunnypilot/compare/v2026.002.000...v2026.003.000
+************************
+* Synced with commaai's openpilot (v0.11.3)
+* Autospeed
+  * On supported cars, openpilot decides what speed to drive, including:
+    * stopping at red lights, and going at green lights
+
+"""
+
+
+def draw_update_view(layout, draw, attempt, snap) -> None:
+  """The 3X home's update view (UpdateAlertBP) in each state it can show: a release with BluePilot and upstream notes
+  and an AGNOS flash (each tab), a dev build that keeps its version (its commits), a new build it can't read
+  (updated's release notes), and while the notes are read. The home opens it on an update."""
+  import shutil
+  import subprocess
+  import tempfile
+  from openpilot.common.basedir import BASEDIR
+  from openpilot.selfdrive.ui.bp.widgets.update_alert_bp import UpdateAlertBP, BLUEPILOT, UPSTREAM
+  from openpilot.selfdrive.ui.layouts.home import HomeLayoutState
+  from openpilot.selfdrive.ui.ui_state import ui_state
+  params = ui_state.params
+  keys = ("UpdateAvailable", "UpdaterNewDescription", "UpdaterNewReleaseNotes", "UpdaterCurrentDescription", "GitCommit")
+  rect = rl.Rectangle(0, 0, 1620, 895)  # the home's content area beside the BluePilot sidebar
+
+  tmp = tempfile.mkdtemp(prefix="bp-update-view-")
+  release = os.path.join(tmp, "release")
+  os.makedirs(release)
+  with open(os.path.join(BASEDIR, "BP_CHANGES.json")) as f:
+    changes = json.load(f)
+  changes["versions"] = {"8.0.1": {"agnos_version": "21.0", "changes": ["Update view: BluePilot and upstream notes side by "
+                                   + "side, with the version and commits it brings", "Show Lane Changes on Cluster|C3X|C4"],
+                                   "fixes": ["The Software card's button keeps its progress while the panel is open|C3X"],
+                                   "known_issues": ["The first start after the update compiles for 10 to 15 minutes"]},
+                         **changes["versions"]}
+  with open(os.path.join(release, "BP_CHANGES.json"), "w") as f:
+    json.dump(changes, f)
+  for name, text in (("BPVERSION", "8.0.1\n"), ("launch_env.sh", 'export AGNOS_VERSION="21.0"\n')):
+    with open(os.path.join(release, name), "w") as f:
+      f.write(text)
+  with open(os.path.join(BASEDIR, "CHANGELOG.md")) as f:
+    changelog = f.read()
+  with open(os.path.join(release, "CHANGELOG.md"), "w") as f:
+    f.write(UPDATE_VIEW_CHANGELOG + changelog)
+  shutil.copy(os.path.join(BASEDIR, "RELEASES.md"), release)
+
+  def setup(new_root: str, desc: str, commit: str = "", notes: bytes = b""):
+    for k in keys:
+      params.remove(k)
+    params.put_bool("UpdateAvailable", True, block=True)
+    params.put("UpdaterCurrentDescription", "8.0 / bp-8.0-tony-dev / bc11453 / Dec 05", block=True)
+    params.put("UpdaterNewDescription", desc, block=True)
+    if commit:
+      params.put("GitCommit", commit, block=True)
+    if notes:
+      params.put("UpdaterNewReleaseNotes", notes, block=True)
+    view = UpdateAlertBP()
+    view.new_root = new_root
+    view.agnos_running = "20.6"
+    view.set_dismiss_callback(lambda: None)
+    return view
+
+  def cases():
+    head = subprocess.run(["git", "rev-parse", "HEAD~6"], cwd=BASEDIR, capture_output=True, text=True).stdout.strip()
+    return {
+      "release, BluePilot": (release, "8.0 / bp-current / d41e2a9 / Dec 06", "", b"", BLUEPILOT),
+      "release, upstream": (release, "8.0 / bp-current / d41e2a9 / Dec 06", "", b"", UPSTREAM),
+      "dev build": (BASEDIR, "8.0 / bp-8.0-tony-dev / 29e908b / Dec 05", head, b"", BLUEPILOT),
+      "unreadable build": (os.path.join(tmp, "missing"), "8.0 / bp-current / d41e2a9 / Dec 06", "",
+                           b"<h1>2026.003.000</h1><ul><li>ui: faster settings</li><li>sunnylink: retry uploads</li></ul>",
+                           UPSTREAM),
+    }
+
+  try:
+    for name, (root, desc, commit, notes, tab) in cases().items():
+      def run(root=root, desc=desc, commit=commit, notes=notes, tab=tab, name=name):
+        view = setup(root, desc, commit, notes)
+        view.load_now()
+        view.show_event()
+        view._tab = tab
+        draw(view, 3, rect=rect, last_frame=lambda: snap(f"home/update view, {name}"))
+        n = view._notes
+        if not view._rows:
+          raise AssertionError(f"no rows drawn: {n}")
+        if name.startswith("release") and (not n.bp or n.bp[0].version != "8.0.1" or n.agnos_to != "21.0"
+                                           or n.upstream[0].version != "2026.003.000"):
+          raise AssertionError(f"release notes read as {n}")
+        if name == "dev build" and (not n.commits or not n.bp or not n.bp[0].installed):
+          raise AssertionError(f"dev build read as {n}")
+        if name == "unreadable build" and (n.bp or n.upstream or not n.fallback):
+          raise AssertionError(f"unreadable build read as {n}")
+      attempt(f"home/update view, {name}", run)
+
+    def loading():
+      view = setup(release, "8.0 / bp-current / d41e2a9 / Dec 06")
+      draw(view, 2, rect=rect)
+      if view._rows:
+        raise AssertionError("rows drawn before the notes were read")
+    attempt("home/update view, reading", loading)
+
+    def home_opens_it():
+      home = layout._home_layout
+      setup(release, "8.0 / bp-current / d41e2a9 / Dec 06")
+      if not isinstance(home.update_alert, UpdateAlertBP):
+        raise AssertionError(f"the home's update view is {type(home.update_alert).__name__}")
+      home.update_alert.new_root = release
+      home._refresh()
+      if home.current_state != HomeLayoutState.UPDATE:
+        raise AssertionError(f"home in {home.current_state!r} with an update ready")
+      draw(home, 3, rect=rl.Rectangle(0, 0, 1700, 1080))
+      home._set_state(HomeLayoutState.HOME)
+    attempt("home/update view, home opens it", home_opens_it)
+  finally:
+    for k in keys:
+      params.remove(k)
+    shutil.rmtree(tmp, ignore_errors=True)
 
 
 # BluePilot's updater status (bluepilot/system/updated/status.py) in each state the Software card and panels show:
