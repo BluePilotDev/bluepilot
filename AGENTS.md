@@ -111,6 +111,33 @@ and release preparation. Reschedule deferred PRs. The milestone tracks scope. Th
 candidate tree. If an out-of-scope change is already in that tree, resolve it before tagging. Run the
 required push checks on the candidate SHA and follow [docs/RELEASING.md](docs/RELEASING.md).
 
+### BluePilot changelog
+
+For a user-facing PR, include a short release note in the description. When preparing a new version or
+patch, collect the notes for the changes that actually shipped and update [`BP_CHANGES.json`](BP_CHANGES.json)
+in the release preparation PR. The [Recent Changes dialog](bluepilot/ui/widgets/recent_changes.py) reads
+that file on the device. Follow [the release guide](docs/RELEASING.md) for the release sequence.
+
+Use the existing `versions` object and a key that exactly matches `BPVERSION`. Set `agnos_version` to
+the AGNOS version for that release. The optional `changes`, `fixes`, `removals`, and `known_issues`
+categories are arrays of short, user-facing strings. Omit empty categories and keep prior releases
+intact. For device-specific notes, use the existing pipe suffixes `|C3X` and `|C4`.
+
+```json
+{
+  "versions": {
+    "7.1.0": {
+      "agnos_version": "19.9",
+      "changes": ["Add a shortcut to Driving Models"],
+      "fixes": ["Restore the Hide Onroad Fade setting|C4"]
+    }
+  }
+}
+```
+
+Before tagging, parse the full file as JSON and verify that the entry for `BPVERSION` contains at least
+one user-facing note.
+
 ## Where code goes in this repo
 
 BluePilot's own code lives in two places:
