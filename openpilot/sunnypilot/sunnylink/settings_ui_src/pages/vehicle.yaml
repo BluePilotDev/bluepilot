@@ -509,8 +509,7 @@ sections:
   - key: FordPrefRadarOverlayStyle
     widget: multiple_button
     title: '[Visuals] Radar Overlay Style (C3X)'
-    description: 'Boxes: three boxes under a large chevron. Tag: one small tag beside the lead chevron, as in the rendered
-      world.'
+    description: 'Boxes: three boxes under a large chevron. Tag: one small tag beside the lead chevron.'
     visibility:
     - $ref: '#/macros/hide_on_mici'
     options:
