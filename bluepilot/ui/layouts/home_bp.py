@@ -5,6 +5,7 @@ with DriveStats and ModelInfo widgets, and renders badge-styled version
 header matching the old Qt OffroadHomeSP layout.
 """
 
+import datetime
 import os
 import time
 import raylib_nb as rl
@@ -34,6 +35,16 @@ BADGE_CONFIGS = [
   BPColors.BADGE_COMMIT,
   BPColors.BADGE_DATE,
 ]
+
+
+def _commit_date(git_commit_date: str) -> str:
+  """GitCommitDate ("'1796492062 2026-12-05 12:34:22 -0500'") as the description's date: "Dec 05"; "" if unreadable."""
+  for token in (git_commit_date or "").strip("'\" ").split():
+    try:
+      return datetime.datetime.strptime(token, "%Y-%m-%d").strftime("%b %d")
+    except ValueError:
+      continue
+  return ""
 
 
 class HomeLayoutBP(HomeLayout):
@@ -104,7 +115,10 @@ class HomeLayoutBP(HomeLayout):
         self._badge_parts = (brand_text,)
     else:
       brand_text = f"bluepilot v{self._bp_version}" if self._bp_version else "bluepilot"
-      self._badge_parts = (brand_text,)
+      branch = self.params.get("GitBranch") or ""
+      commit = (self.params.get("GitCommit") or "")[:7]
+      date = _commit_date(self.params.get("GitCommitDate") or "")
+      self._badge_parts = (brand_text, branch, commit, date) if branch and commit and date else (brand_text,)
 
     return result
 
