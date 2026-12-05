@@ -26,7 +26,7 @@
 
 ## Validation
 
-<!-- Tick only what has passed. Add a line for any device or drive check. -->
+<!-- CI updates the standard boxes below. Add and tick any device or drive checks after you run them. -->
 
 - [ ] build release
 - [ ] static analysis
