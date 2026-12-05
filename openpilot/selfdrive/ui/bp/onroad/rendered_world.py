@@ -218,10 +218,20 @@ def dashed_lines(model: SceneModel, at_x: float = 20.0) -> list[bool]:
   return out
 
 
-def lane_center(lines: list, probs: np.ndarray, path: np.ndarray, xs: np.ndarray) -> np.ndarray:
-  """Your lane's center at xs: midway between your lane's lines (sampled at xs) when both are seen, your path when
-  they are not, and a blend of the two in between, so a line going unsure moves the center smoothly."""
-  fallback = line_y(path, xs) if path.shape[0] >= 2 else np.zeros_like(xs)
+def lane_center(lines: list, probs: np.ndarray, path: np.ndarray, xs: np.ndarray,
+                bounds: Edges | None = None) -> np.ndarray:
+  """Your lane's center at xs: midway between your lane's lines (sampled at xs) when both are seen; when they are
+  not, midway across the road (bounds) or, with no road edges either, your path; a blend in between, so a line
+  going unsure moves the center smoothly.
+
+  Midway across the road rather than the path: the road is drawn as distances from this center, steadied, and in a
+  turn the path changes shape faster than those distances follow, so the road would take the path's bends.
+  """
+  if bounds is not None:
+    fallback = (bounds[0] + bounds[1]) / 2
+  else:
+    path = forward_path(path)
+    fallback = line_y(path, xs) if path.shape[0] >= 2 else np.zeros_like(xs)
   if len(lines) < 3 or lines[1] is None or lines[2] is None:
     return fallback
   w = float(np.clip((min(probs[1], probs[2]) - CENTER_FROM_PROB) / (CENTER_FULL_PROB - CENTER_FROM_PROB), 0.0, 1.0))
@@ -256,9 +266,9 @@ class SceneSmoother:
     probs[:min(n, len(model.lane_line_probs))] = np.asarray(model.lane_line_probs, dtype=np.float32)[:n]
     lines = [line_y(ln, xs) if ln.shape[0] >= 2 else None for ln in model.lane_lines]
     filtered_probs = probs if self._probs is None or self._probs.shape != probs.shape else self._probs
-    center = lane_center(lines, filtered_probs, model.path, xs)
-    center_ref = float(center[REF_IDX])
     bounds = road_bounds(model, xs)  # widened by this frame's lines, then filtered with the edges
+    center = lane_center(lines, filtered_probs, model.path, xs, bounds)
+    center_ref = float(center[REF_IDX])
 
     has_path = model.path.shape[0] > 0
     path_off = model.path[:, 1] - np.interp(model.path[:, 0], xs, center) if has_path else np.empty(0, dtype=np.float32)

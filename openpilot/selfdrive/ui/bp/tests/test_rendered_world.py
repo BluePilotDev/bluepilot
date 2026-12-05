@@ -7,7 +7,7 @@ from openpilot.selfdrive.ui.bp.onroad.rendered_world import (
   PATH_END_STEPS,
   forward_path, round_far_end,
   CAM_HEIGHT, FOG_MAX, NEAR_X, XS, ChaseCamera, RenderedWorld, SceneModel, SceneSmoother, dashed_lines,
-  edge_bounds, fog_t, repeating, road_bounds,
+  edge_bounds, fog_t, lane_center, repeating, road_bounds,
 )
 
 
@@ -257,6 +257,41 @@ class TestPath(unittest.TestCase):
 
   def test_a_straight_path_is_unchanged_by_the_turn_rule(self):
     np.testing.assert_array_equal(forward_path(self.model.path), self.model.path)
+
+
+class TestForwardPath(unittest.TestCase):
+  def test_the_path_ends_before_it_turns_back(self):
+    p = forward_path(right_turn())
+    self.assertTrue(np.all(np.diff(p[:, 0]) > 0))
+    heading = np.degrees(np.arctan2(np.diff(p[:, 1]), np.diff(p[:, 0])))
+    self.assertLessEqual(float(np.abs(heading).max()), 75.0)
+
+  def test_the_road_is_centered_on_the_turn_without_zigzags(self):
+    # no lane lines are seen in the turn, so your lane's center is the path
+    center = lane_center([None] * 4, np.zeros(4, dtype=np.float32), right_turn(), XS)
+    self.assertTrue(np.all(np.diff(center) >= 0))  # a right turn: it only moves right, then holds
+    # ...where the path heads past 75 degrees (7.4 m right), not at the turn's far end (19.7 m right, coming back)
+    self.assertLess(float(center[-1]), 8.0)
+
+  def test_unseen_lines_center_the_road_between_its_edges_not_on_the_path(self):
+    bounds = (np.full_like(XS, -6.0), np.full_like(XS, 6.0))
+    center = lane_center([None] * 4, np.zeros(4, dtype=np.float32), right_turn(), XS, bounds)
+    np.testing.assert_allclose(center, 0.0)
+
+  def test_a_turn_does_not_bend_the_road_edges(self):
+    # lines unseen, the road edges straight; the path swings through a sharp right turn and back, frame by frame
+    smoother, model = SceneSmoother(), three_lane_model()
+    model.lane_line_probs = np.zeros(4, dtype=np.float32)
+    worst = 0.0
+    for i in range(40):
+      model.path = right_turn(radius=20.0 + 5.0 * (i % 2))  # under a lane handover's jump at 10 m ahead
+      left, right = edges_of(step(smoother, model))
+      worst = max(worst, float(np.abs(left + 6.0).max()), float(np.abs(right - 6.0).max()))
+    self.assertLess(worst, 0.05)
+
+  def test_stopped_the_path_is_kept(self):
+    stopped = np.zeros((33, 3), dtype=np.float32)
+    self.assertEqual(forward_path(stopped).shape[0], 2)
 
 
 class TestRoundedPathEnd(unittest.TestCase):
