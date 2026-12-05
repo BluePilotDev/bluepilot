@@ -687,6 +687,7 @@ def main() -> None:
       draw_tici_settings(layout, draw, attempt, calls)
     else:
       draw_mici_settings(layout, draw, attempt)
+      draw_jetson_stats(draw, attempt)
 
     # #285: the lateral settings with Blendful running (both Lanefull toggles locked off, with the reason), both modes
     def lanefull_locked():
@@ -989,6 +990,35 @@ def draw_mici_settings(layout, draw, attempt) -> None:
     gui_app.pop_widgets_to(layout, instant=True)
 
   visit(SettingsLayoutSP(), "", False)
+
+
+def jetson_stats_states() -> dict:
+  from openpilot.selfdrive.ui.bp.lib.jetson_stats import View
+  host = {'temp_c': 61.4, 'memory_temp_c': 55.2, 'power_w': 11.25, 'power_limit_w': 25.0, 'gpu_load_pct': 87,
+          'gpu_clock_mhz': 1020, 'fan_rpm': 3100, 'supply_mv': 19120, 'supply_ma': 588}
+  server = {'device': 'Orin Nano Super', 'backend': 'trt', 'trt_version': '10.16'}
+  return {
+    "waiting": View(reason='waiting'),
+    "link off": View(source='parked', reason='link_off'),
+    "asleep": View(source='parked', reason='asleep'),
+    "parked reading": View(source='parked', host=host, server=server, engine={'engine_state': 'ready'}, round_trip_ms=1.8),
+    "busy with last reading": View(source='parked', reason='busy', host=host, age_s=12.0),
+    "driving": View(source='drive', host=host, link={'server_gpu_ms': 9.1, 'server_queue_ms': 0.3,
+                                                     'server_total_ms': 9.8, 'held': 2, 'over': 1, 'lost': 0}),
+    "small model driving": View(source='drive', reason='not_driving'),
+    "driving, no recent reading": View(source='drive', reason='stale'),
+    "unknown reason": View(source='parked', reason='something new'),
+  }
+
+
+def draw_jetson_stats(draw, attempt) -> None:
+  from openpilot.selfdrive.ui.bp.mici.layouts.settings.jetlink_mici import JetsonStatsCard
+  card = JetsonStatsCard()
+  for state, view in jetson_stats_states().items():
+    def run(view=view):
+      card._reader.get = lambda: view
+      draw(card, 3, rect=rl.Rectangle(0, 0, 800, card.rect.height or 200))
+    attempt(f"settings/jetson stats, {state}", run)
 
 
 if __name__ == "__main__":
