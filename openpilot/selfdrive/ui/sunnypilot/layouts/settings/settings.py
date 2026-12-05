@@ -40,6 +40,12 @@ from openpilot.system.ui.sunnypilot.lib.styles import style
 from openpilot.system.ui.widgets import Widget
 from openpilot.system.ui.widgets.scroller_tici import Scroller
 
+# BluePilot: reveal the selected navigation row when a sidebar shortcut opens Settings
+if is_bluepilot():
+  from openpilot.selfdrive.ui.bp.widgets.settings_nav_scroller_bp import SettingsNavScrollerBP
+  Scroller = SettingsNavScrollerBP
+# End BluePilot
+
 # from openpilot.selfdrive.ui.sunnypilot.layouts.settings.navigation import NavigationLayout
 
 OP.PANEL_COLOR = rl.Color(10, 10, 10, 255)
@@ -217,3 +223,8 @@ class SettingsLayoutSP(OP.SettingsLayout):
     super().show_event()
     self._panels[self._current_panel].instance.show_event()
     self._sidebar_scroller.show_event()
+    # BluePilot: schedule the reveal after the scroller resets, using the first frame's viewport
+    if is_bluepilot() and self._current_panel.name == "BIG_MODEL" and isinstance(self._sidebar_scroller, SettingsNavScrollerBP):
+      row_index = list(self._panels).index(self._current_panel)
+      self._sidebar_scroller.reveal_row_on_next_frame((row_index + 1) * OP.NAV_BTN_HEIGHT)
+    # End BluePilot
