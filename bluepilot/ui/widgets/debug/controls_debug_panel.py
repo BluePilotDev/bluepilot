@@ -4,7 +4,7 @@ Slide-in overlay with tabbed sub-panels for lateral, longitudinal, and vehicle d
 Port of Qt OnroadControlsDebugPanel.
 """
 
-import pyray as rl
+import raylib_nb as rl
 from openpilot.system.ui.lib.application import gui_app, FontWeight
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.widgets import Widget
@@ -141,7 +141,7 @@ class ControlsDebugPanel(Widget):
 
     for mouse_event in gui_app.mouse_events:
       if mouse_event.left_released:
-        if rl.check_collision_point_rec(mouse_event.pos, close_rect):
+        if rl.check_collision_point_rec(rl.Vector2(mouse_event.pos.x, mouse_event.pos.y), close_rect):
           self._visible_state = False
           self._consumed_click = True
 
@@ -172,7 +172,7 @@ class ControlsDebugPanel(Widget):
       # Click detection
       for mouse_event in gui_app.mouse_events:
         if mouse_event.left_released:
-          if rl.check_collision_point_rec(mouse_event.pos, tab_rect):
+          if rl.check_collision_point_rec(rl.Vector2(mouse_event.pos.x, mouse_event.pos.y), tab_rect):
             self._current_tab = i
             self._consumed_click = True
 

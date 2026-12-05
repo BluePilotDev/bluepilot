@@ -1,4 +1,4 @@
-import pyray as rl
+import raylib_nb as rl
 from typing import Union
 from collections.abc import Callable
 from openpilot.selfdrive.ui.mici.widgets.button import BigButton, BigParamControl, BigToggle, BigMultiToggle, BigMultiParamToggle
@@ -76,7 +76,7 @@ class BigButtonBP(BigButton):
     scale = self._scale_filter.update(PRESSED_SCALE if self.is_pressed else 1.0)
     btn_x = self._rect.x + (self._rect.width * (1 - scale)) / 2
     btn_y = self._rect.y + (self._rect.height * (1 - scale)) / 2
-    rl.draw_texture_ex(txt_bg, (btn_x, btn_y), 0, scale, self.tint)
+    rl.draw_texture_ex(txt_bg, rl.Vector2(btn_x, btn_y), 0, scale, self.tint)
 
     self._draw_content(btn_y)
 

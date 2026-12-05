@@ -3,7 +3,7 @@ BluePilot Color Scheme for Raylib UI
 Matches the Qt SidebarBP color palette
 """
 
-import pyray as rl
+import raylib_nb as rl
 
 
 class BPColors:

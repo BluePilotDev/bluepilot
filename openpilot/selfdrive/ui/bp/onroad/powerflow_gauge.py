@@ -5,13 +5,14 @@ Displays an arch-shaped gauge above the torque bar showing power flow direction.
 The gauge is concentric with the torque bar but has slightly more curvature and length.
 """
 import numpy as np
-import pyray as rl
+import raylib_nb as rl
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.lib.application import gui_app, FontWeight
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.widgets import Widget
 from openpilot.selfdrive.ui.mici.onroad.torque_bar import arc_bar_pts
-from openpilot.system.ui.lib.shader_polygon import draw_polygon
+from openpilot.system.ui.lib.polygon import draw_polygon
+from openpilot.bluepilot.ui.lib.bp_draw import draw_text_pro
 from openpilot.selfdrive.ui.bp.lib.hev_text import hev_engine_on_reason_text, hev_power_flow_text
 
 # Constants
@@ -40,7 +41,7 @@ class PowerflowGauge(Widget):
 
   def __init__(self):
     super().__init__()
-    self.set_visible(lambda: ui_state.sm.recv_frame.get("carStateBP", 0) > ui_state.started_frame)
+    self.set_visible(lambda: ui_state.sm.recv_frame.get("carStateBP", 0) > ui_state._started_frame)
     # Smooth animation filter for power flow value
     from openpilot.common.filter_simple import FirstOrderFilter
     self._powerflow_filter = FirstOrderFilter(0.0, 0.0, 1.0 / gui_app.target_fps * 10)
@@ -89,7 +90,7 @@ class PowerflowGauge(Widget):
         return False
 
       recv_frame = sm.recv_frame["carStateBP"]
-      if recv_frame < ui_state.started_frame:
+      if recv_frame < ui_state._started_frame:
         return False
 
       car_state_bp = sm['carStateBP']
@@ -318,7 +319,7 @@ class PowerflowGauge(Widget):
           # Draw character with rotation
           char_size_single = measure_text_cached(self._font_bold, char_text, POWERFLOW_TEXT_FONT_SIZE)
           char_origin = rl.Vector2(char_size_single.x / 2, char_size_single.y / 2)
-          rl.draw_text_pro(
+          draw_text_pro(
             self._font_bold,
             char_text,
             rl.Vector2(char_x, char_y),
@@ -379,7 +380,7 @@ class PowerflowGauge(Widget):
           # Draw character with rotation
           char_size_single = measure_text_cached(self._font_bold, char_text, POWERFLOW_TEXT_FONT_SIZE)
           char_origin = rl.Vector2(char_size_single.x / 2, char_size_single.y / 2)
-          rl.draw_text_pro(
+          draw_text_pro(
             self._font_bold,
             char_text,
             rl.Vector2(char_x, char_y),

@@ -1,11 +1,11 @@
 import numpy as np
-import pyray as rl
+import raylib_nb as rl
 from openpilot.common.params import Params
-from openpilot.selfdrive.ui.mici.onroad.model_renderer import ModelRenderer, CLIP_MARGIN
+from openpilot.selfdrive.ui.mici.onroad.model_renderer import ModelRenderer, CLIP_MARGIN, _faded
 from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus
 from openpilot.system.ui.lib.application import gui_app
-from openpilot.system.ui.lib.shader_polygon import draw_polygon, Gradient
-# BluePilot: Rainbow shader moved to BP module after upstream removal
+from openpilot.system.ui.lib.polygon import draw_polygon, Gradient
+# BluePilot: rainbow path kept in a BP module (CPU gradient since upstream removed shaders)
 from openpilot.bluepilot.ui.lib.bp_shaders import draw_rainbow_polygon
 # BluePilot: Rad Racer 8-bit road, shared with the TICI renderer
 from openpilot.selfdrive.ui.bp.onroad.rad_racer_road import RadRacerRoadMixin, RAD_RACER_DASH_LEN_M, RAD_RACER_GAP_LEN_M
@@ -43,18 +43,6 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
       rect.x - CLIP_MARGIN, rect.y - CLIP_MARGIN, rect.width + 2 * CLIP_MARGIN, rect.height + 2 * CLIP_MARGIN
     )
 
-  def _map_to_screen(self, in_x, in_y, in_z):
-    """Project a point in car space to screen space (upstream's mici renderer dropped it; Rad Racer needs it).
-    Same as BP7's upstream mici and today's tici renderer."""
-    pt = self._car_space_transform @ np.array([in_x, in_y, in_z])
-    if abs(pt[2]) < 1e-6:
-      return None
-    x, y = pt[0] / pt[2], pt[1] / pt[2]
-    clip = self._clip_region
-    if not (clip.x <= x <= clip.x + clip.width and clip.y <= y <= clip.y + clip.height):
-      return None
-    return (x, y)
-
   def _update_state(self):
     super()._update_state()
     sm = ui_state.sm
@@ -82,19 +70,16 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
     # BluePilot: Rad Racer theme draws the path ribbon in _draw_rad_racer_road
     if self._rad_racer:
       return
+    # the colored paths fade out on disengaging, as upstream's own path does (self._visible)
     if ui_state.rainbow_path:
-      draw_rainbow_polygon(self._rect, self._path.projected_points, rainbow_v=self._rainbow_v)
-    elif (themed_gradient := self._themed_path_gradient()) is not None:
-      # BluePilot: theme pack path colors replace the throttle/no-throttle gradient
-      if not self._path.projected_points.size:
+      if self._visible >= 1e-2:
+        draw_rainbow_polygon(self._rect, self._path.projected_points, rainbow_v=self._rainbow_v, alpha=0.6 * self._visible)
+    elif (gradient := self._themed_path_gradient() or self._custom_path_gradient) is not None:
+      # BluePilot: theme pack path colors, else the chosen model path color, replace the throttle/no-throttle gradient
+      if not self._path.projected_points.size or self._visible < 1e-2:
         return
       path_pts = self._path.projected_points + np.array([self._rect.x, self._rect.y], dtype=np.float32)
-      draw_polygon(self._rect, path_pts, gradient=themed_gradient)
-    elif self._custom_path_gradient is not None:
-      if not self._path.projected_points.size:
-        return
-      path_pts = self._path.projected_points + np.array([self._rect.x, self._rect.y], dtype=np.float32)
-      draw_polygon(self._rect, path_pts, gradient=self._custom_path_gradient)
+      draw_polygon(self._rect, path_pts, gradient=_faded(gradient, self._visible))
     else:
       super()._draw_path()
 

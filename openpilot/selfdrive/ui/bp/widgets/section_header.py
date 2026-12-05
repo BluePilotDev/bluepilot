@@ -2,7 +2,7 @@
 import math
 from collections.abc import Callable, Sequence
 
-import pyray as rl
+import raylib_nb as rl
 from openpilot.system.ui.widgets import Widget
 from openpilot.system.ui.widgets.label import gui_label
 from openpilot.system.ui.widgets.scroller_tici import Scroller

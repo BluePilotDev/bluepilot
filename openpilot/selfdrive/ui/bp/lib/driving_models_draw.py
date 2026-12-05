@@ -3,7 +3,7 @@ BluePilot: drawing shared by the two Driving Models surfaces, TICI's home card (
 and MICI's page (selfdrive/ui/bp/mici/layouts/driving_models_page.py): the tones' colors, text cut to fit, a tile's
 frame and the build's progress bar. Sizes and the frame's and track's colors stay with each screen.
 """
-import pyray as rl
+import raylib_nb as rl
 
 from bluepilot.ui.lib.colors import BPColors
 from openpilot.selfdrive.ui.bp.lib import driving_models as dm

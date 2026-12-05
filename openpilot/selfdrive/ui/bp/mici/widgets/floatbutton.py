@@ -1,6 +1,6 @@
 
 import math
-import pyray as rl
+import raylib_nb as rl
 from collections.abc import Callable
 from openpilot.selfdrive.ui.bp.mici.widgets.button_bp import BigButtonBP
 from openpilot.common.params import Params
@@ -145,11 +145,11 @@ class BigParamStepControl(BigButtonBP):
       self.right - self.rect_size / 2 - CONTENT_MARGIN, self.top - self.rect_size / 2, self.rect_size, self.rect_size
     )
 
-    rl.draw_line_ex((self.left,self.top), (self.left+LINE_L, self.top), LINE_W, rl.WHITE)
+    rl.draw_line_ex(rl.Vector2(self.left,self.top), rl.Vector2(self.left+LINE_L, self.top), LINE_W, rl.WHITE)
 
-    rl.draw_line_ex((self.right-LINE_L,self.top), (self.right, self.top), LINE_W, rl.WHITE)
+    rl.draw_line_ex(rl.Vector2(self.right-LINE_L,self.top), rl.Vector2(self.right, self.top), LINE_W, rl.WHITE)
     m = self.right - LINE_L/2
-    rl.draw_line_ex((m,self.top-LINE_L/2), (m, self.top+LINE_L/2), LINE_W, rl.WHITE)
+    rl.draw_line_ex(rl.Vector2(m,self.top-LINE_L/2), rl.Vector2(m, self.top+LINE_L/2), LINE_W, rl.WHITE)
 
     self._last_adjust_time, self._last_rect_x = _draw_adjust_overlay(
       self, self._last_adjust_time, self._last_rect_x)
@@ -164,9 +164,9 @@ class BigParamStepControl(BigButtonBP):
 
   def _handle_mouse_release(self, mouse_pos: MousePos):
     # Only the +/- hit areas do anything — tapping the body no longer opens a keyboard dialog.
-    if rl.check_collision_point_rec(mouse_pos, self.minus_hit_rect):
+    if rl.check_collision_point_rec(rl.Vector2(mouse_pos.x, mouse_pos.y), self.minus_hit_rect):
       self.minus_clicked()
-    elif rl.check_collision_point_rec(mouse_pos, self.plus_hit_rect):
+    elif rl.check_collision_point_rec(rl.Vector2(mouse_pos.x, mouse_pos.y), self.plus_hit_rect):
       self.plus_clicked()
 
 

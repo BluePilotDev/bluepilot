@@ -81,6 +81,11 @@ as no chestnut is fitted. The model that runs when you have not picked one is Je
 ### Good to know
 
 - **ADB over USB is unavailable while JetLink holds the port.** The BluePilot portal over WiFi still works.
+- **Big models read lanes narrower, which reduces angle-mode lane centering.** On the same road a big model places
+  the lane lines closer to the car than the small model does (about 2.85 m against 3.4 m on one highway lane). The
+  car's position in the lane reads the same. Angle-mode lane centering does less as the lane reads narrower: it
+  fades below 2.8 m and is off at about 2.7 m, so with a big model driving it does less on narrower lanes. The
+  In-Lane Offset still applies. Curvature mode is not affected, and neither is angle mode while Blendful runs.
 - With the link on, a JetLink script runs as root at boot. It cuts the comma's draw from the USB-C port and sets up the
   port for the computer. With the link off it never runs.
 - When the comma powers off for good, it first asks the computer to shut down, and waits for it for at most 30

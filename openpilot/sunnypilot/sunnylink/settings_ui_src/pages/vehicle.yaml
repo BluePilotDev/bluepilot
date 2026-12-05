@@ -325,6 +325,15 @@ sections:
     widget: toggle
     title: '[Vehicle] Show BlueCruise UI on Cluster'
     description: Display BlueCruise UI on the cluster for supported vehicles.
+  - key: BPLaneChangeCluster
+    widget: toggle
+    title: '[Vehicle] Show Lane Changes on Cluster'
+    needs_onroad_cycle: true
+    description: Show the BlueCruise lane-change arrows and animation on the cluster while BluePilot steers. Needs Show BlueCruise UI on Cluster. CAN FD Fords. Applies the next time the car starts.
+    enablement:
+    - type: param
+      key: send_hands_free_cluster_msg
+      equals: true
   - key: vbatt_pause_charging
     widget: option
     title: '[Vehicle] 12V Battery Limit'
@@ -428,6 +437,11 @@ sections:
     description: Display the confidence ball on the left side of the driving view.
     visibility:
     - $ref: '#/macros/hide_on_mici'
+  - key: BPShowMadsBeam
+    widget: toggle
+    title: '[Visuals] Show MADS Beam'
+    description: 'In MADS (steering only), draw a colored beam behind the confidence ball. Off: the ball itself takes the
+      MADS color, as in sunnypilot.'
   - key: BPAnimateSteeringWheel
     widget: toggle
     title: '[Visuals] Animate Steering Wheel'

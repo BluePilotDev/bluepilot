@@ -1,13 +1,13 @@
 import numpy as np
-import pyray as rl
+import raylib_nb as rl
 from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.common.params import Params
 from openpilot.selfdrive.ui.onroad.model_renderer import ModelRenderer, LeadVehicle, CLIP_MARGIN, MIN_DRAW_DISTANCE, MAX_DRAW_DISTANCE
 from openpilot.selfdrive.ui.bp.onroad.chevron_metrics_bp import ChevronMetricsBP
 from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus
 from openpilot.system.ui.lib.application import gui_app
-from openpilot.system.ui.lib.shader_polygon import draw_polygon, Gradient
-# BluePilot: Rainbow shader moved to BP module after upstream removal
+from openpilot.system.ui.lib.polygon import draw_polygon, Gradient
+# BluePilot: rainbow path kept in a BP module (CPU gradient since upstream removed shaders)
 from openpilot.bluepilot.ui.lib.bp_shaders import draw_rainbow_polygon
 from openpilot.selfdrive.ui.bp.lib.ui_debug_logger import bp_ui_log
 # BluePilot: seasonal theme packs (colors.json overrides for road colors)
@@ -53,6 +53,7 @@ from openpilot.selfdrive.ui.bp.onroad.rad_racer_road import (
 
 class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
   """BluePilot ModelRenderer with enhanced lane lines, path smoothing, and radar overlay."""
+  chevron_metrics: ChevronMetricsBP
 
   def __init__(self):
     super().__init__()
@@ -137,10 +138,10 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
     if ui_state.rainbow_path or self._rainbow_lane_lines:
       self._rainbow_v = np.clip(sm['carState'].vEgo, 2.5, 35) / 30
 
-    if (sm.recv_frame["extrinsicsCalibration"] < ui_state.started_frame or
-        sm.recv_frame["modelV2"] < ui_state.started_frame):
+    if (sm.recv_frame["extrinsicsCalibration"] < ui_state._started_frame or
+        sm.recv_frame["modelV2"] < ui_state._started_frame):
       bp_ui_log.visibility("ModelRenderer", False, reason=f"stale calib={sm.recv_frame['extrinsicsCalibration']} model={sm.recv_frame['modelV2']} " +
-                                                          f"started={ui_state.started_frame}")
+                                                          f"started={ui_state._started_frame}")
       return
 
     bp_ui_log.state("ModelRenderer", "render_active", True)
@@ -163,6 +164,7 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
       # BluePilot: Refresh cached params (avoids per-frame disk I/O)
       self._refresh_bp_params()
     self._counter += 1
+    self._path_half_width = self._get_path_half_width()
 
     if sm.updated['carParams']:
       self._longitudinal_control = sm['carParams'].openpilotLongitudinalControl
@@ -444,7 +446,7 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
     return rl.Color(255, 0, 0, 255)
 
   def _rainbow_lane_lines_active(self, sm) -> bool:
-    """Return true when inner lane lines should use the rainbow shader."""
+    """Return true when inner lane lines should use the rainbow gradient."""
     if not self._rainbow_lane_lines or self._disable_lane_line_status_color:
       return False
 

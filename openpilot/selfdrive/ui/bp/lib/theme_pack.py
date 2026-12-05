@@ -11,7 +11,7 @@ drop packs in over SSH). Selection is the BPThemePack string param holding the p
 directory name; empty/missing/unknown means no theme pack, and the special value
 RAD_RACER selects the built-in 8-Bit Racer code theme instead of a pack.
 
-This module is imported by soundd as well as the UI, so pyray is only imported inside
+This module is imported by soundd as well as the UI, so raylib_nb is only imported inside
 the texture/color helpers, never at module level.
 """
 import datetime
@@ -67,7 +67,7 @@ class ThemePack:
   def rl_colors(self) -> dict:
     """colors.json entries as rl.Color, built once. UI processes only."""
     if self._rl_colors is None:
-      import pyray as rl
+      import raylib_nb as rl
       self._rl_colors = {k: rl.Color(*v) for k, v in self.colors.items()}
     return self._rl_colors
 
@@ -77,7 +77,7 @@ class ThemePack:
     if size not in self._wheel_textures:
       self._wheel_textures[size] = None
       if self.wheel_png is not None:
-        import pyray as rl
+        import raylib_nb as rl
         img = rl.load_image(self.wheel_png)
         if img.width > 0:
           rl.image_resize(img, size, size)

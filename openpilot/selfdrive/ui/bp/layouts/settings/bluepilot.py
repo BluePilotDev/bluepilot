@@ -32,6 +32,7 @@ from opendbc.bluepilot_lateral.core.lateral_curv_ext import PrimaryLateralContro
 from openpilot.selfdrive.ui.bp.onroad.augmented_road_view_bp import GaugeStyle
 from openpilot.selfdrive.ui.bp.lib import jetlink_settings, jetlink_status
 from openpilot.selfdrive.ui.bp.widgets.live_description_item import live_text_item
+from openpilot.bluepilot.system.car_gps_bp import car_gps_supported
 
 
 class BluePilotLayout(Widget):
@@ -86,7 +87,9 @@ class BluePilotLayout(Widget):
     # Toggle refresh list
     self._refresh_toggles = (
       ("send_hands_free_cluster_msg", self._show_hands_free_ui),
+      ("BPLaneChangeCluster", self._lane_change_cluster),
       ("FordPrefSteerAngleCurvature", self._steer_angle_curvature),
+      ("BPCarGps", self._car_gps),
       ("BPDisableLaneLineStatusColor", self._disable_lane_line_status_color),
       ("BPHideCameraView", self._hide_camera_view),
       ("BPRainbowLines", self._rainbow_lane_lines),
@@ -94,6 +97,7 @@ class BluePilotLayout(Widget):
       ("ShowBrakeStatus", self._show_brake_status),
       ("BPHideOnroadBorder", self._hide_onroad_border),
       ("BPShowConfidenceBall", self._show_confidence_ball),
+      ("BPShowMadsBeam", self._show_mads_beam),
       ("BPAnimateSteeringWheel", self._animate_steering_wheel),
       ("BPUseCustomSounds", self._use_custom_sounds),
       ("FordPrefShowRadarLeadOverlay", self._show_ford_radar_overlay),
@@ -129,6 +133,16 @@ class BluePilotLayout(Widget):
       icon="monitoring.png"
     )
 
+    # Lane changes on the cluster's BlueCruise lane-change display
+    self._lane_change_cluster = toggle_item(
+      lambda: tr("Show Lane Changes on Cluster"),
+      lambda: tr("Show the BlueCruise lane-change arrows and animation on the cluster while BluePilot steers. " +
+                 "Needs Show BlueCruise UI on Cluster. CAN FD Fords. Applies the next time the car starts."),
+      initial_state=self._safe_get_bool(self._params, "BPLaneChangeCluster"),
+      callback=lambda state: self._toggle_callback(state, "BPLaneChangeCluster"),
+      icon="monitoring.png"
+    )
+
     # Ford steering-angle curvature measurement (bad-yaw-sensor workaround). Init-time:
     # card reads it once at car init and mirrors it into the panda safety firmware, so a
     # flip only takes effect after the next restart (safe to toggle any time).
@@ -141,6 +155,17 @@ class BluePilotLayout(Widget):
       callback=lambda state: self._toggle_callback(state, "FordPrefSteerAngleCurvature"),
       icon="monitoring.png",
       enabled=self._pinion_yaw_sensor_supported,
+    )
+
+    # Car GPS fallback: read every few seconds by ubloxd/qcomgpsd, so it applies without a restart
+    self._car_gps = toggle_item(
+      lambda: tr("Use Car GPS"),
+      lambda: tr("Use the car's built-in GPS when the device has no GPS fix or only a weak one, " +
+                 "for example behind a windshield film that blocks GPS. CAN FD Fords only."),
+      initial_state=self._safe_get_bool(self._params, "BPCarGps"),
+      callback=lambda state: self._toggle_callback(state, "BPCarGps"),
+      icon="monitoring.png",
+      enabled=lambda: car_gps_supported(ui_state.CP),
     )
 
     # Lane line status color toggle (issue #109: option to keep lane lines grey instead of green when engaged)
@@ -203,6 +228,15 @@ class BluePilotLayout(Widget):
       lambda: tr("Display the confidence ball on the left side of the driving view."),
       initial_state=self._safe_get_bool(self._params, "BPShowConfidenceBall"),
       callback=lambda state: self._toggle_callback(state, "BPShowConfidenceBall"),
+      icon="warning.png"
+    )
+
+    # Show MADS beam toggle
+    self._show_mads_beam = toggle_item(
+      lambda: tr("Show MADS Beam"),
+      lambda: tr("In MADS (steering only), draw a colored beam behind the confidence ball. Off: the ball itself takes the MADS color, as in sunnypilot."),
+      initial_state=self._safe_get_bool(self._params, "BPShowMadsBeam"),
+      callback=lambda state: self._toggle_callback(state, "BPShowMadsBeam"),
       icon="warning.png"
     )
 
@@ -788,9 +822,11 @@ class BluePilotLayout(Widget):
         self._restore_dongle_btn,
         self._reset_menu_btn,
       ]) +
-      _section(tr("Vehicle"), tr("Cluster display, 12V battery"), sp_icons + "icon_vehicle.png", [
+      _section(tr("Vehicle"), tr("Cluster display, car GPS, 12V battery"), sp_icons + "icon_vehicle.png", [
         self._show_hands_free_ui,
+        self._lane_change_cluster,
         self._steer_angle_curvature,
+        self._car_gps,
         self._vbatt_pause_charging,
       ]) +
       _section(tr("Audio"), tr("Engage and disengage sounds"), "icons/microphone.png", [
@@ -808,6 +844,7 @@ class BluePilotLayout(Widget):
         self._show_blindspot,
         self._show_brake_status,
         self._show_confidence_ball,
+        self._show_mads_beam,
         self._animate_steering_wheel,
         self._wheel_icon_style_btn,
         self._dm_icon_style_btn,
@@ -1010,6 +1047,9 @@ class BluePilotLayout(Widget):
     pause_lc = fresh["BlinkerPauseLaneChange"] if "BlinkerPauseLaneChange" in fresh else self._safe_get_bool(ui_state.params, "BlinkerPauseLaneChange")
     is_angle = (plat_idx == PrimaryLateralControl.angle)
     is_curv = not is_angle
+    # Lane changes on the cluster need the BlueCruise UI
+    hands_free = fresh.get("send_hands_free_cluster_msg", self._safe_get_bool(ui_state.params, "send_hands_free_cluster_msg"))
+    self._lane_change_cluster.action_item.set_enabled(hands_free)
     # Conditional on BlinkerPauseLaneChange
     self._blinker_min_speed.action_item.set_enabled(pause_lc)
     # Angle-mode items: always visible (Angle Tuning section), grayed out when curvature mode is active

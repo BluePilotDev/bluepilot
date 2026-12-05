@@ -5,13 +5,14 @@ Arch-shaped gauge above the torque bar showing power flow direction.
 Restored from commit 7b9a2531b; select via FordPrefGaugeStyle = 1 (arched).
 """
 import numpy as np
-import pyray as rl
+import raylib_nb as rl
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.lib.application import gui_app, FontWeight
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.widgets import Widget
 from openpilot.selfdrive.ui.mici.onroad.torque_bar import arc_bar_pts
-from openpilot.system.ui.lib.shader_polygon import draw_polygon
+from openpilot.system.ui.lib.polygon import draw_polygon
+from openpilot.bluepilot.ui.lib.bp_draw import draw_text_pro
 from openpilot.selfdrive.ui.bp.lib.hev_text import hev_engine_on_reason_text, hev_power_flow_text
 
 # Constants
@@ -43,7 +44,7 @@ class PowerflowGaugeArched(Widget):
 
   def __init__(self):
     super().__init__()
-    self.set_visible(lambda: ui_state.sm.recv_frame.get("carStateBP", 0) > ui_state.started_frame)
+    self.set_visible(lambda: ui_state.sm.recv_frame.get("carStateBP", 0) > ui_state._started_frame)
     from openpilot.common.filter_simple import FirstOrderFilter
     self._powerflow_filter = FirstOrderFilter(0.0, 0.0, 1.0 / gui_app.target_fps * 10)
     self._font_bold = gui_app.font(FontWeight.BOLD)
@@ -87,7 +88,7 @@ class PowerflowGaugeArched(Widget):
     try:
       if "carStateBP" not in sm.recv_frame:
         return False
-      if sm.recv_frame["carStateBP"] < ui_state.started_frame:
+      if sm.recv_frame["carStateBP"] < ui_state._started_frame:
         return False
       return sm['carStateBP'].hybridDrive.dataAvailable
     except (KeyError, AttributeError, TypeError):
@@ -115,7 +116,7 @@ class PowerflowGaugeArched(Widget):
       "outer_radius": outer_radius,
     }
 
-  def render(self, rect: rl.Rectangle = None, strip_drawn_by_view: bool = False, battery_visible: bool = False,
+  def render(self, rect: rl.Rectangle | None = None, strip_drawn_by_view: bool = False, battery_visible: bool = False,
              **kwargs) -> bool | int | None:
     """Render the gauge. When strip_drawn_by_view is True, the view has already drawn the steering strip (combo span).
     When battery_visible is False, powerflow uses 0° rotation (original); when True, uses ARCH_ROTATION_DEG (2° CW)."""
@@ -276,7 +277,7 @@ class PowerflowGaugeArched(Widget):
           char_rotation = char_angle + 90
           char_size_single = measure_text_cached(self._font_bold, char_text, font_size)
           char_origin = rl.Vector2(char_size_single.x / 2, char_size_single.y / 2)
-          rl.draw_text_pro(
+          draw_text_pro(
             self._font_bold,
             char_text,
             rl.Vector2(char_x, char_y),
@@ -312,7 +313,7 @@ class PowerflowGaugeArched(Widget):
           char_rotation = char_angle + 90
           char_size_single = measure_text_cached(self._font_bold, char_text, font_size)
           char_origin = rl.Vector2(char_size_single.x / 2, char_size_single.y / 2)
-          rl.draw_text_pro(
+          draw_text_pro(
             self._font_bold,
             char_text,
             rl.Vector2(char_x, char_y),

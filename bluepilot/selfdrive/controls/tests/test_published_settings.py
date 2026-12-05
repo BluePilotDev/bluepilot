@@ -7,7 +7,8 @@ from openpilot.common.params import Params
 from openpilot.common.test import OpenpilotTestCase
 from openpilot.sunnypilot.selfdrive.controls.controlsd_ext import ControlsExt
 
-SETTINGS = ("disable_BP_long_UI", "disable_downhill_comp_UI", "send_hands_free_cluster_msg")
+SETTINGS = ("disable_BP_long_UI", "disable_downhill_comp_UI", "send_hands_free_cluster_msg", "BPLaneChangeCluster")
+DEFAULT_ON = ("BPLaneChangeCluster",)
 
 
 class _SM(dict):
@@ -46,7 +47,7 @@ class TestBluePilotSettingsPublished(OpenpilotTestCase):
   def test_never_set_publishes_the_default(self):
     published = _published(self.params, bluepilot=True)
     for key in SETTINGS:
-      self.assertEqual(published[key], b"0", key)
+      self.assertEqual(published[key], b"1" if key in DEFAULT_ON else b"0", key)
 
   def test_menu_value_is_published(self):
     for key in SETTINGS:

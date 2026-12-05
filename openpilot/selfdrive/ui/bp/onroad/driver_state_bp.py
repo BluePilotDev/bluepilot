@@ -1,7 +1,7 @@
 """BluePilot-selectable comma 4 / comma 3X driver-monitoring icon renderer."""
 
 import numpy as np
-import pyray as rl
+import raylib_nb as rl
 
 from openpilot.common.params import Params
 from openpilot.selfdrive.ui import UI_BORDER_SIZE

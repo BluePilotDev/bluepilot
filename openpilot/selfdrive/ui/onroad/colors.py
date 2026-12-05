@@ -1,5 +1,5 @@
 """Color definitions for onroad UI."""
-import pyray as rl
+import raylib_nb as rl
 from openpilot.selfdrive.ui.ui_state import UIStatus
 from openpilot.selfdrive.ui.sunnypilot.onroad.augmented_road_view import BORDER_COLORS_SP
 

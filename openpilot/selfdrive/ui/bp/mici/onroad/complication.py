@@ -1,4 +1,4 @@
-import pyray as rl
+import raylib_nb as rl
 import numpy as np
 import time
 from openpilot.common.constants import CV
@@ -79,6 +79,7 @@ class MiciComplication(Widget):
 
   def _render_lead_speed(self,rect: rl.Rectangle):
     if self._render_lead_indicator:
+      assert self._lead_one is not None and self._car_state is not None  # set by _render; the indicator means a lead
       self._last_active_time = time.monotonic()
       speed_conversion = CV.MS_TO_KPH if ui_state.is_metric else CV.MS_TO_MPH
       speed_delta = self._lead_one.vRel * speed_conversion
@@ -135,6 +136,7 @@ class MiciComplication(Widget):
     shadow_color = rl.Color(0, 0, 0, 180)
 
     speed_conversion = CV.MS_TO_KPH if ui_state.is_metric else CV.MS_TO_MPH
+    assert self._car_state is not None  # set by _render
     speed_text = str(round(max(0.0, self._car_state.vEgoCluster * speed_conversion)))
     speed_text_size = measure_text_cached(self._font_bold, speed_text, FONT_SIZE)
     pos_x = rect.x + rect.width - WIDTH - 5
@@ -154,6 +156,7 @@ class MiciComplication(Widget):
 
   def _render_lead_dist(self,rect: rl.Rectangle):
     if self._render_lead_indicator:
+      assert self._lead_one is not None  # the indicator means a lead
       self._last_active_time = time.monotonic()
       self.dist = self._lead_one.dRel
       if not ui_state.is_metric:
@@ -187,7 +190,8 @@ class MiciComplication(Widget):
     rl.draw_text_ex(self._font_bold, unit_text, unit_pos, UNIT_FONT_SIZE, 0, self._font_color)
 
   def _render_lead_time(self,rect: rl.Rectangle):
-    if self._render_lead_indicator and self._lead_one.vRel > 0:
+    if self._render_lead_indicator and self._lead_one is not None and self._lead_one.vRel > 0:
+      assert self._car_state is not None  # set by _render
       self._last_active_time = time.monotonic()
       self.dist = self._lead_one.dRel
       self.ttc = (self.dist / self._car_state.vEgoCluster) if (self._car_state.vEgoCluster > 0) else 0.0

@@ -14,7 +14,7 @@ import sys
 import time
 from unittest.mock import MagicMock
 
-import pyray as rl
+import raylib_nb as rl
 
 # --- 1. Stub cereal SubMaster so ui_state.update() doesn't hang on services
 import cereal.messaging as messaging

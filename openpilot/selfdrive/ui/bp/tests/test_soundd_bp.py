@@ -13,7 +13,7 @@ from openpilot.common.basedir import BASEDIR
 from openpilot.common.params import Params
 from openpilot.selfdrive.selfdrived.events import EVENTS, EventName
 from openpilot.sunnypilot.selfdrive.ui import quiet_mode
-from openpilot.sunnypilot.selfdrive.selfdrived.events_base import ET
+from openpilot.sunnypilot.selfdrive.selfdrived.events_base import ET, Alert
 from openpilot.selfdrive.ui.bp import soundd_bp
 from openpilot.selfdrive.ui.bp.lib.custom_sound import (
   CUSTOM_SOUNDS_ENABLED_PARAM,
@@ -142,7 +142,9 @@ class TestSounddBP(unittest.TestCase):
 
   def test_parking_brake_and_gear_no_entry_events_use_refusal_alert(self):
     for event in (EventName.parkBrake, EventName.wrongGear, EventName.reverseGear):
-      assert EVENTS[event][ET.NO_ENTRY].audible_alert == AudibleAlert.refuse
+      alert = EVENTS[event][ET.NO_ENTRY]
+      assert isinstance(alert, Alert)
+      assert alert.audible_alert == AudibleAlert.refuse
 
   def test_soundd_bp_replaces_tesla_sound_pack(self):
     params = _custom_params(self.tmp_path)

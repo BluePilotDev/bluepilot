@@ -3,7 +3,7 @@ import math
 import unittest
 from unittest import mock
 
-import pyray as rl
+import raylib_nb as rl
 
 from openpilot.common.test import OpenpilotTestCase
 from openpilot.system.ui.lib.application import gui_app

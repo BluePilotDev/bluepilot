@@ -4,7 +4,7 @@ import subprocess
 import unittest
 from unittest import mock
 
-import pyray as rl
+import raylib_nb as rl
 
 from openpilot.common.basedir import BASEDIR
 from openpilot.common.test import OpenpilotTestCase

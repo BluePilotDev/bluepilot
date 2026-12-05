@@ -1,4 +1,4 @@
-import pyray as rl
+import raylib_nb as rl
 from openpilot.common.params import Params
 from openpilot.cereal import custom
 from openpilot.bluepilot.ui.lib.bp_shaders import draw_shader_circle_gradient
@@ -49,7 +49,7 @@ class HudRendererBP(HudRendererSP):
     """Set full-width rect for header gradient (when HUD renders offset for confidence ball)."""
     self._gradient_rect = rect
 
-  def get_speed_right(self) -> int:
+  def get_speed_right(self) -> float:
     return self.speed_right
 
   def _update_state(self) -> None:

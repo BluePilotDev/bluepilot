@@ -3,7 +3,7 @@ BluePilot Debug Panel Color Constants
 Dedicated colors for the onroad debug panel, graphs, tabs, and data cards.
 """
 
-import pyray as rl
+import raylib_nb as rl
 
 
 class DebugColors:

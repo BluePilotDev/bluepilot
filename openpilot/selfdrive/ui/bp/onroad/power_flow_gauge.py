@@ -5,7 +5,7 @@ Horizontal center-zero bidirectional power bar with text labels.
 Flat styling matching the battery gauge container.
 """
 import numpy as np
-import pyray as rl
+import raylib_nb as rl
 
 from openpilot.common.filter_simple import FirstOrderFilter, BounceFilter
 from openpilot.common.params import Params
@@ -146,8 +146,8 @@ class PowerFlowGauge(Widget):
       if "carStateBP" not in ui_state.sm.recv_frame:
         bp_ui_log.visibility("PowerFlowGauge", False, reason="no_recv_frame")
         return False
-      if ui_state.sm.recv_frame["carStateBP"] < ui_state.started_frame:
-        bp_ui_log.visibility("PowerFlowGauge", False, reason=f"stale_frame recv={ui_state.sm.recv_frame['carStateBP']} started={ui_state.started_frame}")
+      if ui_state.sm.recv_frame["carStateBP"] < ui_state._started_frame:
+        bp_ui_log.visibility("PowerFlowGauge", False, reason=f"stale_frame recv={ui_state.sm.recv_frame['carStateBP']} started={ui_state._started_frame}")
         return False
       available = ui_state.sm["carStateBP"].hybridDrive.dataAvailable
       bp_ui_log.visibility("PowerFlowGauge", available, reason=f"dataAvailable={available}")

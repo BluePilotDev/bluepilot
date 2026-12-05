@@ -1,4 +1,4 @@
-import pyray as rl
+import raylib_nb as rl
 from enum import IntEnum
 import openpilot.cereal.messaging as messaging
 from openpilot.system.ui.lib.application import gui_app
@@ -16,7 +16,7 @@ from openpilot.common.bluepilot import is_bluepilot
 if is_bluepilot():
   from bluepilot.ui.widgets.sidebar import SidebarBP as Sidebar
   from bluepilot.ui.lib.constants import BPConstants
-  SIDEBAR_WIDTH = BPConstants.SIDEBAR_WIDTH  # ty: ignore[invalid-assignment]  # upstream's is the literal 300
+  SIDEBAR_WIDTH = BPConstants.SIDEBAR_WIDTH
   from openpilot.selfdrive.ui.bp.onroad.augmented_road_view_bp import AugmentedRoadViewBP as AugmentedRoadView
   from bluepilot.ui.widgets.debug import ControlsDebugPanel
 
@@ -51,9 +51,10 @@ class MainLayout(Widget):
     # Initialize layouts
     self._home_layout = HomeLayout()
     self._home_body_layout = BodyLayout()
+    self._settings_layout = SettingsLayout()
     self._layouts: dict[MainState, Widget] = {
       MainState.HOME: self._home_layout,
-      MainState.SETTINGS: SettingsLayout(),
+      MainState.SETTINGS: self._settings_layout,
       MainState.ONROAD: AugmentedRoadView(),
     }
 
@@ -87,13 +88,15 @@ class MainLayout(Widget):
                                 # BluePilot: sidebar debug, network and BluePilot settings buttons
                                 **({"on_debug": self._on_debug_clicked,
                                     "on_network": lambda: self.open_settings(PanelType.NETWORK),
-                                    "on_bluepilot": lambda: self.open_settings(PanelType.BLUEPILOT)} if is_bluepilot() else {}),
+                                    # by name: sunnypilot builds PanelType's BluePilot members at runtime, where ty can't see them
+                                    "on_bluepilot": lambda: self.open_settings(PanelType["BLUEPILOT"])} if is_bluepilot() else {}),
                                 open_settings=lambda: self.open_settings(PanelType.TOGGLES))
-    self._layouts[MainState.HOME]._setup_widget.set_open_settings_callback(lambda: self.open_settings(PanelType.FIREHOSE))
+    self._home_layout._setup_widget.set_open_settings_callback(lambda: self.open_settings(PanelType.FIREHOSE))
     # BluePilot: model info click opens Models settings panel
-    if is_bluepilot() and hasattr(self._layouts[MainState.HOME], 'set_model_settings_callback'):
-      self._layouts[MainState.HOME].set_model_settings_callback(lambda: self.open_settings(PanelType.MODELS))
-    self._layouts[MainState.SETTINGS].set_callbacks(on_close=self._set_mode_for_state)
+    if is_bluepilot() and hasattr(self._home_layout, 'set_model_settings_callback'):
+      # ty: HomeLayout is HomeLayoutBP here, which ty can't see; MODELS by name as above
+      self._home_layout.set_model_settings_callback(lambda: self.open_settings(PanelType["MODELS"]))  # ty: ignore[not-callable]
+    self._settings_layout.set_callbacks(on_close=self._set_mode_for_state)
 
     for layout in (self._layouts[MainState.ONROAD], self._home_body_layout):
       layout.set_click_callback(self._on_onroad_clicked)
@@ -136,7 +139,7 @@ class MainLayout(Widget):
       self._layouts[self._current_mode].show_event()
 
   def open_settings(self, panel_type: PanelType):
-    self._layouts[MainState.SETTINGS].set_current_panel(panel_type)
+    self._settings_layout.set_current_panel(panel_type)
     self._set_current_layout(MainState.SETTINGS)
     self._sidebar.set_visible(False)
 

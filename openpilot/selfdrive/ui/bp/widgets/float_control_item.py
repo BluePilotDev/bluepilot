@@ -1,4 +1,4 @@
-import pyray as rl
+import raylib_nb as rl
 from collections.abc import Callable
 
 from openpilot.common.params import Params
@@ -165,12 +165,12 @@ class FloatControlAction(ItemAction):
     start_x = self._rect.x + self._rect.width - total_width - RIGHT_PADDING
 
     minus_rect = rl.Rectangle(start_x, button_y, BUTTON_SIZE, BUTTON_SIZE)
-    if rl.check_collision_point_rec(mouse_pos, minus_rect):
+    if rl.check_collision_point_rec(rl.Vector2(mouse_pos.x, mouse_pos.y), minus_rect):
       self._minus_button._handle_mouse_release(mouse_pos)
       return
 
     plus_rect = rl.Rectangle(start_x + BUTTON_SIZE + BUTTON_SPACING + value_width + BUTTON_SPACING, button_y, BUTTON_SIZE, BUTTON_SIZE)
-    if rl.check_collision_point_rec(mouse_pos, plus_rect):
+    if rl.check_collision_point_rec(rl.Vector2(mouse_pos.x, mouse_pos.y), plus_rect):
       self._plus_button._handle_mouse_release(mouse_pos)
       return
 

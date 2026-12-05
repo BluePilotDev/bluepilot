@@ -1,9 +1,9 @@
 from __future__ import annotations
 
-import pyray as rl
+import raylib_nb as rl
 from openpilot.cereal import log
 
-from openpilot.selfdrive.ui.onroad.alert_renderer import ALERT_PADDING
+from openpilot.selfdrive.ui.onroad.alert_renderer import ALERT_PADDING, get_alert
 from openpilot.selfdrive.ui.sunnypilot.onroad.alert_renderer import AlertRendererSP
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.system.ui.lib.text_measure import measure_text_cached
@@ -33,7 +33,7 @@ class AlertRendererBP(AlertRendererSP):
 
   def _render(self, rect: rl.Rectangle):
     from openpilot.selfdrive.ui.ui_state import ui_state
-    alert = self.get_alert(ui_state.sm)
+    alert = get_alert(ui_state.sm)
     bp_ui_log.state("AlertRenderer", "has_alert", alert is not None)
     if alert:
       bp_ui_log.state("AlertRenderer", "alert_size", alert.size)

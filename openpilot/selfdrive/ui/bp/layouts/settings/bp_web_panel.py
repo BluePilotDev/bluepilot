@@ -1,4 +1,4 @@
-import pyray as rl
+import raylib_nb as rl
 import subprocess
 import threading
 import json
@@ -308,7 +308,7 @@ class _StatsSection(Widget):
   def _handle_mouse_release(self, mouse_pos: MousePos):
     if self._loading or not self._params.get_bool("EnableWebRoutesServer"):
       return
-    if rl.check_collision_point_rec(mouse_pos, self._get_btn_rect()):
+    if rl.check_collision_point_rec(rl.Vector2(mouse_pos.x, mouse_pos.y), self._get_btn_rect()):
       self.refresh_stats()
 
 

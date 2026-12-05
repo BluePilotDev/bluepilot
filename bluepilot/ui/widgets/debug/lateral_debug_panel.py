@@ -5,7 +5,7 @@ Port of Qt LateralDebugPanel + LateralGraphWidget.
 """
 
 import time
-import pyray as rl
+import raylib_nb as rl
 from openpilot.system.ui.widgets import Widget
 from openpilot.selfdrive.ui.ui_state import ui_state
 from bluepilot.ui.widgets.debug.debug_colors import DebugColors

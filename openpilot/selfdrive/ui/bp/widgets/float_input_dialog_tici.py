@@ -1,4 +1,4 @@
-import pyray as rl
+import raylib_nb as rl
 from collections.abc import Callable
 
 from openpilot.system.ui.widgets import Widget, DialogResult
@@ -121,7 +121,7 @@ class FloatInputDialogTici(Widget):
 
     # Draw input box background
     rl.draw_rectangle_rounded(input_rect, 0.02, 10, rl.Color(50, 50, 50, 255))
-    rl.draw_rectangle_rounded_lines(input_rect, 0.02, 10, 2, rl.Color(100, 100, 100, 255))
+    rl.draw_rectangle_rounded_lines_ex(input_rect, 0.02, 10, 2, rl.Color(100, 100, 100, 255))
 
     # Render input box
     self._input_box.set_rect(input_rect)

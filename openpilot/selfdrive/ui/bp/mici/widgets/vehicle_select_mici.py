@@ -124,7 +124,7 @@ class VehicleModelSelectMici(NavScroller):
     )
     dlg = BigConfirmationDialog(
       title,
-      "../../../bluepilot/assets/icons_mici/settings/car_icon.png",
+      gui_app.texture("../../../bluepilot/assets/icons_mici/settings/car_icon.png", 64, 64),
       red=False,
       confirm_callback=on_confirmed,
     )

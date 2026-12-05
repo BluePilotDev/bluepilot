@@ -1,6 +1,6 @@
 """BluePilot "(by VIN)" marker, subclassed here so upstream merges can't clobber it."""
 
-import pyray as rl
+import raylib_nb as rl
 
 from opendbc.sunnypilot.car.ford.fingerprints_ext import match_vin_to_car
 from openpilot.selfdrive.ui.sunnypilot.layouts.settings.vehicle.platform_selector import LegendWidget, PlatformSelector

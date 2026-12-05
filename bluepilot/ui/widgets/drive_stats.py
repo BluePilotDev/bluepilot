@@ -7,7 +7,7 @@ on the offroad home screen. Ported from the Qt DriveStats widget.
 import requests
 import threading
 import time
-import pyray as rl
+import raylib_nb as rl
 
 from openpilot.common.api import api_get
 from openpilot.common.constants import CV
@@ -95,7 +95,7 @@ class DriveStatsWidget(Widget):
 
     # Draw card background
     rl.draw_rectangle_rounded(rect, 0.03, 10, CARD_BG)
-    rl.draw_rectangle_rounded_lines(rect, 0.03, 10, CARD_BORDER)
+    rl.draw_rectangle_rounded_lines_ex(rect, 0.03, 10, 1, CARD_BORDER)
 
     # Render both stat sections
     top_rect = rl.Rectangle(rect.x, rect.y, rect.width, section_height)
@@ -129,7 +129,7 @@ class DriveStatsWidget(Widget):
       rect.width - 2 * container_margin, container_height
     )
     rl.draw_rectangle_rounded(container_rect, 0.08, 10, STATS_CONTAINER_BG)
-    rl.draw_rectangle_rounded_lines(container_rect, 0.08, 10, STATS_CONTAINER_BORDER)
+    rl.draw_rectangle_rounded_lines_ex(container_rect, 0.08, 10, 1, STATS_CONTAINER_BORDER)
 
     # Values
     routes = int(data.get("routes", 0))

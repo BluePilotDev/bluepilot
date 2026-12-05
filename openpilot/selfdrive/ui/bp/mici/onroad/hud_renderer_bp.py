@@ -1,7 +1,8 @@
-import pyray as rl
+import raylib_nb as rl
+from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.common.params import Params
 from opendbc.bluepilot_lateral.core.lateral_curv_ext import PrimaryLateralControl
-from openpilot.cereal import custom
+from openpilot.cereal import custom, log
 from openpilot.selfdrive.ui.mici.onroad.hud_renderer import (
   FONT_SIZES, KM_TO_MILE, CRUISE_DISABLED_CHAR, SET_SPEED_PERSISTENCE,
 )
@@ -23,8 +24,69 @@ from openpilot.system.ui.lib.application import gui_app
 from openpilot.bluepilot.ui.lib.bp_shaders import draw_shader_circle_gradient
 # BluePilot: Override upstream Mici torque bar with BP shared state math.
 from openpilot.selfdrive.ui.bp.mici.onroad.torque_bar_bp import TorqueBarBP as TorqueBar
+from openpilot.system.ui.widgets import Widget
 
 LateralMode = custom.ControllerStateBP.LateralMode
+EventName = log.OnroadEvent.EventName
+
+
+class TurnIntent(Widget):
+  """BluePilot: lane-change arrows around the wheel, kept from upstream before its wheel redesign removed them."""
+  FADE_IN_ANGLE = 30  # degrees
+
+  def __init__(self):
+    super().__init__()
+    self._pre = False
+    self._turn_intent_direction: int = 0
+
+    self._turn_intent_alpha_filter = FirstOrderFilter(0, 0.05, 1 / gui_app.target_fps)
+    self._turn_intent_rotation_filter = FirstOrderFilter(0, 0.1, 1 / gui_app.target_fps)
+
+    self._txt_turn_intent_left: rl.Texture = gui_app.texture('../../../bluepilot/assets/icons_mici/onroad/turn_intent_left.png', 50, 20)
+    self._txt_turn_intent_right: rl.Texture = gui_app.texture('../../../bluepilot/assets/icons_mici/onroad/turn_intent_left.png', 50, 20, flip_x=True)
+
+  def _render(self, _):
+    if self._turn_intent_alpha_filter.x > 1e-2:
+      turn_intent_texture = self._txt_turn_intent_right if self._turn_intent_direction == 1 else self._txt_turn_intent_left
+      src_rect = rl.Rectangle(0, 0, turn_intent_texture.width, turn_intent_texture.height)
+      dest_rect = rl.Rectangle(self._rect.x + self._rect.width / 2, self._rect.y + self._rect.height / 2,
+                               turn_intent_texture.width, turn_intent_texture.height)
+
+      origin = rl.Vector2(turn_intent_texture.width / 2, self._rect.height / 2)
+      color = rl.Color(255, 255, 255, int(255 * self._turn_intent_alpha_filter.x))
+      rl.draw_texture_pro(turn_intent_texture, src_rect, dest_rect, origin, self._turn_intent_rotation_filter.x, color)
+
+  def _update_state(self) -> None:
+    sm = ui_state.sm
+
+    left = any(e.name == EventName.preLaneChangeLeft for e in sm['onroadEvents'])
+    right = any(e.name == EventName.preLaneChangeRight for e in sm['onroadEvents'])
+    if left or right:
+      # pre lane change
+      if not self._pre:
+        self._turn_intent_rotation_filter.x = self.FADE_IN_ANGLE if left else -self.FADE_IN_ANGLE
+
+      self._pre = True
+      self._turn_intent_direction = -1 if left else 1
+      self._turn_intent_alpha_filter.update(1)
+      self._turn_intent_rotation_filter.update(0)
+    elif any(e.name == EventName.laneChange for e in sm['onroadEvents']):
+      # fade out and rotate away
+      self._pre = False
+      self._turn_intent_alpha_filter.update(0)
+
+      if self._turn_intent_direction == 0:
+        # unknown. missed pre frame?
+        self._turn_intent_rotation_filter.update(0)
+      else:
+        self._turn_intent_rotation_filter.update(self._turn_intent_direction * self.FADE_IN_ANGLE)
+    else:
+      # didn't complete lane change, just hide
+      self._pre = False
+      self._turn_intent_direction = 0
+      self._turn_intent_alpha_filter.update(0)
+      self._turn_intent_rotation_filter.update(0)
+
 
 class MiciHudRendererBP(HudRendererSP):
   """BluePilot MICI HudRenderer with brake status coloring and powerflow gauge."""
@@ -33,6 +95,12 @@ class MiciHudRendererBP(HudRendererSP):
     super().__init__()
     # BluePilot: HudRenderer initializes upstream TorqueBar; replace it with ours.
     self._torque_bar = TorqueBar()
+    # BluePilot: wheel pieces upstream removed with its wheel redesign (the BP wheel stays in the camera view)
+    self._turn_intent = TurnIntent()
+    self._txt_wheel_critical = gui_app.texture('../../../bluepilot/assets/icons_mici/onroad/wheel_critical.png', self._txt_wheel.width, self._txt_wheel.height)
+    self._txt_exclamation_point = gui_app.texture('../../../bluepilot/assets/icons_mici/onroad/exclamation_point.png', 9, 44)
+    self._wheel_alpha_filter = FirstOrderFilter(0, 0.05, 1 / gui_app.target_fps)
+    self._wheel_y_filter = FirstOrderFilter(0, 0.1, 1 / gui_app.target_fps)
     self._bp_params = Params()
     self._brakes_on = False
     self._power_flow = MiciPowerflowGauge()
@@ -80,6 +148,16 @@ class MiciHudRendererBP(HudRendererSP):
 
     bp_ui_log.state("MiciHudRenderer", "brakes_on", self._brakes_on)
 
+  def _render(self, rect: rl.Rectangle) -> None:
+    # BluePilot: upstream draws its wheel from the road view's left panel now; the BP wheel stays with the HUD
+    super()._render(rect)
+    self._draw_steering_wheel(rect)
+
+  def _draw_model_source(self, rect: rl.Rectangle) -> None:
+    # BluePilot: upstream moved the icon to the bottom left, where the BP wheel is; keep it at the bottom right
+    x = rect.x + rect.width - 24 - self._txt_chestnut_orange.width
+    super()._draw_model_source(rl.Rectangle(x, rect.y, rect.width, rect.height))
+
   def _draw_steering_wheel(self, rect: rl.Rectangle) -> None:
     """Override to add brake status coloring to wheel icon, powerflow gauge, and lateral control overlay."""
     normal_wheel_txt = self._txt_wheel_comma_3x if self._wheel_icon_style == SteeringWheelIconStyle.COMMA_3X else self._txt_wheel
@@ -91,7 +169,9 @@ class MiciHudRendererBP(HudRendererSP):
     # BluePilot: Preserve the upstream critical-alert wheel regardless of the user's normal wheel style.
     wheel_txt = self._txt_wheel_critical if self._show_wheel_critical else normal_wheel_txt
 
-    bsm_detected = self._has_blind_spot_detected()
+    # BluePilot: upstream removed BlindSpotIndicators.detected; same test on its filters
+    bsi = self.blind_spot_indicators
+    bsm_detected = ui_state.blindspot and (bsi._blind_spot_left_alpha_filter.x > 0.01 or bsi._blind_spot_right_alpha_filter.x > 0.01)
 
     show_lateral = True
 
@@ -121,7 +201,7 @@ class MiciHudRendererBP(HudRendererSP):
 
     src_rect = rl.Rectangle(0, 0, wheel_txt.width, wheel_txt.height)
     dest_rect = rl.Rectangle(pos_x, pos_y, wheel_txt.width, wheel_txt.height)
-    origin = (wheel_txt.width / 2, wheel_txt.height / 2)
+    origin = rl.Vector2(wheel_txt.width / 2, wheel_txt.height / 2)
 
     # BluePilot: Red color when braking
     if self._brakes_on:
@@ -156,8 +236,9 @@ class MiciHudRendererBP(HudRendererSP):
       super()._draw_set_speed(rect)
       return
 
-    alpha = self._set_speed_alpha_filter.update(0 < rl.get_time() - self._set_speed_changed_time < SET_SPEED_PERSISTENCE and
-                                                self._can_draw_top_icons and self._engaged)
+    # _set_speed_alpha: upstream's drawing_top_icons() reads it
+    alpha = self._set_speed_alpha = self._set_speed_alpha_filter.update(0 < rl.get_time() - self._set_speed_changed_time < SET_SPEED_PERSISTENCE and
+                                                                        self._can_draw_top_icons and self._engaged)
     if alpha < 1e-2:
       return
 
@@ -218,7 +299,7 @@ class MiciHudRendererBP(HudRendererSP):
       self._overlay_size,
       self._overlay_size,
     )
-    if rl.check_collision_point_rec(mouse_pos, hit_rect):
+    if rl.check_collision_point_rec(rl.Vector2(mouse_pos.x, mouse_pos.y), hit_rect):
       gui_app._mouse_events.clear()
       current = PrimaryLateralControl(self._bp_params.get("FordPrefLateralControl") or 0)
       new_value = PrimaryLateralControl.curvature if current == PrimaryLateralControl.angle else PrimaryLateralControl.angle

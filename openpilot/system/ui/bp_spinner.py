@@ -10,7 +10,7 @@ import select
 import subprocess
 import sys
 
-import pyray as rl
+import raylib_nb as rl
 
 from openpilot.system.ui.lib.application import gui_app, MousePos
 from openpilot.system.ui.lib.text_measure import measure_text_cached
@@ -45,11 +45,11 @@ else:
 
 DEGREES_PER_SECOND = 360.0  # one full rotation per second
 MARGIN_H = 100
-DARKGRAY = (55, 55, 55, 255)
-ERROR_BG = (0, 0, 0, 255)
-FORD_BLUE_COLOR = (0, 63, 127, 255)
-FORD_BLUE_HOVER_COLOR = (30, 93, 157, 255)
-ORANGE_COLOR = (255, 140, 0, 255)
+DARKGRAY = rl.Color(55, 55, 55, 255)
+ERROR_BG = rl.Color(0, 0, 0, 255)
+FORD_BLUE_COLOR = rl.Color(0, 63, 127, 255)
+FORD_BLUE_HOVER_COLOR = rl.Color(30, 93, 157, 255)
+ORANGE_COLOR = rl.Color(255, 140, 0, 255)
 OUTPUT_BUFFER_MAX = 500
 # BluePilot: scons/gcc output lines are frequently full file paths with no spaces or hyphens
 # (e.g. /data/openpilot/opendbc_repo/.../carcontroller.py) — text.wrap_text() only breaks on

@@ -200,6 +200,7 @@ The harness plugs in-line with the **IPMA** (Ford's camera module); it only fits
   2. After factory reset/uninstall and upon reboot, select `Custom Software` when given the option. (If you connect to WiFi first, swipe down to get back to the installation menu.)
   3. Input the installation URL based on the desired branch. Example: ```installer.comma.ai/BluePilotDev/bp-current``` (note: `https://` is not required on the comma device; the URL is case sensitive)
   4. Complete the rest of the installation following the onscreen instructions. The download takes 10–20 minutes with several restarts.
+  5. **Leave the device plugged in while it compiles.** After the download, the first boot compiles the software on the device for another 10–15 minutes. The progress bar can sit still for several minutes, often around 75%: it has not frozen. Unplugging starts the compile over. The same happens after an update that changes compiled code.
 
 * bluepilot already installed
   1. On the device, go to `Settings` ▶️ `Software`.

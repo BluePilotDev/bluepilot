@@ -1,4 +1,4 @@
-import pyray as rl
+import raylib_nb as rl
 from openpilot.common import qrcode
 import subprocess
 from collections.abc import Callable

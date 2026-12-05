@@ -7,7 +7,7 @@ between the two in proportion to how much each contributes at the current speed 
 30/60 mph speed-blend LateralAngleExt.update_angle_strategy uses for low_gain_calc/high_gain_calc
 (opendbc/sunnypilot/car/ford/lateral_angle_ext.py).
 """
-import pyray as rl
+import raylib_nb as rl
 
 from openpilot.common.params import Params
 from openpilot.system.ui.lib.application import gui_app, FontWeight
