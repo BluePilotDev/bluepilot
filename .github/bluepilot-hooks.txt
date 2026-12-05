@@ -8,7 +8,9 @@
 .gitignore                                                                             # local agent docs and tools
 .gitmodules                                                                            # JetLink submodule (jetlink_repo)
 README.md                                                                              # BluePilot's README
+docs/AI_POLICY.md                                                                      # BluePilot model, disclosure, and review requirements
 docs/CONTRIBUTING.md                                                                   # BluePilot's contributing guide
+docs/SAFETY.md                                                                         # BluePilot driving change validation
 launch_chffrplus.sh                                                                    # boot logo
 launch_env.sh                                                                          # connect backend (comma / Konik / offline)
 opendbc_repo                                                                           # points at ford-op/opendbc bp-full (BluePilot's Ford car code), not bp-opendbc
