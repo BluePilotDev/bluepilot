@@ -41,6 +41,7 @@ CAMERA_W, CAMERA_H = 1928, 1208
 # Draw methods counted per case (module, class, method). A case passes only if the ones it names were called.
 COUNTED = {
   "tici": [
+    ("openpilot.selfdrive.ui.bp.onroad.park_sensors_bp", None, "draw_park_sensors"),
     ("openpilot.selfdrive.ui.bp.onroad.model_renderer_bp", "ModelRendererBP", "_draw_lane_lines"),
     ("openpilot.selfdrive.ui.bp.onroad.model_renderer_bp", "ModelRendererBP", "_draw_path"),
     ("openpilot.selfdrive.ui.bp.onroad.model_renderer_bp", "ModelRendererBP", "_update_leads"),
@@ -105,7 +106,7 @@ DISPLAY_PARAMS = ("FordPrefShowRadarLeadOverlay", "BPThemePack", "BPThemeAutoSea
                   "ShowBlindspotOverlay", "ShowBrakeStatus", "BPRainbowLines", "BPHideCameraView", "BPHideOnroadBorder",
                   "mici_hide_onroad_fade", "FordPrefHybridBatteryStatus", "FordPrefHybridPowerFlow", "FordPrefGaugeStyle", "RainbowMode",
                   "NavigationEnabled", "NavDestination", "CustomModelPathColor", "BPShowMadsBeam", "TorqueBar",
-                  "FordPrefHybridPowerFlowAlternate")
+                  "FordPrefHybridPowerFlowAlternate", "BPParkSensors")
 
 
 def onroad_cases(family: str, theme_packs: list[str]) -> list[tuple[str, dict, dict, list[str]]]:
@@ -117,6 +118,9 @@ def onroad_cases(family: str, theme_packs: list[str]) -> list[tuple[str, dict, d
     hybrid = {"FordPrefHybridBatteryStatus": True, "FordPrefHybridPowerFlow": True}
     cases = [
       ("defaults", {}, {}, model + hud + lead + ["!torque bar arc drawn"]),
+      ("park sensors, something near", {"BPParkSensors": True}, {"park_aid": "near"}, model + hud + ["draw_park_sensors"]),
+      ("park sensors, all clear", {"BPParkSensors": True}, {"park_aid": "clear"}, model + hud + ["!draw_park_sensors"]),
+      ("park sensors off", {}, {"park_aid": "near"}, model + hud + ["!draw_park_sensors"]),
       ("lead overlay off, openpilot long", {"FordPrefShowRadarLeadOverlay": False}, {"op_long": True},
        model + hud + ["ModelRendererBP._update_leads", "ModelRendererBP._draw_lead_indicator", "ChevronMetricsBP.draw_lead_status"]),
       ("lead overlay on, openpilot long", {}, {"op_long": True}, model + hud + lead),
@@ -295,6 +299,13 @@ def build_messages(opts: dict) -> dict:
   csbp = msg("carStateBP")
   csbp.brakeLightStatus.dataAvailable = True
   csbp.brakeLightStatus.brakeLightsOn = bool(opts.get("brakes"))
+  if opts.get("park_aid"):  # "near": something at the front right and the rear left; "clear": the sensors on, nothing near
+    aid = csbp.parkAid
+    aid.dataAvailable = True
+    aid.frontStatus = aid.rearStatus = 1
+    near = opts["park_aid"] == "near"
+    aid.frontZones = [15, 15, 3, 7] if near else [15] * 4
+    aid.rearZones = [12, 15, 15, 15] if near else [15] * 4
   if opts.get("hybrid"):
     hb, hd = csbp.hybridBattery, csbp.hybridDrive
     hb.dataAvailable = True

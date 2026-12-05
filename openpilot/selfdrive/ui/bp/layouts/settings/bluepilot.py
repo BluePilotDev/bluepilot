@@ -92,6 +92,7 @@ class BluePilotLayout(Widget):
       ("BPCarGps", self._car_gps),
       ("BPDisableLaneLineStatusColor", self._disable_lane_line_status_color),
       ("BPHideCameraView", self._hide_camera_view),
+      ("BPParkSensors", self._park_sensors),
       ("BPRainbowLines", self._rainbow_lane_lines),
       ("ShowBlindspotOverlay", self._show_blindspot),
       ("ShowBrakeStatus", self._show_brake_status),
@@ -202,6 +203,14 @@ class BluePilotLayout(Widget):
       initial_state=self._safe_get_bool(self._params, "ShowBlindspotOverlay"),
       callback=lambda state: self._toggle_callback(state, "ShowBlindspotOverlay"),
       icon="warning.png"
+    )
+
+    self._park_sensors = toggle_item(
+      lambda: tr("Park Sensors"),
+      lambda: tr("Show Ford parking sensor zones when an object is nearby or while reversing."),
+      initial_state=self._safe_get_bool(self._params, "BPParkSensors"),
+      callback=lambda state: self._toggle_callback(state, "BPParkSensors"),
+      icon="monitoring.png"
     )
 
     # Brake status toggle
@@ -837,6 +846,7 @@ class BluePilotLayout(Widget):
         self._hide_onroad_border,
         self._disable_lane_line_status_color,
         self._hide_camera_view,
+        self._park_sensors,
         self._theme_pack_btn,
         self._theme_auto_seasonal,
         self._model_path_color,
