@@ -12,6 +12,7 @@ camera view sets the model transform and the model overlays really project and d
 import collections
 import importlib
 import json
+import math
 import os
 import sys
 import time
@@ -713,6 +714,7 @@ def main() -> None:
     draw_driving_models(layout, draw, attempt, calls, wrap, feed)
     if FAMILY == "tici":
       draw_tici_settings(layout, draw, attempt, calls)
+      draw_big_model_panel(layout, draw, attempt)
     else:
       draw_mici_settings(layout, draw, attempt)
       draw_jetson_stats(draw, attempt)
@@ -1047,6 +1049,164 @@ def draw_jetson_stats(draw, attempt) -> None:
       card._reader.get = lambda: view
       draw(card, 3, rect=rl.Rectangle(0, 0, 800, card.rect.height or 200))
     attempt(f"settings/jetson stats, {state}", run)
+
+
+def big_model_panel_states() -> dict:
+  """The Big Model panel's inputs in each state it shows: a JetLink host in each phase, a chestnut in each state and
+  fault, nothing in play."""
+  from openpilot.selfdrive.ui.bp.lib import big_model_panel as bmp, driving_models as dm
+  from openpilot.selfdrive.ui.bp.lib.egpu_badge import ChestnutFaults
+  host = jetson_stats_states()
+  small = "Down To Ride"
+  reading = bmp.ChestnutReading(temp_c=71, memory_temp_c=64, power_w=142, power_limit_w=150, gpu_pct=64,
+                                gpu_clock_mhz=1890, fan_rpm=1450, supply_mv=12100, supply_ma=9800)
+
+  def jet(phase, stats, offroad=True, wake_asked=False, **fields):
+    st = jetlink_status(phase, **fields)
+    return bmp.Inputs(offroad=offroad, models=dm.view(small, st, 'super-speed'), status=st, speed='super-speed', stats=stats,
+                      host_name='Orin Nano Super', wake_asked=wake_asked)
+
+  def nut(state, faults=None, chestnut=reading, offroad=True):
+    return bmp.Inputs(offroad=offroad, models=dm.view(small, None, None, state, "Big Chestnut Model"), chestnut_state=state,
+                      chestnut=chestnut, faults=faults or ChestnutFaults())
+  drops = {'stage': 'connect', 'frac': 0.0, 'msg': 'reconnecting', 'drops': 4}
+  return {
+    "jetlink preparing": jet('preparing', host["waiting"], active_model=None,
+                             progress={'stage': 'compile', 'frac': 0.42, 'msg': 'about 2 min left'}),
+    "jetlink connecting": jet('connecting', host["waiting"], progress={'stage': 'connect', 'frac': 0.0, 'msg': ''}),
+    "jetlink ready": jet('prepared', host["parked reading"]),
+    "jetlink asleep": jet('prepared', host["asleep"]),
+    "jetlink waking": jet('prepared', host["asleep"], wake_asked=True),
+    "jetlink waiting": jet('waiting', host["small model driving"], offroad=False),
+    "jetlink driving": jet('active', host["driving"], offroad=False),
+    "jetlink reconnecting": jet('reconnecting', host["small model driving"], offroad=False, progress=drops),
+    "jetlink failed": jet('failed', host["waiting"], active_model=None,
+                          progress={'stage': 'failed', 'frac': 0.0, 'msg': 'the engine build failed'}),
+    "jetlink unavailable": jet('unavailable', host["link off"], reason="JetLink needs a newer API on the host"),
+    "chestnut loading": nut('loading', chestnut=None, offroad=False),
+    "chestnut driving": nut('active', offroad=False),
+    "chestnut uncompiled": nut('uncompiled'),
+    "chestnut overheated": nut('ready', faults=ChestnutFaults(overheated=True)),
+    "chestnut not detected": nut('disconnected', faults=ChestnutFaults(not_detected=True), chestnut=None),
+    "nothing": bmp.Inputs(models=dm.view(small)),
+  }
+
+
+def big_model_panel_view(inputs):
+  """The panel's view of `inputs` with a minute's trend under each reading, as PanelReader keeps them."""
+  from openpilot.selfdrive.ui.bp.lib import big_model_panel as bmp
+  from openpilot.selfdrive.ui.bp.lib.big_model_panel_reader import TREND_LEN
+  view = bmp.view(inputs)
+  if view.stats is None:
+    return view
+  return bmp.with_trends(view, {r.label: tuple((r.num or 0.0) * (0.95 + 0.05 * math.sin(i / 5)) for i in range(TREND_LEN))
+                                for r in view.stats.rings})
+
+
+def draw_big_model_panel(layout, draw, attempt) -> None:
+  """The comma 3X's Big Model panel in each state, then its shortcut cards: the Onroad Badge's opens its choices and
+  Off disables the Heat Bar's, Charge Phone's shows with the iOS link and asks first, an "i" explains its card, Wake (on
+  the main card and the Jetson's card) asks the reader to wake the Jetson. The panel's reader is given each state, so
+  nothing here reads the device."""
+  import raylib_nb as rl
+  from openpilot.common.params import Params
+  from openpilot.selfdrive.ui.bp.lib import big_model_panel as bmp, egpu_badge, jetlink_settings
+  from openpilot.selfdrive.ui.layouts.main import MainState, PanelType
+  from openpilot.system.ui.lib.application import gui_app, MouseEvent, MousePos
+  from openpilot.system.ui.widgets import DialogResult
+  from openpilot.system.ui.widgets.confirm_dialog import ConfirmDialog
+  from openpilot.system.ui.widgets.option_dialog import MultiOptionDialog
+
+  page = layout._layouts[MainState.SETTINGS]._panels[PanelType["BIG_MODEL"]].instance
+  rect = rl.Rectangle(0, 0, 1560, 1030)
+  for state, inputs in big_model_panel_states().items():
+    def run(inputs=inputs):
+      page._reader.update = lambda: big_model_panel_view(inputs)
+      draw(page, 3, rect=rect)
+    attempt(f"settings/big model, {state}", run)
+
+  def names() -> set:
+    return {n for n, _, _ in page._targets}
+
+  def tap(name: str) -> None:
+    targets = {n: r for n, r, _ in page._targets}
+    assert name in targets, f"{name} is not drawn: {sorted(targets)}"
+    r = targets[name]
+    pos, now = MousePos(r.x + r.width / 2, r.y + r.height / 2), time.monotonic()
+    gui_app.mouse_events.extend([MouseEvent(pos, 0, True, False, True, now), MouseEvent(pos, 0, False, True, False, now)])
+    try:
+      draw(page, 1, rect=rect)
+    finally:
+      gui_app.mouse_events.clear()
+
+  def wait_for(key: str, value) -> None:
+    deadline = time.monotonic() + 1
+    while params.get(key) != value:
+      assert time.monotonic() < deadline, f"{key} was not saved as {value}"
+      time.sleep(0.01)
+
+  def show(state: str) -> None:
+    page._reader.update = lambda: big_model_panel_view(states[state])
+    page.show_event()
+    draw(page, 2, rect=rect)
+
+  params = Params()
+  states = big_model_panel_states()
+
+  def taps():
+    saved = {k: params.get(k) for k in (egpu_badge.MODE_PARAM, jetlink_settings.LINK_PARAM)}
+    reader_wake = page._reader.wake
+    woken = []
+    try:
+      # Wake, on a sleeping Jetson, from the main card and from the Jetson's card: the reader is asked, nothing else is
+      # (the reader's own wake touches the device)
+      page._reader.wake = lambda: woken.append(True)
+      show("jetlink asleep")
+      tap(bmp.WAKE)
+      tap("jetson")
+      assert len(woken) == 2, f"Wake asked the reader {len(woken)} times, not twice"
+
+      # the heat bar is a chestnut's setting, and the badge's choices open in a dialog: Off disables the heat bar
+      params.put(egpu_badge.MODE_PARAM, int(egpu_badge.BadgeMode.always), block=True)
+      show("chestnut driving")
+      assert "bar" in names(), "the heat bar is not drawn with a chestnut"
+      tap("badge")
+      dialog = gui_app.get_active_widget()
+      assert isinstance(dialog, MultiOptionDialog), f"the badge's card opened {type(dialog).__name__}"
+      dialog.selection = "Off"
+      dialog._set_result(DialogResult.CONFIRM)
+      wait_for(egpu_badge.MODE_PARAM, int(egpu_badge.BadgeMode.off))
+      draw(page, 1, rect=rect)
+      tap("bar")
+      assert isinstance(gui_app.get_active_widget(), ConfirmDialog), "the heat bar's card does not explain why it is off"
+      gui_app.pop_widgets_to(layout, instant=True)
+
+      # Charge Phone: only with the iOS link, and it asks first
+      params.put(jetlink_settings.LINK_PARAM, 2, block=True)
+      show("jetlink ready")
+      assert "charge" in names(), "no Charge Phone card with the iOS link"
+      tap("charge")
+      assert isinstance(gui_app.get_active_widget(), ConfirmDialog), "Charge Phone did not ask first"
+      gui_app.pop_widgets_to(layout, instant=True)
+      params.put(jetlink_settings.LINK_PARAM, 1, block=True)
+      show("jetlink ready")
+      assert "charge" not in names(), "Charge Phone shows with the USB link"
+
+      # the link opens its choices; an "i" explains its card
+      tap("link")
+      assert isinstance(gui_app.get_active_widget(), MultiOptionDialog), "the link's card did not open its choices"
+      gui_app.pop_widgets_to(layout, instant=True)
+      tap("help:link")
+      assert isinstance(gui_app.get_active_widget(), ConfirmDialog), "the link's i mark did not explain it"
+    finally:
+      page._reader.wake = reader_wake
+      gui_app.pop_widgets_to(layout, instant=True)
+      for k, v in saved.items():
+        if v is None:
+          params.remove(k)
+        else:
+          params.put(k, v, block=True)
+  attempt("settings/big model, taps", taps)
 
 
 if __name__ == "__main__":

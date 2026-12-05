@@ -30,8 +30,6 @@ from openpilot.selfdrive.ui.bp.widgets.model_path_color_dialog_bp import ModelPa
 from openpilot.selfdrive.ui.bp.lib.blendful import blendful_running
 from opendbc.bluepilot_lateral.core.lateral_curv_ext import PrimaryLateralControl
 from openpilot.selfdrive.ui.bp.onroad.augmented_road_view_bp import GaugeStyle
-from openpilot.selfdrive.ui.bp.lib import egpu_badge, jetlink_settings, jetlink_status
-from openpilot.selfdrive.ui.bp.widgets.live_description_item import live_text_item
 from openpilot.bluepilot.system.car_gps_bp import car_gps_supported
 
 
@@ -116,8 +114,6 @@ class BluePilotLayout(Widget):
       ("disable_ford_radar_UI", self._disable_ford_radar),
       ("BpShowLateralControl", self._show_lateral_control),
       ("BPUIDebugLog", self._ui_debug_log),
-      (jetlink_settings.CHARGE_PHONE_PARAM, self._jetlink_charge_phone),
-      (egpu_badge.BAR_PARAM, self._egpu_badge_bar),
     )
 
     ui_state.add_offroad_transition_callback(self._update_toggles)
@@ -709,60 +705,12 @@ class BluePilotLayout(Widget):
       callback=self._select_preferred_network
     )
 
-    # External GPU badge (chestnut, JetLink): Off / Always / Warnings only, and its heat bar
-    self._egpu_badge_btn = multiple_button_item(
-      lambda: tr("External GPU Badge"),
-      lambda: tr("Show a chestnut's or JetLink's state in the lower right while driving: green while the big model " +
-                 "drives, orange when it runs hot or slow, red when it is lost and the small model drives. " +
-                 "Warnings shows it only when orange or red."),
-      buttons=[(lambda label=label: tr(label)) for label in egpu_badge.MODE_LABELS.values()],
-      button_width=225,
-      callback=self._set_egpu_badge,
-      selected_index=int(egpu_badge.read_mode(self._params)),
-      icon="chffr_wheel.png"
-    )
-    self._egpu_badge_bar = toggle_item(
-      lambda: tr("External GPU Heat Bar"),
-      lambda: tr("Fill a bar in the badge as the chestnut's GPU nears its temperature limit, in place of the " +
-                 "temperature under it."),
-      initial_state=self._safe_get_bool(self._params, egpu_badge.BAR_PARAM),
-      callback=lambda state: self._toggle_callback(state, egpu_badge.BAR_PARAM),
-      icon="chffr_wheel.png"
-    )
-
     # Clear model runner cache (ModelRunnerTypeCache + ModelManager_ActiveBundle) and reboot
     self._clear_model_cache_btn = button_item(
       lambda: tr("Clear Crashed Model"),
       lambda: tr("CLEAR"),
       lambda: tr("Clear crashed model runner cache and reboot. Fixes 'Communication Issue' if modeld fails to start."),
       callback=self._clear_model_cache
-    )
-
-    # JetLink: the big model on a computer on the USB-C port. Offroad only
-    self._jetlink_link_btn = multiple_button_item(
-      lambda: tr(jetlink_settings.TITLE),
-      lambda: tr(jetlink_settings.DESCRIPTION),
-      buttons=[(lambda label=label: tr(label)) for label in jetlink_settings.LINK_LABELS.values()],
-      button_width=225,
-      callback=self._set_jetlink_link,
-      selected_index=jetlink_settings.selected_index(self._params),
-      icon="chffr_wheel.png"
-    )
-    self._jetlink_link_btn.action_item.set_enabled(lambda: ui_state.is_offroad())
-    self._jetlink_charge_phone = toggle_item(
-      lambda: tr(jetlink_settings.CHARGE_PHONE_TITLE),
-      lambda: tr(jetlink_settings.CHARGE_PHONE_DESCRIPTION),
-      initial_state=self._safe_get_bool(self._params, jetlink_settings.CHARGE_PHONE_PARAM),
-      callback=lambda state: self._toggle_callback(state, jetlink_settings.CHARGE_PHONE_PARAM),
-      icon="chffr_wheel.png"
-    )
-    self._jetlink_charge_phone.action_item.set_enabled(lambda: ui_state.is_offroad())
-    # the link's state: the chip, and under it why it cannot run, progress, the port, the model and the ADB note
-    self._jetlink_status_reader = jetlink_status.StatusReader()
-    self._jetlink_status = live_text_item(
-      lambda: tr("JetLink Status"),
-      lambda: tr(jetlink_status.chip(self._jetlink_status_reader.get())),
-      description=lambda: "<br>".join(tr(line) for line in jetlink_status.detail_lines(self._jetlink_status_reader.get())),
     )
 
     # BluePilot: reset menu layout — collapses all sections, fixing overlap glitch without reboot.
@@ -876,20 +824,13 @@ class BluePilotLayout(Widget):
         self._show_hybrid_power_flow,
         self._hybrid_gauge_size_btn,
         self._hybrid_gauge_style_btn,
-        self._egpu_badge_btn,
-        self._egpu_badge_bar,
       ]) +
       _section(tr("Longitudinal Tuning"), tr("BP long control, downhill, radar"), "icons/speed_limit.png", [
         self._disable_BP_long,
         self._disable_dowhill_comp,
         self._disable_ford_radar,
       ]) +
-      lateral_section +
-      _section(tr("JetLink"), tr("Big model on a USB-C computer"), "icons/link.png", [
-        self._jetlink_link_btn,
-        self._jetlink_status,
-        self._jetlink_charge_phone,
-      ])
+      lateral_section
     )
     # End BluePilot
 
@@ -1095,9 +1036,6 @@ class BluePilotLayout(Widget):
     self._pc_blend_ratio_high_C.action_item.set_enabled(is_curv and custom_prof)
     self._pc_blend_ratio_low_C.action_item.set_enabled(is_curv and custom_prof)
     self._lc_pid_gain.action_item.set_enabled(is_curv and lane_pos and custom_prof)
-    self._jetlink_link_btn.action_item.set_selected_button(jetlink_settings.selected_index(ui_state.params))
-    self._egpu_badge_btn.action_item.set_selected_button(int(egpu_badge.read_mode(ui_state.params)))
-    self._egpu_badge_bar.action_item.set_enabled(egpu_badge.read_mode(ui_state.params) != egpu_badge.BadgeMode.off)
 
   def show_event(self):
     super().show_event()
@@ -1295,16 +1233,6 @@ class BluePilotLayout(Widget):
   def _handle_sound_reboot(self, result):
     if result == DialogResult.CONFIRM:
       self._params.put_bool("DoReboot", True)
-
-  def _set_jetlink_link(self, button_index: int):
-    """JetLink's link selector: Off or USB, offroad only (the buttons are disabled onroad too)."""
-    if not jetlink_settings.write_link(self._params, button_index, ui_state.is_offroad()):
-      self._jetlink_link_btn.action_item.set_selected_button(jetlink_settings.selected_index(self._params))
-
-  def _set_egpu_badge(self, button_index: int):
-    """The external GPU badge: 0 Off, 1 Always, 2 Warnings only."""
-    self._params.put(egpu_badge.MODE_PARAM, int(egpu_badge.BadgeMode(button_index)))
-    self._egpu_badge_bar.action_item.set_enabled(button_index != egpu_badge.BadgeMode.off)
 
   def _set_hybrid_gauge_size(self, button_index: int):
     """Handle hybrid gauge size button selection. Buttons are 0/1/2, param stores 1/2/3."""

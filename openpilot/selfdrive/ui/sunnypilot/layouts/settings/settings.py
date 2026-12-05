@@ -29,6 +29,9 @@ from openpilot.common.bluepilot import is_bluepilot
 if is_bluepilot():
   from openpilot.selfdrive.ui.bp.layouts.settings.bluepilot import BluePilotLayout
   from openpilot.selfdrive.ui.bp.layouts.settings.bp_web_panel import BPWebPanel
+  # BluePilot: external GPU settings
+  from openpilot.selfdrive.ui.bp.layouts.settings.big_model import BigModelLayout
+  # End BluePilot
 from openpilot.system.ui.lib.application import gui_app, MousePos
 from openpilot.system.ui.lib.multilang import tr_noop
 from openpilot.system.ui.lib.text_measure import measure_text_cached
@@ -55,7 +58,7 @@ PanelType = IntEnum(
     "NAVIGATION",
     "TRIPS",
     "VEHICLE",
-  ] + (["BLUEPILOT", "BP_PORTAL"] if is_bluepilot() else []),  # BluePilot: settings panels
+  ] + (["BLUEPILOT", "BP_PORTAL", "BIG_MODEL"] if is_bluepilot() else []),  # BluePilot: settings panels
   start=0,
 )
 OP.PanelType = PanelType  # type: ignore[assignment] # ty: ignore[invalid-assignment]
@@ -131,10 +134,18 @@ class SettingsLayoutSP(OP.SettingsLayout):
       PanelType.VEHICLE: PanelInfo(tr_noop("Vehicle"), VehicleLayout(), icon="../../sunnypilot/selfdrive/assets/offroad/icon_vehicle.png"),
       PanelType.FIREHOSE: PanelInfo(tr_noop("Firehose"), FirehoseLayout(), icon="../../sunnypilot/selfdrive/assets/offroad/icon_firehose.png"),
       PanelType.DEVELOPER: PanelInfo(tr_noop("Developer"), DeveloperLayoutSP(), icon="icons/shell.png"),
-      # BluePilot: settings and portal panels
-      **(({PanelType.BLUEPILOT: PanelInfo(tr_noop("BluePilot"), BluePilotLayout(), icon="icons/chffr_wheel.png"),
+      # BluePilot: Big Model (JetLink, chestnut), settings and portal panels
+      **(({PanelType.BIG_MODEL: PanelInfo(tr_noop("Big Model"), BigModelLayout(),
+                                          icon="../../../bluepilot/assets/offroad/icon_big_model.png"),
+           PanelType.BLUEPILOT: PanelInfo(tr_noop("BluePilot"), BluePilotLayout(), icon="icons/chffr_wheel.png"),
            PanelType.BP_PORTAL: PanelInfo(tr_noop("BP Portal"), BPWebPanel(), icon="icons/network.png")}) if is_bluepilot() else {}),
     }
+    # BluePilot: the Big Model panel's SELECT opens the Models panel's big-model picker
+    if is_bluepilot():
+      big_model, models = self._panels[PanelType["BIG_MODEL"]].instance, self._panels[PanelType.MODELS].instance
+      if isinstance(big_model, BigModelLayout) and isinstance(models, ModelsLayout):
+        big_model.set_pick_model_callback(lambda: models._open_source_dialog("chestnut"))
+    # End BluePilot
 
   def _draw_sidebar(self, rect: rl.Rectangle):
     rl.draw_rectangle_rec(rect, OP.SIDEBAR_COLOR)
