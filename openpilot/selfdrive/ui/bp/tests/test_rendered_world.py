@@ -58,6 +58,16 @@ class TestLeadAnchor(unittest.TestCase):
     self.assertGreater(world.lead_anchor(rect, 15.0, 0.0)[1], world.lead_anchor(rect, 60.0, 0.0)[1])
 
 
+class TestLeadBox(unittest.TestCase):
+  def test_only_drawn_leads_have_a_box(self):
+    world, rect = RenderedWorld(), rl.Rectangle(0, 0, 2160, 1080)
+    self.assertIsNone(world.lead_box(rect, 3.0, 0.0))
+    self.assertIsNone(world.lead_box(rect, 255.0, 0.0))
+    close, far = world.lead_box(rect, 9.0, 0.0), world.lead_box(rect, 90.0, 0.0)
+    assert close is not None and far is not None
+    self.assertGreater(close.right - close.left, far.right - far.left)
+
+
 class TestRoad(unittest.TestCase):
   def test_bounds_follow_the_road_edges(self):
     bounds = road_bounds(three_lane_model(), np.array([0.0, 50.0], dtype=np.float32))

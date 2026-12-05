@@ -183,7 +183,7 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
 
   @property
   def overlay_tag_active(self) -> bool:
-    return self.ford_overlay_enabled and self._overlay_tag
+    return self.ford_overlay_enabled and self._overlay_tag and not self.rendered_world_active
 
   def _render(self, rect: rl.Rectangle):
     sm = ui_state.sm
@@ -277,9 +277,13 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
       self.chevron_metrics.ford_overlay_enabled = self.ford_overlay_enabled
       self.chevron_metrics.lead_is_radar = self._lead_is_radar
       self.chevron_metrics.overlay_scale = self._overlay_scale
-      self.chevron_metrics.tag_boxes = [
-        chevron_box(lead.glow) if lead.glow else None for lead in self._lead_vehicles
-      ] if self.overlay_tag_active else None
+      if rendered_world and self.ford_overlay_enabled:
+        primary = self._rendered_lead_box(radar_state.leadOne)
+        self.chevron_metrics.tag_boxes = [primary, None]
+      elif self.overlay_tag_active:
+        self.chevron_metrics.tag_boxes = [chevron_box(lead.glow) if lead.glow else None for lead in self._lead_vehicles]
+      else:
+        self.chevron_metrics.tag_boxes = None
       self.chevron_metrics.draw_lead_status(sm, radar_state, self._rect, self._lead_vehicles)
 
   def _update_scene_model(self, path_x_array) -> None:
@@ -307,6 +311,13 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
       self._draw_path()
     finally:
       self._path.projected_points = saved
+
+  def _rendered_lead_box(self, primary) -> LeadBox | None:
+    if not self._scene_opts.lead_vehicle or not primary or not primary.present or not self._lead_was_active[0]:
+      return None
+    d_rel = float(self._lead_d_filters[0].x)
+    y_right = float(-self._lead_y_filters[0].x + self._camera_offset)
+    return self._rendered_world.lead_box(self._rect, d_rel, y_right)
 
   def _scene_leads(self, radar_state) -> list[SceneLead]:
     """Present leads at their smoothed positions, for the rendered world to draw as cars."""
