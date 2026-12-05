@@ -68,9 +68,13 @@ class TestIssueAndMilestone(unittest.TestCase):
     status = {"context": metadata.PR_METADATA_CHECK, "state": "success", "creator": {"login": "github-actions[bot]"},
               "description": "Linked issue and release milestone requirements passed."}
     with mock.patch.dict(os.environ, {"GITHUB_RUN_ID": "12345"}), mock.patch.object(metadata, "gh") as gh:
-      gh.return_value = json.dumps({"statuses": [status]})
+      gh.return_value = json.dumps([status])
       metadata.publish("token", "a" * 40, [])
       self.assertEqual(gh.call_count, 1)
       metadata.publish("token", "a" * 40, [(424, "Assign the PR to a release milestone.")])
       self.assertEqual(gh.call_count, 3)
       self.assertTrue("state=failure" in gh.call_args.args)
+      gh.return_value = json.dumps([{**status, "state": "failure"}, status])
+      metadata.publish("token", "a" * 40, [])
+      self.assertEqual(gh.call_count, 5)
+      self.assertTrue("state=success" in gh.call_args.args)
