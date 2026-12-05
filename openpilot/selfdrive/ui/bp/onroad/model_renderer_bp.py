@@ -289,16 +289,26 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
     self._path_half_w = super()._get_path_half_width()
     return self._path_half_w
 
-  def _paint_scene_path(self, ribbon: np.ndarray) -> None:
+  def _paint_scene_path(self, ribbon: np.ndarray, ribbon_x: np.ndarray) -> None:
     """Draw the rendered world's path polygon the way the camera view draws its path: the same colors (stock,
-    acceleration, theme pack or rainbow) and the same status edges."""
-    saved = self._path.projected_points
+    acceleration, theme pack or rainbow) and the same status edges. The acceleration colors go by point, so the
+    model's acceleration is taken at each of the polygon's distances ahead (ribbon_x): its points are not the
+    model's (it starts ahead of you and its end is rounded)."""
+    saved, saved_accel = self._path.projected_points, self._acceleration_x
     self._path.projected_points = ribbon
+    raw = self._path.raw_points
+    n = min(len(raw), len(saved_accel))
+    # over the path up to where it first stops heading forward: the ribbon is cut there (forward_path), and past
+    # there distance ahead no longer orders the points
+    back = np.nonzero(np.diff(raw[:n, 0]) <= 0)[0]
+    n = n if len(back) == 0 else int(back[0]) + 1
+    if n >= 2:
+      self._acceleration_x = np.interp(ribbon_x, raw[:n, 0], saved_accel[:n]).astype(np.float32)
     try:
       self._update_path_gradient()
       self._draw_path()
     finally:
-      self._path.projected_points = saved
+      self._path.projected_points, self._acceleration_x = saved, saved_accel
 
   def _scene_leads(self, radar_state) -> list[SceneLead]:
     """Present leads at their smoothed positions, for the rendered world to draw as cars."""
