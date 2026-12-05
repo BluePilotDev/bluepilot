@@ -117,6 +117,8 @@ class MiciHudRendererBP(HudRendererSP):
     self._overlay_center_x = 0
     self._overlay_center_y = 0
     self._overlay_size = 0
+    # BluePilot: the road view's external GPU badge is drawn this frame; it stands in for the chestnut icon
+    self.egpu_badge_shown = False
 
   def _update_state(self) -> None:
     super()._update_state()
@@ -154,6 +156,9 @@ class MiciHudRendererBP(HudRendererSP):
     self._draw_steering_wheel(rect)
 
   def _draw_model_source(self, rect: rl.Rectangle) -> None:
+    # BluePilot: the external GPU badge says more about the chestnut, so the icon stays hidden while it is drawn
+    if self.egpu_badge_shown:
+      return
     # BluePilot: upstream moved the icon to the bottom left, where the BP wheel is; keep it at the bottom right
     x = rect.x + rect.width - 24 - self._txt_chestnut_orange.width
     super()._draw_model_source(rl.Rectangle(x, rect.y, rect.width, rect.height))
