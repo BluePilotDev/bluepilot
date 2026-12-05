@@ -205,6 +205,11 @@ if is_bluepilot():
   procs += [
     RestartingPythonProcess(jetlink_adapter.OWNER, jetlink_adapter.__name__, jetlink_adapter.should_run),
   ]
+  # BluePilot: poll Jetson host health offroad while a JetLink status screen requests it
+  from openpilot.bluepilot.system.jetson import stats as jetson_stats
+  procs += [
+    PythonProcess(jetson_stats.PROCESS, "openpilot.bluepilot.system.jetson.stats_poller", jetson_stats.should_run),
+  ]
   # End BluePilot
 
 if os.path.exists("../../sunnypilot/sunnylink/uploader.py"):
