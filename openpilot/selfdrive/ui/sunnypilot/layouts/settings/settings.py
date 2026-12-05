@@ -148,7 +148,7 @@ class SettingsLayoutSP(OP.SettingsLayout):
     }
     # BluePilot: the Big Model panel's SELECT opens the Models panel's big-model picker
     if is_bluepilot():
-      big_model, models = self._panels[PanelType["BIG_MODEL"]].instance, self._panels[PanelType.MODELS].instance
+      big_model, models = self._panels[PanelType.BIG_MODEL].instance, self._panels[PanelType.MODELS].instance
       if isinstance(big_model, BigModelLayout) and isinstance(models, ModelsLayout):
         big_model.set_pick_model_callback(lambda: models._open_source_dialog("chestnut"))
     # End BluePilot
