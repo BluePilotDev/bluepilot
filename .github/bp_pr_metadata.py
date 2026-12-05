@@ -109,9 +109,11 @@ def publish(token: str, sha: str, failures: list[tuple[int, str]]) -> None:
     raise ValueError("GitHub returned an invalid PR head for the metadata check.")
   state = "failure" if failures else "success"
   detail = f"PR #{failures[0][0]}: {failures[0][1]}" if failures else "Linked issue and release milestone requirements passed."
-  result = json.loads(gh(token, "api", f"repos/{REPO}/commits/{sha}/status?per_page=100"))
-  if any(status["context"] == PR_METADATA_CHECK and status["state"] == state and status["description"] == detail
-         and (status.get("creator") or {}).get("login") == "github-actions[bot]" for status in result["statuses"]):
+  # The combined status omits the creator. The individual statuses include it and are newest first.
+  statuses = json.loads(gh(token, "api", f"repos/{REPO}/commits/{sha}/statuses?per_page=100"))
+  latest = next((status for status in statuses if status["context"] == PR_METADATA_CHECK), None)
+  if (latest and latest["state"] == state and latest["description"] == detail
+      and (latest.get("creator") or {}).get("login") == "github-actions[bot]"):
     return
   run = f"https://github.com/{REPO}/actions/runs/{os.environ['GITHUB_RUN_ID']}"
   gh(token, "api", "--method", "POST", f"repos/{REPO}/statuses/{sha}", "--silent",
