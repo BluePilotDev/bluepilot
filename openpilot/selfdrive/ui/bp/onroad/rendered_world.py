@@ -22,7 +22,7 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.ui.bp.onroad.scenic_sky import Palette
 from openpilot.selfdrive.ui.bp.onroad.lane_change_bp import LaneChangeOverlay, draw_ribbons
 from openpilot.selfdrive.ui.bp.onroad.lead_tag_bp import LeadBox
-from openpilot.system.ui.lib.application import gui_app
+from openpilot.selfdrive.ui.bp.lib.gradients import vertical_gradient
 from openpilot.system.ui.lib.polygon import draw_polygon, Gradient
 
 DRIVING_SCENE_RENDERED = 1  # BPDrivingScene value that picks the rendered world (0 is the plain view)
@@ -932,20 +932,18 @@ class RenderedWorld:
   @staticmethod
   def _fog_gradient(cam: ChaseCamera, color: tuple, alpha_near: float, alpha_far: float, pal: Palette = RENDERED,
                     end_x: float | None = None) -> Gradient:
-    """Vertical gradient that matches distance fog on the flat road: far (top) to near (bottom)."""
+    """Vertical gradient that matches distance fog on the flat road: far (top) to near (bottom). With end_x, it
+    also fades out over the last END_FADE of a road that ends there."""
     samples = [pal.fog_end] + [x for x in (120.0, 60.0) if pal.fog_start < x < pal.fog_end] + [pal.fog_start, NEAR_X]
     if end_x is not None:
-      samples = sorted({*samples, end_x, end_x * END_FADE}, reverse=True)
+      samples = sorted(set(samples) | {end_x, end_x * (1.0 - END_FADE)}, reverse=True)
     top, bottom = cam.y_fraction(pal.fog_end), 1.0
     colors, stops = [], []
     for i, x in enumerate(samples):
-      a = alpha_far + (alpha_near - alpha_far) * (i / (len(samples) - 1))
-      colors.append(fogged(color, x, int(255 * a * float(end_fade(x, end_x))), pal))
+      a = (alpha_far + (alpha_near - alpha_far) * (i / (len(samples) - 1))) * float(end_fade(x, end_x))
+      colors.append(fogged(color, x, int(255 * a), pal))
       stops.append((cam.y_fraction(x) - top) / max(bottom - top, 1e-3))
-    # The polygon gradient measures Y from the bottom of the screen.
-    mirror_top = (gui_app.height - 2 * cam.y - top * cam.height) / max(cam.height, 1.0)
-    mirror_bottom = (gui_app.height - 2 * cam.y - bottom * cam.height) / max(cam.height, 1.0)
-    return Gradient(start=(0.0, mirror_bottom), end=(0.0, mirror_top), colors=colors, stops=stops)
+    return vertical_gradient(rl.Rectangle(cam.x, cam.y, cam.width, cam.height), top, bottom, colors, stops)
 
   def _side_road_paths(self, model: SceneModel, max_x: float) -> list[SideRoadPath]:
     """The map's side roads to draw; on any error none (logged once), so the map roads can never stop the scene."""
@@ -1027,7 +1025,7 @@ class RenderedWorld:
       ribbon = np.vstack([cam.project(xs, center - half), cam.project(xs, center + half)[::-1]])
       glow = [rl.Color(*HEADLIGHT_GLOW, 0), rl.Color(*HEADLIGHT_GLOW, int(alpha * 0.5 * pal.night)),
               rl.Color(*HEADLIGHT_GLOW, int(alpha * pal.night))]
-      draw_polygon(rect, ribbon, gradient=Gradient(start=(0.0, top), end=(0.0, 1.0), colors=glow, stops=[0.0, 0.45, 1.0]))
+      draw_polygon(rect, ribbon, gradient=vertical_gradient(rect, top, 1.0, glow, [0.0, 0.45, 1.0]))
 
   @staticmethod
   def path_ribbon_at(cam: ChaseCamera, model: SceneModel, max_x: float, lead_d: float | None,
