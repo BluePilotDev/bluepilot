@@ -4,7 +4,7 @@ BluePilot's JetLink integration uses and adapts code from two projects by Zeph L
 
 | Code | Source | Copyright | License |
 | --- | --- | --- | --- |
-| `jetlink_repo/` (submodule, pinned to `v0.10.4`, `214c31c81e7d983a3853808d8afd1a1376bf0711`) | [zoompilot/jetlink](https://github.com/zoompilot/jetlink) | Copyright (c) 2026 Zeph Leggett | MIT, `jetlink_repo/LICENSE` |
+| `jetlink_repo/` (submodule, pinned to `d194cb694ab3cb95ef292f64c51272fc666acf77`, one commit after `v0.10.4`) | [zoompilot/jetlink](https://github.com/zoompilot/jetlink) | Copyright (c) 2026 Zeph Leggett | MIT, `jetlink_repo/LICENSE` |
 | `bluepilot/jetlink_adapter/__init__.py` (the guard, `_Off`, the hooks by name, `link_on()`, the `Adapter` overrides) | [zoompilot](https://github.com/zoompilot/zoompilot) `openpilot/sunnypilot/jetlink_adapter/__init__.py` | Copyright (c) 2026- Zeph Leggett | MIT |
 | `bluepilot/system/manager/restarting_process.py` (`RestartingPythonProcess`) | zoompilot `openpilot/sunnypilot/system/manager/processes.py` | Copyright (c) 2026- Zeph Leggett | MIT |
 | `bluepilot/selfdrive/selfdrived/jetlink_events.py` (`JetlinkEvents`) and the two alerts in `bluepilot/selfdrive/selfdrived/events_bp.py` | zoompilot `openpilot/sunnypilot/selfdrive/selfdrived/accelerator_events.py`, `events_zp.py` | Copyright (c) 2026- Zeph Leggett | MIT |
