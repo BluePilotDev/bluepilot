@@ -13,7 +13,8 @@ from openpilot.selfdrive.ui.bp.onroad.blindspot_renderer import BlindspotRendere
 from openpilot.selfdrive.ui.bp.mici.onroad.hud_renderer_bp import MiciHudRendererBP
 from openpilot.selfdrive.ui.bp.onroad.driver_state_bp import DriverStateRendererBP
 from openpilot.selfdrive.ui.bp.lib.dm_icon_style import DMIconStyle
-from openpilot.selfdrive.ui.bp.mici.onroad.complication import MiciComplication
+from openpilot.selfdrive.ui.bp.mici.onroad.complication import MiciComplication, ComplicationType, FONT_SIZE as COMPLICATION_FONT_SIZE
+from openpilot.selfdrive.ui.bp.onroad.egpu_badge_bp import EgpuBadgeBP, MICI_SCALE as EGPU_BADGE_SCALE
 from openpilot.selfdrive.ui.bp.mici.onroad.confidence_ball_bp import ConfidenceBallMiciBP
 from openpilot.selfdrive.ui.bp.mici.onroad.long_indicator_bp import LongIndicatorBP
 from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus
@@ -69,8 +70,28 @@ class _VerticalSwipeDetector(Widget):
     pass  # transparent — visual is handled by parent
 
 
+# BluePilot: the external GPU badge's distance from the road view's right edge and from what it sits above
+EGPU_BADGE_MARGIN = 10
+# how far the torque bar reaches up from the road view's bottom at full torque (mici/onroad/torque_bar.py: offset 26
+# plus thickness 56); the bar spans most of the bottom edge, so the badge sits above it
+TORQUE_BAR_REACH = 26 + 56
+
+
+def egpu_badge_corner(rect: rl.Rectangle, complication_on: bool) -> tuple[float, float]:
+  """The badge's bottom-right corner in the road view: at the right edge, above the torque bar, and above the
+  lower-right display's number (centered 0.66 down the view, complication.py) when that is on."""
+  right = rect.x + rect.width - EGPU_BADGE_MARGIN
+  bottom = rect.y + rect.height - TORQUE_BAR_REACH - EGPU_BADGE_MARGIN
+  if complication_on:
+    bottom = min(bottom, rect.y + rect.height * 0.66 - COMPLICATION_FONT_SIZE / 2 - EGPU_BADGE_MARGIN)
+  return right, bottom
+
+
 class MiciAugmentedRoadViewBP(MiciCameraViewBP, AugmentedRoadView, BlindspotRendererMixin):
   """BluePilot MICI AugmentedRoadView with blindspot indicators, BP HUD, and complication."""
+
+  # the BP HUD set in __init__, typed so its BP attributes resolve
+  _hud_renderer: MiciHudRendererBP
 
   BLIND_SPOT_WIDTH = 125  # Narrower for MICI's smaller screen
   # the BP renderer set in __init__, typed so its BP methods resolve
@@ -94,6 +115,9 @@ class MiciAugmentedRoadViewBP(MiciCameraViewBP, AugmentedRoadView, BlindspotRend
     # BluePilot: Add lead car complication widget
     self._complication = MiciComplication()
     self._long_indicator = LongIndicatorBP()
+
+    # BluePilot: external GPU badge (chestnut, JetLink), right side above the torque bar (BPEgpuBadge)
+    self._egpu_badge = EgpuBadgeBP(EGPU_BADGE_SCALE)
 
     self._model_renderer = ModelRendererBP()
     self._lat_debug: LateralDebugMici | None = None
@@ -128,6 +152,13 @@ class MiciAugmentedRoadViewBP(MiciCameraViewBP, AugmentedRoadView, BlindspotRend
     super()._refresh_bp_params()
     self._hide_onroad_fade = self._bp_params.get_bool("mici_hide_onroad_fade")
     self._hide_onroad_border = self._bp_params.get_bool("BPHideOnroadBorder")
+
+  def _render_egpu_badge(self) -> None:
+    """The external GPU badge at the road view's right edge, clear of the torque bar and the lower-right display."""
+    self._hud_renderer.egpu_badge_shown = self._egpu_badge.update() is not None
+    if not self._hud_renderer.egpu_badge_shown:
+      return
+    self._egpu_badge.draw(*egpu_badge_corner(self._content_rect, self._complication._render_type != ComplicationType.off))
 
   def _draw_bottom_fade(self):
     # Fade out bottom overlay (only when engaged). BluePilot: the filter keeps running while hidden,
@@ -215,6 +246,8 @@ class MiciAugmentedRoadViewBP(MiciCameraViewBP, AugmentedRoadView, BlindspotRend
     if _scene is not None and not _rad_racer:
       _scene.hero_y_scale = 0.90
       _scene.draw_foreground(self._content_rect, self._bp_hide_camera_view)
+    # BluePilot: the external GPU badge, under alerts; while shown it stands in for the HUD's chestnut icon
+    self._render_egpu_badge()
     self._alert_renderer.render(self._content_rect)
     self._hud_renderer.render(self._content_rect)
 
