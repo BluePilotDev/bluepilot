@@ -101,6 +101,10 @@ Use a GitHub milestone for each planned major or minor build, named for the rele
 PRs and the pins that bring them into BluePilot. Keep future-build changes on topic branches until they
 belong in the next release scope.
 
+Use the [BluePilot Development project](https://github.com/orgs/BluePilotDev/projects/2) to track the owners,
+status, and blockers for public release work. Add the milestone's issues and PRs to the project and use its
+saved milestone view. The milestone records the intended release scope.
+
 Before tagging, the release maintainer reviews the exact `bp-dev` candidate against the previous release.
 Check that the required milestone PRs are present and account for upstream syncs, dependency pin changes,
 and release preparation. Reschedule deferred PRs. The milestone tracks scope. The tag releases the exact
