@@ -34,3 +34,4 @@
 - [ ] process replay
 - [ ] install smoke
 - [ ] bluepilot-hooks
+- [ ] PR metadata

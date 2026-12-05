@@ -174,9 +174,9 @@ if is_bluepilot():
 UI classes subclass upstream's and carry the `BP` suffix (`HudRendererBP`); files carry `_bp`. Where upstream uses a
 sunnypilot subclass (`...SP`), build on that one.
 
-## The six required checks
+## Required checks
 
-A PR into `bp-dev` merges only with all six green. Run what you can before pushing.
+A PR into `bp-dev` needs passing checks. Run what you can before pushing.
 
 | Check | Locally |
 |---|---|
@@ -186,6 +186,7 @@ A PR into `bp-dev` merges only with all six green. Run what you can before pushi
 | `process replay` | `openpilot/selfdrive/test/process_replay/test_processes.py` |
 | `install smoke` | CI only: installs the way a device does |
 | `bluepilot-hooks` | `git fetch origin bp-sunnypilot && python3 .github/bluepilot_hooks.py origin/bp-sunnypilot` |
+| `PR metadata` | GitHub checks the linked issue and the release milestone on the issue and PR. Follow [Contributing](docs/CONTRIBUTING.md#pull-requests). |
 
 - A fork PR's checks start after a maintainer approves the run.
 - `process replay` compares a Ford route against stored references. A difference means driving output changed: explain
@@ -272,7 +273,7 @@ When a mistake repeats, add its row here, and add a check for it if one can be w
 - Every PR needs a linked tracking issue. Use `Closes #123` when the PR completes the issue or `Refs #123`
   for a partial change. One issue can track multiple independently reviewable PRs for the same feature or fix.
 - The description says why, what changes for users who leave the feature off, and how it was tested.
-- End the description with a `## Validation` checklist of the six checks plus any device or drive check. Tick only
+- End the description with a `## Validation` checklist of the required checks plus any device or drive check. Tick only
   what has passed.
 - Follow [docs/AI_POLICY.md](docs/AI_POLICY.md): understand and test what you submit, and disclose AI help with an
   `Assisted-by:` line in the commit message.
