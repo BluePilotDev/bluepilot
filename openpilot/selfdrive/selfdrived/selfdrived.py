@@ -168,6 +168,10 @@ class SelfdriveD:
     self.ignored_processes = {'mapd', }
     # BluePilot: a dead JetLink owner sends the drive back to the small model; it never blocks engaging
     self.ignored_processes |= JetlinkEvents.OPTIONAL_PROCESSES
+    # BluePilot: the downloaded-map publisher serves the rendered view and is optional for driving
+    from openpilot.common.bluepilot import is_bluepilot
+    if is_bluepilot():
+      self.ignored_processes.add('bp_map_ahead')
     # End BluePilot
 
     # Determine startup event

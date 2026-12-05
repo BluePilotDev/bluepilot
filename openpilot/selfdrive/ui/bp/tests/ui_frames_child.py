@@ -23,6 +23,10 @@ FAMILY = sys.argv[1]
 if FAMILY == "tici":
   os.environ["BIG"] = "1"
 os.environ["OFFSCREEN"] = "1"
+# With SCALE unset, importing application.py on a PC opens and closes a 1x1 window to read the monitor size. raylib's
+# macOS backend (RGFW) then segfaults about one time in four opening the next window, in [NSOpenGLContext setView:].
+# SCALE also keeps the frames at full size whatever the monitor.
+os.environ.setdefault("SCALE", "1")
 
 import numpy as np
 

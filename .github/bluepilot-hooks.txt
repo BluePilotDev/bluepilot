@@ -3,6 +3,7 @@
 # with the reason; anything else fails the bluepilot-hooks check. Prefer moving code into a BluePilot file
 # (bluepilot/, openpilot/selfdrive/ui/bp/) to adding a line.
 
+.codespellignore                                                                        # GitHub GraphQL field names used by BluePilot CI
 .gitattributes                                                                         # BluePilot's own binaries are plain git files, not LFS
 .gitignore                                                                             # local agent docs and tools
 .gitmodules                                                                            # JetLink submodule (jetlink_repo)
@@ -11,7 +12,7 @@ docs/CONTRIBUTING.md                                                            
 launch_chffrplus.sh                                                                    # boot logo
 launch_env.sh                                                                          # connect backend (comma / Konik / offline)
 opendbc_repo                                                                           # points at ford-op/opendbc bp-full (BluePilot's Ford car code), not bp-opendbc
-openpilot/cereal/custom.capnp                                                          # controllerStateBP, carStateBP and BluePilot's other structs
+openpilot/cereal/custom.capnp                                                          # controllerStateBP, carStateBP, mapAheadBP and BluePilot's other structs
 openpilot/cereal/log.capnp                                                             # controllerStateBP, carStateBP in customReserved13/14
 openpilot/cereal/messaging/tests/test_messaging.py                                     # test forks its subprocess, so it runs on macOS
 openpilot/cereal/services.py                                                           # controllerStateBP, carStateBP services
@@ -54,7 +55,7 @@ openpilot/system/hardware/fan_controller.py                                     
 openpilot/system/hardware/hardwared.py                                                 # JetLink's host powers off before the comma does
 openpilot/system/manager/manager.py                                                    # crash reporting
 openpilot/system/manager/process.py                                                    # crash reporting
-openpilot/system/manager/process_config.py                                             # BluePilot soundd, portal and route preprocessor
+openpilot/system/manager/process_config.py                                             # BluePilot soundd, portal, route preprocessor and map-ahead publisher
 openpilot/system/qcomgpsd/qcomgpsd.py                                                  # all GNSS constellations, diag-port fault recovery, car GPS fallback
 openpilot/system/tombstoned.py                                                         # crash reporting
 openpilot/system/ubloxd/ubloxd.py                                                      # car GPS fallback
