@@ -17,6 +17,7 @@ from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.lib.multilang import tr, trn
 from bluepilot.ui.widgets.drive_stats import DriveStatsWidget
 from bluepilot.ui.widgets.model_info import ModelInfoWidget
+from bluepilot.ui.widgets.software_card import SoftwareCard
 from bluepilot.ui.widgets.recent_changes import RecentChangesManager
 from bluepilot.ui.lib.colors import BPColors
 from bluepilot.ui.lib.constants import BPConstants
@@ -42,6 +43,8 @@ class HomeLayoutBP(HomeLayout):
     # BP widgets for the left column (PrimeWidget is still created by super but won't be rendered)
     self._drive_stats = DriveStatsWidget()
     self._model_info = ModelInfoWidget()
+    self._software = SoftwareCard()
+    self._software.set_review_callback(self._open_update_view)
 
     # Read BPVERSION once at startup
     self._bp_version = self._read_bp_version()
@@ -88,6 +91,9 @@ class HomeLayoutBP(HomeLayout):
   def set_model_settings_callback(self, callback: Callable[[], None]):
     """Wire model info click to open Models settings panel."""
     self._model_info.set_click_callback(callback)
+
+  def set_software_settings_callback(self, callback: Callable[[], None]):
+    self._software.set_open_callback(callback)
 
   def _get_version_text(self) -> str:
     """Override: parse version into badge parts and return fallback text."""
@@ -192,12 +198,19 @@ class HomeLayoutBP(HomeLayout):
     text_y = y + (h - text_size.y) / 2
     rl.draw_text_ex(font, text, rl.Vector2(int(text_x), int(text_y)), BADGE_FONT_SIZE, 0, rl.WHITE)
 
+  def _open_update_view(self) -> None:
+    self._refresh()
+    if self.update_available:
+      self._set_state(HomeLayoutState.UPDATE)
+
   def _render_left_column(self):
-    """Override: DriveStats instead of PrimeWidget. A paired device has the column to itself; an unpaired one keeps
-    the pairing prompt in the right column, so the Driving Models card shares this one."""
+    """Show Drive Stats above Software when paired and above Driving Models when unpaired."""
     rect = self.left_column_rect
     if ui_state.prime_state.is_paired():
-      self._drive_stats.render(rect)
+      software_height = min(self._software.preferred_height(), (rect.height - SPACING) * 0.58)
+      stats_height = rect.height - SPACING - software_height
+      self._drive_stats.render(rl.Rectangle(rect.x, rect.y, rect.width, stats_height))
+      self._software.render(rl.Rectangle(rect.x, rect.y + stats_height + SPACING, rect.width, software_height))
       return
 
     # the card needs more room with a big model in play (two tiles)

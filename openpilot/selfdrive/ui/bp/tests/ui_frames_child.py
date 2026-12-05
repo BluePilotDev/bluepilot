@@ -10,6 +10,8 @@ Messages are synthetic (no route), and fake camera frames go through a local Vis
 camera view sets the model transform and the model overlays really project and draw.
 """
 import collections
+import contextlib
+import datetime
 import importlib
 import json
 import os
@@ -684,9 +686,12 @@ def main() -> None:
     draw(layout, 5)
     draw_driving_models(layout, draw, attempt, calls, wrap, feed)
     if FAMILY == "tici":
+      draw_home_software(layout, draw, attempt)
       draw_tici_settings(layout, draw, attempt, calls)
+      draw_tici_software_panel(layout, draw, attempt)
     else:
       draw_mici_settings(layout, draw, attempt)
+      draw_mici_software_panel(layout, draw, attempt)
 
     # #285: the lateral settings with Blendful running (both Lanefull toggles locked off, with the reason), both modes
     def lanefull_locked():
@@ -864,6 +869,232 @@ def draw_driving_models(layout, draw, attempt, calls, wrap, feed) -> None:
       finally:
         gui_app.pop_widgets_to(layout, instant=True)
     attempt("home/driving models page tap opens the Models panel", tap_opens_models)
+
+
+SOFTWARE_STATES = {
+  "not checked yet": {},
+  "up to date": {"LastUpdateTime": datetime.datetime(2026, 12, 5, 12, 0)},
+  "checking": {"UpdaterState": "checking..."},
+  "failed": {"UpdateFailedCount": 2},
+  "update available": {"UpdaterFetchAvailable": True},
+  "update ready": {"UpdateAvailable": True, "UpdaterNewDescription": "8.0 / bp-dev / d41e2a9 / Dec 06"},
+  "switching branch": {"UpdaterTargetBranch": "bp-dev"},
+  "updates off": {"DisableUpdates": True},
+}
+
+
+def draw_home_software(layout, draw, attempt) -> None:
+  """Check the home Software card and paired layout across updater states."""
+  from openpilot.bluepilot.system.updated import status as st
+  from openpilot.selfdrive.ui.bp.lib import updater_view as uv
+  from openpilot.selfdrive.ui.lib.prime_state import PrimeType
+  from openpilot.selfdrive.ui.ui_state import ui_state
+  from bluepilot.ui.widgets.software_card import SoftwareCard, read_updater_params
+  params = ui_state.params
+  keys = ("UpdaterState", "UpdateFailedCount", "UpdaterFetchAvailable", "UpdateAvailable", "UpdaterNewDescription",
+          "UpdaterTargetBranch", "DisableUpdates", "LastUpdateTime")
+  params.put("UpdaterCurrentDescription", "8.0 / bp-8.0-tony-dev / bc11453 / Dec 05")
+
+  for name, values in SOFTWARE_STATES.items():
+    def software_run(values=values, name=name):
+      for k in keys:
+        params.remove(k)
+      for k, v in values.items():
+        params.put_bool(k, v) if isinstance(v, bool) else params.put(k, v)
+      try:
+        card = SoftwareCard()
+        draw(card, 3, rect=rl.Rectangle(0, 0, 845, card.preferred_height()))
+        want, _ = uv.card_view(uv.panel_view(read_updater_params(params), None, [], None, False, st.wall_time(), "never"),
+                               "never")
+        if card._view.status != want.status:
+          raise AssertionError(f"pill {card._view.status!r}, the params say {want.status!r}")
+        if want.action_text and card._button_rect.height == 0:
+          raise AssertionError(f"{name}: the button was not drawn")
+      finally:
+        for k in keys:
+          params.remove(k)
+    attempt(f"home/software, {name}", software_run)
+
+  for name in UPDATER_STATES:
+    def bp_software_run(name=name):
+      with updater_state(name) as want:
+        card = SoftwareCard()
+        draw(card, 3, rect=rl.Rectangle(0, 0, 845, card.preferred_height()))
+        if card._view.status != want.title:
+          raise AssertionError(f"pill {card._view.status!r}, BluePilot's status says {want.title!r}")
+        if (card._progress is None) != (want.progress is None):
+          raise AssertionError(f"progress {card._progress}, the status's {want.progress}")
+        if want.tone == "bad" and not any(f.label == "Reason" for f in card._view.facts) and want.running is not False:
+          raise AssertionError(f"no reason row: {card._view.facts}")
+    attempt(f"home/software, bluepilot {name}", bp_software_run)
+
+  for name, prime in (("paired", PrimeType.NONE), ("unpaired", PrimeType.UNPAIRED)):
+    def home_run(prime=prime):
+      home = layout._home_layout
+      real = ui_state.prime_state.prime_type
+      try:
+        ui_state.prime_state.prime_type = prime
+        drawn = {"software": 0, "models": 0}
+        sw, mi = home._software._render, home._model_info._render
+        home._software._render = lambda r: (drawn.__setitem__("software", drawn["software"] + 1), sw(r))[1]
+        home._model_info._render = lambda r: (drawn.__setitem__("models", drawn["models"] + 1), mi(r))[1]
+        draw(home, 3, rect=rl.Rectangle(0, 0, 1700, 1080))
+        paired = prime != PrimeType.UNPAIRED
+        if not drawn["software"] == (3 if paired else 0) or not drawn["models"]:
+          raise AssertionError(f"drawn {drawn} paired {paired}")
+      finally:
+        ui_state.prime_state.prime_type = real
+        home._software.__dict__.pop("_render", None)
+        home._model_info.__dict__.pop("_render", None)
+    attempt(f"home/cards, {name}", home_run)
+
+
+# BluePilot's updater status (bluepilot/system/updated/status.py) in each state the Software card and panels show:
+# (the status's fields, the stock updater params, managerState's word on the updater, the history written)
+UPDATER_STATES: dict[str, tuple[dict, dict, bool | None, bool]] = {
+  "downloading": ({"phase": "downloading", "detail": "Receiving objects", "percent": 45.0, "done_bytes": 182_000_000,
+                   "rate": 4_200_000}, {"UpdaterState": "downloading..."}, True, True),
+  "large files": ({"phase": "lfs", "detail": "Downloading large files"}, {"UpdaterState": "downloading..."}, True, True),
+  "agnos": ({"phase": "agnos", "detail": "Writing system", "percent": 30.0, "agnos": {"from": "16.1", "to": "17"}},
+            {"UpdaterState": "downloading..."}, True, True),
+  "ready": ({"check": {"result": "available", "ahead": 0, "behind": 4, "remote": "d41e2a9c0ffee"}},
+            {"UpdateAvailable": True, "UpdaterNewDescription": "8.0 / bp-dev / d41e2a9 / Dec 06",
+             "UpdaterNewReleaseNotes": b"<h1>8.0</h1><ul><li>Software panel</li></ul>"}, True, True),
+  "local build": ({"check": {"result": "kept_local", "ahead": 3, "behind": 0, "remote": "abc1234def",
+                             "branch": "bp-8.0-tony-dev"}}, {}, True, True),
+  "diverged": ({"check": {"result": "diverged", "ahead": 2, "behind": 5, "remote": "abc1234def"}},
+               {"UpdaterFetchAvailable": True}, True, True),
+  "failed with reason": ({"failures": 2, "error": {"text": "Cloning into x\nfatal: unable to access: Could not resolve host"}},
+                         {"UpdateFailedCount": 2}, True, True),
+  "ssh key refused": ({"failures": 76, "error": {"text": "git@github.com: Permission denied (publickey).\nfatal: Could not "
+                                                         + "read from remote repository.",
+                                                 "reason": "Origin refused this device's SSH key"}},
+                      {"UpdateFailedCount": 76}, True, True),
+  "updater not running": ({}, {}, False, True),
+  "no history": ({"check": {"result": "up_to_date", "remote": "bc11453aa"}},
+                 {"LastUpdateTime": datetime.datetime(2026, 12, 5, 12, 0)}, True, False),
+}
+UPDATER_KEYS = ("UpdaterState", "UpdateFailedCount", "UpdaterFetchAvailable", "UpdateAvailable", "UpdaterNewDescription",
+                "UpdaterNewReleaseNotes", "UpdaterTargetBranch", "DisableUpdates", "LastUpdateTime", "BPUpdaterStatus",
+                "BPUpdaterHistory")
+
+
+@contextlib.contextmanager
+def updater_state(name: str):
+  """Writes UPDATER_STATES[name] to the params, with managerState's word on the updater faked, and yields the panel's
+  view of it (updater_view.panel_view); clears it all after."""
+  from unittest import mock
+  from openpilot.bluepilot.system.updated import status as st
+  from openpilot.selfdrive.ui.bp.lib import updater_reader as ur
+  from openpilot.selfdrive.ui.layouts.settings.software import time_ago
+  from openpilot.selfdrive.ui.ui_state import ui_state
+  params = ui_state.params
+  fields, stock, running, history = UPDATER_STATES[name]
+  now = st.wall_time()
+  status = st.Status(pid=1, started=now - 900, phase_since=now - 40, next_check=now + 600, **fields)
+  events = [st.Event(now - 86400 * 3, st.INSTALLED, "Installed", "bc11453, Dec 02"),
+            st.Event(now - 7200, st.FAILURE, "Check failed", "Could not resolve host"),
+            st.Event(now - 3600, st.RECOVERED, "Working again"),
+            st.Event(now - 600, st.FOUND, "Update found", "d41e2a9, 4 commits")] if history else []
+  for k in UPDATER_KEYS:
+    params.remove(k)
+  try:
+    params.put("UpdaterCurrentDescription", "8.0 / bp-8.0-tony-dev / bc11453 / Dec 05", block=True)
+    for k, v in stock.items():  # block: read back at once below
+      params.put_bool(k, v, block=True) if isinstance(v, bool) else params.put(k, v, block=True)
+    params.put(st.STATUS_PARAM, status.to_dict(), block=True)
+    if events:
+      params.put(st.HISTORY_PARAM, [e.__dict__ for e in events], block=True)
+    with mock.patch.object(ur, "updater_running", lambda sm: running):
+      reader = ur.UpdaterReader(params)
+      reader.read(None)
+      yield reader.view(False, time_ago(reader.params.last_update))
+  finally:
+    for k in UPDATER_KEYS:
+      params.remove(k)
+
+
+def draw_tici_software_panel(layout, draw, attempt) -> None:
+  """BluePilot's Software panel on the 3X in each updater state: the title, the progress, the main button and the
+  actions under the history match the status."""
+  from openpilot.selfdrive.ui.bp.layouts.settings import software_bp as sb
+  from openpilot.selfdrive.ui.bp.lib import updater_view as uv
+  from openpilot.selfdrive.ui.layouts.main import MainState, PanelType
+  settings = layout._layouts[MainState.SETTINGS]
+  for name in UPDATER_STATES:
+    def run(name=name):
+      with updater_state(name) as want:
+        layout.open_settings(PanelType.SOFTWARE)
+        panel = settings._panels[PanelType.SOFTWARE].instance
+        if not isinstance(panel, sb.SoftwareLayoutBP):
+          raise AssertionError(f"the Software panel is {type(panel).__name__}")
+        panel._reader.force()
+        draw(layout, 3)
+        v = panel._view
+        if (v.title, v.action, v.action_enabled) != (want.title, want.action, want.action_enabled):
+          got, said = (v.title, v.action, v.action_enabled), (want.title, want.action, want.action_enabled)
+          raise AssertionError(f"{got}, the status says {said}")
+        if (v.progress is None) != (want.progress is None) or len(v.history) != len(want.history):
+          raise AssertionError(f"progress {v.progress} history {len(v.history)}, want {want.progress} {len(want.history)}")
+        targets = {t[0] for t in panel._targets}
+        if want.action_enabled and want.action_text and "main" not in targets:
+          raise AssertionError(f"no main button: {targets}")
+        if want.notes and sb.NOTES not in targets:
+          raise AssertionError(f"no What's New: {targets}")
+        if want.error and "error" not in targets:
+          raise AssertionError(f"the failure can't be opened: {targets}")
+        if want.action == uv.INSTALL and v.action_text != "Install":
+          raise AssertionError(v.action_text)
+    attempt(f"settings/software panel, {name}", run)
+  layout.open_settings(PanelType.DEVICE)
+
+
+def draw_mici_software_panel(layout, draw, attempt) -> None:
+  """BluePilot's Software panel on the comma four: the status card after the version in each updater state, the restart
+  button before uninstall, and the history page it opens."""
+  from openpilot.system.ui.lib.application import gui_app
+  from openpilot.selfdrive.ui.bp.mici.layouts.settings.software_mici import SoftwareLayoutMiciBP, UpdaterHistoryMici
+  real_push = gui_app.push_widget
+
+  def order():
+    panel = SoftwareLayoutMiciBP()
+    items = panel._scroller._items
+    names = [getattr(i, "text", type(i).__name__) for i in items]
+    if items[1] is not panel._status or names[-2] != "restart updater" or "uninstall" not in names[-1]:
+      raise AssertionError(f"items {names}")
+  attempt("settings/software mici, order", order)
+
+  for name in UPDATER_STATES:
+    def run(name=name):
+      with updater_state(name) as want:
+        panel = SoftwareLayoutMiciBP()
+        card = panel._status
+        real_push(panel)
+        try:
+          draw(panel, 3)
+          card._reader.force()
+          draw(card, 2, rect=rl.Rectangle(0, 0, card.rect.width, card.rect.height))
+          if card._title != want.title:
+            raise AssertionError(f"card {card._title!r}, the status says {want.title!r}")
+          pushed: list = []
+          gui_app.push_widget = pushed.append  # ty: ignore[invalid-assignment]
+          try:
+            tap = card._click_callback
+            assert tap is not None, "the status card has no tap action"
+            tap()
+          finally:
+            gui_app.push_widget = real_push
+          if len(pushed) != 1 or not isinstance(pushed[0], UpdaterHistoryMici):
+            raise AssertionError(f"a tap pushed {pushed}")
+          page = pushed[0]
+          rows = len(page._scroller._items)
+          if rows != max(1, len(want.history)):
+            raise AssertionError(f"{rows} history rows for {len(want.history)} events")
+          real_push(page)
+          draw(page, 20)  # past the push animation
+        finally:
+          gui_app.pop_widgets_to(layout, instant=True)
+    attempt(f"settings/software mici, {name}", run)
 
 
 def draw_tici_settings(layout, draw, attempt, calls) -> None:

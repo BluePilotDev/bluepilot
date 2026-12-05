@@ -28,6 +28,7 @@ from openpilot.selfdrive.ui.sunnypilot.layouts.settings.visuals import VisualsLa
 from openpilot.common.bluepilot import is_bluepilot
 if is_bluepilot():
   from openpilot.selfdrive.ui.bp.layouts.settings.bluepilot import BluePilotLayout
+  from openpilot.selfdrive.ui.bp.layouts.settings.software_bp import SoftwareLayoutBP
   from openpilot.selfdrive.ui.bp.layouts.settings.bp_web_panel import BPWebPanel
 from openpilot.system.ui.lib.application import gui_app, MousePos
 from openpilot.system.ui.lib.multilang import tr_noop
@@ -135,6 +136,11 @@ class SettingsLayoutSP(OP.SettingsLayout):
       **(({PanelType.BLUEPILOT: PanelInfo(tr_noop("BluePilot"), BluePilotLayout(), icon="icons/chffr_wheel.png"),
            PanelType.BP_PORTAL: PanelInfo(tr_noop("BP Portal"), BPWebPanel(), icon="icons/network.png")}) if is_bluepilot() else {}),
     }
+
+    # BluePilot: use the Software panel that renders the updater's progress and history.
+    if is_bluepilot():
+      self._panels[PanelType.SOFTWARE].instance = SoftwareLayoutBP()
+    # End BluePilot
 
   def _draw_sidebar(self, rect: rl.Rectangle):
     rl.draw_rectangle_rec(rect, OP.SIDEBAR_COLOR)

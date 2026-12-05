@@ -16,6 +16,7 @@ import unittest
 
 CHILD = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ui_frames_child.py")
 NO_WINDOW = 77
+UPDATER_STATES = 10
 
 
 def run_family(family: str) -> tuple[int, str]:
@@ -66,14 +67,14 @@ class TestUiFrames(unittest.TestCase):
 
   def test_tici_settings(self):
     # one per settings panel (15 sunnypilot + BLUEPILOT + BP_PORTAL), radar overlay size, Lanefull locked
-    self._check("tici", "settings/", 17 + 1 + 1)
+    self._check("tici", "settings/", 17 + 1 + 1 + UPDATER_STATES)
 
   def test_mici_onroad(self):
     # onroad_cases: 19 comma four-only + 15 shared + 11 theme packs; main layout
     self._check("mici", "onroad/", 19 + 15 + 11 + 1)
 
   def test_mici_settings(self):
-    self._check("mici", "settings/", 98)
+    self._check("mici", "settings/", 98 + 1 + UPDATER_STATES)
 
   def test_mici_home_pages(self):
     # the page order, the Driving Models page in each state, the page gone while in view, its tap
@@ -81,6 +82,12 @@ class TestUiFrames(unittest.TestCase):
 
   def test_tici_driving_models_card(self):
     self._check("tici", "home/driving models", 2 * 6)
+
+  def test_software_panels_and_home_card(self):
+    self._check("tici", "settings/software panel, ", UPDATER_STATES)
+    self._check("mici", "settings/software mici, ", 1 + UPDATER_STATES)
+    self._check("tici", "home/software", 8 + UPDATER_STATES)
+    self._check("tici", "home/cards", 2)
 
   def test_tici_bluepilot_settings_page_drawn_with_sections_open(self):
     calls = self._results("tici")["settings/BLUEPILOT"]["calls"]

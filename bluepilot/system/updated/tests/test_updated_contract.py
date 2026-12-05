@@ -57,6 +57,16 @@ class TestStockUpdaterContract(unittest.TestCase):
     self.assertEqual(_params(agnos.flash_agnos_update)[:3], ["manifest_path", "target_slot_number", "cloudlog"])
     self.assertIn('cloudlog.info(f"Downloading and writing {partition[\'name\']}")', inspect.getsource(agnos))
 
+  def test_the_panels_signal_the_stock_title(self):
+    """The wrapper takes the stock module's process title; the panels find the updater by it."""
+    for path in ("openpilot/selfdrive/ui/layouts/settings/software.py",
+                 "openpilot/selfdrive/ui/sunnypilot/layouts/settings/software.py",
+                 "bluepilot/ui/widgets/software_card.py"):
+      with open(os.path.join(BASEDIR, path)) as f:
+        self.assertIn(updated_bp.STOCK_TITLE, f.read(), path)
+    from openpilot.system.manager import process as manager_process
+    self.assertIn("setproctitle(proc)", inspect.getsource(manager_process.launcher))  # why the wrapper sets its own
+
   def test_manager_runs_the_wrapper_as_updated(self):
     from openpilot.common.bluepilot import is_bluepilot
     if not is_bluepilot():
