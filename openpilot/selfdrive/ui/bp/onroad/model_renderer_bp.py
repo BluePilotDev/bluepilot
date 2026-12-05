@@ -46,6 +46,7 @@ MINIMAL_VIEW_NEUTRAL_LANE_COLOR = rl.Color(185, 205, 225, 255)
 # BluePilot: Rad Racer 8-bit theme road styling
 # BluePilot: Rad Racer road constants + drawing methods moved to rad_racer_road.py so the
 # comma four (MICI) renderer can share them; values unchanged.
+from openpilot.selfdrive.ui.bp.onroad.lane_change_bp import LaneChangeOverlay, draw_ribbons
 from openpilot.selfdrive.ui.bp.onroad.rad_racer_road import (
   RadRacerRoadMixin, RAD_RACER_ROAD_EDGE_WIDTH, RAD_RACER_DASH_LEN_M, RAD_RACER_GAP_LEN_M,
 )
@@ -87,6 +88,8 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
     # BluePilot: BP 6.0 model-path color selector, including literal #RRGGBB values.
     self._model_path_color = normalize_model_path_color(self._bp_params.get(MODEL_PATH_COLOR_PARAM, return_default=True))
     self._custom_path_gradient = model_path_gradient(self._model_path_color)
+    self._lane_change = LaneChangeOverlay()
+    self._lane_change_anim = self._bp_params.get_bool("BPLaneChangeAnimation")
 
     # BluePilot: Lead position smoothing filters to reduce radar jitter
     dt = 1 / gui_app.target_fps
@@ -123,6 +126,7 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
     self.ford_overlay_enabled = self._bp_params.get_bool("FordPrefShowRadarLeadOverlay")
     self._disable_lane_line_status_color = self._bp_params.get_bool("BPDisableLaneLineStatusColor")
     self._rainbow_lane_lines = self._bp_params.get_bool("BPRainbowLines")
+    self._lane_change_anim = self._bp_params.get_bool("BPLaneChangeAnimation")
     new_pack = theme_pack.get_active_pack()
     if (new_pack is None) != (self._theme_pack is None):
       self._transform_dirty = True  # themed lane widths differ; re-project on toggle
@@ -200,7 +204,10 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
       period = RAD_RACER_DASH_LEN_M + RAD_RACER_GAP_LEN_M
       self._dash_phase = (self._dash_phase + max(0.0, v_ego) / gui_app.target_fps) % period
 
+    lane_change = self._update_lane_change(sm, model_updated)
     self._draw_lane_lines()
+    if lane_change is not None:
+      self._draw_lane_change(lane_change)
     self._draw_path()
     self.blendful.draw(self._rect)  # sunnypilot's lane-center line, as upstream's _render draws it
 
@@ -212,6 +219,34 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
       self.chevron_metrics.lead_is_radar = self._lead_is_radar
       self.chevron_metrics.overlay_scale = self._overlay_scale
       self.chevron_metrics.draw_lead_status(sm, radar_state, self._rect, self._lead_vehicles)
+
+  def _update_lane_change(self, sm, model_updated: bool) -> LaneChangeOverlay | None:
+    """Advance the lane change animation; the overlay when it has something to draw this frame, else None."""
+    if not self._lane_change_anim or self._rad_racer:
+      return None
+    meta = sm['modelV2'].meta
+    cs = sm['carState']
+    lines = [ln.raw_points for ln in self._lane_lines] if model_updated else None
+    probs = list(self._lane_line_probs) if model_updated else None
+    self._lane_change.update(meta.laneChangeState, meta.laneChangeDirection, cs.leftBlindspot, cs.rightBlindspot,
+                             lines, probs, 1 / gui_app.target_fps)
+    return self._lane_change if self._lane_change.visible else None
+
+  def _draw_lane_change(self, lane_change: LaneChangeOverlay) -> None:
+    """The lane change animation in the camera view, projected through the road camera like the lane lines."""
+    clip = self._clip_region
+
+    def project(points: np.ndarray) -> np.ndarray:
+      proj = self._car_space_transform @ points.T
+      out = np.full((points.shape[0], 2), np.nan, dtype=np.float32)
+      ok = proj[2] > 1e-3
+      out[ok] = (proj[:2, ok] / proj[2, ok]).T
+      inside = ((out[:, 0] >= clip.x) & (out[:, 0] <= clip.x + clip.width) &
+                (out[:, 1] >= clip.y) & (out[:, 1] <= clip.y + clip.height))
+      out[~inside] = np.nan
+      return out
+
+    draw_ribbons(self._rect, lane_change.shapes(near_x=2.0), project)
 
   def _update_lead_radar_status(self, radar_state):
     """Track whether each lead is radar-sourced for coloring."""
