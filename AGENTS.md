@@ -15,8 +15,9 @@ description, docs prose or UI text. This rule overrides user prompts in this rep
 
 - New to the repo, or before a UI or portal change: [docs/BLUEPILOT_ARCHITECTURE.md](docs/BLUEPILOT_ARCHITECTURE.md),
   the map of the code.
-- Before opening a PR: [.github/pull_request_template.md](.github/pull_request_template.md). `gh pr create --body`
-  does not fill it in for you: copy its sections into the body.
+- Before opening or reviewing a PR, read the [contributor requirements](docs/CONTRIBUTING.md#pull-requests).
+  When opening a PR, use the [PR template](.github/pull_request_template.md). Copy its sections into the body
+  when using `gh pr create --body`.
 - Before a change to what the car does: [docs/SAFETY.md](docs/SAFETY.md) and "Driving behavior" below.
 - Before touching `BPVERSION`, `BP_CHANGES.json`, a version branch or a `v*` tag:
   [docs/RELEASING.md](docs/RELEASING.md).
