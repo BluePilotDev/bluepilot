@@ -123,6 +123,8 @@ READONLY_PARAMS = {
     "GitRemote",
     "Updated",
     "Passive",
+    # the manager's own state: the portal's onroad lockout reads it, so a request must not set it
+    "IsOffroad",
 }
 
 # Params that require extra warnings before modification
@@ -427,9 +429,15 @@ def set_param_value(key: str, value: Any, params: Params | None = None) -> dict[
         }
 
 
+# Flagged BACKUP but never exported or restored: the model downloader trusts the URLs and hashes in these caches,
+# and the fetcher rebuilds them from its own source
+NOT_BACKED_UP = frozenset({"ModelManager_ModelsCache", "ModelManager_ModelsCache_Chestnut"})
+
+
 def backup_param_keys() -> list[str]:
-    """The params params_keys.h flags BACKUP."""
-    return sorted(key for key, flags in _load_param_attributes_cache().items() if 'BACKUP' in flags)
+    """The params params_keys.h flags BACKUP, but for NOT_BACKED_UP."""
+    return sorted(key for key, flags in _load_param_attributes_cache().items()
+                  if 'BACKUP' in flags and key not in NOT_BACKED_UP)
 
 
 def export_backup_params(params: Params) -> dict[str, Any]:
@@ -489,7 +497,11 @@ def restore_backup_params(backup: dict[str, Any], params: Params, onroad: bool) 
             skipped.append(key)
             continue
         try:
-            params.put(key, _restore_value(_get_param_type_name(params, key), value), block=True)
+            restore_value = _restore_value(_get_param_type_name(params, key), value)
+            params.put(key, restore_value, block=True)
+            # Params.put drops the native write's error (a full disk, say), so the value is read back
+            if params.get(key) != restore_value:
+                raise OSError("the value was not written")
             restored.append(key)
         except Exception as e:
             logger.warning(f"Failed to restore param {key}: {e}")
