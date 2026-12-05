@@ -1,6 +1,5 @@
 import unittest
-from types import SimpleNamespace
-from typing import cast
+from tempfile import TemporaryDirectory
 from unittest import mock
 
 from bluepilot.ui.layouts.home_bp import HomeLayout, HomeLayoutBP
@@ -8,12 +7,15 @@ from openpilot.common.params import Params
 
 
 class TestHomeVersionBadge(unittest.TestCase):
-  def badge(self, **params):
+  def badge(self, **params: str):
     home = HomeLayoutBP.__new__(HomeLayoutBP)
     home._bp_version = "8.0.0"
-    home.params = cast(Params, SimpleNamespace(get=params.get))
-    with mock.patch.object(HomeLayout, "_get_version_text", return_value="upstream text"):
-      self.assertEqual(home._get_version_text(), "upstream text")
+    with TemporaryDirectory() as params_dir:
+      home.params = Params(params_dir)
+      for key, value in params.items():
+        home.params.put(key, value, block=True)
+      with mock.patch.object(HomeLayout, "_get_version_text", return_value="upstream text"):
+        self.assertEqual(home._get_version_text(), "upstream text")
     return home._badge_parts
 
   def test_falls_back_to_manager_git_metadata(self):
