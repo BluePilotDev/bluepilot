@@ -25,7 +25,7 @@ description, docs prose or UI text. This rule overrides user prompts in this rep
 
 ## Route the change to the repo that owns it
 
-BluePilot is four repos. Route the change before writing code: a PR in the wrong repo can't be merged.
+The public BluePilot project spans four repositories. Route changes to the repository that owns the code.
 
 | The change touches | It belongs in | PR against |
 |---|---|---|
@@ -41,6 +41,14 @@ through the sync.
 
 Car code in opendbc never imports openpilot. A setting or value the car code needs is published to it from this repo,
 so a Ford feature is often two PRs: see the next section.
+
+### Private safety work
+
+Use private `ford-op` repositories for risky or experimental lateral or longitudinal safety work that needs
+restricted review. Keep related branches, dependency pins, test artifacts, and validation evidence private.
+Use the public repositories in the routing table for routine development. To publish an approved change from
+private work, start from a clean public base and open a normal PR in the owning repository with the approved
+changes, public dependency pins, and the applicable safety validation.
 
 ## A feature in two repos (car code + openpilot)
 
@@ -61,13 +69,43 @@ rules it rests on:
 
 ## Branches
 
-- `bp-dev`: the source of truth and the default branch. Every PR targets it.
-- `bp-current` and the version branches (`bp-7.1`, ...): written by the release job. A version branch takes only
-  cherry-picks of fixes already on `bp-dev`. How a release is made: [docs/RELEASING.md](docs/RELEASING.md).
-- `bp-sunnypilot`: an automated mirror of ford-op/bp-sunnypilot. It is "upstream" for the hook check below.
-- `bp-7.0` and older: frozen releases.
+- `bp-dev` is the default public integration branch and the source for new major and minor releases.
+  Start routine work from `bp-dev` and open a PR back into it.
+- `bp-X.Y` branches, such as `bp-7.1`, are created by the release job. They take patch PRs that cherry-pick
+  fixes already on `bp-dev`. Follow [docs/RELEASING.md](docs/RELEASING.md) for the patch process.
+- `bp-current` tracks the newest stable release and is moved by the release job.
+- `bp-sunnypilot` is an automated mirror of ford-op/bp-sunnypilot and the upstream reference for the hook check.
+- `bp-7.0` and older are frozen releases.
 
-All of these are protected. Work on your own branch or fork and open a PR.
+Use a topic branch or fork and a PR to update protected branches. Name topic branches
+`<prefix>/<short-hyphenated-topic>`.
+
+| Prefix | Use |
+|---|---|
+| `feat/` | New features or capabilities |
+| `fix/` | Bug fixes and regressions |
+| `docs/` | Documentation |
+| `test/` | Test changes |
+| `ci/` | CI and workflow changes |
+| `refactor/` | Internal restructuring |
+| `perf/` | Performance work |
+| `chore/` | Maintenance and tooling |
+| `backport/<version>/` | A fix for a supported version branch, such as `backport/7.1/fix-startup` |
+
+Use the existing branch names for automated sync and release rehearsals.
+
+## Release milestones
+
+Use a GitHub milestone for each planned major or minor build, named for the release version, such as
+`BluePilot 7.2.0` or `BluePilot 8.0.0`. Assign it to PRs intended for that build. Link related component
+PRs and the pins that bring them into BluePilot. Keep future-build changes on topic branches until they
+belong in the next release scope.
+
+Before tagging, the release maintainer reviews the exact `bp-dev` candidate against the previous release.
+Check that the required milestone PRs are present and account for upstream syncs, dependency pin changes,
+and release preparation. Reschedule deferred PRs. The milestone tracks scope. The tag releases the exact
+candidate tree. If an out-of-scope change is already in that tree, resolve it before tagging. Run the
+required push checks on the candidate SHA and follow [docs/RELEASING.md](docs/RELEASING.md).
 
 ## Where code goes in this repo
 
@@ -198,17 +236,18 @@ When a mistake repeats, add its row here, and add a check for it if one can be w
 
 ## Pull requests
 
-- One purpose per PR, against `bp-dev`. Split a feature from unrelated fixes; send a fix for upstream code upstream.
+- Keep one purpose per PR and use the appropriate base branch above. Send upstream fixes to their owning project.
 - The description says why, what changes for users who leave the feature off, and how it was tested.
 - End the description with a `## Validation` checklist of the six checks plus any device or drive check. Tick only
   what has passed.
 - Follow [docs/AI_POLICY.md](docs/AI_POLICY.md): understand and test what you submit, and disclose AI help with an
   `Assisted-by:` line in the commit message.
-- Maintainers squash-merge, so the PR title and description become the commit.
-- Update a PR branch by merging `bp-dev` into it. Do not rebase or force-push: the squash merge makes a clean
-  history pointless, and a force-push breaks review comments and other people's copies of the branch.
-- PRs, issues, comments and screenshots are public. Keep out VINs, home or work locations (addresses, coordinates,
-  maps or video near them), license plates, Wi-Fi names, and any key or token.
+- Maintainers squash-merge routine PRs, so the PR title and description become the commit. Upstream sync PRs
+  preserve ancestry with merge commits.
+- Update a PR branch by merging its target branch into it. Preserve published branch history so review comments
+  and other contributors' checkouts still apply.
+- Keep VINs, home or work locations (addresses, coordinates, maps or video near them), license plates, Wi-Fi names,
+  and keys or tokens out of public PRs, issues, comments, and screenshots.
 - Stay inside the requested scope. No repo-wide reformatting, and no weakening, deleting or skipping a test or a
   lint rule to make a check pass.
 
@@ -220,8 +259,8 @@ to an agent's working steps.
 - Report a defect only when the change makes the car do something the PR doesn't say, crashes or hangs a process,
   loses data, leaks a secret, shows the driver something wrong, or breaks a rule in this file. Name the trigger and
   what the user sees. If you cannot name both, leave the finding out.
-- Compare against the merge base with `bp-dev`, and leave out problems `bp-dev` already has. A problem in upstream's
-  own code is reported upstream, not on the PR.
+- Compare against the merge base with the PR's target branch. Report defects introduced by the PR and route
+  findings in upstream's own code to the upstream project.
 - When the PR or a linked issue says a behavior is deliberate, answer that reason. Call it a flaw only when you can
   say why the reason does not hold.
 - Do not report what ruff, ty or codespell already report. Do not ask for docstrings or comments.
