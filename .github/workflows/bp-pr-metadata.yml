@@ -1,0 +1,46 @@
+name: BluePilot PR metadata
+
+on:
+  pull_request_target:
+    branches: [bp-dev]
+    types: [opened, reopened, synchronize, edited, milestoned, demilestoned, ready_for_review, closed]
+  issues:
+    types: [edited, milestoned, demilestoned, deleted, transferred]
+  milestone:
+    types: [edited, deleted]
+  schedule:
+  - cron: '7,22,37,52 * * * *'
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: PR number to refresh, or leave empty to recheck all open bp-dev PRs
+        type: string
+
+concurrency:
+  group: bp-dev-pr-metadata
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  issues: read
+  pull-requests: read
+  statuses: write
+
+jobs:
+  publish:
+    name: Publish PR metadata status
+    if: github.repository == 'BluePilotDev/bluepilot' && github.ref == 'refs/heads/bp-dev'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+    # Read and execute only the reviewed base branch. The PR's files and workflow never run here.
+    - uses: actions/checkout@v7
+      with:
+        ref: ${{ github.sha }}
+        sparse-checkout: .github
+        persist-credentials: false
+    - name: Validate live issue and milestone metadata
+      env:
+        GH_TOKEN: ${{ github.token }}
+        PR_NUMBER: ${{ (github.event.action != 'closed' && github.event.pull_request.number) || inputs.pr_number }}
+      run: python3 .github/bp_pr_metadata.py --publish
