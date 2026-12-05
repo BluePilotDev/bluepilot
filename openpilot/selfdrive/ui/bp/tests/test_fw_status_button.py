@@ -45,7 +45,7 @@ class TestFwStatusButton(OpenpilotTestCase):
     for brand, shown in (("ford", True), ("toyota", False), (None, False)):
       layout = self._layout(brand)
       with self.subTest(brand=brand):
-        self.assertIn(layout._fw_report_btn, layout._vehicle_header._managed_items)
+        self.assertTrue(layout._fw_report_btn in layout._vehicle_header._managed_items, "Firmware report button is missing from Vehicle")
         self.assertEqual(layout._vehicle_header._item_visible.get(id(layout._fw_report_btn), True), shown)
 
   def test_confirm_sends_on_a_thread_then_shows_the_outcome(self):
@@ -53,7 +53,8 @@ class TestFwStatusButton(OpenpilotTestCase):
     with mock.patch("openpilot.bluepilot.system.fw_status.report.report_now", return_value=(True, "Sent. Thank you!")) as report_now:
       layout._report_fw_status()
       confirm = self.pushed.pop()
-      self.assertIn("first 12 characters of the VIN", _text(confirm))
+      message = _text(confirm)
+      self.assertTrue("first 12 characters of the VIN" in message, message)
       confirm._callback(DialogResult.CONFIRM)
       self.assertFalse(layout._fw_report_action.enabled)  # busy while sending
       layout._fw_report_thread.join(5)
