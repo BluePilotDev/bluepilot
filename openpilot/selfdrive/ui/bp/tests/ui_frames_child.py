@@ -684,6 +684,20 @@ def main() -> None:
     draw(layout, 5)
     draw_driving_models(layout, draw, attempt, calls, wrap, feed)
     if FAMILY == "tici":
+      from bluepilot.ui.widgets.drive_stats import DriveStatsWidget
+
+      stats = {"all": {"routes": 1284, "distance": 23817.6, "minutes": 41220}}
+      for name, drive_stats in (("with stats", stats), ("no stats yet", {})):
+        def draw_stats(drive_stats=drive_stats):
+          card = DriveStatsWidget()
+          card._running = False
+          card._stats = drive_stats
+          card._last_read = 0.0
+          draw(card, 3, rect=rl.Rectangle(0, 0, 845, card.preferred_height()))
+          if card._view.has_data != bool(drive_stats):
+            raise AssertionError(f"Drive Stats availability: {card._view.has_data}, expected {bool(drive_stats)}")
+        attempt(f"home/drive stats, {name}", draw_stats)
+
       draw_tici_settings(layout, draw, attempt, calls)
     else:
       draw_mici_settings(layout, draw, attempt)

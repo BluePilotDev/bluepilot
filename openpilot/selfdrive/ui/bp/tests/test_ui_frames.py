@@ -82,6 +82,9 @@ class TestUiFrames(unittest.TestCase):
   def test_tici_driving_models_card(self):
     self._check("tici", "home/driving models", 2 * 6)
 
+  def test_tici_drive_stats_card(self):
+    self._check("tici", "home/drive stats", 2)
+
   def test_tici_bluepilot_settings_page_drawn_with_sections_open(self):
     calls = self._results("tici")["settings/BLUEPILOT"]["calls"]
     for drawn in ("sections expanded", "CollapsibleSectionHeader._render", "FloatControlAction._render"):
