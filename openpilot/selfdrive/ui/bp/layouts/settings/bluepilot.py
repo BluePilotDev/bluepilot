@@ -436,6 +436,17 @@ class BluePilotLayout(Widget):
       icon="speed_limit.png"
     )
 
+    # Radar overlay style in the camera and Minimal Driving View
+    self._radar_overlay_style_btn = multiple_button_item(
+      lambda: tr("Radar Overlay Style"),
+      lambda: tr("Boxes: three boxes under a large chevron. Tag: one small tag beside the lead chevron."),
+      buttons=[lambda: tr("Boxes"), lambda: tr("Tag")],
+      button_width=225,
+      callback=self._set_overlay_style,
+      selected_index=self._overlay_style_index(self._params),
+      icon="speed_limit.png"
+    )
+
     # Hybrid battery status toggle
     self._show_hybrid_battery_status = toggle_item(
       lambda: tr("Show Hybrid/EV Battery Status"),
@@ -967,6 +978,7 @@ class BluePilotLayout(Widget):
         self._dm_icon_style_btn,
         self._show_ford_radar_overlay,
         self._radar_overlay_size_btn,
+        self._radar_overlay_style_btn,
         self._show_hybrid_battery_status,
         self._show_hybrid_power_flow,
         self._hybrid_gauge_size_btn,
@@ -1141,6 +1153,8 @@ class BluePilotLayout(Widget):
     except (TypeError, ValueError):
       overlay_idx = 1
     self._radar_overlay_size_btn.action_item.set_selected_button(overlay_idx)
+    self._radar_overlay_style_btn.action_item.set_enabled(self._safe_get_bool(ui_state.params, "FordPrefShowRadarLeadOverlay"))
+    self._radar_overlay_style_btn.action_item.set_selected_button(self._overlay_style_index(ui_state.params))
     # Hybrid gauge size and style: enable only when power flow gauge is enabled (NOT battery status)
     self._hybrid_gauge_size_btn.action_item.set_enabled(
       lambda: self._safe_get_bool(ui_state.params, "FordPrefHybridPowerFlow")
@@ -1374,6 +1388,18 @@ class BluePilotLayout(Widget):
   def _set_overlay_size(self, button_index: int):
     """Handle overlay size button selection."""
     self._params.put("FordPrefRadarOverlaySize", button_index)
+
+  def _set_overlay_style(self, button_index: int):
+    try:
+      self._params.put("FordPrefRadarOverlayStyle", button_index)
+    except UnknownKeyName:
+      pass
+
+  def _overlay_style_index(self, params) -> int:
+    try:
+      return 1 if int(self._safe_get(params, "FordPrefRadarOverlayStyle", 0) or 0) == 1 else 0
+    except (TypeError, ValueError):
+      return 0
 
   def _get_theme_display(self) -> str:
     """Label of the currently selected theme entry (falls back to Off)."""
