@@ -251,6 +251,28 @@ When a mistake repeats, add its row here, and add a check for it if one can be w
 - Stay inside the requested scope. No repo-wide reformatting, and no weakening, deleting or skipping a test or a
   lint rule to make a check pass.
 
+### Issue and PR titles
+
+- Describe the issue in plain language, such as `Comma four hangs on the boot logo`. Classify issues with
+  labels such as `bug`, `enhancement`, `ui`, or `upstream`.
+- For PRs, describe one change in a short title that works as a squash commit message. An area prefix is
+  optional, for example `UI: fix startup progress on comma four`.
+- Use milestones for release scope and treat title text as review context.
+
+### Proposed docs-only auto-merge
+
+This is a proposal. Activation requires a separate maintainer decision. Start with a dry run that reports
+which PRs qualify and why.
+
+- Limit eligibility to ready PRs from this repository into `bp-dev`, submitted by an explicitly approved
+  GitHub account or App. A maintainer or trusted App can nominate a PR with `automerge:docs`. Verify the
+  author and changed paths independently of titles, branch names, and labels.
+- Allow only explicitly listed, low-risk documentation paths. Keep `AGENTS.md`, `CLAUDE.md`, safety and
+  release policy, CI, dependency pins, and driving code on the manual review path.
+- Require all six existing PR checks to pass for the current candidate and honor branch protection and
+  required reviews. A scoped App would recheck eligibility against the latest base and head immediately
+  before squash-merging with a matching head SHA.
+
 ## Code review rules
 
 For AI reviewers of BluePilot PRs. The rest of this file is for whoever writes the change; do not hold a PR author
