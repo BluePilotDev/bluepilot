@@ -897,14 +897,14 @@ def draw_home_software(layout, draw, attempt) -> None:
   params = ui_state.params
   keys = ("UpdaterState", "UpdateFailedCount", "UpdaterFetchAvailable", "UpdateAvailable", "UpdaterNewDescription",
           "UpdaterTargetBranch", "DisableUpdates", "LastUpdateTime")
-  params.put("UpdaterCurrentDescription", "8.0 / bp-8.0-tony-dev / bc11453 / Dec 05")
+  params.put("UpdaterCurrentDescription", "8.0 / bp-8.0-tony-dev / bc11453 / Dec 05", block=True)
 
   for name, values in SOFTWARE_STATES.items():
     def software_run(values=values, name=name):
       for k in keys:
         params.remove(k)
       for k, v in values.items():
-        params.put_bool(k, v) if isinstance(v, bool) else params.put(k, v)
+        params.put_bool(k, v, block=True) if isinstance(v, bool) else params.put(k, v, block=True)
       try:
         card = SoftwareCard()
         draw(card, 3, rect=rl.Rectangle(0, 0, 845, card.preferred_height()))
