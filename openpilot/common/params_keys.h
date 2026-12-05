@@ -363,7 +363,12 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"mici_hide_onroad_fade", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"mici_hide_onroad_border", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"BPHideOnroadBorder", {PERSISTENT | BACKUP, BOOL, "0"}},
+    {"BPDrivingScene", {PERSISTENT | BACKUP, INT, "0"}},  // comma 3X Minimal Driving View scene: 0=plain, 1=rendered world
+    {"BPSceneRoadMotion", {PERSISTENT | BACKUP, BOOL, "1"}},
+    {"BPSceneDashedLines", {PERSISTENT | BACKUP, BOOL, "0"}},
+    {"BPSceneLeadVehicle", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"BPHideCameraView", {PERSISTENT | BACKUP, BOOL, "0"}},
+    {"BPSceneMapRoads", {PERSISTENT | BACKUP, BOOL, "0"}},  // rendered world: roads from downloaded maps
     {"BPRadRacerTheme", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"BPThemePack", {PERSISTENT | BACKUP, STRING}},
     {"BPThemeAutoSeasonal", {PERSISTENT | BACKUP, BOOL, "0"}},
@@ -378,6 +383,8 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"BpShowLateralControl", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"BPDisableLaneLineStatusColor", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"BPUIDebugLog", {PERSISTENT, BOOL, "0"}},
+    {"BPEgpuBadge", {PERSISTENT | BACKUP, INT, "1"}},  // onroad external GPU badge (chestnut, JetLink): 0=off, 1=always, 2=warnings only
+    {"BPEgpuBadgeBar", {PERSISTENT | BACKUP, BOOL, "0"}},  // the badge's heat bar: the chestnut GPU's headroom to its limit
     // BluePilot: register the legacy model-path color setting with core Params validation
     {"CustomModelPathColor", {PERSISTENT | BACKUP, STRING, "Stock"}},
     // End BluePilot

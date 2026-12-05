@@ -18,6 +18,7 @@ from openpilot.common.params import Params
 from openpilot.selfdrive.ui.ui_state import ui_state, ChestnutState
 from openpilot.selfdrive.ui.sunnypilot.layouts.sidebar import SidebarSP
 from openpilot.common.hardware import PC
+from openpilot.selfdrive.ui.bp.lib.bp_icon import BP_ICON
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.system.ui.widgets import Widget
 from bluepilot.ui.lib.colors import BPColors
@@ -127,7 +128,7 @@ class SidebarBP(Widget):
     self._debug_btn.set_scale(0.65)
 
     # Shortcut straight to the BluePilot settings panel (same wheel icon as its settings nav entry)
-    self._bluepilot_btn = IconButton("icons/chffr_wheel.png")
+    self._bluepilot_btn = IconButton(BP_ICON)
     self._bluepilot_btn.set_on_click(self._handle_bluepilot_click)
     self._bluepilot_btn.set_scale(0.55)
 

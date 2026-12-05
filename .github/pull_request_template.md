@@ -1,6 +1,7 @@
 ## What and why
 
-<!-- What this changes and the reason for it. One purpose per pull request. Link the issue if there is one. -->
+<!-- Explain the change and its purpose. Link the tracking issue with Closes #123 or Refs #123.
+     For scheduled public work, assign the release milestone and BluePilot Development project to the issue and PR. -->
 
 ## With the feature off
 
@@ -25,7 +26,7 @@
 
 ## Validation
 
-<!-- Tick only what has passed. Add a line for any device or drive check. -->
+<!-- CI updates the standard boxes below. Add and tick any device or drive checks after you run them. -->
 
 - [ ] build release
 - [ ] static analysis
@@ -33,3 +34,4 @@
 - [ ] process replay
 - [ ] install smoke
 - [ ] bluepilot-hooks
+- [ ] PR metadata
