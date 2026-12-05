@@ -28,6 +28,53 @@ function agnos_init {
   fi
 }
 
+# BluePilot: put the GPU links back on the Adreno drivers, where AGNOS ships them
+function fix_egl_adreno {
+  # AGNOS's image points libEGL.so.1 and libGLESv2.so.2 at libEGL_adreno.so and libGLESv2_adreno.so, set after its
+  # last ldconfig (agnos-builder's Dockerfile.agnos). The old fix_egl_adreno (removed in e29028205, #265) pointed
+  # them at libEGL.so.1.0.0 and libGLESv2.so.2.0.0, and any later ldconfig does the same: a device left like that has
+  # no EGL display, so every raylib window fails, the UI's included ("GPU is not ready to load data", then "Failed to
+  # get EGL display" and the UI process dies). Re-point a link only when it doesn't already resolve to the Adreno
+  # file, and only when AGNOS has both Adreno files, so a correct image is never touched. magic.service isn't
+  # restarted (#265): the UI starts after this and loads the repaired links, and magic loads them at the next boot.
+  local lib=/usr/lib/aarch64-linux-gnu
+  local pair link driver
+  local -a repairs=()
+  for pair in libEGL.so.1:libEGL_adreno.so libGLESv2.so.2:libGLESv2_adreno.so; do
+    link="${pair%%:*}"
+    driver="${pair#*:}"
+    [ -f "$lib/$driver" ] || return 0
+    if [ "$(readlink -f "$lib/$link")" != "$(readlink -f "$lib/$driver")" ]; then
+      repairs+=("$pair")
+    fi
+  done
+  [ "${#repairs[@]}" -eq 0 ] && return 0
+
+  echo "EGL: re-pointing ${repairs[*]%%:*} at the Adreno drivers"
+  # each step is checked, and / goes back to read-only if it was before, whatever the links did
+  local was_rw=0 failed=0
+  [[ ",$(findmnt -no OPTIONS / 2>/dev/null)," == *,rw,* ]] && was_rw=1
+  if [ "$was_rw" -eq 0 ] && ! sudo mount -o remount,rw /; then
+    echo "EGL: repair failed: / could not be remounted read-write" >&2
+    return 1
+  fi
+  for pair in "${repairs[@]}"; do
+    sudo ln -sf "${pair#*:}" "$lib/${pair%%:*}" || failed=1
+  done
+  if [ "$was_rw" -eq 0 ] && ! sudo mount -o remount,ro /; then
+    echo "EGL: / could not be remounted read-only" >&2
+    failed=1
+  fi
+  for pair in "${repairs[@]}"; do
+    if [ "$(readlink -f "$lib/${pair%%:*}")" != "$(readlink -f "$lib/${pair#*:}")" ]; then
+      echo "EGL: repair failed: ${pair%%:*} does not reach ${pair#*:}" >&2
+      failed=1
+    fi
+  done
+  return "$failed"
+}
+# End BluePilot
+
 function launch {
   # Remove orphaned git lock if it exists on boot
   [ -f "$DIR/.git/index.lock" ] && rm -f "$DIR/.git/index.lock"
@@ -98,6 +145,9 @@ function launch {
   # hardware specific init
   if [ -f /AGNOS ]; then
     agnos_init
+    # BluePilot: before manager starts the UI (see fix_egl_adreno). A failed repair is said; the UI may then not start
+    fix_egl_adreno || echo "EGL: the GPU links are still wrong; the UI may fail with 'Failed to get EGL display'" >&2
+    # End BluePilot
   fi
 
   # write tmux scrollback to a file

@@ -8,7 +8,7 @@
 .gitmodules                                                                            # JetLink submodule (jetlink_repo)
 README.md                                                                              # BluePilot's README
 docs/CONTRIBUTING.md                                                                   # BluePilot's contributing guide
-launch_chffrplus.sh                                                                    # boot logo
+launch_chffrplus.sh                                                                    # boot logo; EGL/GLES links back on the Adreno drivers
 launch_env.sh                                                                          # connect backend (comma / Konik / offline)
 opendbc_repo                                                                           # points at ford-op/opendbc bp-full (BluePilot's Ford car code), not bp-opendbc
 openpilot/cereal/custom.capnp                                                          # controllerStateBP, carStateBP and BluePilot's other structs
