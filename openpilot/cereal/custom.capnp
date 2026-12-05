@@ -753,5 +753,41 @@ struct CustomReserved17 @0xa30662f84033036c {
 struct CustomReserved18 @0xc86a3d38d13eb3ef {
 }
 
-struct CustomReserved19 @0xa4f1eb3323f5f582 {
+# BluePilot: the roads that leave yours ahead, from mapd's downloaded map tiles, for the comma 3X scenic road
+# (claims the CustomReserved19 slot). bluepilot/selfdrive/map_ahead/map_aheadd.py fills it, only while the scenic
+# road and its map roads setting are on
+struct MapAheadBP @0xa4f1eb3323f5f582 {
+  status @0 :Status;
+  roadLanes @1 :UInt8;         # the lane count tagged on your road; 0: not tagged
+  roadOneWay @2 :Bool;
+  matchOffset @3 :Float32;     # m from the GPS fix to your road's centerline
+  sideRoads @4 :List(SideRoad);  # nearest first
+  # your road's center line ahead, as the side roads follow it (to LOOK_AHEAD, onto the straightest road where it
+  # ends): points in m along and to the right of your road's heading where you are, from the matched point (0, 0)
+  aheadAlong @5 :List(Float32);
+  aheadRight @6 :List(Float32);
+
+  enum Status {
+    noMaps @0;    # no downloaded maps on the device
+    noFix @1;     # no GPS fix
+    noTile @2;    # no map tile for where you are, or it could not be read
+    noRoad @3;    # no mapped road that runs the way you are going
+    matched @4;
+  }
+
+  struct SideRoad {
+    distance @0 :Float32;   # m ahead along your road, as of the fix
+    angleDeg @1 :Float32;   # from your heading there, positive to the right
+    lanes @2 :UInt8;        # 0: not tagged
+    oneWay @3 :Bool;
+    named @4 :Bool;
+    ramp @5 :Bool;          # looks like a ramp: one-way, unnamed, leaving at a shallow angle (the map has no road types)
+    id @6 :UInt32;          # this road: its first node past the junction, stable while the same tile is loaded
+    # its shape from the junction: points in m along and to the right of your heading there, starting at 0, 0
+    shapeAlong @7 :List(Float32);
+    shapeRight @8 :List(Float32);
+    # the roundabout where your road ahead ends (the end of aheadAlong/aheadRight), or a road off it: listed at that
+    # distance, its shape starting where it leaves the ring
+    roundabout @9 :Bool;
+  }
 }
