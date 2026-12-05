@@ -6,7 +6,7 @@ import textwrap
 import unittest
 from unittest import mock
 
-import pyray as rl
+import raylib_nb as rl
 
 from openpilot.common.test import OpenpilotTestCase
 from openpilot.selfdrive.ui.bp.tests.test_bluepilot_imports import bluepilot_modules
@@ -113,7 +113,7 @@ class TestUIClasses(unittest.TestCase):
     from openpilot.selfdrive.ui.bp.mici.layouts.home import BpMiciHomeLayout
     home = BpMiciHomeLayout()
     self.assertEqual(home._openpilot_label.text, "bluepilot")
-    with mock.patch("pyray.get_time", return_value=0.0):
+    with mock.patch("raylib_nb.get_time", return_value=0.0):
       home._set_chestnut_visibility()  # upstream's mici home _render calls this under the sunnypilot UI
 
   def test_comma_four_big_button_text_widths_match_bp7(self):
@@ -151,7 +151,7 @@ class TestComma4SettingsPages(OpenpilotTestCase):
                mock.patch.object(gui_app, "texture", side_effect=sized_texture),
                mock.patch.object(gui_app, "push_widget", side_effect=pushed.append),
                mock.patch.object(gui_app, "pop_widget"),
-               mock.patch("pyray.get_time", return_value=0.0),
+               mock.patch("raylib_nb.get_time", return_value=0.0),
                mock.patch("subprocess.run"), mock.patch("subprocess.Popen"), mock.patch("os.system"))
     for patch in patches:
       patch.start()

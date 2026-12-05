@@ -184,11 +184,11 @@ def wait_for_modem():
 
 
 # BluePilot: diagnostics for the diag-port fault recovery below
-MODEM_STATE_PATH = "/dev/shm/modem"  # written by system/hardware/tici/modem.py
+MODEM_STATE_PATH = "/dev/shm/modem"  # the modem state file HARDWARE.get_modem_state() reads (written outside openpilot since AGNOS 20.1)
 
 
 def _read_modem_state() -> dict:
-  """Best-effort read of modem.py's shared state file. Used only to log which modem
+  """Best-effort read of the modem's shared state file. Used only to log which modem
   model/state was active when the diag serial port faulted (see main())."""
   try:
     with open(MODEM_STATE_PATH) as f:
@@ -248,10 +248,19 @@ def main() -> NoReturn:
 
   pm = messaging.PubMaster(['qcomGnss', 'gpsLocation'])
 
+  # BluePilot: car GPS fallback
+  from openpilot.common.bluepilot import is_bluepilot
+  car_gps = None
+  if is_bluepilot():
+    from openpilot.common.params import Params
+    from openpilot.bluepilot.system.car_gps_bp import CarGpsQcomgpsd
+    car_gps = CarGpsQcomgpsd(Params(), pm)
+  # End BluePilot
+
   while 1:
     # BluePilot: the diag port (/dev/ttyUSB0) can drop out from under us if the modem
-    # resets/re-enumerates (e.g. the new modem.py daemon dialing/redialing PPP, or its
-    # EG25-specific NV writes in _configure_modem()). Previously this SerialException was
+    # resets/re-enumerates (e.g. the modem daemon dialing/redialing PPP, or its
+    # EG25-specific NV writes). Previously this SerialException was
     # unhandled here, crashed the whole process, and -- since qcomgpsd has no
     # restart_if_crash -- GPS stayed dead for the rest of the drive. Log enough to tell
     # which modem model/state was active, then reconnect instead of dying.
@@ -364,6 +373,11 @@ def main() -> NoReturn:
       gps.speedAccuracy = math.sqrt(sum([x**2 for x in vNEDsigma]))
       # quectel gps verticalAccuracy is clipped to 500, set invalid if so
       gps.hasFix = gps.verticalAccuracy != 500
+      # BluePilot: car GPS replaces a no-fix Quectel message
+      if car_gps is not None:
+        car_gps.send(msg)
+        continue
+      # End BluePilot
       pm.send('gpsLocation', msg)
 
     elif log_type == LOG_GNSS_OEMDRE_SVPOLY_REPORT:
@@ -382,25 +396,6 @@ def main() -> NoReturn:
         else:
           setattr(poly, k, v)
 
-      '''
-      # Timestamp glonass polys with GPSTime
-      from laika.gps_time import GPSTime, utc_to_gpst, get_leap_seconds
-      from laika.helpers import get_prn_from_nmea_id
-      prn = get_prn_from_nmea_id(poly.svId)
-      if prn[0] == 'R':
-        epoch = GPSTime(current_gps_time.week, (poly.t0 - 3*SECS_IN_HR + SECS_IN_DAY) % (SECS_IN_WEEK) + get_leap_seconds(current_gps_time))
-      else:
-        epoch = GPSTime(current_gps_time.week, poly.t0)
-
-      # handle week rollover
-      if epoch.tow < SECS_IN_DAY and current_gps_time.tow > 6*SECS_IN_DAY:
-        epoch.week += 1
-      elif epoch.tow > 6*SECS_IN_DAY and current_gps_time.tow < SECS_IN_DAY:
-        epoch.week -= 1
-
-      poly.gpsWeek = epoch.week
-      poly.gpsTow = epoch.tow
-      '''
       pm.send('qcomGnss', msg)
 
     elif log_type in [LOG_GNSS_GPS_MEASUREMENT_REPORT, LOG_GNSS_GLONASS_MEASUREMENT_REPORT]:

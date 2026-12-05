@@ -6,7 +6,7 @@ it blank instead of crashing. Every card must get rows from full messages.
 import unittest
 from unittest import mock
 
-import pyray as rl
+import raylib_nb as rl
 
 from openpilot.cereal import messaging
 from openpilot.common.test import OpenpilotTestCase

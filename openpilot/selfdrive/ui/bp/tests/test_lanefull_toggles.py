@@ -6,12 +6,12 @@ drawing patched out.
 """
 from unittest import mock
 
-import pyray as rl
+import raylib_nb as rl
 
 from openpilot.cereal import custom
 from openpilot.common.params import Params
 from openpilot.common.test import OpenpilotTestCase
-from openpilot.system.ui.lib.application import gui_app, MouseEvent
+from openpilot.system.ui.lib.application import gui_app, MouseEvent, MousePos
 
 LANEFULL_CURV, LANEFULL_ANGLE = "enable_lane_full_mode_curv", "enable_lane_full_mode_ang"
 TINYGRAD, STOCK = int(custom.ModelManagerSP.Runner.tinygrad), int(custom.ModelManagerSP.Runner.stock)
@@ -30,7 +30,7 @@ def _save(**values):
 def _tap(widget) -> list[tuple[str, bool]]:
   """Press and release inside the widget in one frame, through Widget.render's event handling (drawing patched out).
   Returns the bool params the tap wrote, as (key, value)."""
-  pos = rl.Vector2(20, 20)
+  pos = MousePos(20, 20)
   events = [MouseEvent(pos, 0, True, False, True, 0.0), MouseEvent(pos, 0, False, True, False, 0.0)]
   writes: list[tuple[str, bool]] = []
   real_put_bool = Params.put_bool
@@ -52,7 +52,7 @@ class _LanefullCase(OpenpilotTestCase):
     for patch in (mock.patch.object(gui_app, "font", return_value=rl.Font()),
                   mock.patch.object(gui_app, "texture", return_value=rl.Texture()),
                   mock.patch.object(ui_state, "params", Params()),
-                  mock.patch("pyray.get_time", return_value=0.0)):
+                  mock.patch("raylib_nb.get_time", return_value=0.0)):
       patch.start()
       self.addCleanup(patch.stop)
     # angle mode, lane positioning on in both modes, both Lanefull settings saved on, Blendful off

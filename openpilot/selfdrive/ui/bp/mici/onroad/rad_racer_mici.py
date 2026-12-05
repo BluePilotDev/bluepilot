@@ -19,3 +19,4 @@ class RadRacerThemeMici(RadRacerTheme):
   EGO_CLUSTER_PAD = 2
   LEAD_EGO_GAP = 6
   LEAD_SPRITE_PX = (3.0, 1.5, 1.0)  # 16 px lead tex at dRel 5/40/100 m
+  LEAD_BARS = True                  # drawn over the comma four's model renderer

@@ -4,7 +4,7 @@ import types
 import unittest
 from unittest import mock
 
-import pyray as rl
+import raylib_nb as rl
 
 from openpilot.bluepilot import jetlink_adapter
 from openpilot.common.test import OpenpilotTestCase

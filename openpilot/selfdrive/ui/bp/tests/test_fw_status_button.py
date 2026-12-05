@@ -2,7 +2,7 @@
 a dialog with the outcome. No window: fonts and textures are stubbed, and nothing is sent."""
 from unittest import mock
 
-import pyray as rl
+import raylib_nb as rl
 
 from openpilot.common.params import Params
 from openpilot.common.test import OpenpilotTestCase
@@ -25,7 +25,7 @@ class TestFwStatusButton(OpenpilotTestCase):
                   mock.patch.object(gui_app, "push_widget", side_effect=self.pushed.append),
                   mock.patch.object(ui_state, "params", Params()),
                   mock.patch.object(ui_state, "update_params"),
-                  mock.patch("pyray.get_time", return_value=0.0)):
+                  mock.patch("raylib_nb.get_time", return_value=0.0)):
       patch.start()
       self.addCleanup(patch.stop)
 

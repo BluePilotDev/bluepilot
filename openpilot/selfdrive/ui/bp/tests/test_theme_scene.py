@@ -54,6 +54,7 @@ class TestSceneSpecParsing(unittest.TestCase):
   def test_happy_path(self):
     spec = load_scene_spec(_write(self.tmp, GOOD), {"Accent": (10, 20, 30, 255)})
     self.assertIsNotNone(spec)
+    assert spec is not None
     self.assertEqual(len(spec.particles), 1)
     self.assertEqual(len(spec.bursts), 1)
     self.assertEqual(len(spec.decor), 1)
@@ -74,6 +75,7 @@ class TestSceneSpecParsing(unittest.TestCase):
     d = dict(GOOD)
     d["layers"] = [{"type": "particles", "sprite": "unicorn"}] + GOOD["layers"]
     spec = load_scene_spec(_write(self.tmp, d), {})
+    assert spec is not None
     self.assertEqual(len(spec.particles), 1)  # the snowflake layer survived
 
   def test_count_clamped_to_budget(self):
@@ -82,6 +84,7 @@ class TestSceneSpecParsing(unittest.TestCase):
       {"type": "particles", "sprite": "heart", "count": 500},
     ]}
     spec = load_scene_spec(_write(self.tmp, d), {})
+    assert spec is not None
     total = sum(pl.count for pl in spec.particles)
     self.assertLessEqual(total, MAX_PARTICLES_MINIMAL)
 
@@ -153,6 +156,7 @@ class TestBundledScenes(unittest.TestCase):
           colors = {k: (v["red"], v["green"], v["blue"], v["alpha"]) for k, v in json.load(f).items()}
       spec = load_scene_spec(p, colors)
       self.assertIsNotNone(spec, f"{pack}/scene.json failed to parse")
+      assert spec is not None
       self.assertGreater(len(spec.particles) + len(spec.bursts) + len(spec.decor), 0, pack)
     pack_dirs = [d for d in os.listdir(PACKS_DIR) if os.path.isdir(os.path.join(PACKS_DIR, d))]
     self.assertEqual(found, len(pack_dirs), "every bundled pack must ship a scene.json")
@@ -164,6 +168,7 @@ class TestBundledScenes(unittest.TestCase):
       if not os.path.isfile(p):
         continue
       spec = load_scene_spec(p, {})
+      assert spec is not None
       self.assertEqual(len(spec.heroes), 1, f"{pack} lost its hero layer in parsing")
       self.assertLessEqual(spec.heroes[0].y_frac, 0.80, f"{pack} hero would sit under the torque bar")
 
@@ -177,6 +182,7 @@ class TestBundledScenes(unittest.TestCase):
       path = f.name
     try:
       spec = load_scene_spec(path, {})
+      assert spec is not None
       self.assertEqual(len(spec.heroes), 0)
       self.assertEqual(len(spec.particles), 1)   # bad layer dropped, rest kept
     finally:
@@ -209,6 +215,7 @@ class TestDispatcher(unittest.TestCase):
     with mock.patch.object(theme_pack, "rad_racer_active", return_value=True):
       s = theme_scene.active_scene()
     self.assertIsInstance(s, RadRacerScene)
+    assert isinstance(s, RadRacerScene)
     self.assertTrue(s.replaces_hud())
     self.assertTrue(s.replaces_road())
     self._reset()
@@ -227,6 +234,7 @@ class TestDispatcher(unittest.TestCase):
          mock.patch.object(theme_pack, "get_active_pack", return_value=pack):
       s = theme_scene.active_scene()
     self.assertIsInstance(s, PackScene)
+    assert isinstance(s, PackScene)
     self.assertFalse(s.replaces_hud())
     self.assertEqual(len(s.spec.particles), 0)   # sky-only default
     self.assertEqual(s.spec.sky_camera_tint_alpha, 0)

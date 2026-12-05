@@ -5,7 +5,7 @@ in card-based sub-tab layout. Port of Qt OtherDebugPanel.
 """
 
 import time
-import pyray as rl
+import raylib_nb as rl
 from openpilot.system.ui.lib.application import gui_app, FontWeight
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.widgets import Widget
@@ -592,7 +592,7 @@ class OtherDebugPanel(Widget):
       # Click detection via mouse events
       for mouse_event in gui_app.mouse_events:
         if mouse_event.left_released:
-          if rl.check_collision_point_rec(mouse_event.pos, tab_rect):
+          if rl.check_collision_point_rec(rl.Vector2(mouse_event.pos.x, mouse_event.pos.y), tab_rect):
             if self._current_sub_tab != i:
               self._current_sub_tab = i
               self._scroll_offsets[i] = 0.0
@@ -602,7 +602,7 @@ class OtherDebugPanel(Widget):
   def _handle_scroll(self, content_rect: rl.Rectangle):
     """Handle touch/mouse scrolling of card list."""
     for mouse_event in gui_app.mouse_events:
-      in_rect = rl.check_collision_point_rec(mouse_event.pos, content_rect)
+      in_rect = rl.check_collision_point_rec(rl.Vector2(mouse_event.pos.x, mouse_event.pos.y), content_rect)
 
       if mouse_event.left_pressed and in_rect:
         self._is_dragging = True

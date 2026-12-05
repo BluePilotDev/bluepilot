@@ -621,19 +621,6 @@
               ]
             },
             {
-              "key": "AccelBoostSP",
-              "widget": "toggle",
-              "title": "Acceleration Boost",
-              "description": "Adds a small push on top of sunnypilot's own acceleration, stronger in Aggressive and gentler in Relaxed. Eases off in curves and when sunnypilot slows or stops. Never goes past your set speed, and lead-car following still comes first.",
-              "enablement": [
-                {
-                  "type": "capability",
-                  "field": "has_longitudinal_control",
-                  "equals": true
-                }
-              ]
-            },
-            {
               "key": "IntelligentCruiseButtonManagement",
               "widget": "toggle",
               "title": "Intelligent Cruise Button Management (ICBM) (Alpha)",
@@ -2658,6 +2645,20 @@
           "description": "Display BlueCruise UI on the cluster for supported vehicles."
         },
         {
+          "key": "BPLaneChangeCluster",
+          "widget": "toggle",
+          "needs_onroad_cycle": true,
+          "title": "[Vehicle] Show Lane Changes on Cluster",
+          "description": "Show the BlueCruise lane-change arrows and animation on the cluster while BluePilot steers. Needs Show BlueCruise UI on Cluster. CAN FD Fords. Applies the next time the car starts.",
+          "enablement": [
+            {
+              "type": "param",
+              "key": "send_hands_free_cluster_msg",
+              "equals": true
+            }
+          ]
+        },
+        {
           "key": "vbatt_pause_charging",
           "widget": "option",
           "title": "[Vehicle] 12V Battery Limit",
@@ -2834,6 +2835,12 @@
               }
             }
           ]
+        },
+        {
+          "key": "BPShowMadsBeam",
+          "widget": "toggle",
+          "title": "[Visuals] Show MADS Beam",
+          "description": "In MADS (steering only), draw a colored beam behind the confidence ball. Off: the ball itself takes the MADS color, as in sunnypilot."
         },
         {
           "key": "BPAnimateSteeringWheel",
