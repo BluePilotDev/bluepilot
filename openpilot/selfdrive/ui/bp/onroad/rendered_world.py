@@ -23,12 +23,11 @@ from openpilot.system.ui.lib.polygon import draw_polygon, Gradient
 
 DRIVING_SCENE_RENDERED = 1  # BPDrivingScene value that picks the rendered world (0 is the plain view)
 
-# Chase camera, in the model frame
-CAM_X = -8.0              # m behind the device
-CAM_HEIGHT = 7.0          # m above the road: puts a lead under 100 ft below the lead overlay, which then sits
-                          # at the top center of the view (ChevronMetricsBP's inverted mode)
-FOCAL = 600.0 / 540.0     # focal length, as a fraction of the view height
-HORIZON = 0.28            # horizon, as a fraction of the view height from its top
+# Chase camera, in the model frame. A lower, narrower view makes curves easier to see.
+CAM_X = -6.0              # m behind the device
+CAM_HEIGHT = 4.0          # m above the road
+FOCAL = 1.8               # focal length, as a fraction of the view height
+HORIZON = 0.30            # horizon, as a fraction of the view height from its top
 NEAR_X = 2.0              # m: just past the bottom edge of the view
 
 # Depth samples the road, lines and path are drawn at (denser near, where they are large on screen)
