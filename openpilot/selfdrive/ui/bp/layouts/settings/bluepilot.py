@@ -32,6 +32,7 @@ from openpilot.selfdrive.ui.bp.lib.blendful import blendful_running
 from opendbc.bluepilot_lateral.core.lateral_curv_ext import PrimaryLateralControl
 from openpilot.selfdrive.ui.bp.onroad.augmented_road_view_bp import GaugeStyle
 from openpilot.selfdrive.ui.bp.lib import egpu_badge, jetlink_settings, jetlink_status
+from openpilot.selfdrive.ui.bp.onroad.rendered_world import DRIVING_SCENE_RENDERED
 from openpilot.selfdrive.ui.bp.widgets.live_description_item import live_text_item
 from openpilot.bluepilot.system.car_gps_bp import car_gps_supported
 
@@ -93,6 +94,9 @@ class BluePilotLayout(Widget):
       ("BPCarGps", self._car_gps),
       ("BPDisableLaneLineStatusColor", self._disable_lane_line_status_color),
       ("BPHideCameraView", self._hide_camera_view),
+      ("BPSceneRoadMotion", self._scene_road_motion),
+      ("BPSceneDashedLines", self._scene_dashed_lines),
+      ("BPSceneLeadVehicle", self._scene_lead_vehicle),
       ("BPRainbowLines", self._rainbow_lane_lines),
       ("ShowBlindspotOverlay", self._show_blindspot),
       ("ShowBrakeStatus", self._show_brake_status),
@@ -186,6 +190,40 @@ class BluePilotLayout(Widget):
       initial_state=self._safe_get_bool(self._params, "BPHideCameraView"),
       callback=lambda state: self._toggle_callback(state, "BPHideCameraView"),
       icon=bp_list_icon("minimal_view")
+    )
+
+    # BluePilot: Minimal Driving View scene and the rendered world's parts
+    self._driving_scene_btn = multiple_button_item(
+      lambda: tr("Scene"),
+      lambda: tr("Plain draws the lane lines and path. Rendered draws a road with distance fog, seen from behind " +
+                 "your vehicle, with the lead as a car."),
+      buttons=[lambda: tr("Plain"), lambda: tr("Rendered")],
+      button_width=225,
+      callback=self._set_driving_scene,
+      selected_index=self._get_driving_scene(self._params),
+      icon="chffr_wheel.png"
+    )
+    self._scene_road_motion = toggle_item(
+      lambda: tr("Road Motion"),
+      lambda: tr("Pavement seams and roadside posts pass at your speed."),
+      initial_state=self._safe_get_bool(self._params, "BPSceneRoadMotion"),
+      callback=lambda state: self._toggle_callback(state, "BPSceneRoadMotion"),
+      icon="monitoring.png"
+    )
+    self._scene_dashed_lines = toggle_item(
+      lambda: tr("Dashed Lane Lines"),
+      lambda: tr("Draw lines with another lane beyond them as moving dashes. The model does not report paint, " +
+                 "so this is a guess from the road's width."),
+      initial_state=self._safe_get_bool(self._params, "BPSceneDashedLines"),
+      callback=lambda state: self._toggle_callback(state, "BPSceneDashedLines"),
+      icon="monitoring.png"
+    )
+    self._scene_lead_vehicle = toggle_item(
+      lambda: tr("Lead Vehicle"),
+      lambda: tr("Draw the detected lead vehicle on the rendered road."),
+      initial_state=self._safe_get_bool(self._params, "BPSceneLeadVehicle"),
+      callback=lambda state: self._toggle_callback(state, "BPSceneLeadVehicle"),
+      icon="monitoring.png"
     )
 
     # Rainbow lane lines toggle
@@ -856,10 +894,16 @@ class BluePilotLayout(Widget):
         self._use_custom_sounds,
         self._custom_sound_selection_btn,
       ]) +
-      _section(tr("Visuals"), tr("Driving view, theme, gauges, overlays"), sp_icons + "icon_visuals.png", [
+      _section(tr("Driving View"), tr("Minimal view, rendered road, lead car"), "icons/chffr_wheel.png", [
+        self._hide_camera_view,
+        self._driving_scene_btn,
+        self._scene_road_motion,
+        self._scene_dashed_lines,
+        self._scene_lead_vehicle,
+      ]) +
+      _section(tr("Visuals"), tr("Theme, gauges, overlays"), sp_icons + "icon_visuals.png", [
         self._hide_onroad_border,
         self._disable_lane_line_status_color,
-        self._hide_camera_view,
         self._theme_pack_btn,
         self._theme_auto_seasonal,
         self._model_path_color,
@@ -1077,6 +1121,13 @@ class BluePilotLayout(Widget):
     self._lane_change_cluster.action_item.set_enabled(hands_free)
     # Conditional on BlinkerPauseLaneChange
     self._blinker_min_speed.action_item.set_enabled(pause_lc)
+    # Driving View: the scene picker needs the minimal view, and the rendered world's parts need the Rendered scene
+    minimal = fresh["BPHideCameraView"] if "BPHideCameraView" in fresh else self._safe_get_bool(ui_state.params, "BPHideCameraView")
+    scene = self._get_driving_scene(ui_state.params)
+    self._driving_scene_btn.action_item.set_selected_button(scene)
+    self._driving_scene_btn.action_item.set_enabled(minimal)
+    for item in (self._scene_road_motion, self._scene_dashed_lines, self._scene_lead_vehicle):
+      item.action_item.set_enabled(minimal and scene == DRIVING_SCENE_RENDERED)
     # Angle-mode items: always visible (Angle Tuning section), grayed out when curvature mode is active
     self._low_speed_curv_factor.action_item.set_enabled(is_angle)
     self._high_speed_curv_factor.action_item.set_enabled(is_angle)
@@ -1229,6 +1280,19 @@ class BluePilotLayout(Widget):
       callback=handle_confirm
     )
     gui_app.push_widget(dialog)
+
+  def _get_driving_scene(self, params) -> int:
+    try:
+      return 1 if int(self._safe_get(params, "BPDrivingScene") or 0) == DRIVING_SCENE_RENDERED else 0
+    except (TypeError, ValueError):
+      return 0
+
+  def _set_driving_scene(self, button_index: int):
+    try:
+      self._params.put("BPDrivingScene", button_index)
+    except UnknownKeyName:
+      pass
+    self._update_toggles()
 
   def _set_overlay_size(self, button_index: int):
     """Handle overlay size button selection."""
