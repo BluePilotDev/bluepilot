@@ -249,7 +249,7 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
       v_ego = sm['carState'].vEgo if sm.valid['carState'] else 0.0
       self._rendered_world.advance(v_ego, 1 / gui_app.target_fps, self._scene_opts.road_motion)
       self._rendered_world.draw(self._rect, self._scene_model, self._scene_leads(radar_state), self._scene_opts,
-                                self._paint_scene_path, self._path_half_w)
+                                self._paint_scene_path, self._path_half_w, lane_change=lane_change)
     else:
       self._draw_lane_lines()
       if lane_change is not None:
