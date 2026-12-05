@@ -130,7 +130,9 @@ class TestMapRoadFit(unittest.TestCase):
   def test_path_crossing_uses_the_edge_it_exits(self):
     model = straight_model()
     model.path = np.array([[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [16.0, -5.9, 0.0], [20.0, 7.0, 0.0]], dtype=np.float32)
-    self.assertAlmostEqual(path_leaves_road(model.path, model), 16.0 + 4.0 * 11.9 / 12.9, places=2)
+    crossing = path_leaves_road(model.path, model)
+    assert crossing is not None
+    self.assertAlmostEqual(crossing, 16.0 + 4.0 * 11.9 / 12.9, places=2)
 
   def test_lined_up_with_the_path(self):
     path = np.stack([np.linspace(0, 100, 30), np.zeros(30), np.zeros(30)], axis=-1)
@@ -180,7 +182,7 @@ class TestMapRoads(unittest.TestCase):
   def roads(self, msgs, v=10.0, frames=1):
     mr = map_roads_bp.MapRoads()
     queue = list(msgs)
-    mr.poll = lambda: queue.pop(0) if queue else None  # ty: ignore[invalid-assignment]
+    mr.poll = lambda: queue.pop(0) if queue else None
     out = []
     for i in range(frames):
       out = mr.update(v, 0.05, i * 0.05)
@@ -202,7 +204,7 @@ class TestMapRoads(unittest.TestCase):
     fix = message()   # the second fix puts the road 4 m nearer than dead reckoning
     fix.sideRoads[0].distance = 40.0 - 10.0 * 0.15 - 4.0
     queue = [message(), None, None, fix]
-    mr.poll = lambda: queue.pop(0) if queue else None  # ty: ignore[invalid-assignment]
+    mr.poll = lambda: queue.pop(0) if queue else None
     xs = [mr.update(10.0, 0.05, i * 0.05)[0].x for i in range(30)]
     self.assertAlmostEqual(xs[3], xs[2] - 0.5, delta=0.6)  # no jump at the new fix
     self.assertAlmostEqual(xs[-1], 40.0 - 10.0 * 0.05 * 29 - 4.0, delta=0.3)  # ...and settled onto it
@@ -215,7 +217,7 @@ class TestMapRoads(unittest.TestCase):
     msg.sideRoads[0].distance, msg.sideRoads[0].angleDeg = 2 * r - 0.5, -90.0   # sent after the first 0.5 m
     mr = map_roads_bp.MapRoads()
     queue = [msg]
-    mr.poll = lambda: queue.pop(0) if queue else None  # ty: ignore[invalid-assignment]
+    mr.poll = lambda: queue.pop(0) if queue else None
     for i in range(20):   # 1 s straight to the start of the turn, 10 m
       out = mr.update(10.0, 0.05, i * 0.05)
     frames = int(round(np.pi / 2 * r / 5.0 / 0.05))
@@ -236,7 +238,7 @@ class TestMapRoads(unittest.TestCase):
     msg.sideRoads[0].distance, msg.sideRoads[0].angleDeg = 2 * r - 0.5, -90.0
     mr = map_roads_bp.MapRoads()
     queue = [msg]
-    mr.poll = lambda: queue.pop(0) if queue else None  # ty: ignore[invalid-assignment]
+    mr.poll = lambda: queue.pop(0) if queue else None
     for i in range(20):
       mr.update(10.0, 0.05, i * 0.05)
     out = []
@@ -259,7 +261,7 @@ class TestMapRoads(unittest.TestCase):
       return m
     mr = map_roads_bp.MapRoads()
     queue = [msg(40.0), *[None] * 9, msg(map_roads_bp.LOCK_X - 5.0), *[None] * 9, msg(map_roads_bp.LOCK_X + 5.0)]
-    mr.poll = lambda: queue.pop(0) if queue else None  # ty: ignore[invalid-assignment]
+    mr.poll = lambda: queue.pop(0) if queue else None
     rate = np.radians(20.0) / 0.5
     out = [mr.update(10.0, 0.05, i * 0.05, yaw_rate=rate if 0 < i <= 10 else 0.0) for i in range(21)]
     self.assertAlmostEqual(np.degrees(out[10][0].turn), 20.0, delta=0.5)   # held
@@ -281,7 +283,7 @@ class TestMapRoads(unittest.TestCase):
   def test_road_ahead_moves_on(self):
     mr = map_roads_bp.MapRoads()
     queue = [message(ahead=((0.0, 0.0), (50.0, 0.0), (100.0, 10.0)))]
-    mr.poll = lambda: queue.pop(0) if queue else None  # ty: ignore[invalid-assignment]
+    mr.poll = lambda: queue.pop(0) if queue else None
     for i in range(21):   # 1 s at 10 m/s
       mr.update(10.0, 0.05, i * 0.05)
     road = mr.road
@@ -304,7 +306,7 @@ class TestMapRoads(unittest.TestCase):
                       3.4 + map_roads_bp.ON_ROAD_M - 1)
     queue = [message(offset=mid), *[None] * 9, message(offset=far), *[None] * 9, message(offset=mid), *[None] * 9,
              message(offset=near)]
-    mr.poll = lambda: queue.pop(0) if queue else None  # ty: ignore[invalid-assignment]
+    mr.poll = lambda: queue.pop(0) if queue else None
     seen = [(bool(mr.update(10.0, 0.05, i * 0.05)), mr.road is not None) for i in range(40)]
     self.assertEqual(seen[9], (True, True))     # within OFF_ROAD_M: drawn
     self.assertEqual(seen[19], (False, False))  # past it: faded out, and no road ahead from the map
@@ -316,7 +318,7 @@ class TestMapRoads(unittest.TestCase):
     # on the ring: one fades out as the other fades in, rather than one road sliding between the two
     mr = map_roads_bp.MapRoads()
     queue = [message(roundabout=True), *[None] * 9, message()]
-    mr.poll = lambda: queue.pop(0) if queue else None  # ty: ignore[invalid-assignment]
+    mr.poll = lambda: queue.pop(0) if queue else None
     out = [mr.update(10.0, 0.05, i * 0.05) for i in range(12)]
     self.assertEqual([r.at_road_end for r in out[9]], [True])
     self.assertEqual(sorted(r.at_road_end for r in out[11]), [False, True])
@@ -326,7 +328,7 @@ class TestMapRoads(unittest.TestCase):
     empty = message()
     empty.init('sideRoads', 0)
     queue = [message(), *[None] * 9, empty]   # the road, then a message without it
-    mr.poll = lambda: queue.pop(0) if queue else None  # ty: ignore[invalid-assignment]
+    mr.poll = lambda: queue.pop(0) if queue else None
     alphas = [(o[0].alpha if (o := mr.update(10.0, 0.05, i * 0.05)) else 0.0) for i in range(30)]
     self.assertAlmostEqual(alphas[0], 0.05 / map_roads_bp.FADE_S)   # comes in...
     self.assertEqual(alphas[9], 1.0)

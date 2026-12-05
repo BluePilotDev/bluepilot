@@ -593,7 +593,7 @@ def main() -> None:
         put("CarParamsPersistent", cp.to_bytes())
         reset_theme_caches()
         map_ahead = map_ahead_message() if opts.get("map_roads") else None
-        MapRoads.poll = lambda self: map_ahead.mapAheadBP if map_ahead is not None else None  # ty: ignore[invalid-assignment]
+        MapRoads.poll = lambda self: map_ahead.mapAheadBP if map_ahead is not None else None
         if opts.get("chestnut"):  # the chestnut is picked up when the car starts: pass through offroad first
           feed(build_messages({**opts, "started": False}))
           ui_state.update()
