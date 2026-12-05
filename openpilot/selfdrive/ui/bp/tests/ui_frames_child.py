@@ -987,7 +987,8 @@ def draw_mici_settings(layout, draw, attempt) -> None:
   from openpilot.selfdrive.ui.sunnypilot.mici.layouts.settings import SettingsLayoutSP
   from openpilot.selfdrive.ui.bp.mici.layouts.settings.bluepilot import BluePilotLayoutMici
   real_push = gui_app.push_widget
-  seen: set[int] = set()
+  # Keep visited pages alive so a newly opened dialog cannot reuse a visited object ID.
+  seen: dict[int, object] = {}
 
   def scroll_items(widget):
     scroller = getattr(widget, "_scroller", None)
@@ -1008,7 +1009,7 @@ def draw_mici_settings(layout, draw, attempt) -> None:
   def visit(widget, path: str, press_all: bool, depth: int = 0) -> None:
     if id(widget) in seen:
       return
-    seen.add(id(widget))
+    seen[id(widget)] = widget
     path = f"{path}/{type(widget).__name__}"
 
     def run():
