@@ -76,18 +76,18 @@ class TestUiFrames(unittest.TestCase):
   def test_mici_settings(self):
     self._check("mici", "settings/", 98 + 1 + UPDATER_STATES)
 
+  def test_software_panels_and_home_card(self):
+    self._check("tici", "settings/software panel, ", UPDATER_STATES)
+    self._check("mici", "settings/software mici, ", 1 + UPDATER_STATES)
+    self._check("tici", "home/software", 8 + UPDATER_STATES)
+    self._check("tici", "home/cards", 2)
+
   def test_mici_home_pages(self):
     # the page order, the Driving Models page in each state, the page gone while in view, its tap
     self._check("mici", "home/", 1 + 6 + 1 + 1)
 
   def test_tici_driving_models_card(self):
     self._check("tici", "home/driving models", 2 * 6)
-
-  def test_software_panels_and_home_card(self):
-    self._check("tici", "settings/software panel, ", UPDATER_STATES)
-    self._check("mici", "settings/software mici, ", 1 + UPDATER_STATES)
-    self._check("tici", "home/software", 8 + UPDATER_STATES)
-    self._check("tici", "home/cards", 2)
 
   def test_tici_bluepilot_settings_page_drawn_with_sections_open(self):
     calls = self._results("tici")["settings/BLUEPILOT"]["calls"]

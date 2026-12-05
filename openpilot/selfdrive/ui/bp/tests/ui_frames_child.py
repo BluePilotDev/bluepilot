@@ -684,13 +684,17 @@ def main() -> None:
         put(k, v)
     reset_theme_caches()
     draw(layout, 5)
-    draw_driving_models(layout, draw, attempt, calls, wrap, feed)
     if FAMILY == "tici":
       draw_home_software(layout, draw, attempt)
+    draw_driving_models(layout, draw, attempt, calls, wrap, feed)
+    if FAMILY == "tici":
       draw_tici_settings(layout, draw, attempt, calls)
-      draw_tici_software_panel(layout, draw, attempt)
     else:
       draw_mici_settings(layout, draw, attempt)
+
+    if FAMILY == "tici":
+      draw_tici_software_panel(layout, draw, attempt)
+    else:
       draw_mici_software_panel(layout, draw, attempt)
 
     # #285: the lateral settings with Blendful running (both Lanefull toggles locked off, with the reason), both modes
