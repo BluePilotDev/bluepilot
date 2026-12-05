@@ -2,7 +2,7 @@
 a dialog with the outcome. No window: fonts and textures are stubbed, and nothing is sent."""
 from unittest import mock
 
-import pyray as rl
+import raylib_nb as rl
 
 from openpilot.common.params import Params
 from openpilot.common.test import OpenpilotTestCase
@@ -25,7 +25,7 @@ class TestFwStatusButton(OpenpilotTestCase):
                   mock.patch.object(gui_app, "push_widget", side_effect=self.pushed.append),
                   mock.patch.object(ui_state, "params", Params()),
                   mock.patch.object(ui_state, "update_params"),
-                  mock.patch("pyray.get_time", return_value=0.0)):
+                  mock.patch("raylib_nb.get_time", return_value=0.0)):
       patch.start()
       self.addCleanup(patch.stop)
 
@@ -45,7 +45,7 @@ class TestFwStatusButton(OpenpilotTestCase):
     for brand, shown in (("ford", True), ("toyota", False), (None, False)):
       layout = self._layout(brand)
       with self.subTest(brand=brand):
-        self.assertIn(layout._fw_report_btn, layout._vehicle_header._managed_items)
+        self.assertTrue(layout._fw_report_btn in layout._vehicle_header._managed_items, "Firmware report button is missing from Vehicle")
         self.assertEqual(layout._vehicle_header._item_visible.get(id(layout._fw_report_btn), True), shown)
 
   def test_confirm_sends_on_a_thread_then_shows_the_outcome(self):
@@ -53,7 +53,8 @@ class TestFwStatusButton(OpenpilotTestCase):
     with mock.patch("openpilot.bluepilot.system.fw_status.report.report_now", return_value=(True, "Sent. Thank you!")) as report_now:
       layout._report_fw_status()
       confirm = self.pushed.pop()
-      self.assertIn("first 12 characters of the VIN", _text(confirm))
+      message = _text(confirm)
+      self.assertTrue("first 12 characters of the VIN" in message, message)
       confirm._callback(DialogResult.CONFIRM)
       self.assertFalse(layout._fw_report_action.enabled)  # busy while sending
       layout._fw_report_thread.join(5)
@@ -92,7 +93,7 @@ class TestFwStatusButtonMici(TestFwStatusButton):
     for brand, shown in (("ford", True), ("toyota", False), (None, False)):
       with self.subTest(brand=brand):
         layout = self._layout(brand)
-        self.assertIn(layout.fw_report_btn, layout._scroller._items)
+        self.assertTrue(layout.fw_report_btn in layout._scroller._items, "Firmware report button is missing from Vehicle")
         self.assertEqual(layout.fw_report_btn.is_visible, shown)
 
   def test_confirm_sends_on_a_thread_then_shows_the_outcome(self):
@@ -102,7 +103,8 @@ class TestFwStatusButtonMici(TestFwStatusButton):
       layout._report_fw_status()
       confirm = self.pushed.pop()
       layout.fw_report_btn._long_press_callback()  # holding the button says what's sent
-      self.assertIn("first 12 characters of the VIN", " ".join(c.value for c in self.pushed.pop()._scroller._items))
+      details = " ".join(c.value for c in self.pushed.pop()._scroller._items)
+      self.assertTrue("first 12 characters of the VIN" in details, details)
       confirm._confirm_callback()
       self.assertFalse(layout.fw_report_btn.enabled)  # busy while sending
       layout._fw_report_thread.join(5)

@@ -441,7 +441,7 @@ class UbloxMsgParser:
       mb[i].pseudorange = m.pr_mes
       mb[i].carrierCycles = m.cp_mes
       mb[i].doppler = m.do_mes
-      mb[i].gnssId = int(m.gnss_id.value)
+      mb[i].gnssId = int(m.gnss_id)
       mb[i].glonassFrequencyIndex = m.freq_id
       mb[i].locktime = m.lock_time
       mb[i].cno = m.cno
@@ -469,7 +469,7 @@ class UbloxMsgParser:
     svs = sr.init('svs', msg.num_svs)
     for i, s in enumerate(msg.svs):
       svs[i].svId = s.sv_id
-      svs[i].gnssId = int(s.gnss_id.value)
+      svs[i].gnssId = int(s.gnss_id)
       svs[i].flagsBitfield = s.flags
       svs[i].cno = s.cno
       svs[i].elevationDeg = s.elev
@@ -483,8 +483,8 @@ class UbloxMsgParser:
     hw.noisePerMS = msg.noise_per_ms
     hw.flags = msg.flags
     hw.agcCnt = msg.agc_cnt
-    hw.aStatus = int(msg.a_status.value)
-    hw.aPower = int(msg.a_power.value)
+    hw.aStatus = int(msg.a_status)
+    hw.aPower = int(msg.a_power)
     hw.jamInd = msg.jam_ind
     return ('ubloxGnss', dat)
 
@@ -515,8 +515,22 @@ def main():
   params = Params()
   last_position_save = float('-inf')
 
+  # BluePilot: car GPS fallback
+  from openpilot.common.bluepilot import is_bluepilot
+  car_gps = None
+  if is_bluepilot():
+    from openpilot.bluepilot.system.car_gps_bp import CarGpsUbloxd
+    car_gps = CarGpsUbloxd(params)
+  # End BluePilot
+
   while True:
     msg = messaging.recv_one(sock)
+
+    # BluePilot: car GPS while the u-blox is silent
+    if car_gps is not None and (idle := car_gps.poll()) is not None:
+      pm.send('gpsLocationExternal', idle)
+    # End BluePilot
+
     if msg is None:
       continue
 
@@ -531,6 +545,10 @@ def main():
       if not res:
         continue
       service, dat = res
+      # BluePilot: car GPS replaces a no-fix u-blox message
+      if car_gps is not None and service == 'gpsLocationExternal':
+        dat = car_gps.on_ublox(dat)
+      # End BluePilot
       pm.send(service, dat)
 
       if service == 'gpsLocationExternal' and dat.gpsLocationExternal.hasFix and time.monotonic() - last_position_save > 60:

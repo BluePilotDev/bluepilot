@@ -2,7 +2,7 @@
 
 usage: ui_frames_child.py tici|mici
 Prints one line `RESULTS <json>`: {case: {"error": traceback or None, "calls": {"Class.method": count}}}.
-Exits NO_WINDOW (77) only when pyray can't load or raylib has no window after init; then the one
+Exits NO_WINDOW (77) only when raylib_nb can't load or raylib has no window after init; then the one
 `NOWINDOW <reason>` line says why. Anything else that fails, init_window's own UI code included, is a crash.
 
 raylib has one global window and BIG (tici) is read at import, so each family needs its own process.
@@ -16,6 +16,7 @@ import os
 import sys
 import time
 import traceback
+from typing import Any
 
 FAMILY = sys.argv[1]
 if FAMILY == "tici":
@@ -27,9 +28,9 @@ import numpy as np
 from openpilot.selfdrive.ui.bp.tests.test_ui_frames import NO_WINDOW
 
 try:
-  import pyray as rl
+  import raylib_nb as rl
 except (ImportError, OSError) as e:  # e.g. Linux with no display and no EGL for the headless backend
-  print(f"NOWINDOW pyray can't load: {type(e).__name__}: {e}")
+  print(f"NOWINDOW raylib_nb can't load: {type(e).__name__}: {e}")
   sys.exit(NO_WINDOW)
 
 from openpilot.common.prefix import OpenpilotPrefix
@@ -46,7 +47,7 @@ COUNTED = {
     ("openpilot.selfdrive.ui.bp.onroad.model_renderer_bp", "ModelRendererBP", "_draw_lead_indicator"),
     ("openpilot.selfdrive.ui.bp.onroad.chevron_metrics_bp", "ChevronMetricsBP", "draw_lead_status"),
     ("openpilot.selfdrive.ui.sunnypilot.onroad.blendful", "BlendfulRenderer", "draw"),
-    ("openpilot.system.ui.lib.shader_polygon", None, "draw_polygon"),
+    ("openpilot.system.ui.lib.polygon", None, "draw_polygon"),
     ("openpilot.selfdrive.ui.bp.onroad.hud_renderer_bp", "HudRendererBP", "_render"),
     ("openpilot.selfdrive.ui.bp.onroad.steering_wheel_bp", "SteeringWheelBP", "_render"),
     ("openpilot.selfdrive.ui.bp.onroad.rad_racer_theme", "RadRacerTheme", "render_background"),
@@ -54,17 +55,17 @@ COUNTED = {
     ("openpilot.selfdrive.ui.bp.onroad.blindspot_renderer", "BlindspotRendererMixin", "_draw_blindspot_screen_edges"),
     ("openpilot.selfdrive.ui.bp.widgets.section_header", "CollapsibleSectionHeader", "_render"),
     ("openpilot.selfdrive.ui.bp.widgets.float_control_item", "FloatControlAction", "_render"),
+    ("openpilot.selfdrive.ui.bp.mici.onroad.confidence_ball_bp", "ConfidenceBallBP", "draw_mads_beam"),
   ],
   "mici": [
     ("openpilot.selfdrive.ui.bp.mici.onroad.model_renderer_bp", "ModelRendererBP", "_draw_lane_lines"),
     ("openpilot.selfdrive.ui.bp.mici.onroad.model_renderer_bp", "ModelRendererBP", "_draw_path"),
     ("openpilot.selfdrive.ui.mici.onroad.model_renderer", "ModelRenderer", "_draw_lead_indicator"),
     ("openpilot.selfdrive.ui.sunnypilot.onroad.blendful", "BlendfulRenderer", "draw"),
-    ("openpilot.system.ui.lib.shader_polygon", None, "draw_polygon"),
+    ("openpilot.system.ui.lib.polygon", None, "draw_polygon"),
     ("openpilot.selfdrive.ui.bp.mici.onroad.hud_renderer_bp", "MiciHudRendererBP", "_draw_steering_wheel"),
     ("openpilot.selfdrive.ui.mici.onroad.hud_renderer", "HudRenderer", "_draw_model_source"),
     ("openpilot.selfdrive.ui.sunnypilot.onroad.blind_spot_indicators", "BlindSpotIndicators", "render"),
-    ("openpilot.selfdrive.ui.mici.onroad.long_indicator", "LongIndicator", "_render"),
     ("openpilot.selfdrive.ui.mici.onroad.navigation", "NavigationPanel", "_render"),
     ("openpilot.selfdrive.ui.bp.mici.onroad.complication", "MiciComplication", "_render_lead_speed"),
     ("openpilot.selfdrive.ui.bp.mici.onroad.complication", "MiciComplication", "_render_current_speed"),
@@ -73,6 +74,28 @@ COUNTED = {
     ("openpilot.selfdrive.ui.bp.onroad.rad_racer_theme", "RadRacerTheme", "render_background"),
     ("openpilot.selfdrive.ui.bp.onroad.rad_racer_theme", "RadRacerTheme", "render_foreground"),
     ("openpilot.selfdrive.ui.bp.onroad.blindspot_renderer", "BlindspotRendererMixin", "_draw_blindspot_screen_edges"),
+    ("openpilot.selfdrive.ui.bp.mici.onroad.confidence_ball_bp", "ConfidenceBallBP", "draw_mads_beam"),
+    # the power-flow gauge's two drawings (its _render runs every frame and returns early when the gauge is off)
+    ("openpilot.selfdrive.ui.bp.mici.onroad.powerflow_gauge", "MiciPowerflowGauge", "draw_vertical_gauge"),
+    ("openpilot.selfdrive.ui.bp.mici.onroad.powerflow_gauge", "MiciPowerflowGauge", "draw_circular_gauge"),
+  ],
+}
+
+# The torque bar's draw methods run every frame and return early (3X: setting off, faded out) or draw transparent
+# (comma four: disengaged), so each counts only its draws with a visible color: (module, class, method, label,
+# module holding the draw calls, the draw calls).
+TORQUE_BAR_DRAWS = {
+  "tici": [
+    ("openpilot.selfdrive.ui.bp.onroad.torque_bar_renderer_bp", "TorqueBarRendererBP", "render", "torque bar arc drawn",
+     "openpilot.selfdrive.ui.bp.onroad.torque_bar_renderer_bp", ("draw_polygon",)),
+    ("openpilot.selfdrive.ui.bp.onroad.torque_bar_renderer_bp", "TorqueBarRendererBP", "render_strip", "torque bar strip drawn",
+     "raylib_nb", ("draw_rectangle_rounded",)),
+    ("openpilot.selfdrive.ui.bp.onroad.torque_bar_renderer_bp", "TorqueBarRendererBP", "render_strip_arched",
+     "torque bar arched strip drawn", "openpilot.selfdrive.ui.bp.onroad.torque_bar_renderer_bp", ("draw_polygon",)),
+  ],
+  "mici": [  # upstream's drawing (TorqueBar._render), with BluePilot's torque math
+    ("openpilot.selfdrive.ui.bp.mici.onroad.torque_bar_bp", "TorqueBarBP", "_render", "torque bar drawn",
+     "openpilot.selfdrive.ui.mici.onroad.torque_bar", ("draw_polygon",)),
   ],
 }
 
@@ -81,7 +104,8 @@ DISPLAY_PARAMS = ("FordPrefShowRadarLeadOverlay", "BPThemePack", "BPThemeAutoSea
                   "BPSteeringWheelIconStyle", "BPAnimateSteeringWheel", "BpShowLateralControl", "BlindSpot",
                   "ShowBlindspotOverlay", "ShowBrakeStatus", "BPRainbowLines", "BPHideCameraView", "BPHideOnroadBorder",
                   "mici_hide_onroad_fade", "FordPrefHybridBatteryStatus", "FordPrefHybridPowerFlow", "FordPrefGaugeStyle", "RainbowMode",
-                  "NavigationEnabled", "NavDestination", "CustomModelPathColor")
+                  "NavigationEnabled", "NavDestination", "CustomModelPathColor", "BPShowMadsBeam", "TorqueBar",
+                  "FordPrefHybridPowerFlowAlternate")
 
 
 def onroad_cases(family: str, theme_packs: list[str]) -> list[tuple[str, dict, dict, list[str]]]:
@@ -90,20 +114,47 @@ def onroad_cases(family: str, theme_packs: list[str]) -> list[tuple[str, dict, d
   if family == "tici":
     hud = ["HudRendererBP._render", "SteeringWheelBP._render"]
     lead = ["ModelRendererBP._update_leads", "ChevronMetricsBP.draw_lead_status"]
+    hybrid = {"FordPrefHybridBatteryStatus": True, "FordPrefHybridPowerFlow": True}
     cases = [
-      ("defaults", {}, {}, model + hud + lead),
+      ("defaults", {}, {}, model + hud + lead + ["!torque bar arc drawn"]),
       ("lead overlay off, openpilot long", {"FordPrefShowRadarLeadOverlay": False}, {"op_long": True},
        model + hud + ["ModelRendererBP._update_leads", "ModelRendererBP._draw_lead_indicator", "ChevronMetricsBP.draw_lead_status"]),
       ("lead overlay on, openpilot long", {}, {"op_long": True}, model + hud + lead),
       ("hybrid gauges flat", {"FordPrefHybridBatteryStatus": True, "FordPrefHybridPowerFlow": True}, {"hybrid": True}, model + hud),
       ("hybrid gauges arched", {"FordPrefHybridBatteryStatus": True, "FordPrefHybridPowerFlow": True, "FordPrefGaugeStyle": 1},
        {"hybrid": True}, model + hud),
+      # with a hybrid gauge up the bar moves into the gauge container as a strip (flat) or an arc over the gauge (arched)
+      ("torque bar", {"TorqueBar": True}, {}, model + hud + ["torque bar arc drawn"]),
+      ("torque bar, hybrid gauges flat", {**hybrid, "TorqueBar": True}, {"hybrid": True},
+       model + hud + ["torque bar strip drawn", "!torque bar arc drawn"]),
+      ("torque bar, hybrid gauges arched", {**hybrid, "FordPrefGaugeStyle": 1, "TorqueBar": True}, {"hybrid": True},
+       model + hud + ["torque bar arched strip drawn", "!torque bar arc drawn"]),
     ]
   else:
-    hud = ["MiciHudRendererBP._draw_steering_wheel", "HudRenderer._draw_model_source", "LongIndicator._render"]
+    # the longitudinal indicator as 7.1 drew it: only engaged with openpilot longitudinal, in the camera view's left
+    # column, the car lit by the planner's lead, green on an end-to-end plan, the bars blinking on a gas override and
+    # green for a moment after the personality changes
+    hud = ["MiciHudRendererBP._draw_steering_wheel", "HudRenderer._draw_model_source", "!long indicator off its column"]
+    long_on = {"op_long": True, "set_speed_settled": True}
     cases = [
-      ("defaults", {}, {}, model + hud),
-      ("openpilot long", {}, {"op_long": True}, model + hud + ["ModelRenderer._draw_lead_indicator"]),
+      # upstream's comma four bar ignores the TorqueBar setting: drawn while engaged either way
+      ("defaults", {}, {}, model + hud + ["!long indicator drawn", "torque bar drawn", "!MiciPowerflowGauge.draw_vertical_gauge"]),
+      ("torque bar", {"TorqueBar": True}, {}, model + hud + ["torque bar drawn"]),
+      ("hybrid power flow", {"FordPrefHybridPowerFlow": True}, {"hybrid": True},
+       model + hud + ["MiciPowerflowGauge.draw_vertical_gauge", "!MiciPowerflowGauge.draw_circular_gauge"]),
+      ("hybrid power flow, around the wheel", {"FordPrefHybridPowerFlow": True, "FordPrefHybridPowerFlowAlternate": True},
+       {"hybrid": True}, model + hud + ["MiciPowerflowGauge.draw_circular_gauge", "!MiciPowerflowGauge.draw_vertical_gauge"]),
+      ("openpilot long", {}, long_on,
+       model + hud + ["ModelRenderer._draw_lead_indicator", "long indicator drawn", "long indicator lead lit",
+                      "!long indicator green car", "!long indicator green bars", "!long indicator bars blinked"]),
+      ("openpilot long, end-to-end plan", {}, {**long_on, "e2e": True},
+       model + hud + ["long indicator green car", "!long indicator lead lit"]),
+      ("openpilot long, gas override", {}, {**long_on, "gas_override": True}, model + hud + ["long indicator bars blinked"]),
+      ("openpilot long, personality changed", {}, {**long_on, "personality_change": True},
+       model + hud + ["long indicator green bars", "!long indicator bars blinked"]),
+      ("openpilot long, planner has no lead", {}, {"op_long": True, "no_plan_lead": True, "set_speed_settled": True},
+       model + hud + ["long indicator drawn", "!long indicator lead lit"]),
+      ("openpilot long, disengaged", {}, {"op_long": True, "engaged": False}, hud + ["!long indicator drawn"]),
     ]
     cases += [
       ("navigation panel", {"NavigationEnabled": True, "NavDestination": {"latitude": 40.0, "longitude": -83.0}}, {},
@@ -128,6 +179,8 @@ def onroad_cases(family: str, theme_packs: list[str]) -> list[tuple[str, dict, d
     ("wheel comma 3X, still", {"BPSteeringWheelIconStyle": 1, "BPAnimateSteeringWheel": False}, {}, model + hud),
     ("lateral mode letter", {"BpShowLateralControl": True}, {}, model + hud),
     ("disengaged, not engageable", {}, {"engaged": False}, hud),
+    ("MADS, beam", {}, {"engaged": False, "mads": True}, hud + ["ConfidenceBallBP.draw_mads_beam"]),
+    ("MADS, no beam", {"BPShowMadsBeam": False}, {"engaged": False, "mads": True}, hud + ["!ConfidenceBallBP.draw_mads_beam"]),
     ("blind spot detected", {"BlindSpot": True, "ShowBlindspotOverlay": True}, {"blind_spot": True},
      model + hud + ["BlindspotRendererMixin._draw_blindspot_screen_edges"] +
      (["BlindSpotIndicators.render"] if family == "mici" else [])),
@@ -142,7 +195,7 @@ def onroad_cases(family: str, theme_packs: list[str]) -> list[tuple[str, dict, d
 
 
 def build_messages(opts: dict) -> dict:
-  from openpilot.cereal import log, messaging
+  from openpilot.cereal import custom, log, messaging
   engaged = opts.get("engaged", True)
   msgs = {}
 
@@ -164,6 +217,11 @@ def build_messages(opts: dict) -> dict:
   ss.engageable = engaged
   ss.state = log.SelfdriveState.OpenpilotState.enabled if engaged else log.SelfdriveState.OpenpilotState.disabled
 
+  if opts.get("mads"):  # steering only: MADS on, openpilot off reads as lat_only
+    mads = msg("selfdriveStateSP").mads
+    mads.available = mads.enabled = mads.active = True
+    mads.state = custom.ModularAssistiveDrivingSystem.ModularAssistiveDrivingSystemState.enabled
+
   cs = msg("carState")
   cs.vEgo = cs.vEgoCluster = 25.0
   cs.aEgo = -0.3
@@ -176,7 +234,7 @@ def build_messages(opts: dict) -> dict:
   cs.brakePressed = bool(opts.get("brakes"))
 
   cc = msg("carControl")
-  cc.latActive = engaged
+  cc.latActive = engaged or bool(opts.get("mads"))
   cc.longActive = engaged and bool(opts.get("op_long"))
   co = msg("carOutput")
   co.actuatorsOutput.torque = 0.3
@@ -225,7 +283,12 @@ def build_messages(opts: dict) -> dict:
     lead.dRel, lead.yRel, lead.vRel, lead.vLead = d, 0.5, -2.0, 23.0
 
   plan = msg("longitudinalPlan")
-  plan.hasLead = True
+  plan.hasLead = not opts.get("no_plan_lead")
+  if opts.get("e2e"):
+    plan.longitudinalPlanSource = log.LongitudinalPlan.LongitudinalPlanSource.e2e
+  events = msg("onroadEvents", 1 if opts.get("gas_override") else 0)  # built every case: a case's events stay otherwise
+  if opts.get("gas_override"):
+    events[0].name = log.OnroadEvent.EventName.gasPressedOverride
 
   bp = msg("controllerStateBP")
   bp.activeLateralMode = "angle"
@@ -258,7 +321,7 @@ def feed(msgs: dict) -> None:
         sm.recv_time[service] = now
         sm.recv_frame[service] = sm.frame
     sm.frame += 1
-  sm.update = update  # ty: ignore[invalid-assignment]  # synthetic messages instead of sockets
+  sm.update = update  # synthetic messages instead of sockets
 
 
 def reset_theme_caches() -> None:
@@ -333,13 +396,11 @@ def main() -> None:
           rl.end_drawing()
 
     def pixel(x: float, y: float) -> tuple[int, int, int]:
-      """The drawn color at screen point (x, y), read back from the framebuffer before it's shown."""
-      rl.rl_draw_render_batch_active()  # flush the draws raylib still holds in its batch
-      img = rl.load_image_from_screen()
-      scale = img.width / rl.get_screen_width()  # the framebuffer can be larger (HiDPI)
-      c = rl.get_image_color(img, int(x * scale), int(y * scale))
-      rl.unload_image(img)
-      return c.r, c.g, c.b
+      """The drawn color at screen point (x, y), read from the software renderer's framebuffer before it's shown."""
+      screen = rl.cpu.screen()  # rows bottom up
+      scale = screen.shape[1] / gui_app.width  # the framebuffer can be larger (HiDPI)
+      r, g, b, _ = screen[screen.shape[0] - 1 - int(y * scale), int(x * scale)]
+      return int(r), int(g), int(b)
 
     def put(key: str, value) -> None:
       params.put(key, value, block=True)
@@ -354,12 +415,15 @@ def main() -> None:
       layout = MiciMainLayout()
       onroad_view = layout._car_onroad_layout
     gui_app.pop_widgets_to(layout, instant=True)  # skip onboarding
-    view_cls = type(onroad_view)
+    view_cls: type[Any] = type(onroad_view)  # either device's road view; the checks below use each one's own attributes
     print("onroad view", view_cls.__module__, view_cls.__name__)
 
     # COUNTED wraps go on after the main layout exists, so module-level draw_polygon imports are all loaded
     for spec in COUNTED[FAMILY]:
       wrap(*spec)
+    for modname, clsname, meth, label, draw_modname, draw_names in TORQUE_BAR_DRAWS[FAMILY]:
+      count_visible_draws(getattr(importlib.import_module(modname), clsname), meth, label,
+                          importlib.import_module(draw_modname), draw_names, calls)
     renderer_module = importlib.import_module(
       "openpilot.selfdrive.ui.bp.onroad.model_renderer_bp" if FAMILY == "tici"
       else "openpilot.selfdrive.ui.bp.mici.onroad.model_renderer_bp"
@@ -370,7 +434,7 @@ def main() -> None:
       if kwargs.get("gradient") is not None:
         calls["model path gradient"] += 1
       return renderer_draw_polygon(*args, **kwargs)
-    renderer_module.draw_polygon = model_path_polygon
+    renderer_module.draw_polygon = model_path_polygon  # ty: ignore[missing-attribute]  # counts the calls
     # polygons drawn by sunnypilot's lane-center line itself (BlendfulRenderer.draw returns early when lateral is off)
     from openpilot.selfdrive.ui.sunnypilot.onroad import blendful
     blendful_polygon = blendful.draw_polygon
@@ -389,12 +453,53 @@ def main() -> None:
         def counted_texture(*a, **k):
           calls["model source icon drawn"] += 1
           return draw_texture_ex(*a, **k)
-        rl.draw_texture_ex = counted_texture
+        rl.draw_texture_ex = counted_texture  # ty: ignore[invalid-assignment]  # counts the calls
         try:
           return draw_model_source(self, rect)
         finally:
           rl.draw_texture_ex = draw_texture_ex
       HudRenderer._draw_model_source = model_source
+
+      # what the longitudinal indicator really draws: its icons centered 46 px into the camera view (7.1's column;
+      # the frames draw the view at x 0), whether the white lead car is lit, the green car and bars, and whether the
+      # lit bars dim on one frame (the gas-override blink). Its clock steps 0.1875 s a frame, half the blink period, so
+      # the blink alternates frame to frame.
+      from openpilot.selfdrive.ui.bp.mici.onroad.long_indicator_bp import LongIndicatorBP
+      long_render = LongIndicatorBP._render
+
+      def long_indicator(self, rect):
+        draw_texture_ex, get_time = rl.draw_texture_ex, rl.get_time
+        self._frames_watched = getattr(self, "_frames_watched", 0) + 1
+        now = 0.01 + 0.1875 * self._frames_watched
+        (car, car_green), bars = self._txt_lead_car, self._txt_distance
+        white_bars, green_bars = {w.id for w, _ in bars}, {g.id for _, g in bars}
+        bar_alphas = []
+
+        def placed(texture, pos, rotation, scale, tint):
+          if tint.a > 0:
+            calls["long indicator drawn"] += 1
+            if abs(pos.x + texture.width / 2 - 46) > 1:
+              calls["long indicator off its column"] += 1
+            if texture.id == car.id and tint.a > 128:
+              calls["long indicator lead lit"] += 1
+            if texture.id == car_green.id:
+              calls["long indicator green car"] += 1
+            if texture.id in green_bars:
+              calls["long indicator green bars"] += 1
+            if texture.id in white_bars:
+              bar_alphas.append(tint.a)
+          return draw_texture_ex(texture, pos, rotation, scale, tint)
+        rl.draw_texture_ex = placed  # ty: ignore[invalid-assignment]  # watches the calls
+        rl.get_time = lambda: now  # ty: ignore[invalid-assignment]  # a fixed clock
+        try:
+          return long_render(self, rect)
+        finally:
+          rl.draw_texture_ex, rl.get_time = draw_texture_ex, get_time
+          if bar_alphas:
+            if max(bar_alphas) < 0.6 * getattr(self, "_bars_peak", 0):
+              calls["long indicator bars blinked"] += 1
+            self._bars_peak = max(bar_alphas)
+      LongIndicatorBP._render = long_indicator
 
     # Fake camera frames
     from msgq.visionipc import VisionIpcServer
@@ -431,7 +536,8 @@ def main() -> None:
         if opts.get("chestnut"):  # the chestnut is picked up when the car starts: pass through offroad first
           feed(build_messages({**opts, "started": False}))
           ui_state.update()
-        feed(build_messages(opts))
+        msgs = build_messages(opts)
+        feed(msgs)
         ui_state.update_params()
         view = view_cls()
         view.show_event()
@@ -440,9 +546,18 @@ def main() -> None:
         def probe_right_edge():  # 3 px inside the road view's right edge (left of the navigation panel when shown)
           content = view._content_rect
           probed.append(pixel(content.x + content.width - 3, content.y + content.height / 2))
+        if opts.get("set_speed_settled"):  # the set speed shows for 2.5 s after engaging and hides the indicator: skip that
+          view._hud_renderer.drawing_top_icons = lambda: False
         if opts.get("red_right_edge"):  # the edge pulses on a 3 s cycle: start it at its brightest (0.75 s in)
           view._blindspot_pulse_start_time = time.monotonic() - 0.75
-        draw(view, FRAMES, send_frame, probe_right_edge if opts.get("red_right_edge") else None)
+        frame = [0]
+
+        def before_frame():
+          frame[0] += 1
+          if opts.get("personality_change") and frame[0] == 4:  # aggressive (one bar) to relaxed (three)
+            msgs["selfdriveState"].selfdriveState.personality = "relaxed"
+          send_frame()
+        draw(view, FRAMES, before_frame, probe_right_edge if opts.get("red_right_edge") else None)
         view.hide_event()
         for r, g, b in probed:
           calls[f"right edge rgb {r},{g},{b}"] += 1
@@ -486,7 +601,7 @@ def main() -> None:
             return positions[0]
 
           view.show_event()
-          rl.draw_texture_pro = capture
+          rl.draw_texture_pro = capture  # ty: ignore[invalid-assignment]  # records where the glyph lands
           try:
             start_x = sample_position(FRAMES)
             lead.yRel = -2.0
@@ -548,10 +663,11 @@ def main() -> None:
       wrap("bluepilot.ui.widgets.debug.other_debug_panel", "DebugDataCard", "_render")
       attempt("onroad/controls debug panel", debug_panel)
 
-    if FAMILY == "mici":  # the main scroller's pages: BluePilot's Driving Models page right of home, home still second
+    if FAMILY == "mici":  # the main scroller's pages: BluePilot's Driving Models page right of home (alerts open on top now)
       def page_order():
+        assert isinstance(layout, MiciMainLayout)
         names = [type(item).__name__ for item in layout._scroller.items]
-        expected = [type(w).__name__ for w in (layout._alerts_layout, layout._home_layout, layout._models_page,
+        expected = [type(w).__name__ for w in (layout._home_layout, layout._models_page,
                                                layout._car_onroad_layout, layout._body_onroad_layout)]
         if names != expected:
           raise AssertionError(f"pages {names}, expected {expected}")
@@ -612,6 +728,30 @@ def main() -> None:
   # and raylib's close_window log (flushed C stdout) would land on the same line
   print("RESULTS " + json.dumps(results), flush=True)
   rl.close_window()
+
+
+def count_visible_draws(owner, meth: str, label: str, module, names, calls) -> None:
+  """While owner.meth runs, count `label` for each call to one of `names` on `module` with a visible color (alpha > 0)."""
+  original = getattr(owner, meth)
+
+  def watched(*a, **k):
+    saved = {n: getattr(module, n) for n in names}
+
+    def watch(f):
+      def draw(*da, **dk):
+        colors = [c for v in (*da, *dk.values()) for c in (getattr(v, "colors", None) or [v])]  # a Gradient's too
+        if any(getattr(c, "a", 0) > 0 for c in colors):
+          calls[label] += 1
+        return f(*da, **dk)
+      return draw
+    for n, f in saved.items():
+      setattr(module, n, watch(f))
+    try:
+      return original(*a, **k)
+    finally:
+      for n, f in saved.items():
+        setattr(module, n, f)
+  setattr(owner, meth, watched)
 
 
 def jetlink_status(phase: str, **fields):
@@ -740,8 +880,8 @@ def draw_tici_settings(layout, draw, attempt, calls) -> None:
     try:
       params.put(size_key, 1, block=True)
       params.put_bool(enabled_key, True, block=True)
-      layout.open_settings(PanelType.BLUEPILOT)
-      page = settings._panels[PanelType.BLUEPILOT].instance
+      layout.open_settings(PanelType["BLUEPILOT"])
+      page = settings._panels[PanelType["BLUEPILOT"]].instance
       selector = page._radar_overlay_size_btn.action_item
       draw(selector, 1)
       pos = MousePos(selector.rect.x + selector.button_width / 2, selector.rect.y + selector.rect.height / 2)
@@ -754,14 +894,14 @@ def draw_tici_settings(layout, draw, attempt, calls) -> None:
         draw(selector, 1)
       finally:
         gui_app.mouse_events.clear()
-      assert selector.get_selected_button() == 0, "tapping Small did not select it"
+      assert selector.selected_button == 0, "tapping Small did not select it"
       deadline = time.monotonic() + 1
       while params.get(size_key) != 0:
         assert time.monotonic() < deadline, "Small was not saved"
         time.sleep(0.01)
       layout.open_settings(PanelType.DEVICE)
-      layout.open_settings(PanelType.BLUEPILOT)
-      assert selector.get_selected_button() == 0, f"reopening showed size index {selector.get_selected_button()}, expected Small (0)"
+      layout.open_settings(PanelType["BLUEPILOT"])
+      assert selector.selected_button == 0, f"reopening showed size index {selector.selected_button}, expected Small (0)"
     finally:
       for key, previous in ((size_key, previous_size), (enabled_key, previous_enabled)):
         if previous is None:
@@ -819,7 +959,7 @@ def draw_mici_settings(layout, draw, attempt) -> None:
       else:
         item._handle_mouse_release(rl.Vector2(0, 0))
     finally:
-      gui_app.push_widget = real_push  # ty: ignore[invalid-assignment]
+      gui_app.push_widget = real_push
     return pushed
 
   def visit(widget, path: str, press_all: bool, depth: int = 0) -> None:
