@@ -97,13 +97,13 @@ Use the existing branch names for automated sync and release rehearsals.
 ## Release milestones
 
 Use a GitHub milestone for each planned major or minor build, named for the release version, such as
-`BluePilot 7.2.0` or `BluePilot 8.0.0`. Assign it to PRs intended for that build. Link related component
-PRs and the pins that bring them into BluePilot. Keep future-build changes on topic branches until they
-belong in the next release scope.
+`BluePilot 7.2.0` or `BluePilot 8.0.0`. Assign issues and PRs to a milestone once they are planned for
+that release. Link related component PRs and the pins that bring them into BluePilot. Keep future-build
+changes on topic branches until they belong in the next release scope.
 
-Use the [BluePilot Development project](https://github.com/orgs/BluePilotDev/projects/2) to track the owners,
-status, and blockers for public release work. Add the milestone's issues and PRs to the project and use its
-saved milestone view. The milestone records the intended release scope.
+Use the [BluePilot Development project](https://github.com/orgs/BluePilotDev/projects/2) for public work
+that needs coordination around ownership, progress, or blockers. When a tracked item has a release
+milestone, use the matching saved view. The milestone records the intended release scope.
 
 Before tagging, the release maintainer reviews the exact `bp-dev` candidate against the previous release.
 Check that the required milestone PRs are present and account for upstream syncs, dependency pin changes,
@@ -283,7 +283,8 @@ When a mistake repeats, add its row here, and add a check for it if one can be w
 
 Before marking a PR ready, verify the owning repository, target branch, topic branch prefix, and validation
 notes. For release integration, check that the issue and related PR titles use matching release and area
-tags, that the milestone is correct, and that the items appear in the matching Project view.
+tags and that scheduled work has the right milestone. Check Project assignment when the work needs
+coordination, including cross-repo changes or QA handoffs.
 
 Reviewers check these conventions before approval. Maintainers can correct titles, milestones, and Project
 tracking, or ask the author to fix the branch, scope, or validation evidence.
