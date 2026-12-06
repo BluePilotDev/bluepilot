@@ -632,7 +632,7 @@ struct ControllerStateBP @0xcd96dafb67a082d0 {
   bmsRainbowLaneLines @16 :Bool;  # BPRainbowLines
   bmsShowBlindspotOverlay @17 :Bool;  # ShowBlindspotOverlay
   bmsShowBrakeStatus @18 :Bool;  # ShowBrakeStatus
-  bmsShowConfidenceBall @19 :Bool;  # BPShowConfidenceBall (TICI only)
+  bmsShowConfidenceBall @19 :Bool;  # BPShowConfidenceBall (both devices)
   bmsAnimateSteeringWheel @20 :Bool;  # BPAnimateSteeringWheel
   bmsWheelIconStyle @21 :UInt8;  # BPSteeringWheelIconStyle: 0=Comma 4, 1=Comma 3x
   bmsShowRadarLeadOverlay @22 :Bool;  # FordPrefShowRadarLeadOverlay
