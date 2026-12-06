@@ -65,8 +65,9 @@ class TestUiFrames(unittest.TestCase):
 
   # theme pack cases: one per folder in openpilot/selfdrive/assets/bp_themes (11), plus any user packs in /data/bp_themes
   def test_tici_onroad(self):
-    # onroad_cases: 42 3X-only + 21 shared + 11 theme packs; vision overlay motion, main layout, controls debug panel
-    self._check("tici", "onroad/", 42 + 21 + 11 + 3)
+    # onroad_cases: 42 3X-only + 23 shared (with the path-angle badge, on and steering) + 11 theme packs; vision overlay
+    # motion, main layout, controls debug panel
+    self._check("tici", "onroad/", 42 + 23 + 11 + 3)
 
   def test_tici_settings(self):
     # One per settings panel, radar overlay size, Lanefull locked, Big Model states, the Software panel states and history,
@@ -78,8 +79,9 @@ class TestUiFrames(unittest.TestCase):
     self._check("tici", "settings/big model, ", 18)
 
   def test_mici_onroad(self):
-    # onroad_cases: 31 comma four-only (8 of them the Dashboard theme) + 21 shared + 11 theme packs; main layout
-    self._check("mici", "onroad/", 31 + 21 + 11 + 1)
+    # onroad_cases: 31 comma four-only (8 of them the Dashboard theme) + 23 shared (with the path-angle badge, on and
+    # steering) + 11 theme packs; main layout
+    self._check("mici", "onroad/", 31 + 23 + 11 + 1)
 
   def test_mici_settings(self):
     # the Lateral page's three sunnypilot lane change rows add a press each; the Ford lateral adds five: presses on

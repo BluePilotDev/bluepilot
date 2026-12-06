@@ -307,6 +307,8 @@ def onroad_cases(family: str, theme_packs: list[str]) -> list[tuple[str, dict, d
     ("wheel comma 3X, animated", {"BPSteeringWheelIconStyle": 1, "BPAnimateSteeringWheel": True}, {}, model + hud),
     ("wheel comma 3X, still", {"BPSteeringWheelIconStyle": 1, "BPAnimateSteeringWheel": False}, {}, model + hud),
     ("lateral mode letter", {"BpShowLateralControl": True}, {}, model + hud),
+    ("lateral mode, path angle on", {"BpShowLateralControl": True}, {"path_angle": 0.0}, model + hud),
+    ("lateral mode, path angle steering", {"BpShowLateralControl": True}, {"path_angle": 0.05}, model + hud),
     ("disengaged, not engageable", {}, {"engaged": False}, hud),
     ("MADS, beam", {}, {"engaged": False, "mads": True}, hud + ["ConfidenceBallBP.draw_mads_beam"]),
     ("MADS, no beam", {"BPShowMadsBeam": False}, {"engaged": False, "mads": True}, hud + ["!ConfidenceBallBP.draw_mads_beam"]),
@@ -449,6 +451,10 @@ def build_messages(opts: dict) -> dict:
 
   bp = msg("controllerStateBP")
   bp.activeLateralMode = "angle"
+  if opts.get("path_angle") is not None:  # BluePilot's controller, path angle on, adding this much (rad)
+    bp.activeLateralMode = "curvature"
+    bp.lateral.pathAngleEnabled = True
+    bp.lateral.pathAngle = opts["path_angle"]
   csbp = msg("carStateBP")
   csbp.brakeLightStatus.dataAvailable = True
   csbp.brakeLightStatus.brakeLightsOn = bool(opts.get("brakes"))
