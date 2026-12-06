@@ -5,6 +5,7 @@ import threading
 from collections.abc import Callable
 
 from openpilot.bluepilot.system.car_gps_bp import car_gps_supported
+from openpilot.bluepilot.system.ford_reads import runner as module_read
 from openpilot.bluepilot.system.fw_status import report as fw_status_report
 from openpilot.common.params import Params
 from openpilot.selfdrive.ui.bp.mici.widgets.button_bp import BigButtonBP, BigParamControlBP
@@ -56,6 +57,13 @@ class VehicleLayoutMici(NavScroller):
     self.fw_report_btn.set_enabled(lambda: self._fw_report_thread is None)
     self.fw_report_btn.set_visible(self._is_ford)
 
+    self.module_read_btn = BigButtonBP(tr(module_read.TITLE), tr("Park, ignition on, engine off"))
+    self.module_read_btn.set_click_callback(self._read_vehicle_modules)
+    self.module_read_btn.set_long_press_callback(
+      lambda: gui_app.push_widget(SettingDescriptionDialog(
+        tr(module_read.TITLE), f"{tr(module_read.DESCRIPTION)} {module_read.last_read_text()}")))
+    self.module_read_btn.set_visible(self._is_ford)
+
     self._scroller.add_widgets([
       self.show_hands_free_ui,
       self.lane_change_cluster,
@@ -63,6 +71,7 @@ class VehicleLayoutMici(NavScroller):
       self.car_gps,
       self.vbatt_pause_charging,
       self.fw_report_btn,
+      self.module_read_btn,
     ])
 
     self._refresh_toggles = (
@@ -92,6 +101,24 @@ class VehicleLayoutMici(NavScroller):
     ui_state.update_params()
     for key, item in self._refresh_toggles:
       item.set_checked(ui_state.params.get_bool(key))
+
+  def _read_vehicle_modules(self):
+    from openpilot.selfdrive.ui.bp.lib.ford_module_read import blocker
+
+    def check():
+      reason = blocker()
+      if reason is not None:
+        gui_app.push_widget(SettingDescriptionDialog(tr(module_read.TITLE), tr(reason)))
+      return reason is None
+
+    def confirm():
+      if check():
+        module_read.launch()
+
+    if check():
+      gui_app.push_widget(BigConfirmationDialog(f"{tr('slide to read')}\n{tr('and reboot')}",
+                                                gui_app.texture("icons_mici/settings/device/reboot.png", 64, 64),
+                                                confirm_callback=confirm))
 
   def _report_fw_status(self):
     """Confirm, then send on a thread; _update_state opens the outcome's dialog."""
