@@ -121,6 +121,17 @@ class TestUpdateNotes(unittest.TestCase):
       self.assertEqual(un.load(new, cur, "", "21.0").agnos_to, "")  # already running it
       self.assertEqual(un.load(new, cur, "", "").agnos_to, "")      # unknown: no flash claimed
 
+  def test_read_installed_release_uses_the_exact_version(self):
+    with tempfile.TemporaryDirectory() as root:
+      self.assertIsNone(un.read_bp_release(root, "8.0.2"))
+      write(root, {"BP_CHANGES.json": json.dumps(CHANGES)})
+      release = un.read_bp_release(root, "8.0.2")
+      self.assertIsNotNone(release)
+      assert release is not None
+      self.assertEqual((release.version, release.agnos), ("8.0.2", "21.0"))
+      self.assertEqual(release.sections[0].items[0].text, "Two")
+      self.assertIsNone(un.read_bp_release(root, "8.0.9"))
+
   def test_load_missing_build_uses_updateds_notes(self):
     stock = parse_markdown(SP_NEW.split("\n\n", 1)[0])  # what updated puts in UpdaterNewReleaseNotes
     n = un.load("/nonexistent/finalized", "/nonexistent/cur", "abc", "20.6", stock)

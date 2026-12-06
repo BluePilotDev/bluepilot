@@ -16,7 +16,7 @@ import unittest
 
 CHILD = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ui_frames_child.py")
 NO_WINDOW = 77
-UPDATER_STATES = 10
+UPDATER_STATES = 11
 SOFTWARE_HISTORY = 3  # the 3X Software panel's Refresh, and its full history full and empty (draw_tici_software_history)
 COMMA_UTILITY_STATES = 4
 
@@ -80,8 +80,7 @@ class TestUiFrames(unittest.TestCase):
 
   def test_mici_settings(self):
     # Firmware Status adds the button press and the confirmation dialog to the settings walk.
-    # Read Vehicle Modules adds the button press and three cases for the parked-state notice.
-    self._check("mici", "settings/", 102 + 9 + 3 + 4 + UPDATER_STATES + COMMA_UTILITY_STATES)
+    self._check("mici", "settings/", 102 + 9 + 3 + UPDATER_STATES + COMMA_UTILITY_STATES)
 
   def test_comma_utility_drawn_in_each_download_state(self):
     for family in ("tici", "mici"):
@@ -109,8 +108,8 @@ class TestUiFrames(unittest.TestCase):
 
   def test_tici_update_view(self):
     # a release (each of its three tabs), a dev build (BluePilot and SP tabs), a build it can't read, while it reads,
-    # the home opening it, and install availability on tap
-    self._check("tici", "home/update view", 3 + 2 + 1 + 1 + 1 + 1)
+    # opening from home, the install guard, fullscreen expansion, and installed release changes
+    self._check("tici", "home/update view", 3 + 2 + 1 + 1 + 1 + 1 + 1 + 1)
 
   def test_tici_bluepilot_settings_page_drawn_with_sections_open(self):
     calls = self._results("tici")["settings/BLUEPILOT"]["calls"]

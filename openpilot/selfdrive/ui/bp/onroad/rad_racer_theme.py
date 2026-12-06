@@ -220,12 +220,22 @@ class RadRacerTheme:
   # Foreground: lead car sprites + ego car (drawn after the model road)
   # ------------------------------------------------------------------
 
-  def _ego_path_center_x(self, model_renderer) -> float | None:
-    """Horizontal center of the planned path at the near (bottom) edge of the ribbon."""
+  def _ego_path_center_x(self, model_renderer, row: float) -> float | None:
+    """Horizontal center of the planned path ribbon at screen row `row` (the ego car's bottom edge).
+
+    Not at the ribbon's nearest point: the projection keeps points up to 500 px outside the screen, so on the comma four
+    that point sat about 300 px below the screen, where any sideways offset of the path (Camera Offset, the device
+    mount) is magnified. The car then sat to one side of the road it drives on, 25 px for a 10 cm offset.
+    """
     pts = model_renderer._path.projected_points
     if pts.size == 0 or len(pts) < 4:
       return None
-    return float((pts[0][0] + pts[-1][0]) / 2.0)
+    n = len(pts) // 2
+    left, right = pts[:n], pts[n:][::-1]  # the left edge near to far, then the right edge back from far to near
+    center_x = (left[:, 0] + right[:, 0]) / 2.0
+    center_y = (left[:, 1] + right[:, 1]) / 2.0
+    order = np.argsort(center_y)
+    return float(np.interp(row, center_y[order], center_x[order]))  # past either end: that end's center
 
   def render_foreground(self, rect: rl.Rectangle, model_renderer, cluster_top: float):
     self._ensure_loaded()
@@ -233,10 +243,10 @@ class RadRacerTheme:
 
     ego_w = self._ego_tex.width * self.EGO_CAR_PX
     ego_h = self._ego_tex.height * self.EGO_CAR_PX
-    ego_cx = self._ego_path_center_x(model_renderer)
+    ego_top = cluster_top - ego_h - self.EGO_CLUSTER_PAD
+    ego_cx = self._ego_path_center_x(model_renderer, ego_top + ego_h)
     if ego_cx is None:
       ego_cx = rect.x + rect.width / 2
-    ego_top = cluster_top - ego_h - self.EGO_CLUSTER_PAD
     max_lead_bottom = ego_top - self.LEAD_EGO_GAP
 
     # Ego car first so lead sprites always paint on top when close

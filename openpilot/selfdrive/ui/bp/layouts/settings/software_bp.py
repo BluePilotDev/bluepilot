@@ -1,13 +1,8 @@
 """
 BluePilot: the comma 3X Software panel, drawn as cards.
 
-Left: the updater's state (what it is doing, with the step's progress, or how this build stands), with the one action
-that fits (check, download, install and reboot), and beside Download or Install a Refresh that checks origin again;
-under it the details (version, branch, commit, origin against this
-build, last and next check, failures, AGNOS, whether the updater runs). Right: the history (updates found, downloaded,
-installed, failures and recoveries, a local build kept, a leftover updater stopped; a tap opens all of it, full
-screen), and the panel's other actions:
-branch, restart the updater, what's new, uninstall, and (with advanced controls shown) turning updates off or on.
+Left: update status, progress and actions, with the installed build and check details below. Right: a preview of
+recent events that opens full history, followed by branch, restart, release notes, utility and uninstall actions.
 
 It subclasses sunnypilot's panel and keeps its flows (the branch picker, Disable Updates with its reboot prompt,
 upstream's uninstall prompt); it only draws them differently. What it shows is updater_view.panel_view, read once a
@@ -26,11 +21,11 @@ from openpilot.selfdrive.ui.bp.lib import updater_view as uv
 from openpilot.selfdrive.ui.bp.layouts.settings.updater_history import UpdaterHistoryDialog
 from openpilot.selfdrive.ui.bp.lib.comma_utility import DownloadState, comma_utility
 from openpilot.selfdrive.ui.bp.lib.driving_models_draw import fit, tint
+from openpilot.selfdrive.ui.bp.lib.updater_draw import TONES, draw_badge
 from openpilot.selfdrive.ui.bp.lib.updater_reader import UpdaterReader
-from openpilot.selfdrive.ui.layouts.settings.software import time_ago
 from openpilot.selfdrive.ui.sunnypilot.layouts.settings.software import SoftwareLayoutSP
 from openpilot.selfdrive.ui.ui_state import ui_state
-from openpilot.system.ui.lib.application import FontWeight, MousePos, gui_app
+from openpilot.system.ui.lib.application import FONT_SCALE, FontWeight, MousePos, gui_app
 from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.lib.wrap_text import wrap_text
@@ -45,30 +40,26 @@ BUTTON_DOWN = rl.Color(255, 255, 255, 40)
 BUTTON_LINE = rl.Color(255, 255, 255, 40)
 DIM = rl.Color(150, 150, 150, 255)
 MUTED = rl.Color(200, 200, 200, 255)
-TONES = {
-  hc.GOOD: rl.Color(80, 211, 50, 255),
-  hc.INFO: BPColors.ACCENT,
-  hc.WORK: rl.Color(255, 176, 32, 255),
-  hc.BAD: rl.Color(234, 70, 70, 255),
-  hc.IDLE: rl.Color(170, 170, 170, 255),
-}
 
 GAP = 24
 PAD = 36
 RADIUS = 28
 SIDE_W = 600                # the right column: history, then the actions
-TITLE_SIZE = 64
 HEADER_SIZE = 48
+BADGE_SIZE, BADGE_H = 50, 76
 TEXT_SIZE = 42
-LABEL_SIZE = 40
+LABEL_SIZE = 36
 VALUE_SIZE = 44
 BUTTON_SIZE = 44
+ACTION_SIZE = 38
 MAIN_BUTTON_W, BUTTON_H = 420, 100
 CHECK_BUTTON_W = 300        # Refresh, beside Download or Install
+BUTTON_PAD_X, BUTTON_PAD_Y = 20, 10
 ACTION_H, ACTION_GAP = 96, 16
 BAR_H = 16
-CELL_H = 104
 HISTORY_ROW_H = 112
+HISTORY_BADGE_H = 58
+HISTORY_LINK_H = 78
 SWEEP_S = 1.6
 UPDATED_TIMEOUT = 10.0      # as upstream's panel: how long a press waits for updated to answer
 STOCK_TITLE = "openpilot.system.updated.updated"
@@ -105,6 +96,32 @@ def _bar(rect: rl.Rectangle, fraction: float | None, color: rl.Color) -> None:
     _card(rl.Rectangle(rect.x, rect.y, max(rect.height, rect.width * fraction), rect.height), color, rect.height / 2)
 
 
+def _draw_button_label(rect: rl.Rectangle, label: str, color: rl.Color, size: int = BUTTON_SIZE,
+                       weight: FontWeight = FontWeight.BOLD) -> None:
+  font = _font(weight)
+  width = rect.width - 2 * BUTTON_PAD_X
+  height = rect.height - 2 * BUTTON_PAD_Y
+  if not label or width <= 0 or height <= 0:
+    return
+
+  measured = measure_text_cached(font, label, size)
+  if measured.x <= width and measured.y <= height:
+    lines = [label]
+  else:
+    # Leave room for two lines and step down only as far as the translated label needs.
+    size = max(1, min(size, int(height / (2 * FONT_SCALE))))
+    lines = wrap_text(font, label, size, width)
+    while len(lines) > 2 and size > 1:
+      size -= 1
+      lines = wrap_text(font, label, size, width)
+
+  line_h = size * FONT_SCALE
+  center_y = rect.y + (rect.height - (len(lines) - 1) * line_h) / 2
+  for i, line in enumerate(lines):
+    measured = measure_text_cached(font, line, size)
+    _text(line, rect.x + (rect.width - measured.x) / 2, center_y + i * line_h - measured.y / 2, size, color, weight)
+
+
 class SoftwareLayoutBP(SoftwareLayoutSP):
   def __init__(self):
     super().__init__()
@@ -136,7 +153,8 @@ class SoftwareLayoutBP(SoftwareLayoutSP):
     self._advanced = ui_state.params.get_bool("ShowAdvancedControls")
     p = self._reader.params
     self.disable_updates_toggle.action_item.set_state(p.disabled)
-    self._view = self._reader.view(self._waiting(), time_ago(p.last_update), onroad=ui_state.is_onroad())
+    now = st.wall_time()
+    self._view = self._reader.view(self._waiting(), uv.last_check(p.last_update, now), onroad=ui_state.is_onroad(), now=now)
 
   # -- actions ------------------------------------------------------------------------------------------------------
 
@@ -202,9 +220,9 @@ class SoftwareLayoutBP(SoftwareLayoutSP):
       actions.append((UPDATES, tr("Updates On") if self._reader.params.disabled else tr("Updates Off"),
                       self._toggle_updates, offroad))
     utility_label = {
-      DownloadState.READY: tr("Comma Utility"),
-      DownloadState.DOWNLOADING: tr("Downloading…"),
-      DownloadState.SAVED: tr("Saved to /data"),
+      DownloadState.READY: tr("Utilities"),
+      DownloadState.DOWNLOADING: tr("Saving..."),
+      DownloadState.SAVED: tr("Saved"),
       DownloadState.FAILED: tr("Retry Utility"),
     }[comma_utility.state]
     actions.append((COMMA_UTILITY, utility_label, comma_utility.start, comma_utility.can_start()))
@@ -228,8 +246,29 @@ class SoftwareLayoutBP(SoftwareLayoutSP):
     self._targets = []
     side_w = min(SIDE_W, rect.width * 0.4)
     left_w = rect.width - side_w - GAP
-    hero_h = PAD + TITLE_SIZE + 14 + TEXT_SIZE + 26 + BUTTON_H + PAD
-    self._draw_hero(rl.Rectangle(rect.x, rect.y, left_w, hero_h))
+    v = self._view
+    content_w = left_w - 2 * PAD
+    bold = _font(FontWeight.BOLD)
+    action_w = math.ceil(measure_text_cached(bold, tr(v.action_text), BUTTON_SIZE).x) + 2 * BUTTON_PAD_X
+    main_room = content_w
+    check_w = 0.0
+    if v.check_text:
+      wanted = math.ceil(measure_text_cached(bold, tr(v.check_text), BUTTON_SIZE).x) + 2 * BUTTON_PAD_X
+      check_w = min(max(CHECK_BUTTON_W, wanted), (content_w - GAP) / 2)
+      main_room -= check_w + GAP
+    button_w = min(max(MAIN_BUTTON_W, action_w), main_room)
+    badge_w = measure_text_cached(_font(FontWeight.SEMI_BOLD), tr(v.title), BADGE_SIZE).x + BADGE_SIZE
+    inline = bool(v.action_text and not (v.detail or v.progress or v.check_text)
+                  and content_w >= button_w + GAP + badge_w)
+    hero_h = 2 * PAD + BADGE_H
+    if inline:
+      hero_h = 2 * PAD + BUTTON_H
+    else:
+      if v.detail:
+        hero_h += GAP + TEXT_SIZE * FONT_SCALE
+      if v.action_text or v.progress is not None:
+        hero_h += GAP + BUTTON_H
+    self._draw_hero(rl.Rectangle(rect.x, rect.y, left_w, hero_h), button_w, check_w, inline)
     self._draw_facts(rl.Rectangle(rect.x, rect.y + hero_h + GAP, left_w, rect.height - hero_h - GAP))
 
     actions = self._actions()
@@ -239,26 +278,26 @@ class SoftwareLayoutBP(SoftwareLayoutSP):
     self._draw_history(rl.Rectangle(side_x, rect.y, side_w, rect.height - actions_h - GAP))
     self._draw_actions(actions, rl.Rectangle(side_x, rect.y + rect.height - actions_h, side_w, actions_h))
 
-  def _draw_hero(self, rect: rl.Rectangle) -> None:
+  def _draw_hero(self, rect: rl.Rectangle, button_w: float, check_w: float, inline: bool) -> None:
     v = self._view
     _card(rect)
     tone = TONES[v.tone]
     x, w = rect.x + PAD, rect.width - 2 * PAD
     y = rect.y + PAD
-    rl.draw_circle(int(x + 14), int(y + TITLE_SIZE / 2 + 2), 14, tone)
-    title_x = x + 46
-    _text(fit(_font(FontWeight.BOLD), tr(v.title), TITLE_SIZE, w - 46), title_x, y, TITLE_SIZE, rl.WHITE, FontWeight.BOLD)
-    y += TITLE_SIZE + 14
+    badge_y = y + (BUTTON_H - BADGE_H) / 2 if inline else y
+    badge_w = w - button_w - GAP if inline else w
+    draw_badge(tr(v.title), v.tone, rl.Rectangle(x, badge_y, badge_w, BADGE_H), BADGE_SIZE)
+    y += BADGE_H + GAP
     if v.detail:
       detail = fit(_font(), tr(v.detail), TEXT_SIZE, w)
       _text(detail, x, y, TEXT_SIZE, TONES[hc.BAD] if v.tone == hc.BAD else MUTED)
       if v.error:
-        self._targets.append(("error", rl.Rectangle(x, y - 10, w, TEXT_SIZE + 20), self._error))
+        self._targets.append(("error", rl.Rectangle(x, y - 10, w, TEXT_SIZE * FONT_SCALE + 20), self._error))
 
     # the bottom row: the step's progress on the left, the action on the right. While the updater works there is
     # nothing to press: the progress takes the row
     by = rect.y + rect.height - PAD - BUTTON_H
-    button = rl.Rectangle(rect.x + rect.width - PAD - MAIN_BUTTON_W, by, MAIN_BUTTON_W, BUTTON_H)
+    button = rl.Rectangle(x + w - button_w, by, button_w, BUTTON_H)
     busy = v.progress is not None and not v.action_enabled
     left_w = w if busy else button.x - GAP - x
     if v.progress is not None:
@@ -268,17 +307,14 @@ class SoftwareLayoutBP(SoftwareLayoutSP):
     if v.action_text and not busy:
       self._draw_main_button(button)
     if v.check_text and not busy:
-      self._draw_check_button(rl.Rectangle(button.x - GAP - CHECK_BUTTON_W, by, CHECK_BUTTON_W, BUTTON_H))
+      self._draw_check_button(rl.Rectangle(button.x - GAP - check_w, by, check_w, BUTTON_H))
 
   def _draw_check_button(self, b: rl.Rectangle) -> None:
     v = self._view
     pressed = v.check_enabled and self._down(b)
     _card(b, BUTTON_DOWN if pressed else BUTTON, 24)
     rl.draw_rectangle_rounded_lines_ex(b, _roundness(b, 24), 12, 2, BUTTON_LINE)
-    label = fit(_font(FontWeight.BOLD), tr(v.check_text), BUTTON_SIZE, b.width - 32)
-    size = measure_text_cached(_font(FontWeight.BOLD), label, BUTTON_SIZE)
-    _text(label, b.x + (b.width - size.x) / 2, b.y + (b.height - size.y) / 2, BUTTON_SIZE,
-          rl.WHITE if v.check_enabled else DIM, FontWeight.BOLD)
+    _draw_button_label(b, tr(v.check_text), rl.WHITE if v.check_enabled else DIM)
     if v.check_enabled:
       self._targets.append((CHECK, b, self._check))
 
@@ -292,57 +328,60 @@ class SoftwareLayoutBP(SoftwareLayoutSP):
     else:
       _card(b, BUTTON_DOWN if pressed else BUTTON, 24)
       rl.draw_rectangle_rounded_lines_ex(b, _roundness(b, 24), 12, 2, BUTTON_LINE)
-    label = fit(_font(FontWeight.BOLD), tr(v.action_text), BUTTON_SIZE, b.width - 40)
-    size = measure_text_cached(_font(FontWeight.BOLD), label, BUTTON_SIZE)
-    _text(label, b.x + (b.width - size.x) / 2, b.y + (b.height - size.y) / 2, BUTTON_SIZE,
-          rl.WHITE if v.action_enabled else DIM, FontWeight.BOLD)
+    _draw_button_label(b, tr(v.action_text), rl.WHITE if v.action_enabled else DIM)
     if v.action_enabled:
       self._targets.append(("main", b, self._main_action))
 
   def _draw_facts(self, rect: rl.Rectangle) -> None:
     _card(rect)
     x, y = rect.x + PAD, rect.y + PAD
-    _text(tr("Details"), x, y, HEADER_SIZE, rl.WHITE, FontWeight.BOLD)
-    y += HEADER_SIZE + 24
-    facts = self._view.facts
-    col_w = (rect.width - 2 * PAD - GAP) / 2
+    w = rect.width - 2 * PAD
+    installed, branch, *facts = self._view.facts
+    _text(tr(installed.label), x, y, LABEL_SIZE, DIM)
+    y += LABEL_SIZE * FONT_SCALE + 4
+    _text(fit(_font(FontWeight.SEMI_BOLD), installed.value, HEADER_SIZE, w), x, y, HEADER_SIZE, rl.WHITE,
+          FontWeight.SEMI_BOLD)
+    y += HEADER_SIZE * FONT_SCALE + 4
+    _text(fit(_font(), branch.value, TEXT_SIZE, w), x, y, TEXT_SIZE, MUTED)
+    y += TEXT_SIZE * FONT_SCALE + GAP
+    rl.draw_line_ex(rl.Vector2(x, y), rl.Vector2(x + w, y), 2, TRACK)
+    y += GAP
+    col_w = (w - GAP) / 2
     rows = math.ceil(len(facts) / 2)
-    cell_h = min(CELL_H, (rect.y + rect.height - PAD - y) / max(rows, 1))
+    cell_h = min(126, (rect.y + rect.height - PAD - y) / max(rows, 1))
+    value_size = min(VALUE_SIZE, max(1, int((cell_h - 4) / FONT_SCALE) - LABEL_SIZE))
     for i, fact in enumerate(facts):
       cx = x + (i % 2) * (col_w + GAP)
       cy = y + (i // 2) * cell_h
       _text(fit(_font(), tr(fact.label), LABEL_SIZE, col_w), cx, cy, LABEL_SIZE, DIM)
       color = rl.WHITE if fact.tone == hc.IDLE else TONES[fact.tone]
-      _text(fit(_font(FontWeight.SEMI_BOLD), fact.value, VALUE_SIZE, col_w), cx, cy + LABEL_SIZE + 6, VALUE_SIZE, color,
-            FontWeight.SEMI_BOLD)
+      _text(fit(_font(FontWeight.SEMI_BOLD), fact.value, value_size, col_w), cx, cy + LABEL_SIZE * FONT_SCALE + 4,
+            value_size, color, FontWeight.SEMI_BOLD)
 
   def _draw_history(self, rect: rl.Rectangle) -> None:
     _card(rect)
     x, w = rect.x + PAD, rect.width - 2 * PAD
     y = rect.y + PAD
     _text(tr("History"), x, y, HEADER_SIZE, rl.WHITE, FontWeight.BOLD)
-    rows = self._view.history
-    if rows:
-      # the whole card opens the full history; the header says so
-      more = f"{tr('All')} {len(rows)}  >"
-      size = measure_text_cached(_font(FontWeight.SEMI_BOLD), more, LABEL_SIZE)
-      _text(more, x + w - size.x, y + (HEADER_SIZE - LABEL_SIZE) / 2, LABEL_SIZE,
-            BPColors.ACCENT if not self._down(rect) else MUTED, FontWeight.SEMI_BOLD)
-      self._targets.append((HISTORY, rect, self._history))
-    y += HEADER_SIZE + 24
+    rows = self._view.history[:3]
+    y += HEADER_SIZE * FONT_SCALE + GAP
     if not rows:
-      for i, line in enumerate(wrap_text(_font(), tr(uv.HISTORY_EMPTY), TEXT_SIZE, int(w))[:6]):
-        _text(line, x, y + i * (TEXT_SIZE + 10), TEXT_SIZE, DIM)
+      for i, line in enumerate(wrap_text(_font(), tr(uv.HISTORY_EMPTY), TEXT_SIZE, int(w))):
+        _text(line, x, y + i * TEXT_SIZE * FONT_SCALE, TEXT_SIZE, DIM)
       return
+    self._targets.append((HISTORY, rect, self._history))
+    link = rl.Rectangle(x, rect.y + rect.height - PAD - HISTORY_LINK_H, w, HISTORY_LINK_H)
+    _card(link, BUTTON_DOWN if self._down(rect) else BUTTON, 24)
+    label = fit(_font(FontWeight.SEMI_BOLD), tr("View history"), ACTION_SIZE, w - 32)
+    size = measure_text_cached(_font(FontWeight.SEMI_BOLD), label, ACTION_SIZE)
+    _text(label, x + (w - size.x) / 2, link.y + (link.height - size.y) / 2, ACTION_SIZE, BPColors.ACCENT,
+          FontWeight.SEMI_BOLD)
     for row in rows:
-      if y + HISTORY_ROW_H > rect.y + rect.height - PAD + 10:
+      if y + HISTORY_ROW_H > link.y:
         break
-      tone = TONES[row.tone]
-      rl.draw_circle(int(x + 9), int(y + VALUE_SIZE / 2 + 2), 9, tone)
-      _text(fit(_font(FontWeight.SEMI_BOLD), tr(row.title), VALUE_SIZE, w - 30), x + 30, y, VALUE_SIZE, rl.WHITE,
-            FontWeight.SEMI_BOLD)
-      sub = f"{row.when}, {row.detail}" if row.detail else row.when
-      _text(fit(_font(), sub, LABEL_SIZE, w - 30), x + 30, y + VALUE_SIZE + 6, LABEL_SIZE, DIM)
+      draw_badge(tr(row.title), row.tone, rl.Rectangle(x, y, w, HISTORY_BADGE_H), LABEL_SIZE)
+      sub = f"{row.commit}{uv.DETAIL_SEPARATOR}{row.when}" if row.commit else row.when
+      _text(fit(_font(), sub, LABEL_SIZE, w - LABEL_SIZE / 2), x + LABEL_SIZE / 2, y + HISTORY_BADGE_H, LABEL_SIZE, MUTED)
       y += HISTORY_ROW_H
 
   def _draw_actions(self, actions: list[tuple[str, str, Callable[[], None], bool]], rect: rl.Rectangle) -> None:
@@ -354,9 +393,7 @@ class SoftwareLayoutBP(SoftwareLayoutSP):
       pressed = enabled and self._down(b)
       _card(b, BUTTON_DOWN if pressed else (BUTTON if enabled else tint(rl.WHITE, 8)), 24)
       rl.draw_rectangle_rounded_lines_ex(b, _roundness(b, 24), 12, 2, BUTTON_LINE)
-      text = fit(_font(FontWeight.SEMI_BOLD), label, BUTTON_SIZE, b.width - 32)
-      size = measure_text_cached(_font(FontWeight.SEMI_BOLD), text, BUTTON_SIZE)
       color = (TONES[hc.BAD] if name == UNINSTALL else rl.WHITE) if enabled else DIM
-      _text(text, b.x + (b.width - size.x) / 2, b.y + (b.height - size.y) / 2, BUTTON_SIZE, color, FontWeight.SEMI_BOLD)
+      _draw_button_label(b, label, color, ACTION_SIZE, FontWeight.SEMI_BOLD)
       if enabled:
         self._targets.append((name, b, action))
