@@ -1,4 +1,5 @@
 import threading
+from collections.abc import Callable
 
 from openpilot.selfdrive.ui.bp.lib.bp_icon import bp_icon, bp_list_icon, list_icon
 from openpilot.common.params import Params
@@ -30,6 +31,7 @@ from openpilot.selfdrive.ui.bp.lib.custom_sound import get_custom_sound_selectio
 from openpilot.selfdrive.ui.bp.lib.model_path_color_bp import PARAM_KEY as MODEL_PATH_COLOR_PARAM, model_path_color_label
 from openpilot.selfdrive.ui.bp.widgets.model_path_color_dialog_bp import ModelPathColorDialogBP
 from openpilot.selfdrive.ui.bp.lib.blendful import blendful_running
+from openpilot.selfdrive.ui.bp.lib.vehicle_support import battery_supported, cluster_display_supported, power_flow_supported
 from opendbc.bluepilot_lateral.core.lateral_curv_ext import PrimaryLateralControl
 from openpilot.selfdrive.ui.bp.onroad.augmented_road_view_bp import GaugeStyle
 from openpilot.selfdrive.ui.bp.onroad.rendered_world import DRIVING_SCENE_RENDERED, DRIVING_SCENES_DRAWN, migrate_scenic_scene
@@ -84,6 +86,7 @@ class BluePilotLayout(Widget):
 
     # Initialize items
     self._section_headers: list[CollapsibleSectionHeader] = []
+    self._unsupported: set[str] = set()
     items = self._initialize_items()
     # Section cards: an open section's items grouped in one card, the whole header row tappable
     self._scroller = SectionScroller(items, line_separator=True)
@@ -138,17 +141,19 @@ class BluePilotLayout(Widget):
     # BlueCruise icon on dash toggle
     self._show_hands_free_ui = toggle_item(
       lambda: tr("Show BlueCruise UI on Cluster"),
-      lambda: tr("Display BlueCruise UI on the cluster for supported vehicles."),
+      self._vehicle_note("cluster", lambda: tr("Display BlueCruise UI on the cluster for supported vehicles.")),
       initial_state=self._safe_get_bool(self._params, "send_hands_free_cluster_msg"),
       callback=lambda state: self._toggle_callback(state, "send_hands_free_cluster_msg"),
-      icon=bp_list_icon("cluster")
+      icon=bp_list_icon("cluster"),
+      enabled=lambda: "cluster" not in self._unsupported,
     )
 
     # Lane changes on the cluster's BlueCruise lane-change display
     self._lane_change_cluster = toggle_item(
       lambda: tr("Show Lane Changes on Cluster"),
-      lambda: tr("Show the BlueCruise lane-change arrows and animation on the cluster while BluePilot steers. " +
-                 "Needs Show BlueCruise UI on Cluster. CAN FD Fords. Applies the next time the car starts."),
+      self._vehicle_note("cluster", lambda: tr("Show the BlueCruise lane-change arrows and animation on the cluster while " +
+                                               "BluePilot steers. Needs Show BlueCruise UI on Cluster. CAN FD Fords. Applies " +
+                                               "the next time the car starts.")),
       initial_state=self._safe_get_bool(self._params, "BPLaneChangeCluster"),
       callback=lambda state: self._toggle_callback(state, "BPLaneChangeCluster"),
       icon=bp_list_icon("lane_change")
@@ -461,19 +466,21 @@ class BluePilotLayout(Widget):
     # Hybrid battery status toggle
     self._show_hybrid_battery_status = toggle_item(
       lambda: tr("Show Hybrid/EV Battery Status"),
-      lambda: tr("Display hybrid battery gauge with SOC, voltage, and amps."),
+      self._vehicle_note("battery", lambda: tr("Display hybrid battery gauge with SOC, voltage, and amps.")),
       initial_state=self._safe_get_bool(self._params, "FordPrefHybridBatteryStatus"),
       callback=lambda state: self._toggle_callback(state, "FordPrefHybridBatteryStatus"),
-      icon=bp_list_icon("ev_battery")
+      icon=bp_list_icon("ev_battery"),
+      enabled=lambda: "battery" not in self._unsupported,
     )
 
     # Hybrid power flow toggle
     self._show_hybrid_power_flow = toggle_item(
       lambda: tr("Show Hybrid/EV Power Flow"),
-      lambda: tr("Display power flow gauge showing throttle demand and regenerative braking."),
+      self._vehicle_note("power_flow", lambda: tr("Display power flow gauge showing throttle demand and regenerative braking.")),
       initial_state=self._safe_get_bool(self._params, "FordPrefHybridPowerFlow"),
       callback=lambda state: self._toggle_callback(state, "FordPrefHybridPowerFlow"),
-      icon=bp_list_icon("power_flow")
+      icon=bp_list_icon("power_flow"),
+      enabled=lambda: "power_flow" not in self._unsupported,
     )
 
     # Hybrid drive gauge size selector (inline buttons: Small=1, Large=2)
@@ -492,7 +499,7 @@ class BluePilotLayout(Widget):
     # Map 1/2 to button index 0/1
     self._hybrid_gauge_size_btn = multiple_button_item(
       lambda: tr("Hybrid/EV Gauge Size"),
-      lambda: tr("Set the size of the battery and power flow gauges."),
+      self._vehicle_note("power_flow", lambda: tr("Set the size of the battery and power flow gauges.")),
       buttons=[lambda: tr("Small"), lambda: tr("Large")],
       button_width=225,
       callback=self._set_hybrid_gauge_size,
@@ -504,7 +511,8 @@ class BluePilotLayout(Widget):
     gauge_style_idx = GaugeStyle(self._params.get("FordPrefGaugeStyle", return_default=True) or 0)
     self._hybrid_gauge_style_btn = multiple_button_item(
       lambda: tr("Hybrid Gauge Style"),
-      lambda: tr("Flat: horizontal bar in shared container. Arched: arch above torque bar (older style)."),
+      self._vehicle_note("power_flow", lambda: tr("Flat: horizontal bar in shared container. Arched: arch above torque bar " +
+                                                  "(older style).")),
       buttons=[lambda: tr("Flat"), lambda: tr("Arched")],
       button_width=225,
       callback=self._set_hybrid_gauge_style,
@@ -990,6 +998,10 @@ class BluePilotLayout(Widget):
     )
     # End BluePilot
 
+  def _vehicle_note(self, kind: str, description: Callable[[], str]) -> Callable[[], str]:
+    """Explain where the last fingerprinted vehicle cannot use a setting."""
+    return lambda: f"{tr('Not supported on this vehicle.')} {description()}" if kind in self._unsupported else description()
+
   def _on_section_toggled(self, header: CollapsibleSectionHeader) -> None:
     """One section open at a time; bring the one just opened to the top of the list."""
     if not header.expanded:
@@ -1117,6 +1129,10 @@ class BluePilotLayout(Widget):
     self._vehicle_header.set_item_visible(self._fw_report_btn, is_ford)
     self._vehicle_header.set_item_visible(self._module_read_btn, is_ford)
 
+    self._unsupported = {kind for kind, supported in (("battery", battery_supported(ui_state.CP)),
+                                                      ("power_flow", power_flow_supported(ui_state.CP)),
+                                                      ("cluster", cluster_display_supported(ui_state.CP))) if not supported}
+
     # Refresh toggles from params to mirror external changes (use fresh for params we just wrote)
     for key, item in self._refresh_toggles:
       state = fresh[key] if key in fresh else self._safe_get_bool(ui_state.params, key)
@@ -1151,10 +1167,10 @@ class BluePilotLayout(Widget):
     self._radar_overlay_style_btn.action_item.set_selected_button(self._overlay_style_index(ui_state.params))
     # Hybrid gauge size and style: enable only when power flow gauge is enabled (NOT battery status)
     self._hybrid_gauge_size_btn.action_item.set_enabled(
-      lambda: self._safe_get_bool(ui_state.params, "FordPrefHybridPowerFlow")
+      lambda: "power_flow" not in self._unsupported and self._safe_get_bool(ui_state.params, "FordPrefHybridPowerFlow")
     )
     self._hybrid_gauge_style_btn.action_item.set_enabled(
-      lambda: self._safe_get_bool(ui_state.params, "FordPrefHybridPowerFlow")
+      lambda: "power_flow" not in self._unsupported and self._safe_get_bool(ui_state.params, "FordPrefHybridPowerFlow")
     )
     try:
       gauge_size = int(self._safe_get(ui_state.params, "FordPrefHybridDriveGaugeSize") or 1)
@@ -1176,7 +1192,7 @@ class BluePilotLayout(Widget):
     is_curv = not is_angle
     # Lane changes on the cluster need the BlueCruise UI
     hands_free = fresh.get("send_hands_free_cluster_msg", self._safe_get_bool(ui_state.params, "send_hands_free_cluster_msg"))
-    self._lane_change_cluster.action_item.set_enabled(hands_free)
+    self._lane_change_cluster.action_item.set_enabled(hands_free and "cluster" not in self._unsupported)
     # Conditional on BlinkerPauseLaneChange
     self._blinker_min_speed.action_item.set_enabled(pause_lc)
     # Driving View: the scene picker needs the minimal view, and the rendered world's parts need the Rendered scene
