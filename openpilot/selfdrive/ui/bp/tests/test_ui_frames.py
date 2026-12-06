@@ -80,8 +80,7 @@ class TestUiFrames(unittest.TestCase):
 
   def test_mici_settings(self):
     # Firmware Status adds the button press and the confirmation dialog to the settings walk.
-    # Read Vehicle Modules adds the button press and three cases for the parked-state notice.
-    self._check("mici", "settings/", 101 + 9 + 3 + 4 + UPDATER_STATES + COMMA_UTILITY_STATES)
+    self._check("mici", "settings/", 101 + 9 + 3 + UPDATER_STATES + COMMA_UTILITY_STATES)
 
   def test_comma_utility_drawn_in_each_download_state(self):
     for family in ("tici", "mici"):

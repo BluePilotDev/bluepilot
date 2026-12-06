@@ -105,10 +105,6 @@ class TestSettingsRows(OpenpilotTestCase):
       with self.subTest(flags=None if CP is None else CP.flags):
         for item in (layout._show_hands_free_ui, layout._lane_change_cluster):
           self._assert_tici_row(layout._vehicle_header, item, supported)
-        reader = layout._module_read_btn
-        self.assertTrue(reader in layout._vehicle_header._managed_items)
-        self.assertEqual(layout._vehicle_header._item_visible.get(id(reader), True), CP is not None)
-        self.assertTrue(reader.action_item.enabled)
 
   def test_mici_power_flow(self):
     from openpilot.selfdrive.ui.bp.mici.layouts.settings.visuals_mici import VisualsLayoutMici
@@ -136,6 +132,3 @@ class TestSettingsRows(OpenpilotTestCase):
           self.assertEqual(item.enabled, supported)
           self.assertEqual(item.value, "" if supported else MICI_NOTE)
         self.assertTrue(panel.car_gps.is_visible)
-        self.assertTrue(panel.module_read_btn in panel._scroller._items)
-        self.assertEqual(panel.module_read_btn.is_visible, CP is not None)
-        self.assertTrue(panel.module_read_btn.enabled)

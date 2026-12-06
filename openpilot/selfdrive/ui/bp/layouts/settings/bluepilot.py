@@ -36,7 +36,6 @@ from opendbc.bluepilot_lateral.core.lateral_curv_ext import PrimaryLateralContro
 from openpilot.selfdrive.ui.bp.onroad.augmented_road_view_bp import GaugeStyle
 from openpilot.selfdrive.ui.bp.onroad.rendered_world import DRIVING_SCENE_RENDERED, DRIVING_SCENES_DRAWN, migrate_scenic_scene
 from openpilot.bluepilot.system.car_gps_bp import car_gps_supported
-from openpilot.bluepilot.system.ford_reads import runner as module_read
 from openpilot.bluepilot.system.fw_status import report as fw_status_report
 
 
@@ -851,13 +850,6 @@ class BluePilotLayout(Widget):
       callback=self._report_fw_status
     )
 
-    self._module_read_btn = button_item(
-      lambda: tr(module_read.TITLE),
-      lambda: tr("READ"),
-      lambda: f"{tr(module_read.DESCRIPTION)} {module_read.last_read_text()}",
-      callback=self._read_vehicle_modules,
-    )
-
     # BluePilot: reset menu layout — collapses all sections, fixing overlap glitch without reboot.
     self._reset_menu_btn = button_item(
       lambda: tr("Reset Menu Layout"),
@@ -936,7 +928,6 @@ class BluePilotLayout(Widget):
       self._car_gps,
       self._vbatt_pause_charging,
       self._fw_report_btn,
-      self._module_read_btn,
     ])
     self._vehicle_header = vehicle_section[0]
 
@@ -1125,9 +1116,7 @@ class BluePilotLayout(Widget):
     ui_state.update_params()
     fresh = just_toggled or {}
     # Report Firmware Status: Fords only (the car last fingerprinted)
-    is_ford = ui_state.CP is not None and str(ui_state.CP.brand) == "ford"
-    self._vehicle_header.set_item_visible(self._fw_report_btn, is_ford)
-    self._vehicle_header.set_item_visible(self._module_read_btn, is_ford)
+    self._vehicle_header.set_item_visible(self._fw_report_btn, ui_state.CP is not None and str(ui_state.CP.brand) == "ford")
 
     self._unsupported = {kind for kind, supported in (("battery", battery_supported(ui_state.CP)),
                                                       ("power_flow", power_flow_supported(ui_state.CP)),
@@ -1488,22 +1477,6 @@ class BluePilotLayout(Widget):
     except UnknownKeyName:
       pass
     self._update_toggles()
-
-  def _read_vehicle_modules(self):
-    from openpilot.selfdrive.ui.bp.lib.ford_module_read import blocker
-
-    def check():
-      reason = blocker()
-      if reason is not None:
-        gui_app.push_widget(ConfirmDialog(tr(reason), tr("OK"), cancel_text=""))
-      return reason is None
-
-    def confirm(result: DialogResult):
-      if result == DialogResult.CONFIRM and check():
-        module_read.launch()
-
-    if check():
-      gui_app.push_widget(ConfirmDialog(tr(module_read.DESCRIPTION), tr("Read and Reboot"), callback=confirm))
 
   def _report_fw_status(self):
     """Report Firmware Status: confirm, then send on a thread; _render opens the outcome's dialog."""
