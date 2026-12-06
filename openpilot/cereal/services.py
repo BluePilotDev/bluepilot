@@ -104,6 +104,8 @@ _services: dict[str, tuple] = {
   "onroadEventsBP": (True, 1., 1),
   # BluePilot: JetLink's big model as modeld saw it (D2 b), every model frame; qlog as modelDataV2SP
   "modelDataV2BP": (True, 20., 10),
+  # BluePilot: side roads ahead from the map tiles, for the comma 3X rendered world; only while its map roads are on
+  "mapAheadBP": (True, 2., 1),
   # End BluePilot
 
   # debug

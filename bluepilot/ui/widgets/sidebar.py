@@ -42,6 +42,17 @@ NETWORK_TYPES = {
   NetworkType.ethernet: "Ethernet",
 }
 
+
+def active_ssid(nmcli_terse: str) -> str:
+  """The SSID on the line marked active in `nmcli -t -f active,ssid dev wifi list` output, or "". Terse mode escapes
+  ':' and '\\' in values with a backslash."""
+  for line in nmcli_terse.splitlines():
+    active, sep, ssid = line.partition(":")
+    if sep and active == "yes" and ssid:
+      return ssid.replace("\\:", ":").replace("\\\\", "\\")
+  return ""
+
+
 # Update intervals (in frames at 20Hz UI rate)
 METRICS_UPDATE_INTERVAL = 20  # ~1 second
 PARAMS_UPDATE_INTERVAL = 40   # ~2 seconds
@@ -288,14 +299,14 @@ class SidebarBP(Widget):
     return self._wifi_ssid_cache
 
   def _fetch_wifi_ssid(self):
-    """Background fetch of connected WiFi SSID via iwgetid"""
+    """Background fetch of the connected WiFi SSID from NetworkManager (AGNOS 20.6 dropped iwgetid)."""
     if PC:
       self._wifi_ssid_fetching = False
       return
     try:
-      result = subprocess.check_output(["iwgetid", "-r"], encoding='utf-8', timeout=3).strip()
-      if result:
-        self._wifi_ssid_cache = result
+      out = subprocess.check_output(["nmcli", "-t", "-f", "active,ssid", "dev", "wifi", "list", "--rescan", "no"],
+                                    encoding='utf-8', timeout=3)
+      self._wifi_ssid_cache = active_ssid(out)
     except Exception:
       pass
     finally:
