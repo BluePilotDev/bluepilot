@@ -524,6 +524,35 @@ struct GpsLocationSP @0xcb9fd56c7057593a {
 struct ModelDataV2BP @0xc2243c65e0340384 {
   acceleratorState @0 :AcceleratorState;  # jetlink.openpilot STATES; none with the link off or no usable JetLink
   handovers @1 :UInt32;  # swaps and hand-backs since this modeld started: each step is a change of driving model
+  # while the big model drives (valid false otherwise): the host's health from its last answer that carried it, about
+  # once a second, and the link's numbers for the last frame
+  host @2 :HostTelemetry;
+  link @3 :LinkStats;
+
+  # JetLink's server telemetry (a Jetson's TegraTelemetry); a field the host does not send stays 0
+  struct HostTelemetry {
+    valid @0 :Bool;
+    tempC @1 :Float32;         # junction (tj) or GPU zone
+    memoryTempC @2 :Float32;   # SoC or CPU zone
+    powerW @3 :Float32;        # the board's input
+    powerLimitW @4 :Float32;   # the power mode's budget
+    supplyMv @5 :UInt32;
+    supplyMa @6 :UInt32;
+    gpuLoadPct @7 :UInt8;
+    gpuClockMhz @8 :UInt32;
+    fanRpm @9 :UInt32;
+  }
+
+  # the frame as the server timed it, and the link's counts since the big model took over
+  struct LinkStats {
+    valid @0 :Bool;
+    serverGpuMs @1 :Float32;
+    serverQueueMs @2 :Float32;
+    serverTotalMs @3 :Float32;  # excludes USB
+    heldFrames @4 :UInt32;      # late replies: the previous output published again
+    overFrames @5 :UInt32;      # frames past the 50 ms budget
+    framesLost @6 :UInt32;      # frames sent and never answered
+  }
 
   # zoompilot's ModelDataV2ZP.AcceleratorState ordinals, so one reader serves both forks' logs
   enum AcceleratorState {

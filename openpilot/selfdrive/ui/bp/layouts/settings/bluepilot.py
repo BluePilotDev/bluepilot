@@ -1,4 +1,5 @@
 
+from openpilot.selfdrive.ui.bp.lib.bp_icon import bp_list_icon
 from openpilot.common.params import Params
 from openpilot.common.params import UnknownKeyName
 from openpilot.common.swaglog import cloudlog
@@ -31,6 +32,7 @@ from openpilot.selfdrive.ui.bp.lib.blendful import blendful_running
 from opendbc.bluepilot_lateral.core.lateral_curv_ext import PrimaryLateralControl
 from openpilot.selfdrive.ui.bp.onroad.augmented_road_view_bp import GaugeStyle
 from openpilot.selfdrive.ui.bp.lib import egpu_badge, jetlink_settings, jetlink_status
+from openpilot.selfdrive.ui.bp.onroad.rendered_world import DRIVING_SCENE_RENDERED
 from openpilot.selfdrive.ui.bp.widgets.live_description_item import live_text_item
 from openpilot.bluepilot.system.car_gps_bp import car_gps_supported
 
@@ -92,8 +94,12 @@ class BluePilotLayout(Widget):
       ("BPCarGps", self._car_gps),
       ("BPDisableLaneLineStatusColor", self._disable_lane_line_status_color),
       ("BPHideCameraView", self._hide_camera_view),
+      ("BPSceneRoadMotion", self._scene_road_motion),
+      ("BPSceneDashedLines", self._scene_dashed_lines),
+      ("BPSceneLeadVehicle", self._scene_lead_vehicle),
       ("BPRainbowLines", self._rainbow_lane_lines),
       ("ShowBlindspotOverlay", self._show_blindspot),
+      ("BPLaneChangeAnimation", self._lane_change_anim),
       ("ShowBrakeStatus", self._show_brake_status),
       ("BPHideOnroadBorder", self._hide_onroad_border),
       ("BPShowConfidenceBall", self._show_confidence_ball),
@@ -131,7 +137,7 @@ class BluePilotLayout(Widget):
       lambda: tr("Display BlueCruise UI on the cluster for supported vehicles."),
       initial_state=self._safe_get_bool(self._params, "send_hands_free_cluster_msg"),
       callback=lambda state: self._toggle_callback(state, "send_hands_free_cluster_msg"),
-      icon="monitoring.png"
+      icon=bp_list_icon("cluster")
     )
 
     # Lane changes on the cluster's BlueCruise lane-change display
@@ -141,7 +147,7 @@ class BluePilotLayout(Widget):
                  "Needs Show BlueCruise UI on Cluster. CAN FD Fords. Applies the next time the car starts."),
       initial_state=self._safe_get_bool(self._params, "BPLaneChangeCluster"),
       callback=lambda state: self._toggle_callback(state, "BPLaneChangeCluster"),
-      icon="monitoring.png"
+      icon=bp_list_icon("lane_change")
     )
 
     # Ford steering-angle curvature measurement (bad-yaw-sensor workaround). Init-time:
@@ -154,7 +160,7 @@ class BluePilotLayout(Widget):
                  'Check with tools/ford_yaw_health_check.py. Applies the next time the car starts. Not available on the Edge.'),
       initial_state=self._safe_get_bool(self._params, "FordPrefSteerAngleCurvature"),
       callback=lambda state: self._toggle_callback(state, "FordPrefSteerAngleCurvature"),
-      icon="monitoring.png",
+      icon=bp_list_icon("yaw"),
       enabled=self._pinion_yaw_sensor_supported,
     )
 
@@ -165,7 +171,7 @@ class BluePilotLayout(Widget):
                  "for example behind a windshield film that blocks GPS. CAN FD Fords only."),
       initial_state=self._safe_get_bool(self._params, "BPCarGps"),
       callback=lambda state: self._toggle_callback(state, "BPCarGps"),
-      icon="monitoring.png",
+      icon=bp_list_icon("gps"),
       enabled=lambda: car_gps_supported(ui_state.CP),
     )
 
@@ -175,7 +181,7 @@ class BluePilotLayout(Widget):
       lambda: tr("Keep lane lines grey instead of changing to green when engaged."),
       initial_state=self._safe_get_bool(self._params, "BPDisableLaneLineStatusColor"),
       callback=lambda state: self._toggle_callback(state, "BPDisableLaneLineStatusColor"),
-      icon="monitoring.png"
+      icon=bp_list_icon("lane_color")
     )
 
     # Minimal driving view toggle
@@ -184,7 +190,41 @@ class BluePilotLayout(Widget):
       lambda: tr("Disable camera feed & only show lane lines and model path."),
       initial_state=self._safe_get_bool(self._params, "BPHideCameraView"),
       callback=lambda state: self._toggle_callback(state, "BPHideCameraView"),
+      icon=bp_list_icon("minimal_view")
+    )
+
+    # BluePilot: Minimal Driving View scene and the rendered world's parts
+    self._driving_scene_btn = multiple_button_item(
+      lambda: tr("Scene"),
+      lambda: tr("Plain draws the lane lines and path. Rendered draws a road with distance fog, seen from behind " +
+                 "your vehicle, with the lead as a car."),
+      buttons=[lambda: tr("Plain"), lambda: tr("Rendered")],
+      button_width=225,
+      callback=self._set_driving_scene,
+      selected_index=self._get_driving_scene(self._params),
       icon="chffr_wheel.png"
+    )
+    self._scene_road_motion = toggle_item(
+      lambda: tr("Road Motion"),
+      lambda: tr("Pavement seams and roadside posts pass at your speed."),
+      initial_state=self._safe_get_bool(self._params, "BPSceneRoadMotion"),
+      callback=lambda state: self._toggle_callback(state, "BPSceneRoadMotion"),
+      icon="monitoring.png"
+    )
+    self._scene_dashed_lines = toggle_item(
+      lambda: tr("Dashed Lane Lines"),
+      lambda: tr("Draw lines with another lane beyond them as moving dashes. The model does not report paint, " +
+                 "so this is a guess from the road's width."),
+      initial_state=self._safe_get_bool(self._params, "BPSceneDashedLines"),
+      callback=lambda state: self._toggle_callback(state, "BPSceneDashedLines"),
+      icon="monitoring.png"
+    )
+    self._scene_lead_vehicle = toggle_item(
+      lambda: tr("Lead Vehicle"),
+      lambda: tr("Draw the detected lead vehicle on the rendered road."),
+      initial_state=self._safe_get_bool(self._params, "BPSceneLeadVehicle"),
+      callback=lambda state: self._toggle_callback(state, "BPSceneLeadVehicle"),
+      icon="monitoring.png"
     )
 
     # Rainbow lane lines toggle
@@ -193,7 +233,7 @@ class BluePilotLayout(Widget):
       lambda: tr("Inner lane lines become rainbow colored when longitudinal control is active."),
       initial_state=self._safe_get_bool(self._params, "BPRainbowLines"),
       callback=lambda state: self._toggle_callback(state, "BPRainbowLines"),
-      icon="monitoring.png"
+      icon=bp_list_icon("rainbow")
     )
 
     # Blindspot overlay toggle (BluePilot red edge overlay; SunnyPilot BSM is controlled by Visuals → BlindSpot)
@@ -202,7 +242,15 @@ class BluePilotLayout(Widget):
       lambda: tr("Display red overlay when vehicle is detected in blindspot."),
       initial_state=self._safe_get_bool(self._params, "ShowBlindspotOverlay"),
       callback=lambda state: self._toggle_callback(state, "ShowBlindspotOverlay"),
-      icon="warning.png"
+      icon=bp_list_icon("blindspot")
+    )
+
+    self._lane_change_anim = toggle_item(
+      lambda: tr("Lane Change Animation"),
+      lambda: tr("Highlight the lane you are changing into. It pulses red while the blind spot is occupied."),
+      initial_state=self._safe_get_bool(self._params, "BPLaneChangeAnimation"),
+      callback=lambda state: self._toggle_callback(state, "BPLaneChangeAnimation"),
+      icon="monitoring.png"
     )
 
     # Brake status toggle
@@ -211,7 +259,7 @@ class BluePilotLayout(Widget):
       lambda: tr("Display speed setpoint in red when vehicle is braking."),
       initial_state=self._safe_get_bool(self._params, "ShowBrakeStatus"),
       callback=lambda state: self._toggle_callback(state, "ShowBrakeStatus"),
-      icon="warning.png"
+      icon=bp_list_icon("brake")
     )
 
     # Hide onroad border toggle
@@ -220,7 +268,7 @@ class BluePilotLayout(Widget):
       lambda: tr("Hide the colored status border around the driving view."),
       initial_state=self._safe_get_bool(self._params, "BPHideOnroadBorder"),
       callback=lambda state: self._toggle_callback(state, "BPHideOnroadBorder"),
-      icon="warning.png"
+      icon=bp_list_icon("border")
     )
 
     # Show confidence ball toggle
@@ -229,7 +277,7 @@ class BluePilotLayout(Widget):
       lambda: tr("Display the confidence ball on the left side of the driving view."),
       initial_state=self._safe_get_bool(self._params, "BPShowConfidenceBall"),
       callback=lambda state: self._toggle_callback(state, "BPShowConfidenceBall"),
-      icon="warning.png"
+      icon=bp_list_icon("ball")
     )
 
     # Show MADS beam toggle
@@ -238,7 +286,7 @@ class BluePilotLayout(Widget):
       lambda: tr("In MADS (steering only), draw a colored beam behind the confidence ball. Off: the ball itself takes the MADS color, as in sunnypilot."),
       initial_state=self._safe_get_bool(self._params, "BPShowMadsBeam"),
       callback=lambda state: self._toggle_callback(state, "BPShowMadsBeam"),
-      icon="warning.png"
+      icon=bp_list_icon("beam")
     )
 
     # Animate steering wheel toggle
@@ -247,7 +295,7 @@ class BluePilotLayout(Widget):
       lambda: tr("Rotate the steering wheel icon to match the current steering angle."),
       initial_state=self._safe_get_bool(self._params, "BPAnimateSteeringWheel"),
       callback=lambda state: self._toggle_callback(state, "BPAnimateSteeringWheel"),
-      icon="chffr_wheel.png"
+      icon=bp_list_icon("animate_wheel")
     )
 
     # BluePilot: one theme selector for everything (8-Bit Racer + seasonal packs),
@@ -271,7 +319,7 @@ class BluePilotLayout(Widget):
       lambda: tr("During a holiday week, switch to that seasonal theme pack automatically. Outside holiday weeks the Theme selection above applies."),
       initial_state=self._safe_get_bool(self._params, "BPThemeAutoSeasonal"),
       callback=lambda state: self._toggle_callback(state, "BPThemeAutoSeasonal"),
-      icon="warning.png"
+      icon=bp_list_icon("seasonal")
     )
 
     # BluePilot: Restore BP 6.0 presets and add a custom wheel/HEX picker.
@@ -295,7 +343,7 @@ class BluePilotLayout(Widget):
       button_width=225,
       callback=self._set_wheel_icon_style,
       selected_index=wheel_style_idx,
-      icon="chffr_wheel.png"
+      icon=bp_list_icon("wheel_style")
     )
 
     dm_style_idx = int(ensure_dm_icon_style_initialized(self._params, DMIconStyle.COMMA_3X))
@@ -314,7 +362,7 @@ class BluePilotLayout(Widget):
       lambda: tr("Replace the engage and disengage sounds with the selected sound pack."),
       initial_state=self._safe_get_bool(self._params, "BPUseCustomSounds"),
       callback=self._on_custom_sounds_toggled,
-      icon="microphone.png"
+      icon=bp_list_icon("speaker")
     )
 
     custom_sound_idx = int(get_custom_sound_selection(self._params))
@@ -325,7 +373,7 @@ class BluePilotLayout(Widget):
       button_width=225,
       callback=self._set_custom_sound_selection,
       selected_index=custom_sound_idx,
-      icon="microphone.png"
+      icon=bp_list_icon("sound")
     )
 
     # Ford radar lead overlay toggle
@@ -334,7 +382,7 @@ class BluePilotLayout(Widget):
       lambda: tr("Display chevron with lead vehicle info when using Ford stock ACC."),
       initial_state=self._safe_get_bool(self._params, "FordPrefShowRadarLeadOverlay"),
       callback=lambda state: self._toggle_callback(state, "FordPrefShowRadarLeadOverlay"),
-      icon="speed_limit.png"
+      icon=bp_list_icon("radar")
     )
 
     # Ford radar overlay size selector (inline buttons like Driving Personality)
@@ -349,7 +397,7 @@ class BluePilotLayout(Widget):
       button_width=225,
       callback=self._set_overlay_size,
       selected_index=overlay_size_idx,
-      icon="speed_limit.png"
+      icon=bp_list_icon("resize")
     )
 
     # Radar overlay style in the camera and Minimal Driving View
@@ -369,7 +417,7 @@ class BluePilotLayout(Widget):
       lambda: tr("Display hybrid battery gauge with SOC, voltage, and amps."),
       initial_state=self._safe_get_bool(self._params, "FordPrefHybridBatteryStatus"),
       callback=lambda state: self._toggle_callback(state, "FordPrefHybridBatteryStatus"),
-      icon="warning.png"
+      icon=bp_list_icon("ev_battery")
     )
 
     # Hybrid power flow toggle
@@ -378,7 +426,7 @@ class BluePilotLayout(Widget):
       lambda: tr("Display power flow gauge showing throttle demand and regenerative braking."),
       initial_state=self._safe_get_bool(self._params, "FordPrefHybridPowerFlow"),
       callback=lambda state: self._toggle_callback(state, "FordPrefHybridPowerFlow"),
-      icon="warning.png"
+      icon=bp_list_icon("power_flow")
     )
 
     # Hybrid drive gauge size selector (inline buttons: Small=1, Large=2)
@@ -402,7 +450,7 @@ class BluePilotLayout(Widget):
       button_width=225,
       callback=self._set_hybrid_gauge_size,
       selected_index=gauge_size_idx - 1,
-      icon="warning.png"
+      icon=bp_list_icon("resize")
     )
 
     # Hybrid gauge style: Flat (horizontal bar + container) vs Arched (arch above torque bar)
@@ -414,7 +462,7 @@ class BluePilotLayout(Widget):
       button_width=225,
       callback=self._set_hybrid_gauge_style,
       selected_index=gauge_style_idx,
-      icon="warning.png"
+      icon=bp_list_icon("gauge")
     )
 
     # Human turn detection toggle
@@ -423,7 +471,7 @@ class BluePilotLayout(Widget):
       lambda: tr("Enable detection of human-initiated turns."),
       initial_state=self._safe_get_bool(self._params, "enable_human_turn_detection_curv"),
       callback=lambda state: self._toggle_callback(state, "enable_human_turn_detection_curv"),
-      icon="warning.png"
+      icon=bp_list_icon("turn")
     )
 
     # Lane change factor high (float) — curvature-mode and angle-mode tune this independently
@@ -434,7 +482,7 @@ class BluePilotLayout(Widget):
       min_value=0.5,
       max_value=1.0,
       step=0.05,
-      icon="speed_limit.png"
+      icon=bp_list_icon("lane_change")
     )
     self._lane_change_factor_high_ang = float_control_item(
       lambda: tr("Lane Change Factor High"),
@@ -443,7 +491,7 @@ class BluePilotLayout(Widget):
       min_value=0.85,
       max_value=1.50,
       step=0.05,
-      icon="speed_limit.png"
+      icon=bp_list_icon("lane_change")
     )
 
     self._disable_lane_change_under_speed = toggle_item(
@@ -451,7 +499,7 @@ class BluePilotLayout(Widget):
       lambda: tr("Pause lateral control when blinker is on and below minimum speed."),
       initial_state=self._safe_get_bool(self._params, "BlinkerPauseLaneChange"),
       callback=self._on_blinker_pause_changed,
-      icon="chffr_wheel.png"
+      icon=bp_list_icon("lc_pause")
     )
 
     self._blinker_min_speed = int_control_item(
@@ -461,7 +509,7 @@ class BluePilotLayout(Widget):
       min_value=5,
       max_value=50,
       step=1,
-      icon="chffr_wheel.png"
+      icon=bp_list_icon("lc_min_speed")
     )
 
     # Enable lane positioning toggle
@@ -470,7 +518,7 @@ class BluePilotLayout(Widget):
       lambda: tr("Enable custom lane positioning controls."),
       initial_state=self._safe_get_bool(self._params, "enable_lane_positioning_curv"),
       callback=lambda state: self._toggle_callback(state, "enable_lane_positioning_curv"),
-      icon="chffr_wheel.png"
+      icon=bp_list_icon("lane_position")
     )
 
     # Custom path offset (float, conditional on lane positioning)
@@ -482,7 +530,7 @@ class BluePilotLayout(Widget):
       max_value=0.5,
       step=0.05,
       enabled=lambda: self._safe_get_bool(self._params, "enable_lane_positioning_curv"),
-      icon="chffr_wheel.png"
+      icon=bp_list_icon("lane_offset")
     )
 
     # Enable lanefull mode toggle (conditional on lane positioning)
@@ -492,7 +540,7 @@ class BluePilotLayout(Widget):
       initial_state=self._safe_get_bool(self._params, "enable_lane_full_mode_curv"),
       callback=lambda state: self._toggle_callback(state, "enable_lane_full_mode_curv"),
       enabled=lambda: self._safe_get_bool(self._params, "enable_lane_positioning_curv"),
-      icon="chffr_wheel.png"
+      icon=bp_list_icon("lanefull")
     )
 
     # Custom profile toggle
@@ -501,7 +549,7 @@ class BluePilotLayout(Widget):
       lambda: tr("Enable custom tuning profile settings."),
       initial_state=self._safe_get_bool(self._params, "custom_profile_curv"),
       callback=lambda state: self._toggle_callback(state, "custom_profile_curv"),
-      icon="chffr_wheel.png"
+      icon=bp_list_icon("sliders")
     )
 
     # Predicted curvature blend ratio high (float, conditional on custom profile)
@@ -513,7 +561,7 @@ class BluePilotLayout(Widget):
       max_value=1.0,
       step=0.05,
       enabled=lambda: self._safe_get_bool(self._params, "custom_profile_curv"),
-      icon="chffr_wheel.png"
+      icon=bp_list_icon("blend_high")
     )
 
     # Predicted curvature blend ratio low (float, conditional on custom profile)
@@ -525,7 +573,7 @@ class BluePilotLayout(Widget):
       max_value=1.0,
       step=0.05,
       enabled=lambda: self._safe_get_bool(self._params, "custom_profile_curv"),
-      icon="chffr_wheel.png"
+      icon=bp_list_icon("blend_low")
     )
 
     # Centering PID gain — curv-mode lane positioning only (only effective when custom_profile_curv is on).
@@ -537,7 +585,7 @@ class BluePilotLayout(Widget):
       min_value=0.0,
       max_value=50.0,
       step=0.5,
-      icon="chffr_wheel.png"
+      icon=bp_list_icon("pid")
     )
 
     # 12V battery limit (float)
@@ -549,7 +597,7 @@ class BluePilotLayout(Widget):
       max_value=14.0,
       step=0.1,
       suffix="V",
-      icon="warning.png"
+      icon=bp_list_icon("battery_12v")
     )
 
     # UI Debug Logging toggle
@@ -558,7 +606,7 @@ class BluePilotLayout(Widget):
       lambda: tr("Log UI state transitions for diagnosing rendering issues on device."),
       initial_state=self._safe_get_bool(self._params, "BPUIDebugLog"),
       callback=lambda state: self._toggle_callback(state, "BPUIDebugLog"),
-      icon="warning.png"
+      icon=bp_list_icon("debug")
     )
 
     # Connect backend selector (Comma Connect / Konik Stable / Offline Mode)
@@ -595,7 +643,7 @@ class BluePilotLayout(Widget):
       button_width=225,
       callback=self._set_primary_lateral_control,
       selected_index=primary_lat_idx,
-      icon="chffr_wheel.png"
+      icon=bp_list_icon("control_choice")
     )
     self._low_speed_curv_factor = float_control_item(
       lambda: tr("Low Speed Adjustment Factor"),
@@ -604,7 +652,7 @@ class BluePilotLayout(Widget):
       min_value=0.5,
       max_value=1.5,
       step=0.01,
-      icon="chffr_wheel.png"
+      icon=bp_list_icon("speed_low")
     )
     self._high_speed_curv_factor = float_control_item(
       lambda: tr("High Speed Adjustment Factor"),
@@ -613,7 +661,7 @@ class BluePilotLayout(Widget):
       min_value=0.5,
       max_value=1.5,
       step=0.01,
-      icon="chffr_wheel.png"
+      icon=bp_list_icon("speed_high")
     )
     self._high_speed_dampening = float_control_item(
       lambda: tr("High Speed Low Curve Adjustment Factor"),
@@ -622,7 +670,7 @@ class BluePilotLayout(Widget):
       min_value=0.25,
       max_value=1.25,
       step=0.01,
-      icon="chffr_wheel.png"
+      icon=bp_list_icon("gentle_curve")
     )
 
     # Lane centering trim — angle mode's "advanced lane positioning" (curvature-domain trim,
@@ -633,7 +681,7 @@ class BluePilotLayout(Widget):
       lambda: tr("Nudge the vehicle toward true lane-line center (plus optional bias) while in angle-primary control."),
       initial_state=self._safe_get_bool(self._params, "enable_lane_positioning_ang"),
       callback=lambda state: self._toggle_callback(state, "enable_lane_positioning_ang"),
-      icon="chffr_wheel.png"
+      icon=bp_list_icon("lane_position")
     )
     self._enable_lane_full_mode_ang = toggle_item(
       lambda: tr("Enable Lanefull Mode"),
@@ -642,7 +690,7 @@ class BluePilotLayout(Widget):
       initial_state=self._safe_get_bool(self._params, "enable_lane_full_mode_ang"),
       callback=lambda state: self._toggle_callback(state, "enable_lane_full_mode_ang"),
       enabled=lambda: self._safe_get_bool(self._params, "enable_lane_positioning_ang"),
-      icon="chffr_wheel.png"
+      icon=bp_list_icon("lanefull")
     )
     self._custom_path_offset_ang = float_control_item(
       lambda: tr("In-Lane Offset"),
@@ -652,7 +700,7 @@ class BluePilotLayout(Widget):
       max_value=0.5,
       step=0.01,
       enabled=lambda: self._safe_get_bool(self._params, "enable_lane_positioning_ang"),
-      icon="chffr_wheel.png"
+      icon=bp_list_icon("lane_offset")
     )
     self._lane_centering_strength_ang = float_control_item(
       lambda: tr("Lane Centering Strength"),
@@ -662,7 +710,7 @@ class BluePilotLayout(Widget):
       max_value=1.0,
       step=0.05,
       enabled=lambda: self._safe_get_bool(self._params, "enable_lane_positioning_ang"),
-      icon="chffr_wheel.png"
+      icon=bp_list_icon("lane_strength")
     )
 
     # Disable BP lateral control toggle
@@ -671,7 +719,7 @@ class BluePilotLayout(Widget):
       lambda: tr("Disable BluePilot lateral control."),
       initial_state=self._safe_get_bool(self._params, "disable_BP_lat_UI"),
       callback=lambda state: self._toggle_callback(state, "disable_BP_lat_UI"),
-      icon="chffr_wheel.png"
+      icon=bp_list_icon("wheel_off")
     )
 
     # Bypass BP longitudinal control toggle (use stock long logic)
@@ -680,7 +728,7 @@ class BluePilotLayout(Widget):
       lambda: tr("Use stock longitudinal logic instead of BluePilot TTC/coasting tuning."),
       initial_state=self._safe_get_bool(self._params, "disable_BP_long_UI"),
       callback=lambda state: self._toggle_callback(state, "disable_BP_long_UI"),
-      icon="chffr_wheel.png"
+      icon=bp_list_icon("bypass")
     )
 
     # Disable downhill compensation toggle
@@ -689,7 +737,7 @@ class BluePilotLayout(Widget):
       lambda: tr("Disable pitch-based brake/gas compensation when going downhill."),
       initial_state=self._safe_get_bool(self._params, "disable_downhill_comp_UI"),
       callback=lambda state: self._toggle_callback(state, "disable_downhill_comp_UI"),
-      icon="chffr_wheel.png"
+      icon=bp_list_icon("downhill_off")
     )
 
     # Disable Ford radar — vision-only lead detection (requires reboot)
@@ -698,7 +746,7 @@ class BluePilotLayout(Widget):
       lambda: tr("Ignore the vehicle radar and drive leads exclusively from the vision model. Requires reboot."),
       initial_state=self._safe_get_bool(self._params, "disable_ford_radar_UI"),
       callback=lambda state: self._toggle_callback(state, "disable_ford_radar_UI"),
-      icon="chffr_wheel.png"
+      icon=bp_list_icon("radar_off")
     )
 
     # Show lateral control mode overlay toggle
@@ -707,7 +755,7 @@ class BluePilotLayout(Widget):
       lambda: tr("Display the lateral control mode overlay on the steering wheel icon."),
       initial_state=self._safe_get_bool(self._params, "BpShowLateralControl"),
       callback=lambda state: self._toggle_callback(state, "BpShowLateralControl"),
-      icon="chffr_wheel.png"
+      icon=bp_list_icon("wheel_mode")
     )
 
     # Preferred WiFi Network selector
@@ -866,15 +914,22 @@ class BluePilotLayout(Widget):
         self._use_custom_sounds,
         self._custom_sound_selection_btn,
       ]) +
-      _section(tr("Visuals"), tr("Driving view, theme, gauges, overlays"), sp_icons + "icon_visuals.png", [
+      _section(tr("Driving View"), tr("Minimal view, rendered road, lead car"), "icons/chffr_wheel.png", [
+        self._hide_camera_view,
+        self._driving_scene_btn,
+        self._scene_road_motion,
+        self._scene_dashed_lines,
+        self._scene_lead_vehicle,
+      ]) +
+      _section(tr("Visuals"), tr("Theme, gauges, overlays"), sp_icons + "icon_visuals.png", [
         self._hide_onroad_border,
         self._disable_lane_line_status_color,
-        self._hide_camera_view,
         self._theme_pack_btn,
         self._theme_auto_seasonal,
         self._model_path_color,
         self._rainbow_lane_lines,
         self._show_blindspot,
+        self._lane_change_anim,
         self._show_brake_status,
         self._show_confidence_ball,
         self._show_mads_beam,
@@ -1090,6 +1145,13 @@ class BluePilotLayout(Widget):
     self._lane_change_cluster.action_item.set_enabled(hands_free)
     # Conditional on BlinkerPauseLaneChange
     self._blinker_min_speed.action_item.set_enabled(pause_lc)
+    # Driving View: the scene picker needs the minimal view, and the rendered world's parts need the Rendered scene
+    minimal = fresh["BPHideCameraView"] if "BPHideCameraView" in fresh else self._safe_get_bool(ui_state.params, "BPHideCameraView")
+    scene = self._get_driving_scene(ui_state.params)
+    self._driving_scene_btn.action_item.set_selected_button(scene)
+    self._driving_scene_btn.action_item.set_enabled(minimal)
+    for item in (self._scene_road_motion, self._scene_dashed_lines, self._scene_lead_vehicle):
+      item.action_item.set_enabled(minimal and scene == DRIVING_SCENE_RENDERED)
     # Angle-mode items: always visible (Angle Tuning section), grayed out when curvature mode is active
     self._low_speed_curv_factor.action_item.set_enabled(is_angle)
     self._high_speed_curv_factor.action_item.set_enabled(is_angle)
@@ -1242,6 +1304,19 @@ class BluePilotLayout(Widget):
       callback=handle_confirm
     )
     gui_app.push_widget(dialog)
+
+  def _get_driving_scene(self, params) -> int:
+    try:
+      return 1 if int(self._safe_get(params, "BPDrivingScene") or 0) == DRIVING_SCENE_RENDERED else 0
+    except (TypeError, ValueError):
+      return 0
+
+  def _set_driving_scene(self, button_index: int):
+    try:
+      self._params.put("BPDrivingScene", button_index)
+    except UnknownKeyName:
+      pass
+    self._update_toggles()
 
   def _set_overlay_size(self, button_index: int):
     """Handle overlay size button selection."""
