@@ -62,6 +62,8 @@ DASH_PERIOD, DASH_LEN = 12.0, 3.0
 STRIPE_SPACING, STRIPE_LEN, STRIPE_MAX_X = 16.0, 8.0, 140.0  # mowing stripes across the grass
 GROUND_HALF_W = 120.0     # m each side of you the grass stripes reach (past the view's edges)
 SHOULDER_W = 1.2          # m of gravel shoulder beyond each road edge
+SIDE_ROAD_LINE_INSET = 0.3  # m inside a map side road's edge its edge lines run
+SIDE_ROAD_LINE_MIN_PX = 2.0  # px: a side road's edge lines are never drawn thinner than this
 LANE_BEYOND_M = 2.5       # m of road beyond a line that makes it a line between lanes (drawn dashed when asked)
 LINE_HALF_W = 0.075
 PATH_HALF_W = 0.9
@@ -75,6 +77,26 @@ CENTER_TAU = 0.15         # s: how slowly your lane's center follows the model (
 LINE_TAU = 0.3            # s: how slowly a lane line's distance from your lane's center follows the model
 PROB_TAU = 0.5            # s: how slowly a lane line fades in and out
 CENTER_JUMP_M = 1.2       # m: a lane-center move this big in one frame is a lane change or a lost line: start over
+
+# How far ahead the road is drawn follows how sure the model is of the road's edges (their std, the larger of the two):
+# all the way out up to SURE_STD, then shorter, down to UNSURE_REACH at UNSURE_STD. With lane lines seen the edges' std
+# is typically 0.8 m; with none, 2.2 m (and 6 m at the 90th percentile), so an unmarked road or an open intersection
+# fades out ahead instead of being drawn as far and as solid as a marked one.
+SURE_STD, UNSURE_STD = 1.0, 3.0
+UNSURE_REACH = 25.0       # m
+EDGE_STD_TAU = 1.0        # s: how slowly the reach follows the model's confidence
+END_FADE = 0.6            # the last fraction of a shortened road fades out (far off, a short stretch on screen)
+# Your road from the map (with the map roads setting on), where the model is unsure of the road: turned and
+# shifted to lie along the model over ALIGN_FROM..ALIGN_TO, then blended in past MAP_BLEND_FROM, over MAP_BLEND_LEN,
+# as far as the model's doubt (1 - edge confidence). GPS heading is off by a few degrees; a turn bigger than
+# MAP_MAX_TURN to line it up means you are leaving the mapped road (turning at a junction), and the map is not used.
+ALIGN_FROM, ALIGN_TO = 5.0, 25.0
+MAP_MAX_TURN = np.radians(15.0)
+MAP_BLEND_FROM, MAP_BLEND_LEN = 25.0, 30.0
+MAP_MAX_HEADING = np.radians(60.0)   # the map road is drawn by distance ahead only as far as it heads this near forward
+MAP_MIN_RADIUS = 40.0     # m: ...and only up to a bend tighter than this (a junction's corner, a roundabout): there
+MAP_BEND_STEP = 5.0       # the map's road is not the one you will drive, and drawn it zigzags. Measured over 2 steps
+MAP_TAU = 0.5             # s: how slowly the map road comes in and goes
 
 
 SKY_TOP = (0, 0, 0)       # near black, as the plain Minimal Driving View is
@@ -123,6 +145,21 @@ HEADLIGHT_X = 60.0        # m your headlights light at night
 HEADLIGHT_GLOW = (255, 240, 210)
 HEADLIGHT_LAYERS = ((1.0, 9), (0.72, 9), (0.45, 10))  # (width, alpha near you): wide and faint to narrow
 TAIL_GLOW = (255, 50, 50)
+
+
+SIDE_ROAD_LEN = 70.0      # m of a side road drawn from your road's center line
+SIDE_ROAD_CLEAR_OF = 18.0  # m: a shallow one (a ramp) is drawn on until it is this far out from your road's edge...
+SIDE_ROAD_MAX_LEN = 240.0  # m: ...up to this long
+SIDE_ROAD_STEP = 7.0      # m per drawn piece: each takes the fog of its own distance
+SIDE_ROAD_CLEAR = 2.5     # m kept clear of trees and posts beside a side road
+SIDE_ROAD_FADE_FROM, SIDE_ROAD_FADE_TO = 80.0, 150.0  # m: side roads fade out over this: far off, a junction's roads
+                                                      # crowd into a tangle of lines near the horizon
+SIDE_ROAD_REACH_FADE = 15.0  # m: a side road fades in over this inside the end of your drawn road, which is short and
+                             # moves while the model is unsure of the road: it comes into view, not pops
+SIDE_ROAD_BEHIND = 30.0      # m: a road whose junction you have passed is drawn on (what is still in view of it) until
+SIDE_ROAD_TURN_FIT = np.radians(15.0)  # turned this far from a side road's frame, it is placed by the ground alone
+SIDE_ROAD_BEHIND_FADE = 10.0  # its junction is this far behind, fading over the last of it: the next message drops it
+                              # (it fades out) or puts it somewhere new, rather than it vanishing under you
 
 
 def fog_t(x, pal: Palette = RENDERED) -> np.ndarray:
@@ -206,7 +243,15 @@ class SceneModel:
   road_edges: list = field(default_factory=list)      # 2 arrays: left, right
   path: np.ndarray = field(default_factory=lambda: np.empty((0, 3), dtype=np.float32))
   max_x: float = 150.0        # m of road drawn ahead
+  edge_std: float = 0.0  # uncertainty in the road edges, for map blending
   path_max_x: float = 100.0   # m of path drawn ahead (the plan's length)
+
+
+@dataclass
+class MapRoad:
+  """Your road from the map: its center line from where you are, (m along, m right) of its heading there."""
+  points: np.ndarray
+  width: float
 
 
 @dataclass
@@ -223,6 +268,125 @@ class SceneOptions:
   lead_vehicle: bool = True
   ground: bool = False
   scenery: bool = False
+  map_roads: bool = False
+
+
+@dataclass
+class SceneSideRoad:
+  x: float          # m ahead, where it leaves your road
+  angle: float      # degrees from your road there, positive to the right
+  width: float      # m
+  shape: np.ndarray | None = None  # (N, 2) m along and right of your road there, from (0, 0); None: a straight road
+  alpha: float = 1.0  # fading in or out
+  at_road_end: bool = False  # from where the map's road ends (a roundabout's): drawn up to the end of your road
+  side: float = 0.0  # m right of you its junction is, across the road's frame (x is along it)
+  turn: float = 0.0  # radians you have turned right from the road's frame (map_roads_bp holds it fixed to the ground)
+
+
+@dataclass
+class SideRoadPath:
+  """A side road as drawn: its center line in the model frame (from your road's center line), half_w each side."""
+  points: np.ndarray
+  half_w: float
+  alpha: float = 1.0
+
+  def covers(self, x: float | np.ndarray, y: float | np.ndarray, margin: float) -> np.ndarray:
+    """Whether each point is within half_w + margin of the center line (past its start: not on your road)."""
+    q = np.stack(np.broadcast_arrays(np.asarray(x, dtype=np.float64), np.asarray(y, dtype=np.float64)), axis=-1)
+    a, b = self.points[:-1], self.points[1:]
+    d = b - a
+    v = q[..., None, :] - a
+    t = np.clip((v * d).sum(-1) / np.maximum((d * d).sum(-1), 1e-9), 0.0, 1.0)
+    dist = np.hypot(*np.moveaxis(v - d * t[..., None], -1, 0)).min(-1)
+    return (dist < self.half_w + margin) & (np.hypot(*np.moveaxis(q - self.points[0], -1, 0)) > 1.0)
+
+
+def _densify(points: np.ndarray, step: float) -> np.ndarray:
+  out = [points[0]]
+  for a, b in zip(points[:-1], points[1:], strict=True):
+    n = max(1, int(np.ceil(float(np.hypot(*(b - a))) / step)))
+    out.extend(a + (b - a) * (i / n) for i in range(1, n + 1))
+  return np.array(out)
+
+
+def side_road_paths(roads: list[SceneSideRoad], model: SceneModel, max_x: float) -> list[SideRoadPath]:
+  """Each side road leaves the center of your drawn road at its distance, its shape turned to the road's own heading
+  there (so it fits the road the model sees, not the map's). Your road is drawn over its start. A road with no shape
+  is straight at its angle, long enough for a shallow one to clear your road. One near max_x fades in over
+  SIDE_ROAD_REACH_FADE; one at_road_end (a roundabout, where the map's road ends and with it often your drawn road,
+  max_x) over SIDE_ROAD_REACH_FADE past it. One whose junction you have passed stays, placed by your road at the near
+  edge of the view, until its junction is SIDE_ROAD_BEHIND behind.
+
+  As you turn away from a road's frame (into it, at the junction) the model's road no longer runs through it, so it is
+  placed by where it is on the ground instead (x along and side across its frame, turned by how far you have turned),
+  fully once you have turned SIDE_ROAD_TURN_FIT: it swings round under the front of the car as you turn into it."""
+  out = []
+  for sr in roads:
+    reach = max_x + (SIDE_ROAD_REACH_FADE if sr.at_road_end else 0.0)
+    alpha = sr.alpha * min(1.0, (reach - sr.x) / SIDE_ROAD_REACH_FADE,
+                           (sr.x + SIDE_ROAD_BEHIND) / SIDE_ROAD_BEHIND_FADE)
+    if alpha <= 0.0:
+      continue
+    fit = float(np.clip(1.0 - abs(sr.turn) / SIDE_ROAD_TURN_FIT, 0.0, 1.0))   # how much the model's road places it
+    at = max(sr.x, NEAR_X + 1.0)
+    xx = np.array([at - 1.0, at + 1.0], dtype=np.float32)
+    bounds = edge_bounds(model, xx) if fit > 0.0 else None
+    if bounds is None:
+      if fit >= 1.0:
+        continue
+      fit = 0.0
+    c, s_ = np.cos(sr.turn), np.sin(sr.turn)
+    origin = np.array([sr.x * c + sr.side * s_, -sr.x * s_ + sr.side * c])   # on the ground, from your heading now
+    heading = -sr.turn
+    if bounds is not None:
+      yc = (bounds[0] + bounds[1]) / 2
+      origin = fit * np.array([sr.x, float(yc.mean())]) + (1.0 - fit) * origin
+      heading = fit * float(np.arctan2(yc[1] - yc[0], 2.0)) + (1.0 - fit) * heading
+    if sr.shape is not None and len(sr.shape) >= 2:
+      local = np.asarray(sr.shape, dtype=np.float64)
+    else:
+      road_half = float((bounds[1] - bounds[0]).mean()) / 2 if bounds is not None else sr.width / 2
+      sin_a = abs(np.sin(np.radians(sr.angle)))
+      length = SIDE_ROAD_LEN if sin_a < 1e-3 else float(np.clip((road_half + SIDE_ROAD_CLEAR_OF) / sin_a, SIDE_ROAD_LEN, SIDE_ROAD_MAX_LEN))
+      a = np.radians(sr.angle)
+      local = np.array([[0.0, 0.0], [length * np.cos(a), length * np.sin(a)]])
+    c, s_ = np.cos(heading), np.sin(heading)
+    pts = np.stack([local[:, 0] * c - local[:, 1] * s_, local[:, 0] * s_ + local[:, 1] * c], axis=-1) + origin
+    out.append(SideRoadPath(_densify(pts, SIDE_ROAD_STEP), sr.width / 2, alpha))
+  return out
+
+
+def side_road_fade(x: float) -> float:
+  """How much of a side road shows at x m ahead: all of it near, fading out between SIDE_ROAD_FADE_FROM and _TO."""
+  return float(np.clip((SIDE_ROAD_FADE_TO - x) / (SIDE_ROAD_FADE_TO - SIDE_ROAD_FADE_FROM), 0.0, 1.0))
+
+
+def _offset_line(run: np.ndarray, y: float) -> np.ndarray:
+  """The line y meters right of a center line (x forward, y right), kept from coming nearer than NEAR_X."""
+  d = np.gradient(run, axis=0)
+  n = np.stack([-d[:, 1], d[:, 0]], axis=-1) / np.maximum(np.hypot(d[:, 0], d[:, 1]), 1e-6)[:, None]
+  out = run + n * y
+  out[:, 0] = np.maximum(out[:, 0], NEAR_X)
+  return out
+
+
+def visible_runs(points: np.ndarray) -> list[np.ndarray]:
+  """The parts of a center line at or past NEAR_X (in view), each cut exactly where it crosses NEAR_X."""
+  runs, cur = [], []
+  for i, p in enumerate(points):
+    inside = p[0] >= NEAR_X
+    if i and inside != (points[i - 1][0] >= NEAR_X):
+      a, b = points[i - 1], p
+      cut = a + (b - a) * ((NEAR_X - a[0]) / (b[0] - a[0]))
+      cur.append(cut)
+      if not inside:
+        runs.append(np.array(cur))
+        cur = []
+    if inside:
+      cur.append(p)
+  if len(cur) >= 2:
+    runs.append(np.array(cur))
+  return [r for r in runs if len(r) >= 2]
 
 
 def line_y(line: np.ndarray, xs: np.ndarray) -> np.ndarray:
@@ -265,6 +429,32 @@ def road_bounds(model: SceneModel, xs: np.ndarray) -> Edges | None:
   if not np.all(right - left > 1.0):
     return None
   return left, right
+
+
+def path_leaves_road(path: np.ndarray, model: SceneModel) -> float | None:
+  """How far ahead the path's center first leaves the drawn road, or None if it stays on it. Where the map carries
+  the road round a bend the model does not see, the path (the model's plan) runs on straight, off the road."""
+  if not has_road_edges(model):
+    return None
+  pts = path[path[:, 0] > NEAR_X]
+  if pts.shape[0] == 0:
+    return None
+  # checked at the path's points and the edges' points between them, so a corner between samples is not missed
+  edge_x = np.concatenate([e[:, 0] for e in model.road_edges[:2]])
+  xs = np.union1d(pts[:, 0], edge_x[(edge_x > pts[0, 0]) & (edge_x < pts[-1, 0])]).astype(np.float32)
+  y = np.interp(xs, pts[:, 0], pts[:, 1])
+  a, b = line_y(model.road_edges[0], xs), line_y(model.road_edges[1], xs)
+  lo, hi = np.minimum(a, b), np.maximum(a, b)
+  off = (y < lo) | (y > hi)
+  if not off.any():
+    return None
+  i = int(np.argmax(off))
+  if i == 0:
+    return float(xs[0])
+  # the crossing, between the last sample on the road and the first off it: m in from the edge it crosses at both (the
+  # nearer edge at the last sample on the road can be the other one, where the path swings across the road)
+  d0, d1 = (hi[i - 1] - y[i - 1], hi[i] - y[i]) if y[i] > hi[i] else (y[i - 1] - lo[i - 1], y[i] - lo[i])
+  return float(xs[i - 1] + (xs[i] - xs[i - 1]) * d0 / (d0 - d1))
 
 
 def edge_bounds(model: SceneModel, xs: np.ndarray) -> Edges | None:
@@ -335,8 +525,11 @@ class SceneSmoother:
     self._path: np.ndarray | None = None  # the path's distance from the lane center, at the path's own points
     self._center: np.ndarray | None = None  # your lane's center at XS, filtered
     self._center_ref = 0.0
+    self._edge_std: float | None = None
+    self._map: np.ndarray | None = None   # the map road as last lined up with the model
+    self._map_on = 0.0                    # 0..1: how far the map road is in
 
-  def smooth(self, model: SceneModel, dt: float) -> SceneModel:
+  def smooth(self, model: SceneModel, dt: float, map_road: MapRoad | None = None, *, map_enabled: bool = True) -> SceneModel:
     xs = XS
     n = len(model.lane_lines)
     probs = np.zeros(n, dtype=np.float32)
@@ -376,21 +569,114 @@ class SceneSmoother:
       same = self._path is not None and self._path.shape == path_off.shape
       self._path = _ema(self._path, path_off, dt, self.line_tau) if same else path_off
 
-    drawn_center = self._center
+    model_center = self._center
+    std = self._smooth_std(model.edge_std, dt)
+    max_x = road_reach(std, model.max_x)
+    if not map_enabled:
+      self._map, self._map_on = None, 0.0
+    drawn_center, edges = model_center, self._edges
+    aligned = align_map_road(map_road.points, model.path) if map_enabled and map_road is not None and has_path else None
+    self._map_on += (dt / (MAP_TAU + dt)) * ((1.0 if aligned is not None else 0.0) - self._map_on)
+    if aligned is not None:
+      self._map = aligned
+    if self._map is not None and self._map_on > 1e-3:
+      # past MAP_BLEND_FROM, your road follows the map as far as the model is unsure of it, shifted sideways to
+      # meet the model's road where they were lined up
+      map_y, map_x = map_road_y(self._map, xs)
+      near = (xs >= ALIGN_FROM) & (xs <= ALIGN_TO)
+      map_y = map_y + float(np.mean((model_center - map_y)[near]))
+      w = self._map_on * (1.0 - edge_confidence(std)) * np.clip((xs - MAP_BLEND_FROM) / MAP_BLEND_LEN, 0.0, 1.0)
+      drawn_center = model_center + w * (map_y - model_center)
+      max_x += self._map_on * max(0.0, min(model.max_x, map_x) - max_x)   # the map carries the road on
+      if edges is None and map_road is not None:   # no road edges from the model: the map's width
+        half = np.full_like(xs, map_road.width / 2)
+        edges = (-half, half)
 
     def at(offset: np.ndarray) -> np.ndarray:
       return np.stack([xs, drawn_center + offset], axis=-1)
 
     empty = np.empty((0, 2), dtype=np.float32)
     path = model.path.copy()
-    if has_path:
-      path[:, 1] = np.interp(path[:, 0], xs, drawn_center) + self._path
+    if has_path:   # the path is the model's plan: it stays on the model's road
+      path[:, 1] = np.interp(path[:, 0], xs, model_center) + self._path
     return SceneModel(
       lane_lines=[empty if off is None else at(off) for off in self._lines],
       lane_line_probs=self._probs.copy(),
-      road_edges=[] if self._edges is None else [at(self._edges[0]), at(self._edges[1])],
-      path=path, max_x=model.max_x, path_max_x=model.path_max_x,
+      road_edges=[] if edges is None else [at(edges[0]), at(edges[1])],
+      path=path, max_x=max_x, path_max_x=model.path_max_x, edge_std=self._edge_std or 0.0,
     )
+
+  def _smooth_std(self, std: float, dt: float) -> float:
+    """The road-edge uncertainty over EDGE_STD_TAU: one frame's doubt does not pull the road in. Not reset with the
+    lines: a lane change leaves the road where it is."""
+    prev = self._edge_std
+    self._edge_std = std if prev is None else prev + (dt / (EDGE_STD_TAU + dt)) * (std - prev)
+    return self._edge_std
+
+
+def edge_confidence(edge_std: float) -> float:
+  """1 while the model is sure of the road's edges (std up to SURE_STD), down to 0 at UNSURE_STD."""
+  return float(np.clip((UNSURE_STD - edge_std) / (UNSURE_STD - SURE_STD), 0.0, 1.0))
+
+
+def road_reach(edge_std: float, max_x: float = 150.0) -> float:
+  """How far ahead to draw the road for the model's road-edge uncertainty (m)."""
+  return min(max_x, UNSURE_REACH + edge_confidence(edge_std) * (max_x - UNSURE_REACH))
+
+
+def align_map_road(points: np.ndarray, path: np.ndarray) -> np.ndarray | None:
+  """The map road turned about you so that over ALIGN_FROM..ALIGN_TO (by distance along it) it heads as the model's
+  path does over the same distances ahead; None when it is too short, the path is, or the turn needed is more than
+  MAP_MAX_TURN (you are leaving the mapped road)."""
+  if points.shape[0] < 2 or path.shape[0] < 2 or float(path[-1, 0]) < ALIGN_TO:
+    return None
+  s = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(points, axis=0).T))])
+  if s[-1] < ALIGN_TO:
+    return None
+  m0 = np.array([np.interp(ALIGN_FROM, s, points[:, 0]), np.interp(ALIGN_FROM, s, points[:, 1])])
+  m1 = np.array([np.interp(ALIGN_TO, s, points[:, 0]), np.interp(ALIGN_TO, s, points[:, 1])])
+  p0, p1 = np.interp([ALIGN_FROM, ALIGN_TO], path[:, 0], path[:, 1])
+  turn = float(np.arctan2(p1 - p0, ALIGN_TO - ALIGN_FROM) - np.arctan2(m1[1] - m0[1], m1[0] - m0[0]))
+  turn = (turn + np.pi) % (2 * np.pi) - np.pi
+  if abs(turn) > MAP_MAX_TURN:
+    return None
+  c, sn = np.cos(turn), np.sin(turn)
+  return np.stack([points[:, 0] * c - points[:, 1] * sn, points[:, 0] * sn + points[:, 1] * c], axis=-1)
+
+
+def map_road_y(aligned: np.ndarray, xs: np.ndarray) -> tuple[np.ndarray, float]:
+  """The aligned map road's sideways position at xs, and how far ahead it reaches by distance: it is cut where it
+  stops heading forward (past MAP_MAX_HEADING) or bends tighter than MAP_MIN_RADIUS, and carried on straight from
+  there."""
+  pts = _cut_at_bend(aligned)
+  d = np.diff(pts, axis=0)
+  bad = np.nonzero((d[:, 0] <= 0) | (np.abs(np.arctan2(d[:, 1], d[:, 0])) > MAP_MAX_HEADING))[0]
+  pts = pts if len(bad) == 0 else pts[:max(2, int(bad[0]) + 1)]
+  x, y = pts[:, 0], pts[:, 1]
+  slope = float((y[-1] - y[-2]) / max(x[-1] - x[-2], 1e-3))
+  out = np.where(xs <= x[-1], np.interp(xs, x, y), y[-1] + slope * (xs - x[-1]))
+  return out.astype(np.float32), float(x[-1])
+
+
+def _cut_at_bend(points: np.ndarray) -> np.ndarray:
+  """The road up to where it first turns more than 2 * MAP_BEND_STEP / MAP_MIN_RADIUS within 2 * MAP_BEND_STEP of
+  distance along it, judged on points every MAP_BEND_STEP (the map's own can be a meter or 50 m apart): cut there,
+  those points; with no such bend, the road as it is (to its own end, not the last whole step)."""
+  s = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(points, axis=0).T))])
+  if s[-1] < 2 * MAP_BEND_STEP:
+    return points
+  si = np.arange(0.0, s[-1] + 1e-6, MAP_BEND_STEP)
+  r = np.stack([np.interp(si, s, points[:, 0]), np.interp(si, s, points[:, 1])], axis=-1)
+  heading = np.unwrap(np.arctan2(*np.diff(r, axis=0).T[::-1]))
+  sharp = np.nonzero(np.abs(heading[2:] - heading[:-2]) > 2 * MAP_BEND_STEP / MAP_MIN_RADIUS)[0]
+  return points if len(sharp) == 0 else r[:int(sharp[0]) + 2]
+
+
+def end_fade(x, end_x: float | None):
+  """1 up to the last END_FADE of a shortened road, then down to 0 at its end; 1 everywhere for a road in full."""
+  if end_x is None:
+    return np.ones_like(np.asarray(x, dtype=np.float32)) if np.ndim(x) else 1.0
+  return np.clip((end_x - np.asarray(x, dtype=np.float32)) / (END_FADE * end_x), 0.0, 1.0)
 
 
 def _ema(prev: np.ndarray, new: np.ndarray, dt: float, tau: float) -> np.ndarray:
@@ -505,6 +791,10 @@ class RenderedWorld:
     self._yaw = 0.0    # radians turned, for the hills and stars (scenic)
     self._dt = 0.05
     self._smoother = SceneSmoother()
+    self.side_roads: list[SceneSideRoad] = []
+    self.map_road: MapRoad | None = None
+    self._side_road_error = False
+    self._end_x: float | None = None
     self.palette: Palette = RENDERED  # the colors drawn with; ModelRendererBP sets the scenic road's
 
   def advance(self, v_ego: float, dt: float, motion: bool, yaw_rate: float = 0.0) -> None:
@@ -535,12 +825,17 @@ class RenderedWorld:
       if pal.stars > 0.0:
         self._draw_stars(cam, pal)
       self._draw_hills(cam, pal)
+    full_x = model.max_x
+    model = self._smoother.smooth(model, self._dt, self.map_road, map_enabled=opts.map_roads)
     max_x = float(np.clip(model.max_x, 10.0, XS[-1]))
-    xs = XS[XS <= max_x]
-    model = self._smoother.smooth(model, self._dt)
+    self._end_x = max_x if model.max_x < full_x - 1.0 else None   # a road shortened for doubt fades out at its end
+    xs = XS[XS <= max_x] if self._end_x is None else np.append(XS[XS < max_x], np.float32(max_x))
     bounds = edge_bounds(model, xs)
     if opts.ground or opts.scenery:
       self._draw_grass(rect, cam, xs, bounds, pal)
+    axes = self._side_road_paths(model, max_x) if opts.map_roads and bounds is not None else []
+    if axes:
+      self._draw_side_roads(cam, axes, pal)
     if bounds is not None:
       self._draw_road(rect, cam, xs, bounds, pal)
       self._draw_seams(cam, model, pal)
@@ -556,7 +851,9 @@ class RenderedWorld:
         draw_polygon(rect, ribbon, rl.Color(255, 255, 255, 40))
     self._draw_lane_lines(rect, cam, model, xs, max_x, opts.dashed_lines, pal)
     trees = scene_trees(self._phase, lambda x: edge_bounds(model, x), max_x) if opts.scenery and bounds is not None else []
-    self._draw_roadside(cam, model, bounds is not None, trees, leads if opts.lead_vehicle else [], pal)
+    if axes:
+      trees = [tree for tree in trees if not any(a.covers(tree.x, tree.y, tree.crown_r + SIDE_ROAD_CLEAR) for a in axes)]
+    self._draw_roadside(cam, model, bounds is not None, trees, leads if opts.lead_vehicle else [], pal, axes)
 
   # --- background --------------------------------------------------------------------------------------------
 
@@ -611,24 +908,74 @@ class RenderedWorld:
         draw_polygon(rect, ribbon, gradient=self._fog_gradient(cam, pal.shoulder, 1.0, 1.0, pal))
 
   @staticmethod
-  def _fog_gradient(cam: ChaseCamera, color: tuple, alpha_near: float, alpha_far: float, pal: Palette = RENDERED) -> Gradient:
+  def _fog_gradient(cam: ChaseCamera, color: tuple, alpha_near: float, alpha_far: float, pal: Palette = RENDERED,
+                    end_x: float | None = None) -> Gradient:
     """Vertical gradient that matches distance fog on the flat road: far (top) to near (bottom)."""
     samples = [pal.fog_end] + [x for x in (120.0, 60.0) if pal.fog_start < x < pal.fog_end] + [pal.fog_start, NEAR_X]
+    if end_x is not None:
+      samples = sorted({*samples, end_x, end_x * END_FADE}, reverse=True)
     top, bottom = cam.y_fraction(pal.fog_end), 1.0
     colors, stops = [], []
     for i, x in enumerate(samples):
       a = alpha_far + (alpha_near - alpha_far) * (i / (len(samples) - 1))
-      colors.append(fogged(color, x, int(255 * a), pal))
+      colors.append(fogged(color, x, int(255 * a * float(end_fade(x, end_x))), pal))
       stops.append((cam.y_fraction(x) - top) / max(bottom - top, 1e-3))
     # The polygon gradient measures Y from the bottom of the screen.
     mirror_top = (gui_app.height - 2 * cam.y - top * cam.height) / max(cam.height, 1.0)
     mirror_bottom = (gui_app.height - 2 * cam.y - bottom * cam.height) / max(cam.height, 1.0)
     return Gradient(start=(0.0, mirror_bottom), end=(0.0, mirror_top), colors=colors, stops=stops)
 
+  def _side_road_paths(self, model: SceneModel, max_x: float) -> list[SideRoadPath]:
+    """The map's side roads to draw; on any error none (logged once), so the map roads can never stop the scene."""
+    if not self.side_roads:
+      return []
+    try:
+      return side_road_paths(self.side_roads, model, max_x)
+    except Exception:
+      if not self._side_road_error:
+        self._side_road_error = True
+        cloudlog.exception("rendered world: side roads")
+      return []
+
+  def _draw_side_roads(self, cam: ChaseCamera, paths: list[SideRoadPath], pal: Palette) -> None:
+    """Each side road as a ribbon along its center line with a gravel shoulder and a white line along each edge, as
+    your road has; the part before NEAR_X is left out. Every road's shoulders go down first, then every road, then
+    every edge line, so where two side roads cross, one's shoulder does not cover the other. The edge lines are drawn
+    on screen at no less than SIDE_ROAD_LINE_MIN_PX: a side road crosses your view, and far off a line across it
+    painted at its real width is under a pixel tall and breaks up into dashes."""
+    runs = [(path.half_w, path.alpha, run) for path in paths for run in visible_runs(path.points)]
+
+    def color(c: tuple, a: float) -> Callable[[float], rl.Color]:
+      return lambda x: fogged(c, x, int(255 * a * side_road_fade(x)), pal)
+
+    for half_w, a, run in runs:
+      for lo, hi in ((-half_w - SHOULDER_W, -half_w), (half_w, half_w + SHOULDER_W)):
+        self._ground_ribbon(cam, run, lo, hi, color(pal.shoulder, a))
+    for half_w, a, run in runs:
+      self._ground_ribbon(cam, run, -half_w, half_w, color(pal.road, a))
+    for half_w, a, run in runs:
+      line = color(pal.line, 0.8 * a)
+      for y in (-half_w + SIDE_ROAD_LINE_INSET, half_w - SIDE_ROAD_LINE_INSET):
+        pts = _offset_line(run, y)
+        p = cam.project(pts[:, 0], pts[:, 1])
+        for i in sorted(range(len(pts) - 1), key=lambda j: -min(pts[j][0], pts[j + 1][0])):
+          x = float(min(pts[i][0], pts[i + 1][0]))
+          width = max(SIDE_ROAD_LINE_MIN_PX, cam.focal * 2 * LINE_HALF_W / max(x - CAM_X, 0.5))
+          rl.draw_line_ex(rl.Vector2(float(p[i][0]), float(p[i][1])), rl.Vector2(float(p[i + 1][0]), float(p[i + 1][1])),
+                          width, line(x))
+
+  def _ground_ribbon(self, cam: ChaseCamera, run: np.ndarray, lo: float, hi: float, color_at: Callable[[float], rl.Color]) -> None:
+    """A strip on the road surface from lo to hi meters right of a center line (x forward, y right), in pieces far
+    to near, each colored for its distance (its fog)."""
+    left, right = _offset_line(run, lo), _offset_line(run, hi)
+    pl, pr = cam.project(left[:, 0], left[:, 1]), cam.project(right[:, 0], right[:, 1])
+    for i in sorted(range(len(run) - 1), key=lambda j: -min(run[j][0], run[j + 1][0])):
+      self._quad(np.array([pl[i], pr[i], pr[i + 1], pl[i + 1]]), color_at(float(min(run[i][0], run[i + 1][0]))))
+
   def _draw_road(self, rect, cam: ChaseCamera, xs: np.ndarray, bounds, pal: Palette = RENDERED) -> None:
     left, right = bounds
     ribbon = np.vstack([cam.project(xs, left), cam.project(xs, right)[::-1]])
-    draw_polygon(rect, ribbon, gradient=self._fog_gradient(cam, pal.road, 1.0, 1.0, pal))
+    draw_polygon(rect, ribbon, gradient=self._fog_gradient(cam, pal.road, 1.0, 1.0, pal, self._end_x))
 
   def _draw_seams(self, cam: ChaseCamera, model: SceneModel, pal: Palette = RENDERED) -> None:
     for x in repeating(self._phase, SEAM_SPACING, 3.0, NEAR_X, min(SEAM_MAX_X, model.max_x)):
@@ -664,7 +1011,7 @@ class RenderedWorld:
   def path_ribbon_at(cam: ChaseCamera, model: SceneModel, max_x: float, lead_d: float | None,
                      half_w: float) -> tuple[np.ndarray, np.ndarray] | None:
     """The path as a screen polygon, from the bottom of the view to its end (short of the lead car, where a sharp
-    turn swings it sideways), and each left-edge
+    turn swings it sideways, or where it leaves the drawn road), and each left-edge
     point's distance ahead, so a color per distance (the camera view's acceleration colors) lines up with it. Its
     width is kept across the path, so it does not thin in a curve."""
     path = model.path
@@ -676,6 +1023,9 @@ class RenderedWorld:
     path = forward_path(path)
     if path.shape[0] < model.path.shape[0]:  # a sharp turn: the path ends where it swings sideways
       end = min(end, float(path[-1, 0]))
+    crossing = path_leaves_road(path, model)
+    if crossing is not None:
+      end = min(end, crossing)
     if end <= NEAR_X + 0.5:
       return None
     inside = path[(path[:, 0] > NEAR_X) & (path[:, 0] < end)]
@@ -723,8 +1073,8 @@ class RenderedWorld:
   # --- beside the road: posts, trees, the lead cars -----------------------------------------------------------
 
   def _draw_roadside(self, cam: ChaseCamera, model: SceneModel, posts: bool, trees: list[SceneTree],
-                     leads: list[SceneLead], pal: Palette = RENDERED) -> None:
-    """Posts, trees and lead cars, far to near, so a nearer one covers a farther one."""
+                     leads: list[SceneLead], pal: Palette = RENDERED, side_roads: list[SideRoadPath] | None = None) -> None:
+    """Posts, trees and lead cars, far to near, so a nearer one covers a farther one. No post stands in a side road."""
     post_list: list[tuple[float, float, tuple]] = []  # (x, y, reflector color)
     if posts:
       xs = repeating(self._phase, POST_SPACING, 10.0, NEAR_X, min(POST_MAX_X, model.max_x))
@@ -733,6 +1083,8 @@ class RenderedWorld:
         for i, x in enumerate(xs):
           post_list.append((float(x), float(bounds[0][i]) - POST_OFFSET, REFLECTOR_LEFT))
           post_list.append((float(x), float(bounds[1][i]) + POST_OFFSET, REFLECTOR_RIGHT))
+    if side_roads:
+      post_list = [p for p in post_list if not any(a.covers(p[0], p[1], SIDE_ROAD_CLEAR) for a in side_roads)]
     order = ([(p[0], 0, i) for i, p in enumerate(post_list)] + [(t.x, 1, i) for i, t in enumerate(trees)] +
              [(float(ld.d_rel), 2, i) for i, ld in enumerate(leads)])
     for _, kind, i in sorted(order, key=lambda it: -it[0]):

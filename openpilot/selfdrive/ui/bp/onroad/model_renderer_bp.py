@@ -1,3 +1,5 @@
+import time
+
 import numpy as np
 import raylib_nb as rl
 from openpilot.common.filter_simple import FirstOrderFilter
@@ -52,6 +54,7 @@ from openpilot.selfdrive.ui.bp.onroad.rad_racer_road import (
 )
 from openpilot.selfdrive.ui.bp.onroad.lead_readout_bp import JUMP_FRAC, JUMP_M
 from openpilot.selfdrive.ui.bp.onroad.lead_tag_bp import LeadBox
+from openpilot.selfdrive.ui.bp.onroad.map_roads_bp import MapRoads
 from openpilot.selfdrive.ui.bp.onroad.scenic_sky import SKY_AUTO, SkyClock
 from openpilot.selfdrive.ui.bp.onroad.rendered_world import (
   PATH_HALF_W,
@@ -103,6 +106,7 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
     self._custom_path_gradient = model_path_gradient(self._model_path_color)
     # BluePilot: rendered world, the drawn road scene for the Minimal Driving View (BPDrivingScene)
     self._rendered_world = RenderedWorld()
+    self._map_roads = MapRoads()
     self._sky = SkyClock(self._bp_params)
     self._scene_sky = SKY_AUTO
     self._path_half_w = PATH_HALF_W
@@ -177,6 +181,7 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
       dashed_lines=flag("BPSceneDashedLines"),
       lead_vehicle=flag("BPSceneLeadVehicle"),
       ground=flag("BPSceneGround"),
+      map_roads=flag("BPSceneMapRoads"),
       scenery=flag("BPSceneScenery") or self._driving_scene == DRIVING_SCENE_SCENIC,
     )
     try:
@@ -281,9 +286,12 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
       if self._scene_opts.scenery:
         self._sky.update(sm, ui_state.light_sensor)
         self._rendered_world.palette = self._sky.palette(self._scene_sky)
+      self._update_map_roads(v_ego, yaw_rate)
       self._rendered_world.draw(self._rect, self._scene_model, self._scene_leads(radar_state), self._scene_opts,
                                 self._paint_scene_path, self._path_half_w)
     else:
+      if self._map_roads.active:
+        self._stop_map_roads()
       self._draw_lane_lines()
       if lane_change is not None:
         self._draw_lane_change(lane_change)
@@ -303,6 +311,19 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
       ] if self.overlay_tag_active else None
       self.chevron_metrics.draw_lead_status(sm, radar_state, self._rect, self._lead_vehicles)
 
+  def _update_map_roads(self, v_ego: float, yaw_rate: float = 0.0) -> None:
+    """The rendered world's side roads, while its map roads setting is on; the socket closes when it goes off."""
+    if self._scene_opts.map_roads:
+      self._rendered_world.side_roads = self._map_roads.update(v_ego, 1 / gui_app.target_fps, time.monotonic(), yaw_rate)
+      self._rendered_world.map_road = self._map_roads.road
+    elif self._map_roads.active:
+      self._stop_map_roads()
+
+  def _stop_map_roads(self) -> None:
+    self._map_roads.stop()
+    self._rendered_world.side_roads = []
+    self._rendered_world.map_road = None
+
   def _update_scene_model(self, path_x_array) -> None:
     """The model lines the rendered world draws (x forward, y right, camera offset applied)."""
     self._scene_model = SceneModel(
@@ -311,6 +332,7 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
       road_edges=[re.raw_points[:, :2] for re in self._road_edges],
       path=self._path.raw_points,
       path_max_x=float(np.clip(path_x_array[-1], MIN_DRAW_DISTANCE, MAX_DRAW_DISTANCE)),
+      edge_std=float(np.max(self._road_edge_stds)) if len(self._road_edge_stds) else 0.0,
     )
 
   def _get_path_half_width(self) -> float:
