@@ -623,11 +623,12 @@ class BigModelLayout(Widget):
     _text(fit(_font(FontWeight.BOLD), tr(notice.title), NAME_SIZE, w), x, rect.y + 12, NAME_SIZE, rl.WHITE, FontWeight.BOLD)
     for i, line in enumerate(_lines(tr(notice.text), TEXT_SIZE, w, 2)):
       _text(line, x, rect.y + 64 + i * 44, TEXT_SIZE, MUTED)
-    if button is not None:
+    action = notice.action
+    if action is not None and button is not None:
       rl.draw_rectangle_rounded(button, 0.45, 10, SELECTED)
-      _centered(tr(ACTION_LABELS[notice.action]), button.x + STRIP_ACTION_W / 2, button.y + (STRIP_ACTION_H - 44) / 2,
+      _centered(tr(ACTION_LABELS[action]), button.x + STRIP_ACTION_W / 2, button.y + (STRIP_ACTION_H - 44) / 2,
                 NAME_SIZE, rl.WHITE, FontWeight.BOLD)
-      self._targets.append((notice.action, button, lambda action=notice.action: self._act(action)))
+      self._targets.append((action, button, lambda target=action: self._act(target)))
 
   def _draw_state(self, notice: bmp.Notice, rect: rl.Rectangle) -> None:
     """No reading: why, in the whole main card, with its button or a sweeping bar."""

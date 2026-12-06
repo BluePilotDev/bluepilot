@@ -4,6 +4,7 @@ read_lines() keeps. The drawing is in layouts/settings/big_model_log.py and is c
 """
 import json
 import os
+import re
 import tempfile
 import unittest
 
@@ -15,12 +16,18 @@ def record(msg, level='WARNING', module='jetlink.owner', created=1_700_000_000.0
                      **extra})
 
 
+def formatted(raw: str) -> str:
+  text = jetlink_log.format_record(raw)
+  if text is None:
+    raise AssertionError(f"not kept: {raw[:120]}")
+  return text
+
+
 class TestFormatRecord(unittest.TestCase):
   def test_keeps_jetlink_records_with_level_and_time(self):
-    text = jetlink_log.format_record(record("jetlink: provisioning failed", level='ERROR'))
-    self.assertIsNotNone(text)
-    self.assertIn(" ERROR jetlink: provisioning failed", text)
-    self.assertRegex(text, r"^\d{2}:\d{2}:\d{2} ")
+    text = formatted(record("jetlink: provisioning failed", level='ERROR'))
+    self.assertTrue(" ERROR jetlink: provisioning failed" in text)
+    self.assertTrue(re.match(r"^\d{2}:\d{2}:\d{2} ", text))
 
   def test_skips_other_daemons_and_garbage(self):
     self.assertIsNone(jetlink_log.format_record(record("controls started", module='controlsd')))
@@ -29,11 +36,11 @@ class TestFormatRecord(unittest.TestCase):
     self.assertIsNone(jetlink_log.format_record(""))
 
   def test_message_that_is_not_text_is_dumped(self):
-    text = jetlink_log.format_record(record({'jetlink': 'state'}))
-    self.assertIn('{"jetlink": "state"}', text)
+    text = formatted(record({'jetlink': 'state'}))
+    self.assertTrue('{"jetlink": "state"}' in text)
 
   def test_traceback_is_kept_under_the_line(self):
-    text = jetlink_log.format_record(record("jetlink: provisioning failed", exc_info="Traceback (most recent call last):\n  boom\n"))
+    text = formatted(record("jetlink: provisioning failed", exc_info="Traceback (most recent call last):\n  boom\n"))
     self.assertEqual(text.splitlines()[-2:], ["Traceback (most recent call last):", "  boom"])
 
   def test_reads_swaglog_type_suffixed_keys(self):
@@ -42,13 +49,13 @@ class TestFormatRecord(unittest.TestCase):
            + 'jetlink.registry.index.RegistryError: the model index does not know x')
     raw = json.dumps({'created': 1_700_000_000.0, 'level': 'ERROR', 'levelnum': 40, 'module': 'provision',
                       'msg$s': 'jetlink: provisioning failed', 'exc_info': exc})
-    text = jetlink_log.format_record(raw)
-    self.assertIn(" ERROR jetlink: provisioning failed", text)
+    text = formatted(raw)
+    self.assertTrue(" ERROR jetlink: provisioning failed" in text)
     self.assertTrue(text.endswith("RegistryError: the model index does not know x"))
 
   def test_level_defaults_and_time_missing(self):
     data = json.dumps({'msg': 'jetlink: link not ready'})
-    self.assertRegex(jetlink_log.format_record(data), r"^--:--:-- INFO jetlink: link not ready$")
+    self.assertTrue(re.match(r"^--:--:-- INFO jetlink: link not ready$", formatted(data)))
 
 
 class TestReadLines(unittest.TestCase):

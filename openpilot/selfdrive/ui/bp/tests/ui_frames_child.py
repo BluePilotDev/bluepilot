@@ -1981,19 +1981,16 @@ def draw_big_model_log(layout, draw, attempt) -> None:
                + '  File "provision.py", line 301, in run\n    self.provision()\n'
                + "RuntimeError: a long message that has to wrap across the card")
   sample = ["12:00:01 WARNING jetlink: starting a provisioning run: the link dropped", traceback]
-  real_read = jetlink_log.read_lines
+  from unittest import mock
   rect = rl.Rectangle(0, 0, 2160, 1080)
 
   def shown(lines, note):
     def run():
       # the stub stays until the frame is drawn: the layout's reader thread calls it, not this function
-      jetlink_log.read_lines = lambda *a, **k: (lines, note)
-      try:
+      with mock.patch.object(jetlink_log, 'read_lines', lambda *a, **k: (lines, note)):
         widget = bml.BigModelLogLayout()
         widget._note, widget._entries = note, lines
         draw(widget, 3, rect=rect)
-      finally:
-        jetlink_log.read_lines = real_read
     return run
 
   attempt("settings/big model log, lines", shown(sample, ""))
