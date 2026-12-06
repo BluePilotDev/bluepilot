@@ -13,6 +13,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Union
 
+from bluepilot.backend.utils.file_ops import atomic_write
+
 logger = logging.getLogger(__name__)
 
 # Import Params with fallback for direct file reading
@@ -89,27 +91,43 @@ except ImportError as e:
                 return 0.0
 
         def get(self, key):
-            """Get param as bytes"""
-            value = self._read_file(key)
-            if value is None:
-                return b""
-            return value
-
-        def put(self, key, value):
-            """Write param to file"""
+            """Read a value using the type declared by params_keys.h."""
+            data = self._read_file(key)
+            if not data:
+                return None
+            param_type = self.get_type(key)
             try:
-                if not is_param_name(key):
-                    logger.warning(f"Refused param write: {key!r} is not a plain param name")
-                    return -1
-                param_path = os.path.join(self.params_dir, key)
-                if isinstance(value, str):
-                    value = value.encode('utf-8')
-                with open(param_path, 'wb') as f:
-                    f.write(value)
-                return 0
-            except Exception:
-                logger.exception(f"Error writing param {key}")
+                if param_type == "bool":
+                    return data == b"1"
+                if param_type == "int":
+                    return int(data)
+                if param_type == "float":
+                    return float(data)
+                if param_type == "time":
+                    return datetime.fromisoformat(data.decode("utf-8"))
+                if param_type == "json":
+                    return json.loads(data)
+                return data.decode("utf-8") if param_type == "string" else data
+            except ValueError:
+                logger.warning(f"Could not decode param {key} as {param_type}")
+                return None
+
+        def put(self, key, value, block=False):
+            """Write synchronously; the native API uses block to request synchronous writes."""
+            if not is_param_name(key):
+                logger.warning(f"Refused param write: {key!r} is not a plain param name")
                 return -1
+            if isinstance(value, bool):
+                value = b"1" if value else b"0"
+            elif isinstance(value, (int, float)):
+                value = str(value)
+            elif isinstance(value, datetime):
+                value = value.isoformat()
+            elif isinstance(value, (dict, list)):
+                value = json.dumps(value)
+            if not isinstance(value, (bytes, str)):
+                return -1
+            return 0 if atomic_write(os.path.join(self.params_dir, key), value, mode="wb") else -1
 
         def put_bool(self, key, value):
             """Write boolean param"""
