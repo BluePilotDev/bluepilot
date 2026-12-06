@@ -179,6 +179,7 @@ def onroad_cases(family: str, theme_packs: list[str]) -> list[tuple[str, dict, d
              "!ModelRendererBP._draw_lane_lines", "!BlendfulRenderer.draw"]
     cases += [
       ("rendered world", world, {}, scene + hud + lead + ["RenderedWorld.draw_lead_vehicle", "ChevronMetricsBP._draw_tag"]),
+      ("park sensors, rendered world", {**world, "BPParkSensors": True}, {"park_aid": "near"}, scene + hud + ["draw_park_sensors"]),
       ("rendered world, lane change", {**world, "BPLaneChangeAnimation": True},
        {"lane_change": ("laneChangeStarting", "right")},
        scene + hud + ["LaneChangeOverlay.shapes", "!ModelRendererBP._draw_lane_change"]),
