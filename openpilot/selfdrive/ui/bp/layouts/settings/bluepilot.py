@@ -1,5 +1,5 @@
 
-from openpilot.selfdrive.ui.bp.lib.bp_icon import bp_list_icon
+from openpilot.selfdrive.ui.bp.lib.bp_icon import bp_icon, bp_list_icon, list_icon
 from openpilot.common.params import Params
 from openpilot.common.params import UnknownKeyName
 from openpilot.common.swaglog import cloudlog
@@ -203,7 +203,7 @@ class BluePilotLayout(Widget):
       button_width=225,
       callback=self._set_driving_scene,
       selected_index=self._get_driving_scene(self._params),
-      icon="chffr_wheel.png"
+      icon=bp_list_icon("scene")
     )
     self._scene_scenery = toggle_item(
       lambda: tr("Scenery"),
@@ -211,7 +211,7 @@ class BluePilotLayout(Widget):
                  "frame than the road alone."),
       initial_state=self._safe_get_bool(self._params, "BPSceneScenery"),
       callback=self._set_scenery,
-      icon="monitoring.png"
+      icon=bp_list_icon("scenery")
     )
     self._scene_sky_btn = multiple_button_item(
       lambda: tr("Sky"),
@@ -220,7 +220,7 @@ class BluePilotLayout(Widget):
       button_width=180,
       callback=self._set_scene_sky,
       selected_index=self._get_scene_sky(self._params),
-      icon="monitoring.png"
+      icon=bp_list_icon("sky")
     )
     self._scene_map_roads = toggle_item(
       lambda: tr("Roads From the Map"),
@@ -228,14 +228,14 @@ class BluePilotLayout(Widget):
                  "speed limits (OSM). Needs a GPS fix and downloaded maps for where you are."),
       initial_state=self._safe_get_bool(self._params, "BPSceneMapRoads"),
       callback=lambda state: self._toggle_callback(state, "BPSceneMapRoads"),
-      icon="monitoring.png"
+      icon=list_icon("../../sunnypilot/selfdrive/assets/offroad/icon_map.png")
     )
     self._scene_road_motion = toggle_item(
       lambda: tr("Road Motion"),
       lambda: tr("Pavement seams and roadside posts pass at your speed."),
       initial_state=self._safe_get_bool(self._params, "BPSceneRoadMotion"),
       callback=lambda state: self._toggle_callback(state, "BPSceneRoadMotion"),
-      icon="monitoring.png"
+      icon=bp_list_icon("road_motion")
     )
     self._scene_dashed_lines = toggle_item(
       lambda: tr("Dashed Lane Lines"),
@@ -243,14 +243,14 @@ class BluePilotLayout(Widget):
                  "so this is a guess from the road's width."),
       initial_state=self._safe_get_bool(self._params, "BPSceneDashedLines"),
       callback=lambda state: self._toggle_callback(state, "BPSceneDashedLines"),
-      icon="monitoring.png"
+      icon=bp_list_icon("dashed_lines")
     )
     self._scene_lead_vehicle = toggle_item(
       lambda: tr("Lead Vehicle"),
       lambda: tr("Draw the detected lead vehicle on the rendered road."),
       initial_state=self._safe_get_bool(self._params, "BPSceneLeadVehicle"),
       callback=lambda state: self._toggle_callback(state, "BPSceneLeadVehicle"),
-      icon="monitoring.png"
+      icon=list_icon("icons_mici/longitudinal/car.png")
     )
     self._scene_ground = toggle_item(
       lambda: tr("Grass Beside the Road"),
@@ -258,7 +258,7 @@ class BluePilotLayout(Widget):
                  "Scenery always has them."),
       initial_state=self._safe_get_bool(self._params, "BPSceneGround"),
       callback=lambda state: self._toggle_callback(state, "BPSceneGround"),
-      icon="monitoring.png"
+      icon=bp_list_icon("grass")
     )
 
     # Rainbow lane lines toggle
@@ -284,7 +284,7 @@ class BluePilotLayout(Widget):
       lambda: tr("Highlight the lane you are changing into. It pulses red while the blind spot is occupied."),
       initial_state=self._safe_get_bool(self._params, "BPLaneChangeAnimation"),
       callback=lambda state: self._toggle_callback(state, "BPLaneChangeAnimation"),
-      icon="monitoring.png"
+      icon=bp_list_icon("lane_change")
     )
 
     self._park_sensors = toggle_item(
@@ -292,7 +292,7 @@ class BluePilotLayout(Widget):
       lambda: tr("Show Ford parking sensor zones when an object is nearby or while reversing."),
       initial_state=self._safe_get_bool(self._params, "BPParkSensors"),
       callback=lambda state: self._toggle_callback(state, "BPParkSensors"),
-      icon="monitoring.png"
+      icon=bp_list_icon("park_sensors")
     )
 
     # Brake status toggle
@@ -352,6 +352,7 @@ class BluePilotLayout(Widget):
       description=lambda: tr("8-Bit Racer game view, or a seasonal theme pack (recolors the road and the wheel icon)."),
       action_item=self._theme_action,
       callback=self._select_theme,
+      icon=bp_list_icon("theme"),
     )
 
     # Auto seasonal: date-driven pack during holiday weeks; the manual Theme
@@ -375,6 +376,7 @@ class BluePilotLayout(Widget):
                  "Tesla Rainbow Mode and active theme packs take priority over custom colors."),
       callback=self._show_model_path_color_dialog,
     )
+    self._model_path_color.set_icon(bp_list_icon("path_color"))
     # End BluePilot
 
     wheel_style_idx = int(ensure_steering_wheel_icon_style_initialized(self._params, SteeringWheelIconStyle.COMMA_3X))
@@ -450,7 +452,7 @@ class BluePilotLayout(Widget):
       button_width=225,
       callback=self._set_overlay_style,
       selected_index=self._overlay_style_index(self._params),
-      icon="speed_limit.png"
+      icon=bp_list_icon("radar")
     )
 
     # Hybrid battery status toggle
@@ -660,7 +662,8 @@ class BluePilotLayout(Widget):
       description=lambda: tr("Comma Connect uses stock servers. Konik Stable sends routes to stable.konik.ai (dongle ID switches automatically). " +
                              "Offline Mode points at unreachable hosts so uploads never succeed. Reboot to apply."),
       action_item=self._connect_backend_action,
-      callback=self._select_connect_backend
+      callback=self._select_connect_backend,
+      icon=bp_list_icon("connect_backend"),
     )
 
     # Restore cached dongle ID — recovery for a device left unregistered by a backend
@@ -672,7 +675,8 @@ class BluePilotLayout(Widget):
       description=lambda: tr("If switching backends left this device unregistered, restore a previously registered ID found cached here. " +
                              "Only enabled when one is found."),
       action_item=self._restore_dongle_action,
-      callback=self._restore_dongle_id
+      callback=self._restore_dongle_id,
+      icon=bp_list_icon("restore_id"),
     )
 
     # Lane line feedback trim — toggle + tuning floats
@@ -807,7 +811,8 @@ class BluePilotLayout(Widget):
       lambda: tr("Preferred WiFi Network"),
       description=lambda: tr("Automatically connect to this network when available"),
       action_item=self._preferred_network_action,
-      callback=self._select_preferred_network
+      callback=self._select_preferred_network,
+      icon=bp_list_icon("preferred_wifi"),
     )
 
     # Clear model runner cache (ModelRunnerTypeCache + ModelManager_ActiveBundle) and reboot
@@ -817,6 +822,7 @@ class BluePilotLayout(Widget):
       lambda: tr("Clear crashed model runner cache and reboot. Fixes 'Communication Issue' if modeld fails to start."),
       callback=self._clear_model_cache
     )
+    self._clear_model_cache_btn.set_icon(bp_list_icon("clear_model"))
 
     # BluePilot: reset menu layout — collapses all sections, fixing overlap glitch without reboot.
     self._reset_menu_btn = button_item(
@@ -825,6 +831,7 @@ class BluePilotLayout(Widget):
       lambda: tr("Collapse all sections to fix overlapping items. Use this if the menu looks broken."),
       callback=lambda: self._scroller.show_event()
     )
+    self._reset_menu_btn.set_icon(bp_list_icon("reset_layout"))
     # End BluePilot
 
     # BluePilot: collapsible section groups — all start collapsed when the menu opens, and one is open
@@ -849,7 +856,7 @@ class BluePilotLayout(Widget):
       self._custom_path_offset_ang,
       self._lane_centering_strength_ang,
     ]
-    angle_header = CollapsibleSectionHeader(tr("Angle Tuning"))
+    angle_header = CollapsibleSectionHeader(tr("Angle Tuning"), icon=bp_icon("angle"))
     angle_header.set_items(angle_items)
     self._angle_header = angle_header
 
@@ -865,7 +872,7 @@ class BluePilotLayout(Widget):
       self._pc_blend_ratio_low_C,
       self._lc_pid_gain,
     ]
-    curv_header = CollapsibleSectionHeader(tr("Curvature Tuning"))
+    curv_header = CollapsibleSectionHeader(tr("Curvature Tuning"), icon=bp_icon("curvature"))
     curv_header.set_items(curv_items)
     self._curv_header = curv_header
 
@@ -904,11 +911,11 @@ class BluePilotLayout(Widget):
         self._car_gps,
         self._vbatt_pause_charging,
       ]) +
-      _section(tr("Audio"), tr("Engage and disengage sounds"), "icons/microphone.png", [
+      _section(tr("Audio"), tr("Engage and disengage sounds"), bp_icon("speaker"), [
         self._use_custom_sounds,
         self._custom_sound_selection_btn,
       ]) +
-      _section(tr("Driving View"), tr("Minimal view, rendered road, lead car"), "icons/chffr_wheel.png", [
+      _section(tr("Driving View"), tr("Minimal view, rendered road, lead car"), "icons/road.png", [
         self._hide_camera_view,
         self._driving_scene_btn,
         self._scene_scenery,

@@ -64,8 +64,8 @@ class TestUiFrames(unittest.TestCase):
 
   # theme pack cases: one per folder in openpilot/selfdrive/assets/bp_themes (11), plus any user packs in /data/bp_themes
   def test_tici_onroad(self):
-    # onroad_cases: 36 3X-only + 21 shared + 11 theme packs; vision overlay motion, main layout, controls debug panel
-    self._check("tici", "onroad/", 36 + 21 + 11 + 3)
+    # onroad_cases: 39 3X-only + 21 shared + 11 theme packs; vision overlay motion, main layout, controls debug panel
+    self._check("tici", "onroad/", 39 + 21 + 11 + 3)
 
   def test_tici_settings(self):
     # One per settings panel, radar overlay size, Lanefull locked, Big Model states, and the Software panel states and history.
@@ -112,7 +112,7 @@ class TestUiFrames(unittest.TestCase):
 
   def test_tici_bluepilot_settings_page_drawn_with_sections_open(self):
     calls = self._results("tici")["settings/BLUEPILOT"]["calls"]
-    for drawn in ("sections expanded", "CollapsibleSectionHeader._render", "FloatControlAction._render"):
+    for drawn in ("sections expanded", "CollapsibleSectionHeader._render", "FloatControlAction._render", "settings icons loaded"):
       with self.subTest(drawn=drawn):
         self.assertGreater(calls.get(drawn, 0), 0)
 

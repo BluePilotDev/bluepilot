@@ -198,6 +198,12 @@ def onroad_cases(family: str, theme_packs: list[str]) -> list[tuple[str, dict, d
        scene + ["RenderedWorld._draw_stars", "RenderedWorld._draw_headlights"]),
       ("rendered scenery night", {**world, "BPSceneScenery": True, "BPSceneSky": 3}, {},
        scene + ["RenderedWorld._draw_stars", "RenderedWorld._draw_headlights"]),
+      ("rendered scenery auto sky, GPS at night", {**world, "BPSceneScenery": True}, {"sun": "night"},
+       scene + ["RenderedWorld._draw_stars", "RenderedWorld._draw_headlights"]),
+      ("rendered scenery auto sky, GPS in daylight", {**world, "BPSceneScenery": True}, {"sun": "day"},
+       scene + ["RenderedWorld._draw_hills", "!RenderedWorld._draw_stars", "!RenderedWorld._draw_headlights"]),
+      ("rendered scenery auto sky, no GPS", {**world, "BPSceneScenery": True}, {},
+       scene + ["RenderedWorld._draw_hills", "!RenderedWorld._draw_stars"]),
       ("rendered grass only", {**world, "BPSceneGround": True}, {},
        scene + ["RenderedWorld._draw_grass", "!RenderedWorld._draw_hills"]),
       ("scenery with map roads", {**world, "BPSceneScenery": True, "BPSceneMapRoads": True}, {"map_roads": True},
@@ -406,6 +412,12 @@ def build_messages(opts: dict) -> dict:
     near = opts["park_aid"] == "near"
     aid.frontZones = [15, 15, 3, 7] if near else [15] * 4
     aid.rearZones = [12, 15, 15, 15] if near else [15] * 4
+  gps = msg("gpsLocation")
+  if sun := opts.get("sun"):
+    gps.hasFix = True
+    gps.latitude, gps.longitude = 1.0, 1.0
+    utc_noon_ms = 1773230400000  # 2026-03-11 12:00 UTC
+    gps.unixTimestampMillis = utc_noon_ms if sun == "day" else utc_noon_ms - 12 * 3600 * 1000
   if opts.get("hybrid"):
     hb, hd = csbp.hybridBattery, csbp.hybridDrive
     hb.dataAvailable = True
@@ -1658,6 +1670,11 @@ def draw_tici_settings(layout, draw, attempt, calls) -> None:
       layout.open_settings(panel_type)
       draw(layout, 3)
       inst = info.instance
+      if panel_type == PanelType["BLUEPILOT"]:
+        for row in (inst._driving_scene_btn, inst._scene_map_roads, inst._scene_lead_vehicle, inst._park_sensors, inst._theme_pack_btn):
+          texture = row._icon_texture
+          assert texture is not None and texture.id != 0, f"{row.title} did not load its icon"
+        calls["settings icons loaded"] += 1
       scroller = getattr(inst, "_scroller", None)
       panel = getattr(scroller, "scroll_panel", None)
 

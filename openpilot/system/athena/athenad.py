@@ -42,6 +42,7 @@ from openpilot.cereal.services import SERVICE_LIST
 from openpilot.common.api import Api, get_key_pair
 from openpilot.common.basedir import BASEDIR
 from openpilot.common.utils import CallbackReader, get_upload_stream
+from openpilot.common.bluepilot import is_bluepilot
 from openpilot.common.params import Params
 from openpilot.common.realtime import set_core_affinity
 from openpilot.common.hardware import HARDWARE, PC
@@ -53,6 +54,12 @@ from openpilot.common.version import get_build_metadata
 from openpilot.common.hardware.hw import Paths
 from openpilot.system.athena.rpc import (boolean, dict_of, dispatcher, either, handle, integer, is_call, is_response,
                                          list_of, loads, number, one_of, regex, struct)
+
+
+# BluePilot: recover if the previous fork wrote a different vehicle cache format.
+if is_bluepilot():
+  from bluepilot.selfdrive.car.cached_car_params import is_cached_simulator
+# End BluePilot
 
 
 ATHENA_HOST = os.getenv('ATHENA_HOST', 'wss://athena.comma.ai')
@@ -859,6 +866,10 @@ def getGithubUsername() -> str:
 def getNotCar() -> bool:
   cp_bytes = Params().get("CarParamsPersistent")
   if cp_bytes is not None:
+    # BluePilot: treat an unreadable cache as a normal car.
+    if is_bluepilot():
+      return is_cached_simulator(cp_bytes)
+    # End BluePilot
     with car.CarParams.from_bytes(cp_bytes) as CP:
       return CP.notCar
   return False
@@ -889,9 +900,15 @@ def startStream(sdp: str, enabled: bool) -> dict:
   # stale car params case taken care of by webrtcd being shut off on ignition
   cp_bytes = params.get("CarParamsPersistent")
   if cp_bytes is not None:
-    with car.CarParams.from_bytes(cp_bytes) as CP:
-      if CP.notCar:
+    # BluePilot: require a readable simulator cache to add its input service.
+    if is_bluepilot():
+      if is_cached_simulator(cp_bytes):
         bridge_services_in.append("testJoystick")
+    else:
+      # End BluePilot
+      with car.CarParams.from_bytes(cp_bytes) as CP:
+        if CP.notCar:
+          bridge_services_in.append("testJoystick")
 
   if params.get_bool("IsOffroad"):
     # manager owns camerad/stream_encoderd/webrtcd; flip the param and let it bring them up.
