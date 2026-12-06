@@ -817,9 +817,10 @@ class RenderedWorld:
     if not self.lead_drawn(d_rel):
       return None
     d, y = d_rel, y_right
-    points = self.camera(rect).project([d - 0.1, d - 0.1, d + 4.6, d + 4.6, d + 1.0, d + 3.0],
-                                       [y - 1.0, y + 1.0, y - 1.0, y + 1.0, y - 0.8, y + 0.8],
-                                       [0.0, 0.0, 0.0, 0.0, 1.48, 1.48])
+    # Use the shadow, rear face, and roof as drawn in draw_lead_vehicle.
+    points = self.camera(rect).project([d - 0.1, d - 0.1, d, d, d + 3.0, d + 3.0],
+                                       [y - 1.0, y + 1.0, y - 0.95, y + 0.95, y - 0.8, y + 0.8],
+                                       [0.0, 0.0, 1.05, 1.05, 1.48, 1.48])
     return LeadBox(float(points[:, 0].min()), float(points[:, 1].min()), float(points[:, 0].max()), float(points[:, 1].max()))
 
   def draw(self, rect: rl.Rectangle, model: SceneModel, leads: list[SceneLead], opts: SceneOptions,
