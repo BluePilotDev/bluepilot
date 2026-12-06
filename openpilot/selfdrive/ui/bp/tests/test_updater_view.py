@@ -3,6 +3,7 @@ takes from the params and managerState (updater_reader)."""
 import dataclasses
 import datetime
 import unittest
+from unittest import mock
 
 from openpilot.bluepilot.system.updated import status as st
 from openpilot.selfdrive.ui.bp.lib import home_cards as hc
@@ -98,6 +99,27 @@ class TestPanelView(unittest.TestCase):
     self.assertEqual((v.title, v.action, v.action_text, v.action_enabled), ("Update ready", uv.INSTALL, "Install", True))
     self.assertEqual(v.detail, "Ready: d41e2a9, Dec 06")
     self.assertEqual(v.notes, "Fixes")
+
+  def test_onroad_disables_install(self):
+    self.assertFalse(view(params(update_available=True), onroad=True).action_enabled)
+
+  def test_install_confirmation_rechecks_offroad(self):
+    from openpilot.selfdrive.ui.bp.layouts.settings import software_bp as sb
+
+    panel = sb.SoftwareLayoutBP.__new__(sb.SoftwareLayoutBP)
+    panel._view = view(params(update_available=True))
+    state = mock.Mock()
+    state.is_offroad.return_value = True
+    with mock.patch.object(sb, "ui_state", state), mock.patch.object(sb, "ConfirmDialog") as dialog, \
+         mock.patch.object(sb.gui_app, "push_widget"):
+      panel._main_action()
+      confirm = dialog.call_args.kwargs["callback"]
+      state.is_offroad.return_value = False
+      confirm(sb.DialogResult.CONFIRM)
+      state.params.put_bool.assert_not_called()
+      state.is_offroad.return_value = True
+      confirm(sb.DialogResult.CONFIRM)
+      state.params.put_bool.assert_called_once_with("DoReboot", True, block=True)
 
   def test_work_phase_shows_progress_and_nothing_to_press(self):
     v = view(s=status(phase=st.DOWNLOADING, percent=45.0))

@@ -100,6 +100,13 @@ class TestRunWithProgress(unittest.TestCase):
 
     self.assertEqual(ub.run_with_progress([sys.executable, "-c", self.SCRIPT, "0"], None, boom), "From origin\n")
 
+  def test_a_stalled_fetch_reports_a_failure(self):
+    cmd = [sys.executable, "-c", 'import time; print("From origin", flush=True); time.sleep(30)']
+    with self.assertRaises(subprocess.CalledProcessError) as e:
+      ub.run_with_progress(cmd, None, lambda line: None, idle_timeout=1.0)
+    self.assertIn("From origin", e.exception.output)
+    self.assertEqual(ub.failure_reason(e.exception.output), "The download stalled for 1 s")
+
 
 # what the device's updater got with no SSH key for a private origin (2026-12-05)
 DENIED = ("command failed: ['git', 'ls-remote', '--heads']\ngit@github.com: Permission denied (publickey).\r\n"

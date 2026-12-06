@@ -279,7 +279,7 @@ def panel_view(p: hc.UpdaterParams, s: st.Status | None, events: list[st.Event],
   # with an update to download or install, origin can still be checked again (updated takes SIGUSR1 at any time; a
   # check never fetches). Onroad the updater doesn't run, so nothing would answer.
   offer_check = action in (hc.DOWNLOAD, INSTALL)
-  return PanelView(title, tone, detail, prog, action, text, enabled, tuple(facts), history_rows(events, now), error,
+  return PanelView(title, tone, detail, prog, action, text, enabled and not onroad, tuple(facts), history_rows(events, now), error,
                    notes, running, ("Waiting..." if waiting else CHECK_TEXT) if offer_check else "",
                    offer_check and not waiting and not onroad)
 

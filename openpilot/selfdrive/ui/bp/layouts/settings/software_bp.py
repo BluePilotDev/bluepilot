@@ -145,7 +145,7 @@ class SoftwareLayoutBP(SoftwareLayoutSP):
 
   def _main_action(self) -> None:
     v = self._view
-    if not v.action_enabled:
+    if not v.action_enabled or not ui_state.is_offroad():
       return
     if v.action == hc.CHECK:
       self._signal("SIGUSR1")
@@ -153,7 +153,7 @@ class SoftwareLayoutBP(SoftwareLayoutSP):
       self._signal("SIGHUP")
     elif v.action == uv.INSTALL:
       def confirm(result: DialogResult):
-        if result == DialogResult.CONFIRM:
+        if result == DialogResult.CONFIRM and ui_state.is_offroad():
           ui_state.params.put_bool("DoReboot", True, block=True)
       gui_app.push_widget(ConfirmDialog(tr("Install the update and reboot now?"), tr("Reboot"), callback=confirm))
 
