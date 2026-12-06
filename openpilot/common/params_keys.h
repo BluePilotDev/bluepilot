@@ -381,6 +381,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"BPRainbowLines", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"BPShowConfidenceBall", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"BPShowMadsBeam", {PERSISTENT | BACKUP, BOOL, "1"}},
+    {"BPShowBlendfulReadout", {PERSISTENT | BACKUP, BOOL, "1"}},  // comma four: sunnypilot's Blendful readout box (display only)
     {"BPAnimateSteeringWheel", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"BPSteeringWheelIconStyle", {PERSISTENT | BACKUP, INT}},
     {"BPDMStylingChoice", {PERSISTENT | BACKUP, INT}},

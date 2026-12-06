@@ -32,6 +32,12 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
     # BluePilot: BP 6.0 model-path color selector, including literal #RRGGBB values.
     self._model_path_color = normalize_model_path_color(self._bp_params.get(MODEL_PATH_COLOR_PARAM, return_default=True))
     self._custom_path_gradient = model_path_gradient(self._model_path_color)
+    # BluePilot: Show Blendful Readout (default on). Display only: sunnypilot's readout box at the top center (the
+    # lateral pull in cm, arrows, bar); the lane-center line and Blendful's steering don't depend on it
+    self._apply_blendful_readout()
+
+  def _apply_blendful_readout(self) -> None:
+    self.blendful._readout = self._bp_params.get_bool("BPShowBlendfulReadout")
 
   def prepare_projection(self, rect: rl.Rectangle) -> None:
     """Set clip region so _map_to_screen works before render().
@@ -56,6 +62,7 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
       if model_path_color != self._model_path_color:
         self._model_path_color = model_path_color
         self._custom_path_gradient = model_path_gradient(self._model_path_color)
+      self._apply_blendful_readout()
 
     if ui_state.rainbow_path or self._rainbow_lane_lines:
       v = sm['carState'].vEgo

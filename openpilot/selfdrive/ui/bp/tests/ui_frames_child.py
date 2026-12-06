@@ -89,6 +89,7 @@ COUNTED = {
     ("openpilot.selfdrive.ui.bp.mici.onroad.hud_renderer_bp", "MiciHudRendererBP", "_draw_steering_wheel"),
     ("openpilot.selfdrive.ui.mici.onroad.hud_renderer", "HudRenderer", "_draw_model_source"),
     ("openpilot.selfdrive.ui.sunnypilot.onroad.blind_spot_indicators", "BlindSpotIndicators", "render"),
+    ("openpilot.selfdrive.ui.sunnypilot.onroad.blendful", "BlendfulRenderer", "_draw_readout"),
     ("openpilot.selfdrive.ui.mici.onroad.navigation", "NavigationPanel", "_render"),
     ("openpilot.selfdrive.ui.bp.mici.onroad.complication", "MiciComplication", "_render_lead_speed"),
     ("openpilot.selfdrive.ui.bp.mici.onroad.complication", "MiciComplication", "_render_current_speed"),
@@ -132,7 +133,7 @@ DISPLAY_PARAMS = ("FordPrefShowRadarLeadOverlay", "FordPrefRadarOverlayStyle", "
                   "FordPrefHybridPowerFlowAlternate", "DevUIInfo", "BPEgpuBadge", "BPEgpuBadgeBar", "BPDrivingScene", "BPSceneRoadMotion",
                   "BPSceneDashedLines", "BPSceneLeadVehicle", "BPSceneScenery", "BPSceneGround", "BPSceneSky",
                   "BPSceneMapRoads", "BPLaneChangeAnimation", "BPParkSensors",
-                  "BPShowConfidenceBall")
+                  "BPShowConfidenceBall", "BPShowBlendfulReadout")
 
 
 def onroad_cases(family: str, theme_packs: list[str]) -> list[tuple[str, dict, dict, list[str]]]:
@@ -257,6 +258,11 @@ def onroad_cases(family: str, theme_packs: list[str]) -> list[tuple[str, dict, d
     # Show Confidence Ball off: no ball and no MADS beam in the side panel (the road view takes the strip)
     cases.append(("no confidence ball, MADS", {"BPShowConfidenceBall": False}, {"engaged": False, "mads": True},
                   hud + ["!ConfidenceBallBP.draw_mads_beam"]))
+    # Blendful's readout box (top center): drawn by default, not with Show Blendful Readout off; the line stays
+    cases += [
+      ("blendful readout", {}, {}, model + hud + ["BlendfulRenderer._draw_readout"]),
+      ("blendful readout off", {"BPShowBlendfulReadout": False}, {}, model + hud + ["!BlendfulRenderer._draw_readout"]),
+    ]
     renders = {1: "_render_lead_speed", 2: "_render_current_speed", 3: "_render_lead_dist", 4: "_render_lead_time"}
     for value, method in renders.items():
       cases.append((f"complication {value}", {"mici_complication": value}, {}, model + hud + [f"MiciComplication.{method}"]))
