@@ -40,6 +40,9 @@ arrive here as git submodules under `opendbc_repo/`.
 | sunnypilot plus Ford steering only, no BluePilot UI | [ford-op/bp-sunnypilot](https://github.com/ford-op/bp-sunnypilot) |
 | Everything else: UI, portal, settings, sounds, crash reporting | this repo, branch `bp-dev` |
 
+[How code reaches each branch](CONTRIBUTING.md#how-code-reaches-each-branch) shows how upstream changes move through
+these repos and which sync job moves each one.
+
 ## Where BluePilot's code lives in this repo
 
 | Folder | What it holds |
