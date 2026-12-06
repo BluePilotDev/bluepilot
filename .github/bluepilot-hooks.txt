@@ -18,7 +18,7 @@ openpilot/cereal/custom.capnp                                                   
 openpilot/cereal/log.capnp                                                             # controllerStateBP, carStateBP in customReserved13/14
 openpilot/cereal/messaging/tests/test_messaging.py                                     # test forks its subprocess, so it runs on macOS
 openpilot/cereal/services.py                                                           # controllerStateBP, carStateBP services
-openpilot/common/hardware/comma/hardware.py                                            # no core frequency cap (thermal framework throttles)
+openpilot/common/hardware/comma/hardware.py                                            # no core frequency cap; lifts the boot cap out of power save (thermal framework throttles)
 openpilot/common/params_keys.h                                                         # BluePilot params
 openpilot/selfdrive/car/card.py                                                        # publishes controllerStateBP / carStateBP; crash reporting
 openpilot/selfdrive/car/cruise.py                                                      # ICBM target follows the Ford cluster set speed (#232)
