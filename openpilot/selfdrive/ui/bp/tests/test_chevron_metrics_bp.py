@@ -5,6 +5,7 @@ from unittest import mock
 import raylib_nb as rl
 
 from openpilot.selfdrive.ui.bp.onroad.chevron_metrics_bp import ChevronMetricsBP
+from openpilot.selfdrive.ui.bp.onroad.lead_readout_bp import LeadReadout
 
 
 def _texture(texture_id: int, width: int = 64, height: int = 64) -> rl.Texture:
@@ -19,6 +20,7 @@ class TestChevronMetricsBP(unittest.TestCase):
   def _render_overlay(self, scale: float, is_radar: bool, inverted: bool, *, lead_x: float = 960.0,
                       label_widths: tuple[int, int, int] = (100, 100, 100), screen_x: int = 0):
     renderer = ChevronMetricsBP.__new__(ChevronMetricsBP)
+    renderer._readouts = [LeadReadout(), LeadReadout()]
     renderer._font = rl.Font()
     renderer._lead_status_alpha = 1.0
     renderer.ford_overlay_enabled = True
