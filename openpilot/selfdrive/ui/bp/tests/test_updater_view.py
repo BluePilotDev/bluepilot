@@ -182,6 +182,50 @@ class TestPanelView(unittest.TestCase):
     self.assertEqual([r.tone for r in rows], [hc.INFO, hc.BAD])
     self.assertEqual(rows[0].when, "10 min ago")
 
+  def test_refresh_beside_download_and_install(self):
+    ready = params(update_available=True, new_description="8.0 / bp-dev / d41e2a9 / Dec 06")
+    for p in (params(fetch_available=True), ready):
+      with self.subTest(action=view(p).action):
+        self.assertEqual((view(p).check_text, view(p).check_enabled), ("Refresh", True))
+        self.assertEqual((view(p, waiting=True).check_text, view(p, waiting=True).check_enabled), ("Waiting...", False))
+        self.assertFalse(view(p, onroad=True).check_enabled)  # the updater doesn't run onroad
+    # where the main button already checks, or nothing can: no second button
+    for v in (view(), view(params(failed_count=2)), view(ready, running=False), view(params(disabled=True)),
+              view(ready, s=status(phase=st.DOWNLOADING, percent=40.0))):
+      with self.subTest(title=v.title):
+        self.assertEqual((v.check_text, v.check_enabled), ("", False))
+
+
+class TestHistory(unittest.TestCase):
+  EVENTS = [st.Event(NOW - 86400 * 3, st.INSTALLED, "Installed", "bp-dev bc11453"),
+            st.Event(NOW - 7200, st.FAILURE, "Update failed", "Could not resolve host: github.com"),
+            st.Event(NOW - 3600, st.RECOVERED, "Working again", "after 1 failed attempt"),
+            st.Event(NOW - 1800, st.FAILURE, "Update failed", "timed out"),
+            st.Event(100, st.ORPHAN, "Stopped a leftover updater", "pid 41"),
+            st.Event(NOW - 600, "future_kind", "Something new")]
+
+  def test_entries_all_of_them_last_kept_first_with_exact_times(self):
+    entries = uv.history_entries(self.EVENTS, NOW)
+    self.assertEqual([e.title for e in entries][:2], ["Something new", "Stopped a leftover updater"])
+    self.assertEqual(len(entries), len(self.EVENTS))  # all of them, not the card's few
+    self.assertEqual(entries[-1].stamp, uv.stamp(NOW - 86400 * 3))
+    self.assertTrue(entries[-1].stamp.endswith(" UTC"))
+    self.assertEqual((entries[1].when, entries[1].stamp), ("time unknown", ""))  # before the clock was set
+    self.assertEqual((entries[3].title, entries[3].detail), ("Working again", "after 1 failed attempt"))
+
+  def test_stamp(self):
+    self.assertEqual(uv.stamp(1_796_500_000.0), "Dec 05 19:46 UTC")
+    self.assertEqual(uv.stamp(100), "")
+
+  def test_tally_by_kind_in_order(self):
+    tally = uv.history_tally(self.EVENTS, NOW)
+    self.assertEqual([(t.label, t.count) for t in tally],
+                     [("Installed", 1), ("Failures", 2), ("Recovered", 1), ("Leftover stopped", 1),
+                      ("Future_kind", 1)])
+    failures = tally[1]
+    self.assertEqual((failures.last, failures.tone), ("30 min ago", hc.BAD))  # the latest of the two
+    self.assertEqual(uv.history_tally([], NOW), ())
+
 
 class TestCardView(unittest.TestCase):
   def rows(self, v) -> dict[str, hc.Fact]:

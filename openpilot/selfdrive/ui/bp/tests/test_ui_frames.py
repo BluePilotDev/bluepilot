@@ -17,6 +17,7 @@ import unittest
 CHILD = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ui_frames_child.py")
 NO_WINDOW = 77
 UPDATER_STATES = 10
+SOFTWARE_HISTORY = 3  # the 3X Software panel's Refresh, and its full history full and empty (draw_tici_software_history)
 
 
 def run_family(family: str) -> tuple[int, str]:
@@ -66,8 +67,9 @@ class TestUiFrames(unittest.TestCase):
     self._check("tici", "onroad/", 32 + 21 + 11 + 3)
 
   def test_tici_settings(self):
-    # one per settings panel (15 sunnypilot + BLUEPILOT + BP_PORTAL), radar overlay size, Lanefull locked
-    self._check("tici", "settings/", 17 + 1 + 1 + UPDATER_STATES)
+    # one per settings panel (15 sunnypilot + BLUEPILOT + BP_PORTAL), radar overlay size, Lanefull locked, the Software panel
+    # in each updater state, its Refresh and its full history
+    self._check("tici", "settings/", 17 + 1 + 1 + UPDATER_STATES + SOFTWARE_HISTORY)
 
   def test_mici_onroad(self):
     # onroad_cases: 20 comma four-only + 21 shared + 11 theme packs; main layout
@@ -78,6 +80,7 @@ class TestUiFrames(unittest.TestCase):
 
   def test_software_panels_and_home_card(self):
     self._check("tici", "settings/software panel, ", UPDATER_STATES)
+    self._check("tici", "settings/software history, ", SOFTWARE_HISTORY)
     self._check("mici", "settings/software mici, ", 1 + UPDATER_STATES)
     self._check("tici", "home/software", 8 + UPDATER_STATES)
     self._check("tici", "home/cards", 2 + 1)  # paired, unpaired, and a tap on the Software card opening the panel

@@ -36,6 +36,18 @@ EVENT_TONES = {
   st.AGNOS_EVENT: INFO,
 }
 HISTORY_EMPTY = "Nothing yet. Updates found, downloaded and installed show here, and any failure."
+# what the full history counts, in this order (the kinds that happened; any other kind is listed after)
+KIND_LABELS = {
+  st.INSTALLED: "Installed",
+  st.DOWNLOADED: "Downloaded",
+  st.FOUND: "Updates found",
+  st.AGNOS_EVENT: "AGNOS written",
+  st.FAILURE: "Failures",
+  st.RECOVERED: "Recovered",
+  st.LOCAL: "Local build kept",
+  st.ORPHAN: "Leftover stopped",
+}
+CHECK_TEXT = "Refresh"  # beside Download and Install: check origin again without taking the update
 
 
 @dataclass(frozen=True)
@@ -53,6 +65,25 @@ class HistoryRow:
 
 
 @dataclass(frozen=True)
+class HistoryEntry:
+  """One event in the full history: what happened, how long ago, its exact time, and the detail in full."""
+  title: str
+  detail: str
+  when: str     # "2 h ago"
+  stamp: str    # "Dec 05 14:32 UTC" ("" when the clock wasn't set)
+  tone: str
+
+
+@dataclass(frozen=True)
+class HistoryTally:
+  """How many of one kind of event the history holds, and when the last was."""
+  label: str
+  count: int
+  last: str
+  tone: str
+
+
+@dataclass(frozen=True)
 class PanelView:
   title: str                    # the state, large
   tone: str
@@ -66,6 +97,8 @@ class PanelView:
   error: str                    # the last failure in full, "" if none
   notes: str                    # the ready update's release notes, plain text
   running: bool | None          # the updater process: None when unknown
+  check_text: str = ""          # a second button, beside Download or Install, to check origin again: "" when none
+  check_enabled: bool = False
 
 
 def fmt_bytes(n: float | None) -> str:
@@ -140,6 +173,32 @@ def relation(check: dict) -> Fact | None:
 def history_rows(events: list[st.Event], now: float, most: int = st.HISTORY_LEN) -> tuple[HistoryRow, ...]:
   return tuple(HistoryRow(e.title, e.detail, ago(e.t, now), EVENT_TONES.get(e.kind, IDLE))
                for e in reversed(events[-most:]))
+
+
+def stamp(t: float) -> str:
+  """An event's exact time, in UTC as the device's clock and logs keep it."""
+  if t < st.VALID_TIME:
+    return ""
+  return datetime.datetime.fromtimestamp(t, datetime.UTC).strftime("%b %d %H:%M UTC")
+
+
+def history_entries(events: list[st.Event], now: float) -> tuple[HistoryEntry, ...]:
+  """Every event the updater kept, newest first."""
+  return tuple(HistoryEntry(e.title, e.detail, ago(e.t, now), stamp(e.t), EVENT_TONES.get(e.kind, IDLE))
+               for e in reversed(events))
+
+
+def history_tally(events: list[st.Event], now: float) -> tuple[HistoryTally, ...]:
+  """Each kind of event that happened: how many, and when the last one was."""
+  kinds = [k for k in KIND_LABELS if any(e.kind == k for e in events)]
+  kinds += sorted({e.kind for e in events} - set(KIND_LABELS))
+  tally = []
+  for kind in kinds:
+    of_kind = [e for e in events if e.kind == kind]
+    last = max(of_kind, key=lambda e: e.t)
+    tally.append(HistoryTally(KIND_LABELS.get(kind, kind.capitalize()), len(of_kind), ago(last.t, now),
+                              EVENT_TONES.get(kind, IDLE)))
+  return tuple(tally)
 
 
 def _first_line(text: str) -> str:
@@ -217,8 +276,12 @@ def panel_view(p: hc.UpdaterParams, s: st.Status | None, events: list[st.Event],
   elif base.status == "Up to date":
     detail = f"{branch} {commit}".strip()
 
+  # with an update to download or install, origin can still be checked again (updated takes SIGUSR1 at any time; a
+  # check never fetches). Onroad the updater doesn't run, so nothing would answer.
+  offer_check = action in (hc.DOWNLOAD, INSTALL)
   return PanelView(title, tone, detail, prog, action, text, enabled, tuple(facts), history_rows(events, now), error,
-                   notes, running)
+                   notes, running, ("Waiting..." if waiting else CHECK_TEXT) if offer_check else "",
+                   offer_check and not waiting and not onroad)
 
 
 def card_view(v: PanelView, checked: str) -> tuple[hc.SoftwareView, Progress | None]:

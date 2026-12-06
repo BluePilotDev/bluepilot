@@ -1087,13 +1087,12 @@ def draw_home_software(layout, draw, attempt) -> None:
   def tap_opens_software_panel():
     """A tap on the Software card, off its button, opens the Software panel; one on the button does not."""
     import subprocess
+    from unittest import mock
     from openpilot.selfdrive.ui.layouts.home import HomeLayoutState
     from openpilot.selfdrive.ui.layouts.main import MainState, PanelType
     from openpilot.system.ui.lib.application import gui_app, MouseEvent, MousePos
     home, settings = layout._home_layout, layout._layouts[MainState.SETTINGS]
     real = ui_state.prime_state.prime_type
-    calls = []
-    real_pkill = subprocess.run
 
     def tap(x: float, y: float) -> None:
       """Press, then release a frame later, as a finger does."""
@@ -1126,14 +1125,12 @@ def draw_home_software(layout, draw, attempt) -> None:
         raise AssertionError(f"a tap on the card shows {layout._current_mode!r}, panel {settings._current_panel!r}")
 
       at_home()
-      subprocess.run = lambda *a, **k: calls.append(a)  # the button's SIGUSR1 to updated
-      tap(button.x + button.width / 2, button.y + button.height / 2)
+      with mock.patch.object(subprocess, "run") as run:
+        tap(button.x + button.width / 2, button.y + button.height / 2)
       if layout._current_mode != MainState.HOME:
         raise AssertionError(f"a tap on the button left the home for {layout._current_mode!r}")
-      if not calls:
-        raise AssertionError("a tap on the button did not ask updated to check")
+      run.assert_called_once_with(["pkill", "-SIGUSR1", "-f", "openpilot.system.updated.updated"], check=False)
     finally:
-      subprocess.run = real_pkill
       ui_state.prime_state.prime_type = real
       layout.open_settings(PanelType.DEVICE)
       layout._set_current_layout(MainState.HOME)
@@ -1236,8 +1233,107 @@ def draw_tici_software_panel(layout, draw, attempt) -> None:
           raise AssertionError(f"the failure can't be opened: {targets}")
         if want.action == uv.INSTALL and v.action_text != "Install":
           raise AssertionError(v.action_text)
+        if (sb.CHECK in targets) != want.check_enabled:
+          raise AssertionError(f"Refresh {'missing' if want.check_enabled else 'drawn'}: {targets}")
+        if bool(want.history) != (sb.HISTORY in targets):
+          raise AssertionError(f"history {len(want.history)} but its tap {'missing' if want.history else 'there'}")
     attempt(f"settings/software panel, {name}", run)
+  draw_tici_software_history(layout, draw, attempt)
   layout.open_settings(PanelType.DEVICE)
+
+
+def draw_tici_software_history(layout, draw, attempt) -> None:
+  """The 3X Software panel's Refresh beside Install, and the full history it opens: from the card, with the updater's
+  40 events and a long failure (scrolled to the end), empty, and closed by its X."""
+  from unittest import mock
+  from openpilot.bluepilot.system.updated import status as st
+  from openpilot.selfdrive.ui.bp.layouts.settings import software_bp as sb
+  from openpilot.selfdrive.ui.bp.layouts.settings.updater_history import UpdaterHistoryDialog
+  from openpilot.selfdrive.ui.layouts.main import MainState, PanelType
+  from openpilot.selfdrive.ui.ui_state import ui_state
+  from openpilot.system.ui.lib.application import gui_app, MouseEvent, MousePos
+  settings = layout._layouts[MainState.SETTINGS]
+
+  def tap(widget, rect) -> None:
+    pos = MousePos(rect.x + rect.width / 2, rect.y + rect.height / 2)
+    for pressed in (True, False):
+      gui_app.mouse_events.append(MouseEvent(pos, 0, pressed, not pressed, pressed, time.monotonic()))
+      try:
+        draw(widget, 1)
+      finally:
+        gui_app.mouse_events.clear()
+
+  def panel_target(panel, name):
+    target = next((t for t in panel._targets if t[0] == name), None)
+    if target is None:
+      raise AssertionError(f"{name} not drawn: {[t[0] for t in panel._targets]}")
+    return target[1]
+
+  def open_panel():
+    layout.open_settings(PanelType.SOFTWARE)
+    panel = settings._panels[PanelType.SOFTWARE].instance
+    panel._reader.force()
+    panel._waiting_since = 0.0
+    draw(layout, 3)
+    return panel
+
+  def refresh():
+    with updater_state("ready"):
+      panel = open_panel()
+      calls = []
+      with mock.patch.object(sb.subprocess, "run", lambda *a, **k: calls.append(a[0])):
+        tap(layout, panel_target(panel, sb.CHECK))
+      if calls != [["pkill", "-SIGUSR1", "-f", sb.STOCK_TITLE]]:
+        raise AssertionError(f"Refresh sent {calls}")
+      draw(layout, 2)
+      if panel._view.action != sb.uv.INSTALL or not panel._view.action_enabled:
+        raise AssertionError(f"Install went with the check: {panel._view}")
+      if panel._view.check_text != "Waiting..." or sb.CHECK in {t[0] for t in panel._targets}:
+        raise AssertionError(f"Refresh still pressable while updated answers: {panel._view.check_text}")
+  attempt("settings/software history, refresh beside install", refresh)
+
+  def full_history():
+    with updater_state("failed with reason"):
+      now = st.wall_time()
+      kinds = [(st.FOUND, "Update found", "bp-8.0-tony-dev d41e2a9, 4 commits"),
+               (st.FAILURE, "Update failed", "Could not resolve host: github.com (the device was offline for the "
+                                             + "whole attempt, after 3 retries)"),
+               (st.RECOVERED, "Working again", "after 2 failed attempts"),
+               (st.DOWNLOADED, "Ready to install", "bp-8.0-tony-dev d41e2a9"),
+               (st.INSTALLED, "Installed", "bp-8.0-tony-dev d41e2a9, was bc11453")]
+      events = [st.Event(now - (st.HISTORY_LEN - i) * 5400, *kinds[i % len(kinds)]) for i in range(st.HISTORY_LEN)]
+      ui_state.params.put(st.HISTORY_PARAM, [e.__dict__ for e in events], block=True)
+      panel = open_panel()
+      try:
+        tap(layout, panel_target(panel, sb.HISTORY))
+        dialog = gui_app._nav_stack[-1]
+        if not isinstance(dialog, UpdaterHistoryDialog):
+          raise AssertionError(f"a tap on History pushed {type(dialog).__name__}")
+        draw(dialog, 3)
+        if len(dialog._entries) != st.HISTORY_LEN or not dialog._error:
+          raise AssertionError(f"{len(dialog._entries)} entries, error {dialog._error!r}")
+        if [t.label for t in dialog._tally][:2] != ["Installed", "Downloaded"]:
+          raise AssertionError(f"tally {dialog._tally}")
+        if dialog._content_h <= gui_app.height:
+          raise AssertionError(f"40 events fit in {dialog._content_h}: nothing to scroll")
+        dialog._scroll.set_offset(-dialog._content_h)
+        draw(dialog, 3)
+        tap(dialog, dialog._close_rect)
+        if gui_app._nav_stack[-1] is dialog:
+          raise AssertionError("the X did not close the history")
+      finally:
+        if gui_app._nav_stack[-1] is not layout and layout in gui_app._nav_stack:
+          gui_app.pop_widgets_to(layout, instant=True)
+  attempt("settings/software history, full", full_history)
+
+  def empty_history():
+    with updater_state("no history"):
+      dialog = UpdaterHistoryDialog()
+      dialog.show_event()
+      draw(dialog, 3)
+      if dialog._entries or dialog._tally:
+        raise AssertionError(f"entries {dialog._entries}")
+  attempt("settings/software history, empty", empty_history)
 
 
 def draw_mici_software_panel(layout, draw, attempt) -> None:
