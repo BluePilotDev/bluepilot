@@ -38,7 +38,7 @@ class TestSteeringDatabaseView(unittest.TestCase):
     v = sdb.view(record(row), True)
     self.assertEqual(states(v), [sdb.DONE] * 3)
     self.assertEqual((v.level, v.steers), ("Full", "Database"))
-    self.assertIn(row.vehicle, v.subline)
+    self.assertTrue(row.vehicle in v.subline, v.subline)
     self.assertIsNotNone(v.module_limit)
     self.assertEqual(len(v.tiles), 4)
     self.assertEqual(v.tiles[2].value, f"{max(row.lat_accel_limit.lat_accel) / sdb.GRAVITY:.2f} g")
@@ -59,7 +59,7 @@ class TestSteeringDatabaseView(unittest.TestCase):
     v = sdb.view(record(row, firmwareSetting=False, controller=int(LateralController.classic)), True)
     self.assertEqual(states(v), [sdb.WAIT, sdb.DONE, sdb.DONE])
     self.assertEqual(v.steers, "BP lateral")
-    self.assertIn("next car start", v.subline)
+    self.assertTrue("next car start" in v.subline, v.subline)
 
   def test_module_did_not_answer(self):
     v = sdb.view(record(None, controller=int(LateralController.classic), reason=NO_ANSWER), True)
@@ -92,7 +92,7 @@ class TestSteeringDatabaseView(unittest.TestCase):
   def test_degraded_is_told(self):
     v = sdb.view(record(first_row(SupportLevel.full), degradedReason="Steering module inputs faulty"), True)
     self.assertEqual(v.subline_tone, sdb.WARN)
-    self.assertIn("Steering module inputs faulty", v.subline)
+    self.assertTrue("Steering module inputs faulty" in v.subline, v.subline)
 
   def test_last_answer_is_marked(self):
     v = sdb.view(record(first_row(SupportLevel.full), fromLastAnswer=True), True)
