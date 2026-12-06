@@ -117,6 +117,26 @@ class TestCarStateBP(OpenpilotTestCase):
     self.assertAlmostEqual(cs.hybridBattery.ampsActual, -12.5)
     self.assertAlmostEqual(cs.hybridBattery.socActual, 55.0)
 
+  def test_publishes_park_aid_in_the_landed_schema(self):
+    park_aid = {
+      "dataAvailable": True,
+      "frontStatus": 1,
+      "rearStatus": 1,
+      "frontZones": [14, 9, 2, 15],
+      "rearZones": [15, 12, 7, 4],
+      "frontChime": 3,
+      "rearChime": 2,
+      "fault": 0,
+    }
+    state = dict(self.CAR_STATE_BP, parkAid=park_aid)
+    msg = self._send(_ford(car_state_bp=state), True)["carStateBP"]
+    report = msg.carStateBP.parkAid
+    self.assertTrue(report.dataAvailable)
+    self.assertEqual(list(report.frontZones), park_aid["frontZones"])
+    self.assertEqual(list(report.rearZones), park_aid["rearZones"])
+    self.assertEqual((report.frontStatus, report.rearStatus, report.frontChime, report.rearChime, report.fault), (1, 1, 3, 2, 0))
+    self.assertTrue(msg.carStateBP.brakeLightStatus.brakeLightsOn)
+
   def test_follows_can_validity(self):
     self.assertFalse(self._send(_ford(car_state_bp=self.CAR_STATE_BP), False)["carStateBP"].valid)
 
