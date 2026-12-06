@@ -49,7 +49,7 @@ Run the applicable local checks before pushing.
 | `process replay` | `openpilot/selfdrive/test/process_replay/test_processes.py` |
 | `install smoke` | CI only: installs the way a device does |
 | `bluepilot-hooks` | `git fetch origin bp-sunnypilot && python3 .github/bluepilot_hooks.py origin/bp-sunnypilot` |
-| `PR metadata` | GitHub checks the linked issue and the release milestone on the issue and PR. Follow [Contributing](CONTRIBUTING.md#pull-requests). |
+| `PR metadata` | GitHub checks the issue link, release milestone, and [device impact](CONTRIBUTING.md#device-impact) on PRs into `bp-dev`. |
 
 - A fork PR's build and test checks start after a maintainer approves the run.
 - `process replay` compares a Ford route against stored references. A difference means driving output changed: explain
@@ -70,14 +70,15 @@ The Linux `unit tests` job runs two headless UI checks:
 
 ### Device and vehicle validation
 
-Add manual device checks when a PR changes UI or behavior that needs verification on hardware. Use the
-affected device families to choose the checks.
+Use the PR's [device impact](CONTRIBUTING.md#device-impact) to choose the affected paths. Add manual
+device checks when a PR changes UI or behavior that needs verification on hardware.
 
-| Change | Automated coverage | Manual evidence |
+| Device impact | Automated coverage | Manual evidence |
 |---|---|---|
-| comma 3X only | Exercise the `tici` path. | Verify the changed behavior on a comma 3X. |
-| comma four only | Exercise the `mici` path. | Verify the changed behavior on a comma four. |
-| Shared UI or hardware-dependent behavior | Exercise both paths when the change reaches both devices. | Verify the behavior on both affected models. |
+| `C3X` | Exercise the `tici` path. | Verify the changed behavior on a comma 3X. |
+| `C4` | Exercise the `mici` path. | Verify the changed behavior on a comma four. |
+| `Both` | Exercise both paths. | Verify the changed behavior on both devices. |
+| `None` | Run checks for the changed component. | No device evidence required. |
 
 Add vehicle and network conditions when they affect the outcome. For a Ford-only settings dialog, use a
 parked Ford with the affected device. For an upload, verify the result with working internet and fully offline.

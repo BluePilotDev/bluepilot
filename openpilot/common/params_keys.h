@@ -373,6 +373,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"BPSceneSky", {PERSISTENT | BACKUP, INT, "0"}},
     {"BPHideCameraView", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"BPSceneMapRoads", {PERSISTENT | BACKUP, BOOL, "0"}},  // rendered world: roads from downloaded maps
+    {"BPParkSensors", {PERSISTENT | BACKUP, BOOL, "0"}},  // comma 3X: the Ford park sensor zones onroad while something is near
     {"BPLaneChangeAnimation", {PERSISTENT | BACKUP, BOOL, "0"}},  // comma 3X: highlight the lane you are changing into
     {"BPRadRacerTheme", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"BPThemePack", {PERSISTENT | BACKUP, STRING}},
@@ -405,6 +406,8 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"BPLastSeenVersion", {PERSISTENT, STRING}},
     {"BPCarGps", {PERSISTENT | BACKUP, BOOL, "1"}},  // BluePilot: car GPS fallback
     {"WifiFavoriteSSID", {PERSISTENT | BACKUP, STRING}},
+    {"BPUpdaterStatus", {PERSISTENT, JSON}},  // BluePilot's updater wrapper: phase, progress, last check (bluepilot/system/updated)
+    {"BPUpdaterHistory", {PERSISTENT, JSON}},  // and what it did: found, downloaded, installed, failed, kept local
 
     // BluePilot: JetLink (jetlink_repo, zoompilot/jetlink, MIT), the big driving model on a computer on the USB-C port.
     // JetLink's canonical names (its docs/porting.md); bluepilot/jetlink_adapter reads them.

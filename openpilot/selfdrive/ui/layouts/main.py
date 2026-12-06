@@ -85,17 +85,22 @@ class MainLayout(Widget):
   def _setup_callbacks(self):
     self._sidebar.set_callbacks(on_settings=self._on_settings_clicked,
                                 on_flag=self._on_bookmark_clicked,
-                                # BluePilot: sidebar debug, network and BluePilot settings buttons
+                                # BluePilot: sidebar debug, network, BluePilot and Big Model settings buttons
                                 **({"on_debug": self._on_debug_clicked,
                                     "on_network": lambda: self.open_settings(PanelType.NETWORK),
                                     # by name: sunnypilot builds PanelType's BluePilot members at runtime, where ty can't see them
-                                    "on_bluepilot": lambda: self.open_settings(PanelType["BLUEPILOT"])} if is_bluepilot() else {}),
+                                    "on_bluepilot": lambda: self.open_settings(PanelType["BLUEPILOT"]),
+                                    "on_big_model": lambda: self.open_settings(PanelType["BIG_MODEL"])} if is_bluepilot() else {}),
                                 open_settings=lambda: self.open_settings(PanelType.TOGGLES))
     self._home_layout._setup_widget.set_open_settings_callback(lambda: self.open_settings(PanelType.FIREHOSE))
     # BluePilot: model info click opens Models settings panel
     if is_bluepilot() and hasattr(self._home_layout, 'set_model_settings_callback'):
       # ty: HomeLayout is HomeLayoutBP here, which ty can't see; MODELS by name as above
       self._home_layout.set_model_settings_callback(lambda: self.open_settings(PanelType["MODELS"]))  # ty: ignore[not-callable]
+    # BluePilot: the home Software card opens the Software panel.
+    if is_bluepilot() and hasattr(self._home_layout, 'set_software_settings_callback'):
+      self._home_layout.set_software_settings_callback(lambda: self.open_settings(PanelType.SOFTWARE))  # ty: ignore[not-callable]
+    # End BluePilot
     self._settings_layout.set_callbacks(on_close=self._set_mode_for_state)
 
     for layout in (self._layouts[MainState.ONROAD], self._home_body_layout):

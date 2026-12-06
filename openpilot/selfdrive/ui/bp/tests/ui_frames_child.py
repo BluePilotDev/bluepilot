@@ -10,8 +10,11 @@ Messages are synthetic (no route), and fake camera frames go through a local Vis
 camera view sets the model transform and the model overlays really project and draw.
 """
 import collections
+import contextlib
+import datetime
 import importlib
 import json
+import math
 import os
 import sys
 import time
@@ -45,6 +48,7 @@ CAMERA_W, CAMERA_H = 1928, 1208
 # Draw methods counted per case (module, class, method). A case passes only if the ones it names were called.
 COUNTED = {
   "tici": [
+    ("openpilot.selfdrive.ui.bp.onroad.park_sensors_bp", None, "draw_park_sensors"),
     ("openpilot.selfdrive.ui.bp.onroad.model_renderer_bp", "ModelRendererBP", "_draw_lane_lines"),
     ("openpilot.selfdrive.ui.bp.onroad.model_renderer_bp", "ModelRendererBP", "_draw_path"),
     ("openpilot.selfdrive.ui.bp.onroad.model_renderer_bp", "ModelRendererBP", "_draw_lane_change"),
@@ -127,7 +131,7 @@ DISPLAY_PARAMS = ("FordPrefShowRadarLeadOverlay", "FordPrefRadarOverlayStyle", "
                   "NavigationEnabled", "NavDestination", "CustomModelPathColor", "BPShowMadsBeam", "TorqueBar",
                   "FordPrefHybridPowerFlowAlternate", "DevUIInfo", "BPEgpuBadge", "BPEgpuBadgeBar", "BPDrivingScene", "BPSceneRoadMotion",
                   "BPSceneDashedLines", "BPSceneLeadVehicle", "BPSceneScenery", "BPSceneGround", "BPSceneSky",
-                  "BPSceneMapRoads", "BPLaneChangeAnimation")
+                  "BPSceneMapRoads", "BPLaneChangeAnimation", "BPParkSensors")
 
 
 def onroad_cases(family: str, theme_packs: list[str]) -> list[tuple[str, dict, dict, list[str]]]:
@@ -139,6 +143,9 @@ def onroad_cases(family: str, theme_packs: list[str]) -> list[tuple[str, dict, d
     hybrid = {"FordPrefHybridBatteryStatus": True, "FordPrefHybridPowerFlow": True}
     cases = [
       ("defaults", {}, {}, model + hud + lead + ["!torque bar arc drawn"]),
+      ("park sensors, something near", {"BPParkSensors": True}, {"park_aid": "near"}, model + hud + ["draw_park_sensors"]),
+      ("park sensors, all clear", {"BPParkSensors": True}, {"park_aid": "clear"}, model + hud + ["!draw_park_sensors"]),
+      ("park sensors off", {}, {"park_aid": "near"}, model + hud + ["!draw_park_sensors"]),
       ("lane change animation, changing right", {"BPLaneChangeAnimation": True}, {"lane_change": ("laneChangeStarting", "right")},
        model + hud + ["ModelRendererBP._draw_lane_change", "LaneChangeOverlay.shapes"]),
       ("lane change animation, waiting left, blind spot", {"BPLaneChangeAnimation": True},
@@ -171,19 +178,19 @@ def onroad_cases(family: str, theme_packs: list[str]) -> list[tuple[str, dict, d
     scene = ["RenderedWorld.draw", "RenderedWorld._draw_road", "RenderedWorld._draw_lane_lines", "RenderedWorld._draw_roadside",
              "!ModelRendererBP._draw_lane_lines", "!BlendfulRenderer.draw"]
     cases += [
-      ("rendered world", world, {}, scene + hud + lead + ["RenderedWorld.draw_lead_vehicle"]),
+      ("rendered world", world, {}, scene + hud + lead + ["RenderedWorld.draw_lead_vehicle", "ChevronMetricsBP._draw_tag"]),
       ("rendered world, lane change", {**world, "BPLaneChangeAnimation": True},
        {"lane_change": ("laneChangeStarting", "right")},
        scene + hud + ["LaneChangeOverlay.shapes", "!ModelRendererBP._draw_lane_change"]),
       ("rendered world, lane change off", world, {"lane_change": ("laneChangeStarting", "right")},
        scene + hud + ["!LaneChangeOverlay.shapes"]),
       ("rendered world, openpilot long, overlay off", {**world, "FordPrefShowRadarLeadOverlay": False}, {"op_long": True},
-       scene + hud + lead + ["RenderedWorld.draw_lead_vehicle", "!ModelRendererBP._draw_lead_indicator"]),
+       scene + hud + lead + ["RenderedWorld.draw_lead_vehicle", "!ModelRendererBP._draw_lead_indicator", "!ChevronMetricsBP._draw_tag"]),
       ("rendered world, lead car without the overlay", {**world, "FordPrefShowRadarLeadOverlay": False}, {},
        scene + hud + ["ModelRendererBP._update_leads", "RenderedWorld.draw_lead_vehicle", "!ChevronMetricsBP.draw_lead_status"]),
       ("rendered world, dashed lines, parts off",
        {**world, "BPSceneDashedLines": True, "BPSceneRoadMotion": False, "BPSceneLeadVehicle": False},
-       {}, scene + hud + ["!RenderedWorld.draw_lead_vehicle"]),
+       {}, scene + hud + ["!RenderedWorld.draw_lead_vehicle", "!ChevronMetricsBP._draw_tag"]),
       ("rendered scenery day", {**world, "BPSceneScenery": True, "BPSceneSky": 1}, {},
        scene + ["RenderedWorld._draw_hills", "RenderedWorld._draw_tree", "!RenderedWorld._draw_stars"]),
       ("rendered scenery dusk", {**world, "BPSceneScenery": True, "BPSceneSky": 2}, {},
@@ -391,6 +398,13 @@ def build_messages(opts: dict) -> dict:
   csbp = msg("carStateBP")
   csbp.brakeLightStatus.dataAvailable = True
   csbp.brakeLightStatus.brakeLightsOn = bool(opts.get("brakes"))
+  if opts.get("park_aid"):  # "near": something at the front right and the rear left; "clear": the sensors on, nothing near
+    aid = csbp.parkAid
+    aid.dataAvailable = True
+    aid.frontStatus = aid.rearStatus = 1
+    near = opts["park_aid"] == "near"
+    aid.frontZones = [15, 15, 3, 7] if near else [15] * 4
+    aid.rearZones = [12, 15, 15, 15] if near else [15] * 4
   if opts.get("hybrid"):
     hb, hd = csbp.hybridBattery, csbp.hybridDrive
     hb.dataAvailable = True
@@ -799,6 +813,8 @@ def main() -> None:
         put(k, v)
     reset_theme_caches()
     draw(layout, 5)
+    if FAMILY == "tici":
+      draw_home_software(layout, draw, attempt)
     draw_driving_models(layout, draw, attempt, calls, wrap, feed)
     if FAMILY == "tici":
       from bluepilot.ui.widgets.drive_stats import DriveStatsWidget
@@ -815,10 +831,18 @@ def main() -> None:
             raise AssertionError(f"Drive Stats availability: {card._view.has_data}, expected {bool(drive_stats)}")
         attempt(f"home/drive stats, {name}", draw_stats)
 
+      draw_update_view(layout, draw, attempt, lambda name: None)
       draw_tici_settings(layout, draw, attempt, calls)
+      draw_big_model_panel(layout, draw, attempt)
+      draw_big_model_shortcut(layout, draw, attempt)
     else:
       draw_mici_settings(layout, draw, attempt)
       draw_jetson_stats(draw, attempt)
+
+    if FAMILY == "tici":
+      draw_tici_software_panel(layout, draw, attempt)
+    else:
+      draw_mici_software_panel(layout, draw, attempt)
 
     # #285: the lateral settings with Blendful running (both Lanefull toggles locked off, with the reason), both modes
     def lanefull_locked():
@@ -998,6 +1022,590 @@ def draw_driving_models(layout, draw, attempt, calls, wrap, feed) -> None:
     attempt("home/driving models page tap opens the Models panel", tap_opens_models)
 
 
+SOFTWARE_STATES = {
+  "not checked yet": {},
+  "up to date": {"LastUpdateTime": datetime.datetime(2026, 12, 5, 12, 0)},
+  "checking": {"UpdaterState": "checking..."},
+  "failed": {"UpdateFailedCount": 2},
+  "update available": {"UpdaterFetchAvailable": True},
+  "update ready": {"UpdateAvailable": True, "UpdaterNewDescription": "8.0 / bp-dev / d41e2a9 / Dec 06"},
+  "switching branch": {"UpdaterTargetBranch": "bp-dev"},
+  "updates off": {"DisableUpdates": True},
+}
+
+
+def draw_home_software(layout, draw, attempt) -> None:
+  """Check the home Software card and paired layout across updater states."""
+  from openpilot.bluepilot.system.updated import status as st
+  from openpilot.selfdrive.ui.bp.lib import updater_view as uv
+  from openpilot.selfdrive.ui.lib.prime_state import PrimeType
+  from openpilot.selfdrive.ui.ui_state import ui_state
+  from bluepilot.ui.widgets.software_card import SoftwareCard, read_updater_params
+  params = ui_state.params
+  keys = ("UpdaterState", "UpdateFailedCount", "UpdaterFetchAvailable", "UpdateAvailable", "UpdaterNewDescription",
+          "UpdaterTargetBranch", "DisableUpdates", "LastUpdateTime")
+  params.put("UpdaterCurrentDescription", "8.0 / bp-8.0-tony-dev / bc11453 / Dec 05", block=True)
+
+  for name, values in SOFTWARE_STATES.items():
+    def software_run(values=values, name=name):
+      for k in keys:
+        params.remove(k)
+      for k, v in values.items():
+        params.put_bool(k, v, block=True) if isinstance(v, bool) else params.put(k, v, block=True)
+      try:
+        card = SoftwareCard()
+        draw(card, 3, rect=rl.Rectangle(0, 0, 845, card.preferred_height()))
+        want, _ = uv.card_view(uv.panel_view(read_updater_params(params), None, [], None, False, st.wall_time(), "never"),
+                               "never")
+        if card._view.status != want.status:
+          raise AssertionError(f"pill {card._view.status!r}, the params say {want.status!r}")
+        if want.action_text and card._button_rect.height == 0:
+          raise AssertionError(f"{name}: the button was not drawn")
+      finally:
+        for k in keys:
+          params.remove(k)
+    attempt(f"home/software, {name}", software_run)
+
+  for name in UPDATER_STATES:
+    def bp_software_run(name=name):
+      with updater_state(name) as want:
+        card = SoftwareCard()
+        draw(card, 3, rect=rl.Rectangle(0, 0, 845, card.preferred_height()))
+        if card._view.status != want.title:
+          raise AssertionError(f"pill {card._view.status!r}, BluePilot's status says {want.title!r}")
+        if (card._progress is None) != (want.progress is None):
+          raise AssertionError(f"progress {card._progress}, the status's {want.progress}")
+        if want.tone == "bad" and not any(f.label == "Reason" for f in card._view.facts) and want.running is not False:
+          raise AssertionError(f"no reason row: {card._view.facts}")
+    attempt(f"home/software, bluepilot {name}", bp_software_run)
+
+  for name, prime in (("paired", PrimeType.NONE), ("unpaired", PrimeType.UNPAIRED)):
+    def home_run(prime=prime):
+      home = layout._home_layout
+      real = ui_state.prime_state.prime_type
+      try:
+        ui_state.prime_state.prime_type = prime
+        drawn = {"software": 0, "models": 0}
+        sw, mi = home._software._render, home._model_info._render
+        home._software._render = lambda r: (drawn.__setitem__("software", drawn["software"] + 1), sw(r))[1]
+        home._model_info._render = lambda r: (drawn.__setitem__("models", drawn["models"] + 1), mi(r))[1]
+        draw(home, 3, rect=rl.Rectangle(0, 0, 1700, 1080))
+        paired = prime != PrimeType.UNPAIRED
+        if not drawn["software"] == (3 if paired else 0) or not drawn["models"]:
+          raise AssertionError(f"drawn {drawn} paired {paired}")
+        left = home.left_column_rect
+        stats = home._drive_stats.rect
+        below = home._software.rect if paired else home._model_info.rect
+        if stats.height != min(home._drive_stats.preferred_height(), left.height):
+          raise AssertionError(f"Drive Stats height {stats.height} does not match the compact card")
+        if abs(below.y + below.height - left.y - left.height) > 1:
+          raise AssertionError(f"the lower card does not fill the rest of the column: {below}")
+      finally:
+        ui_state.prime_state.prime_type = real
+        home._software.__dict__.pop("_render", None)
+        home._model_info.__dict__.pop("_render", None)
+    attempt(f"home/cards, {name}", home_run)
+
+  def tap_opens_software_panel():
+    """A tap on the Software card, off its button, opens the Software panel; one on the button does not."""
+    import subprocess
+    from unittest import mock
+    from openpilot.selfdrive.ui.layouts.home import HomeLayoutState
+    from openpilot.selfdrive.ui.layouts.main import MainState, PanelType
+    from openpilot.system.ui.lib.application import gui_app, MouseEvent, MousePos
+    home, settings = layout._home_layout, layout._layouts[MainState.SETTINGS]
+    real = ui_state.prime_state.prime_type
+
+    def tap(x: float, y: float) -> None:
+      """Press, then release a frame later, as a finger does."""
+      for pressed in (True, False):
+        gui_app.mouse_events.append(MouseEvent(MousePos(x, y), 0, pressed, not pressed, pressed, time.monotonic()))
+        try:
+          draw(layout, 1)
+        finally:
+          gui_app.mouse_events.clear()
+      draw(layout, 2)  # and the frames after it: the panel stays open
+
+    def at_home() -> None:
+      layout.open_settings(PanelType.DEVICE)
+      layout._set_current_layout(MainState.HOME)
+      home._set_state(HomeLayoutState.HOME)
+      draw(layout, 3)
+      if layout._current_mode != MainState.HOME or home.current_state != HomeLayoutState.HOME:
+        raise AssertionError(f"not on the home: {layout._current_mode!r} {home.current_state!r}")
+
+    try:
+      ui_state.prime_state.prime_type = PrimeType.NONE
+      for k in keys:
+        params.remove(k)
+      at_home()
+      card, button = home._software.rect, home._software._button_rect
+      if card.height == 0 or button.height == 0:
+        raise AssertionError(f"the card ({card}) or its button ({button}) was not drawn")
+      tap(card.x + card.width / 2, card.y + (button.y - card.y) / 2)  # the card's facts, above its button
+      if layout._current_mode != MainState.SETTINGS or settings._current_panel != PanelType.SOFTWARE:
+        raise AssertionError(f"a tap on the card shows {layout._current_mode!r}, panel {settings._current_panel!r}")
+
+      at_home()
+      with mock.patch.object(subprocess, "run") as run:
+        tap(button.x + button.width / 2, button.y + button.height / 2)
+      if layout._current_mode != MainState.HOME:
+        raise AssertionError(f"a tap on the button left the home for {layout._current_mode!r}")
+      run.assert_called_once_with(["pkill", "-SIGUSR1", "-f", "openpilot.system.updated.updated"], check=False)
+    finally:
+      ui_state.prime_state.prime_type = real
+      layout.open_settings(PanelType.DEVICE)
+      layout._set_current_layout(MainState.HOME)
+  attempt("home/cards, Software card tap opens the Software panel", tap_opens_software_panel)
+
+
+UPDATE_VIEW_CHANGELOG = """sunnypilot Version 2026.003.000 (2026-12-01)
+========================
+* What's Changed (sunnypilot/sunnypilot)
+  * ui: faster settings by @dev in https://github.com/sunnypilot/sunnypilot/pull/1900
+  * sunnylink: retry uploads by @dev in https://github.com/sunnypilot/sunnypilot/pull/1901
+* Full Changelog: https://github.com/sunnypilot/sunnypilot/compare/v2026.002.000...v2026.003.000
+************************
+* Synced with commaai's openpilot (v0.11.3)
+* Autospeed
+  * On supported cars, openpilot decides what speed to drive, including:
+    * stopping at red lights, and going at green lights
+
+"""
+
+
+def draw_update_view(layout, draw, attempt, snap) -> None:
+  """The 3X home's update view (UpdateAlertBP) in each state it can show: a release with BluePilot, sunnypilot and
+  openpilot notes and an AGNOS flash (each tab), a dev build that keeps its versions (its commits; sunnypilot's notes
+  still shown, as upstream's view shows them), a new build it can't read (updated's release notes), and while the
+  notes are read. The home opens it on an update."""
+  import shutil
+  import subprocess
+  import tempfile
+  from unittest import mock
+  from openpilot.common.basedir import BASEDIR
+  from openpilot.common.hardware import HARDWARE
+  from openpilot.common.markdown import parse_markdown
+  from openpilot.selfdrive.ui.bp.widgets.update_alert_bp import UpdateAlertBP, BLUEPILOT, SP, OP
+  from openpilot.selfdrive.ui.layouts.home import HomeLayoutState
+  from openpilot.selfdrive.ui.ui_state import ui_state
+  from openpilot.system.ui.lib.application import MousePos
+  params = ui_state.params
+  keys = ("UpdateAvailable", "UpdaterNewDescription", "UpdaterNewReleaseNotes", "UpdaterCurrentDescription", "GitCommit")
+  rect = rl.Rectangle(0, 0, 1620, 895)  # the home's content area beside the BluePilot sidebar
+
+  tmp = tempfile.mkdtemp(prefix="bp-update-view-")
+  release = os.path.join(tmp, "release")
+  os.makedirs(release)
+  with open(os.path.join(BASEDIR, "BP_CHANGES.json")) as f:
+    changes = json.load(f)
+  changes["versions"] = {"8.0.1": {"agnos_version": "21.0", "changes": ["Update view: BluePilot and upstream notes side by "
+                                   + "side, with the version and commits it brings", "Show Lane Changes on Cluster|C3X|C4"],
+                                   "fixes": ["The Software card's button keeps its progress while the panel is open|C3X"],
+                                   "known_issues": ["The first start after the update compiles for 10 to 15 minutes"]},
+                         **changes["versions"]}
+  with open(os.path.join(release, "BP_CHANGES.json"), "w") as f:
+    json.dump(changes, f)
+  for name, text in (("BPVERSION", "8.0.1\n"), ("launch_env.sh", 'export AGNOS_VERSION="21.0"\n')):
+    with open(os.path.join(release, name), "w") as f:
+      f.write(text)
+  with open(os.path.join(BASEDIR, "CHANGELOG.md")) as f:
+    changelog = f.read()
+  with open(os.path.join(release, "CHANGELOG.md"), "w") as f:
+    f.write(UPDATE_VIEW_CHANGELOG + changelog)
+  shutil.copy(os.path.join(BASEDIR, "RELEASES.md"), release)
+
+  # a dev build: a git repo with the installed build's notes and a few commits after it (CI's shallow clone has no
+  # history of its own to read)
+  dev = os.path.join(tmp, "dev")
+  os.makedirs(dev)
+  for name in ("BPVERSION", "BP_CHANGES.json", "CHANGELOG.md", "RELEASES.md"):
+    shutil.copy(os.path.join(BASEDIR, name), dev)
+
+  def git(*args: str) -> str:
+    return subprocess.run(["git", "-c", "user.name=ui frames", "-c", "user.email=ui-frames@localhost", "-c",
+                           "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", *args], cwd=dev, capture_output=True,
+                          text=True, check=True).stdout.strip()
+  git("init", "-q")
+  git("add", "-A")
+  git("commit", "-q", "-m", "installed build")
+  installed = git("rev-parse", "HEAD")
+  for subject in ("[BP 8.0] [UI] Update view: commits first on a dev build", "[BP 8.0] [Docs] Device validation scope",
+                  "[BP 8.0] [Boot] Remove the Adreno EGL link repair"):
+    git("commit", "-q", "--allow-empty", "-m", subject)
+
+  def setup(new_root: str, desc: str, commit: str = "", notes: bytes = b""):
+    for k in keys:
+      params.remove(k)
+    params.put_bool("UpdateAvailable", True, block=True)
+    params.put("UpdaterCurrentDescription", "8.0 / bp-8.0-tony-dev / bc11453 / Dec 05", block=True)
+    params.put("UpdaterNewDescription", desc, block=True)
+    if commit:
+      params.put("GitCommit", commit, block=True)
+    if notes:
+      params.put("UpdaterNewReleaseNotes", notes, block=True)
+    view = UpdateAlertBP()
+    view.new_root = new_root
+    view.agnos_running = "20.6"
+    view.set_dismiss_callback(lambda: None)
+    return view
+
+  def cases():
+    return {
+      "release, BluePilot": (release, "8.0 / bp-current / d41e2a9 / Dec 06", "", b"", BLUEPILOT),
+      "release, SP": (release, "8.0 / bp-current / d41e2a9 / Dec 06", "", b"", SP),
+      "release, OP": (release, "8.0 / bp-current / d41e2a9 / Dec 06", "", b"", OP),
+      "dev build": (dev, "8.0 / bp-8.0-tony-dev / 29e908b / Dec 05", installed, b"", BLUEPILOT),
+      "dev build, SP": (dev, "8.0 / bp-8.0-tony-dev / 29e908b / Dec 05", installed, b"", SP),
+      "unreadable build": (os.path.join(tmp, "missing"), "8.0 / bp-current / d41e2a9 / Dec 06", "",
+                           parse_markdown(UPDATE_VIEW_CHANGELOG.split("\n\n", 1)[0]).encode(), SP),
+    }
+
+  try:
+    for name, (root, desc, commit, notes, tab) in cases().items():
+      def run(root=root, desc=desc, commit=commit, notes=notes, tab=tab, name=name):
+        view = setup(root, desc, commit, notes)
+        view.load_now()
+        view.show_event()
+        view._tab = tab
+        draw(view, 3, rect=rect, last_frame=lambda: snap(f"home/update view, {name}"))
+        n = view._notes
+        if not view._rows:
+          raise AssertionError(f"no rows drawn: {n}")
+        if view._tab != tab or tab not in view.tabs():
+          raise AssertionError(f"tab {tab} not shown: tabs {view.tabs()}")
+        if tab != BLUEPILOT and not any(kind == "section" for _, _, kind, _ in view._rows):
+          raise AssertionError(f"no notes under the release headers: {view._rows}")
+        if name.startswith("release") and (not n.bp or n.bp[0].version != "8.0.1" or n.agnos_to != "21.0"
+                                           or n.sp[0].version != "2026.003.000" or not n.op):
+          raise AssertionError(f"release notes read as {n}")
+        if name.startswith("dev build") and (n.commits_total != 3 or not n.bp or not n.bp[0].installed or not n.sp[0].installed):
+          raise AssertionError(f"dev build read as {n}")
+        if name == "unreadable build" and (n.bp or n.op or not n.sp or n.sp[0].version != "2026.003.000"):
+          raise AssertionError(f"unreadable build read as {n}")
+        agnos = [(value, note) for label, value, _, note in view._hero_facts()[2] if label == "AGNOS"]
+        want = {"release": [("20.6 to 21.0", "")], "dev build": [("20.6", ", unchanged")]}  # the word dimmed after it
+        if (kind := name.split(",")[0]) in want and agnos != want[kind]:
+          raise AssertionError(f"AGNOS row {agnos}, want {want[kind]}")
+      attempt(f"home/update view, {name}", run)
+
+    def loading():
+      view = setup(release, "8.0 / bp-current / d41e2a9 / Dec 06")
+      draw(view, 2, rect=rect)
+      if view._rows:
+        raise AssertionError("rows drawn before the notes were read")
+    attempt("home/update view, reading", loading)
+
+    def home_opens_it():
+      home = layout._home_layout
+      setup(release, "8.0 / bp-current / d41e2a9 / Dec 06")
+      if not isinstance(home.update_alert, UpdateAlertBP):
+        raise AssertionError(f"the home's update view is {type(home.update_alert).__name__}")
+      home.update_alert.new_root = release
+      home._refresh()
+      if home.current_state != HomeLayoutState.UPDATE:
+        raise AssertionError(f"home in {home.current_state!r} with an update ready")
+      draw(home, 3, rect=rl.Rectangle(0, 0, 1700, 1080))
+      home._set_state(HomeLayoutState.HOME)
+    attempt("home/update view, home opens it", home_opens_it)
+
+    def install_requires_parked_and_ready():
+      view = setup(release, "8.0 / bp-current / d41e2a9 / Dec 06")
+      with mock.patch.object(HARDWARE, "reboot") as reboot, mock.patch.object(ui_state, "is_offroad", return_value=False) as offroad:
+        view._install_btn._handle_mouse_release(MousePos(0, 0))
+        reboot.assert_not_called()
+        offroad.return_value = True
+        params.remove("UpdateAvailable")
+        view._install_btn._handle_mouse_release(MousePos(0, 0))
+        reboot.assert_not_called()
+        params.put_bool("UpdateAvailable", True, block=True)
+        view._install_btn._handle_mouse_release(MousePos(0, 0))
+        reboot.assert_called_once_with()
+    attempt("home/update view, install requires parked and ready", install_requires_parked_and_ready)
+  finally:
+    for k in keys:
+      params.remove(k)
+    shutil.rmtree(tmp, ignore_errors=True)
+
+
+# BluePilot's updater status (bluepilot/system/updated/status.py) in each state the Software card and panels show:
+# (the status's fields, the stock updater params, managerState's word on the updater, the history written)
+UPDATER_STATES: dict[str, tuple[dict, dict, bool | None, bool]] = {
+  "downloading": ({"phase": "downloading", "detail": "Receiving objects", "percent": 45.0, "done_bytes": 182_000_000,
+                   "rate": 4_200_000}, {"UpdaterState": "downloading..."}, True, True),
+  "large files": ({"phase": "lfs", "detail": "Downloading large files"}, {"UpdaterState": "downloading..."}, True, True),
+  "agnos": ({"phase": "agnos", "detail": "Writing system", "percent": 30.0, "agnos": {"from": "16.1", "to": "17"}},
+            {"UpdaterState": "downloading..."}, True, True),
+  "ready": ({"check": {"result": "available", "ahead": 0, "behind": 4, "remote": "d41e2a9c0ffee"}},
+            {"UpdateAvailable": True, "UpdaterNewDescription": "8.0 / bp-dev / d41e2a9 / Dec 06",
+             "UpdaterNewReleaseNotes": b"<h1>8.0</h1><ul><li>Software panel</li></ul>"}, True, True),
+  "local build": ({"check": {"result": "kept_local", "ahead": 3, "behind": 0, "remote": "abc1234def",
+                             "branch": "bp-8.0-tony-dev"}}, {}, True, True),
+  "diverged": ({"check": {"result": "diverged", "ahead": 2, "behind": 5, "remote": "abc1234def"}},
+               {"UpdaterFetchAvailable": True}, True, True),
+  "failed with reason": ({"failures": 2, "error": {"text": "Cloning into x\nfatal: unable to access: Could not resolve host"}},
+                         {"UpdateFailedCount": 2}, True, True),
+  "ssh key refused": ({"failures": 76, "error": {"text": "git@github.com: Permission denied (publickey).\nfatal: Could not "
+                                                         + "read from remote repository.",
+                                                 "reason": "Origin refused this device's SSH key"}},
+                      {"UpdateFailedCount": 76}, True, True),
+  "updater not running": ({}, {}, False, True),
+  "no history": ({"check": {"result": "up_to_date", "remote": "bc11453aa"}},
+                 {"LastUpdateTime": datetime.datetime(2026, 12, 5, 12, 0)}, True, False),
+}
+UPDATER_KEYS = ("UpdaterState", "UpdateFailedCount", "UpdaterFetchAvailable", "UpdateAvailable", "UpdaterNewDescription",
+                "UpdaterNewReleaseNotes", "UpdaterTargetBranch", "DisableUpdates", "LastUpdateTime", "BPUpdaterStatus",
+                "BPUpdaterHistory")
+
+
+@contextlib.contextmanager
+def updater_state(name: str):
+  """Writes UPDATER_STATES[name] to the params, with managerState's word on the updater faked, and yields the panel's
+  view of it (updater_view.panel_view); clears it all after."""
+  from unittest import mock
+  from openpilot.bluepilot.system.updated import status as st
+  from openpilot.selfdrive.ui.bp.lib import updater_reader as ur
+  from openpilot.selfdrive.ui.layouts.settings.software import time_ago
+  from openpilot.selfdrive.ui.ui_state import ui_state
+  params = ui_state.params
+  fields, stock, running, history = UPDATER_STATES[name]
+  now = st.wall_time()
+  status = st.Status(pid=1, started=now - 900, phase_since=now - 40, next_check=now + 600, **fields)
+  events = [st.Event(now - 86400 * 3, st.INSTALLED, "Installed", "bc11453, Dec 02"),
+            st.Event(now - 7200, st.FAILURE, "Check failed", "Could not resolve host"),
+            st.Event(now - 3600, st.RECOVERED, "Working again"),
+            st.Event(now - 600, st.FOUND, "Update found", "d41e2a9, 4 commits")] if history else []
+  for k in UPDATER_KEYS:
+    params.remove(k)
+  try:
+    params.put("UpdaterCurrentDescription", "8.0 / bp-8.0-tony-dev / bc11453 / Dec 05", block=True)
+    for k, v in stock.items():  # block: read back at once below
+      params.put_bool(k, v, block=True) if isinstance(v, bool) else params.put(k, v, block=True)
+    params.put(st.STATUS_PARAM, status.to_dict(), block=True)
+    if events:
+      params.put(st.HISTORY_PARAM, [e.__dict__ for e in events], block=True)
+    with mock.patch.object(ur, "updater_running", lambda sm: running):
+      reader = ur.UpdaterReader(params)
+      reader.read(None)
+      yield reader.view(False, time_ago(reader.params.last_update))
+  finally:
+    for k in UPDATER_KEYS:
+      params.remove(k)
+
+
+def draw_tici_software_panel(layout, draw, attempt) -> None:
+  """BluePilot's Software panel on the 3X in each updater state: the title, the progress, the main button and the
+  actions under the history match the status."""
+  from unittest import mock
+  from openpilot.selfdrive.ui.bp.layouts.settings import software_bp as sb
+  from openpilot.selfdrive.ui.bp.lib.comma_utility import DownloadState, comma_utility
+  from openpilot.selfdrive.ui.bp.lib import updater_view as uv
+  from openpilot.selfdrive.ui.layouts.main import MainState, PanelType
+  settings = layout._layouts[MainState.SETTINGS]
+  for name in UPDATER_STATES:
+    def run(name=name):
+      with updater_state(name) as want:
+        layout.open_settings(PanelType.SOFTWARE)
+        panel = settings._panels[PanelType.SOFTWARE].instance
+        if not isinstance(panel, sb.SoftwareLayoutBP):
+          raise AssertionError(f"the Software panel is {type(panel).__name__}")
+        panel._reader.force()
+        draw(layout, 3)
+        v = panel._view
+        if (v.title, v.action, v.action_enabled) != (want.title, want.action, want.action_enabled):
+          got, said = (v.title, v.action, v.action_enabled), (want.title, want.action, want.action_enabled)
+          raise AssertionError(f"{got}, the status says {said}")
+        if (v.progress is None) != (want.progress is None) or len(v.history) != len(want.history):
+          raise AssertionError(f"progress {v.progress} history {len(v.history)}, want {want.progress} {len(want.history)}")
+        targets = {t[0] for t in panel._targets}
+        if want.action_enabled and want.action_text and "main" not in targets:
+          raise AssertionError(f"no main button: {targets}")
+        if want.notes and sb.NOTES not in targets:
+          raise AssertionError(f"no What's New: {targets}")
+        if want.error and "error" not in targets:
+          raise AssertionError(f"the failure can't be opened: {targets}")
+        if want.action == uv.INSTALL and v.action_text != "Install":
+          raise AssertionError(v.action_text)
+        if (sb.CHECK in targets) != want.check_enabled:
+          raise AssertionError(f"Refresh {'missing' if want.check_enabled else 'drawn'}: {targets}")
+        if bool(want.history) != (sb.HISTORY in targets):
+          raise AssertionError(f"history {len(want.history)} but its tap {'missing' if want.history else 'there'}")
+    attempt(f"settings/software panel, {name}", run)
+  draw_tici_software_history(layout, draw, attempt)
+
+  for state in DownloadState:
+    def run_utility(state=state):
+      with mock.patch.object(comma_utility, "state", state):
+        layout.open_settings(PanelType.SOFTWARE)
+        draw(layout, 3)
+        panel = settings._panels[PanelType.SOFTWARE].instance
+        target = next((target for target in panel._targets if target[0] == sb.COMMA_UTILITY), None)
+        assert (target is not None) == (state is not DownloadState.DOWNLOADING)
+        if target is not None:
+          assert target[2] == comma_utility.start
+    attempt(f"settings/software comma utility, {state.name}", run_utility)
+
+  layout.open_settings(PanelType.DEVICE)
+
+
+def draw_tici_software_history(layout, draw, attempt) -> None:
+  """The 3X Software panel's Refresh beside Install, and the full history it opens: from the card, with the updater's
+  40 events and a long failure (scrolled to the end), empty, and closed by its X."""
+  from unittest import mock
+  from openpilot.bluepilot.system.updated import status as st
+  from openpilot.selfdrive.ui.bp.layouts.settings import software_bp as sb
+  from openpilot.selfdrive.ui.bp.layouts.settings.updater_history import UpdaterHistoryDialog
+  from openpilot.selfdrive.ui.layouts.main import MainState, PanelType
+  from openpilot.selfdrive.ui.ui_state import ui_state
+  from openpilot.system.ui.lib.application import gui_app, MouseEvent, MousePos
+  settings = layout._layouts[MainState.SETTINGS]
+
+  def tap(widget, rect) -> None:
+    pos = MousePos(rect.x + rect.width / 2, rect.y + rect.height / 2)
+    for pressed in (True, False):
+      gui_app.mouse_events.append(MouseEvent(pos, 0, pressed, not pressed, pressed, time.monotonic()))
+      try:
+        draw(widget, 1)
+      finally:
+        gui_app.mouse_events.clear()
+
+  def panel_target(panel, name):
+    target = next((t for t in panel._targets if t[0] == name), None)
+    if target is None:
+      raise AssertionError(f"{name} not drawn: {[t[0] for t in panel._targets]}")
+    return target[1]
+
+  def open_panel():
+    layout.open_settings(PanelType.SOFTWARE)
+    panel = settings._panels[PanelType.SOFTWARE].instance
+    panel._reader.force()
+    panel._waiting_since = 0.0
+    draw(layout, 3)
+    return panel
+
+  def refresh():
+    with updater_state("ready"):
+      panel = open_panel()
+      calls = []
+      with mock.patch.object(sb.subprocess, "run", lambda *a, **k: calls.append(a[0])):
+        tap(layout, panel_target(panel, sb.CHECK))
+      if calls != [["pkill", "-SIGUSR1", "-f", sb.STOCK_TITLE]]:
+        raise AssertionError(f"Refresh sent {calls}")
+      draw(layout, 2)
+      if panel._view.action != sb.uv.INSTALL or not panel._view.action_enabled:
+        raise AssertionError(f"Install went with the check: {panel._view}")
+      if panel._view.check_text != "Waiting..." or sb.CHECK in {t[0] for t in panel._targets}:
+        raise AssertionError(f"Refresh still pressable while updated answers: {panel._view.check_text}")
+  attempt("settings/software history, refresh beside install", refresh)
+
+  def full_history():
+    with updater_state("failed with reason"):
+      now = st.wall_time()
+      kinds = [(st.FOUND, "Update found", "bp-8.0-tony-dev d41e2a9, 4 commits"),
+               (st.FAILURE, "Update failed", "Could not resolve host: github.com (the device was offline for the "
+                                             + "whole attempt, after 3 retries)"),
+               (st.RECOVERED, "Working again", "after 2 failed attempts"),
+               (st.DOWNLOADED, "Ready to install", "bp-8.0-tony-dev d41e2a9"),
+               (st.INSTALLED, "Installed", "bp-8.0-tony-dev d41e2a9, was bc11453")]
+      events = [st.Event(now - (st.HISTORY_LEN - i) * 5400, *kinds[i % len(kinds)]) for i in range(st.HISTORY_LEN)]
+      ui_state.params.put(st.HISTORY_PARAM, [e.__dict__ for e in events], block=True)
+      panel = open_panel()
+      try:
+        tap(layout, panel_target(panel, sb.HISTORY))
+        dialog = gui_app._nav_stack[-1]
+        if not isinstance(dialog, UpdaterHistoryDialog):
+          raise AssertionError(f"a tap on History pushed {type(dialog).__name__}")
+        draw(dialog, 3)
+        if len(dialog._entries) != st.HISTORY_LEN or not dialog._error:
+          raise AssertionError(f"{len(dialog._entries)} entries, error {dialog._error!r}")
+        if [t.label for t in dialog._tally][:2] != ["Installed", "Downloaded"]:
+          raise AssertionError(f"tally {dialog._tally}")
+        if dialog._content_h <= gui_app.height:
+          raise AssertionError(f"40 events fit in {dialog._content_h}: nothing to scroll")
+        dialog._scroll.set_offset(-dialog._content_h)
+        draw(dialog, 3)
+        tap(dialog, dialog._close_rect)
+        if gui_app._nav_stack[-1] is dialog:
+          raise AssertionError("the X did not close the history")
+      finally:
+        if gui_app._nav_stack[-1] is not layout and layout in gui_app._nav_stack:
+          gui_app.pop_widgets_to(layout, instant=True)
+  attempt("settings/software history, full", full_history)
+
+  def empty_history():
+    with updater_state("no history"):
+      dialog = UpdaterHistoryDialog()
+      dialog.show_event()
+      draw(dialog, 3)
+      if dialog._entries or dialog._tally:
+        raise AssertionError(f"entries {dialog._entries}")
+  attempt("settings/software history, empty", empty_history)
+
+
+def draw_mici_software_panel(layout, draw, attempt) -> None:
+  """BluePilot's Software panel on the comma four: the status card after the version in each updater state, the restart
+  button before uninstall, and the history page it opens."""
+  from openpilot.system.ui.lib.application import gui_app
+  from unittest import mock
+  from openpilot.selfdrive.ui.bp.lib.comma_utility import DownloadState, comma_utility
+  from openpilot.selfdrive.ui.bp.mici.layouts.settings.software_mici import SoftwareLayoutMiciBP, UpdaterHistoryMici
+  real_push = gui_app.push_widget
+
+  def order():
+    panel = SoftwareLayoutMiciBP()
+    items = panel._scroller._items
+    names = [getattr(i, "text", type(i).__name__) for i in items]
+    if (items[1] is not panel._status or names[-3] != "restart updater"
+        or items[-2] is not panel._utility_button or "uninstall" not in names[-1]):
+      raise AssertionError(f"items {names}")
+  attempt("settings/software mici, order", order)
+
+  for name in UPDATER_STATES:
+    def run(name=name):
+      with updater_state(name) as want:
+        panel = SoftwareLayoutMiciBP()
+        card = panel._status
+        real_push(panel)
+        try:
+          draw(panel, 3)
+          card._reader.force()
+          draw(card, 2, rect=rl.Rectangle(0, 0, card.rect.width, card.rect.height))
+          if card._title != want.title:
+            raise AssertionError(f"card {card._title!r}, the status says {want.title!r}")
+          pushed: list = []
+          gui_app.push_widget = pushed.append  # ty: ignore[invalid-assignment]
+          try:
+            tap = card._click_callback
+            assert tap is not None, "the status card has no tap action"
+            tap()
+          finally:
+            gui_app.push_widget = real_push
+          if len(pushed) != 1 or not isinstance(pushed[0], UpdaterHistoryMici):
+            raise AssertionError(f"a tap pushed {pushed}")
+          page = pushed[0]
+          rows = len(page._scroller._items)
+          if rows != max(1, len(want.history)):
+            raise AssertionError(f"{rows} history rows for {len(want.history)} events")
+          real_push(page)
+          draw(page, 20)  # past the push animation
+        finally:
+          gui_app.pop_widgets_to(layout, instant=True)
+    attempt(f"settings/software mici, {name}", run)
+
+  values = ("Download to /data", "Downloading…", "Saved to /data", "Failed. Tap to retry.")
+  for state, value in zip(DownloadState, values, strict=True):
+    def run_utility(state=state, value=value):
+      with mock.patch.object(comma_utility, "state", state):
+        panel = SoftwareLayoutMiciBP()
+        button = panel._utility_button
+        panel._update_state()
+        draw(button, 3, rect=rl.Rectangle(0, 0, button.rect.width, button.rect.height))
+        assert button.get_value() == value
+        assert button.enabled == (state is not DownloadState.DOWNLOADING)
+        assert button._click_callback == comma_utility.start
+    attempt(f"settings/software comma utility, {state.name}", run_utility)
+
+
 def draw_tici_settings(layout, draw, attempt, calls) -> None:
   from openpilot.common.params import Params
   from openpilot.selfdrive.ui.layouts.main import MainState, PanelType
@@ -1151,6 +1759,187 @@ def draw_jetson_stats(draw, attempt) -> None:
       card._reader.get = lambda: view
       draw(card, 3, rect=rl.Rectangle(0, 0, 800, card.rect.height or 200))
     attempt(f"settings/jetson stats, {state}", run)
+
+
+def big_model_panel_states() -> dict:
+  """The Big Model panel's inputs in each state it shows: a JetLink host in each phase, a chestnut in each state and
+  fault, nothing in play."""
+  from openpilot.selfdrive.ui.bp.lib import big_model_panel as bmp, driving_models as dm
+  from openpilot.selfdrive.ui.bp.lib.egpu_badge import ChestnutFaults
+  host = jetson_stats_states()
+  small = "Down To Ride"
+  reading = bmp.ChestnutReading(temp_c=71, memory_temp_c=64, power_w=142, power_limit_w=150, gpu_pct=64,
+                                gpu_clock_mhz=1890, fan_rpm=1450, supply_mv=12100, supply_ma=9800)
+
+  def jet(phase, stats, offroad=True, wake_asked=False, **fields):
+    st = jetlink_status(phase, **fields)
+    return bmp.Inputs(offroad=offroad, models=dm.view(small, st, 'super-speed'), status=st, speed='super-speed', stats=stats,
+                      host_name='Orin Nano Super', wake_asked=wake_asked)
+
+  def nut(state, faults=None, chestnut=reading, offroad=True):
+    return bmp.Inputs(offroad=offroad, models=dm.view(small, None, None, state, "Big Chestnut Model"), chestnut_state=state,
+                      chestnut=chestnut, faults=faults or ChestnutFaults())
+  drops = {'stage': 'connect', 'frac': 0.0, 'msg': 'reconnecting', 'drops': 4}
+  return {
+    "jetlink preparing": jet('preparing', host["waiting"], active_model=None,
+                             progress={'stage': 'compile', 'frac': 0.42, 'msg': 'about 2 min left'}),
+    "jetlink connecting": jet('connecting', host["waiting"], progress={'stage': 'connect', 'frac': 0.0, 'msg': ''}),
+    "jetlink ready": jet('prepared', host["parked reading"]),
+    "jetlink asleep": jet('prepared', host["asleep"]),
+    "jetlink waking": jet('prepared', host["asleep"], wake_asked=True),
+    "jetlink waiting": jet('waiting', host["small model driving"], offroad=False),
+    "jetlink driving": jet('active', host["driving"], offroad=False),
+    "jetlink reconnecting": jet('reconnecting', host["small model driving"], offroad=False, progress=drops),
+    "jetlink failed": jet('failed', host["waiting"], active_model=None,
+                          progress={'stage': 'failed', 'frac': 0.0, 'msg': 'the engine build failed'}),
+    "jetlink unavailable": jet('unavailable', host["link off"], reason="JetLink needs a newer API on the host"),
+    "chestnut loading": nut('loading', chestnut=None, offroad=False),
+    "chestnut driving": nut('active', offroad=False),
+    "chestnut uncompiled": nut('uncompiled'),
+    "chestnut overheated": nut('ready', faults=ChestnutFaults(overheated=True)),
+    "chestnut not detected": nut('disconnected', faults=ChestnutFaults(not_detected=True), chestnut=None),
+    "nothing": bmp.Inputs(models=dm.view(small)),
+  }
+
+
+def draw_big_model_shortcut(layout, draw, attempt) -> None:
+  from openpilot.selfdrive.ui.layouts.main import MainState, PanelType
+  from openpilot.system.ui.lib.application import MousePos
+
+  def tap_shortcut():
+    settings = layout._layouts[MainState.SETTINGS]
+    big_model = PanelType["BIG_MODEL"]
+    layout._set_mode_for_state()
+    layout._sidebar._big_model_btn._handle_mouse_release(MousePos(0, 0))
+    draw(layout, 1)
+
+    assert layout._current_mode == MainState.SETTINGS and settings._current_panel == big_model, "shortcut did not open Big Model"
+    nav = settings._sidebar_scroller
+    row = settings._panels[big_model].button_rect
+    assert nav.rect.y <= row.y and row.y + row.height <= nav.rect.y + nav.rect.height, "selected row is clipped"
+
+    nav.scroll_panel.set_offset(0)
+    draw(layout, 1)
+    assert nav.scroll_panel.offset == 0, "the menu jumped back after scrolling away"
+
+  attempt("settings/big model, shortcut reveals selected row", tap_shortcut)
+
+
+def big_model_panel_view(inputs):
+  """The panel's view of `inputs` with a minute's trend under each reading, as PanelReader keeps them."""
+  from openpilot.selfdrive.ui.bp.lib import big_model_panel as bmp
+  from openpilot.selfdrive.ui.bp.lib.big_model_panel_reader import TREND_LEN
+  view = bmp.view(inputs)
+  if view.stats is None:
+    return view
+  return bmp.with_trends(view, {r.label: tuple((r.num or 0.0) * (0.95 + 0.05 * math.sin(i / 5)) for i in range(TREND_LEN))
+                                for r in view.stats.rings})
+
+
+def draw_big_model_panel(layout, draw, attempt) -> None:
+  """The comma 3X's Big Model panel in each state, then its shortcut cards: the Onroad Badge's opens its choices and
+  Off disables the Heat Bar's, Charge Phone's shows with the iOS link and asks first, an "i" explains its card, Wake (on
+  the main card and the Jetson's card) asks the reader to wake the Jetson. The panel's reader is given each state, so
+  nothing here reads the device."""
+  import raylib_nb as rl
+  from openpilot.common.params import Params
+  from openpilot.selfdrive.ui.bp.lib import big_model_panel as bmp, egpu_badge, jetlink_settings
+  from openpilot.selfdrive.ui.layouts.main import MainState, PanelType
+  from openpilot.system.ui.lib.application import gui_app, MouseEvent, MousePos
+  from openpilot.system.ui.widgets import DialogResult
+  from openpilot.system.ui.widgets.confirm_dialog import ConfirmDialog
+  from openpilot.system.ui.widgets.option_dialog import MultiOptionDialog
+
+  page = layout._layouts[MainState.SETTINGS]._panels[PanelType["BIG_MODEL"]].instance
+  rect = rl.Rectangle(0, 0, 1560, 1030)
+  for state, inputs in big_model_panel_states().items():
+    def run(inputs=inputs):
+      page._reader.update = lambda: big_model_panel_view(inputs)
+      draw(page, 3, rect=rect)
+    attempt(f"settings/big model, {state}", run)
+
+  def names() -> set:
+    return {n for n, _, _ in page._targets}
+
+  def tap(name: str) -> None:
+    targets = {n: r for n, r, _ in page._targets}
+    assert name in targets, f"{name} is not drawn: {sorted(targets)}"
+    r = targets[name]
+    pos, now = MousePos(r.x + r.width / 2, r.y + r.height / 2), time.monotonic()
+    gui_app.mouse_events.extend([MouseEvent(pos, 0, True, False, True, now), MouseEvent(pos, 0, False, True, False, now)])
+    try:
+      draw(page, 1, rect=rect)
+    finally:
+      gui_app.mouse_events.clear()
+
+  def wait_for(key: str, value) -> None:
+    deadline = time.monotonic() + 1
+    while params.get(key) != value:
+      assert time.monotonic() < deadline, f"{key} was not saved as {value}"
+      time.sleep(0.01)
+
+  def show(state: str) -> None:
+    page._reader.update = lambda: big_model_panel_view(states[state])
+    page.show_event()
+    draw(page, 2, rect=rect)
+
+  params = Params()
+  states = big_model_panel_states()
+
+  def taps():
+    saved = {k: params.get(k) for k in (egpu_badge.MODE_PARAM, jetlink_settings.LINK_PARAM)}
+    reader_wake = page._reader.wake
+    woken = []
+    try:
+      # Wake, on a sleeping Jetson, from the main card and from the Jetson's card: the reader is asked, nothing else is
+      # (the reader's own wake touches the device)
+      page._reader.wake = lambda: woken.append(True)
+      show("jetlink asleep")
+      tap(bmp.WAKE)
+      tap("jetson")
+      assert len(woken) == 2, f"Wake asked the reader {len(woken)} times, not twice"
+
+      # the heat bar is a chestnut's setting, and the badge's choices open in a dialog: Off disables the heat bar
+      params.put(egpu_badge.MODE_PARAM, int(egpu_badge.BadgeMode.always), block=True)
+      show("chestnut driving")
+      assert "bar" in names(), "the heat bar is not drawn with a chestnut"
+      tap("badge")
+      dialog = gui_app.get_active_widget()
+      assert isinstance(dialog, MultiOptionDialog), f"the badge's card opened {type(dialog).__name__}"
+      dialog.selection = "Off"
+      dialog._set_result(DialogResult.CONFIRM)
+      wait_for(egpu_badge.MODE_PARAM, int(egpu_badge.BadgeMode.off))
+      draw(page, 1, rect=rect)
+      tap("bar")
+      assert isinstance(gui_app.get_active_widget(), ConfirmDialog), "the heat bar's card does not explain why it is off"
+      gui_app.pop_widgets_to(layout, instant=True)
+
+      # Charge Phone: only with the iOS link, and it asks first
+      params.put(jetlink_settings.LINK_PARAM, 2, block=True)
+      show("jetlink ready")
+      assert "charge" in names(), "no Charge Phone card with the iOS link"
+      tap("charge")
+      assert isinstance(gui_app.get_active_widget(), ConfirmDialog), "Charge Phone did not ask first"
+      gui_app.pop_widgets_to(layout, instant=True)
+      params.put(jetlink_settings.LINK_PARAM, 1, block=True)
+      show("jetlink ready")
+      assert "charge" not in names(), "Charge Phone shows with the USB link"
+
+      # the link opens its choices; an "i" explains its card
+      tap("link")
+      assert isinstance(gui_app.get_active_widget(), MultiOptionDialog), "the link's card did not open its choices"
+      gui_app.pop_widgets_to(layout, instant=True)
+      tap("help:link")
+      assert isinstance(gui_app.get_active_widget(), ConfirmDialog), "the link's i mark did not explain it"
+    finally:
+      page._reader.wake = reader_wake
+      gui_app.pop_widgets_to(layout, instant=True)
+      for k, v in saved.items():
+        if v is None:
+          params.remove(k)
+        else:
+          params.put(k, v, block=True)
+  attempt("settings/big model, taps", taps)
 
 
 if __name__ == "__main__":

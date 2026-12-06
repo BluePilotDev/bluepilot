@@ -21,7 +21,8 @@ import raylib_nb as rl
 from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.ui.bp.onroad.scenic_sky import Palette
 from openpilot.selfdrive.ui.bp.onroad.lane_change_bp import LaneChangeOverlay, draw_ribbons
-from openpilot.system.ui.lib.application import gui_app
+from openpilot.selfdrive.ui.bp.onroad.lead_tag_bp import LeadBox
+from openpilot.selfdrive.ui.bp.lib.gradients import vertical_gradient
 from openpilot.system.ui.lib.polygon import draw_polygon, Gradient
 
 DRIVING_SCENE_RENDERED = 1  # BPDrivingScene value that picks the rendered world (0 is the plain view)
@@ -40,12 +41,11 @@ def migrate_scenic_scene(params) -> None:
   except Exception:  # never stop the UI over a setting: scene 2 still reads as the rendered world with scenery
     cloudlog.exception("rendered world: migrating the scenic road")
 
-# Chase camera, in the model frame
-CAM_X = -8.0              # m behind the device
-CAM_HEIGHT = 7.0          # m above the road: puts a lead under 100 ft below the lead overlay, which then sits
-                          # at the top center of the view (ChevronMetricsBP's inverted mode)
-FOCAL = 600.0 / 540.0     # focal length, as a fraction of the view height
-HORIZON = 0.28            # horizon, as a fraction of the view height from its top
+# Chase camera, in the model frame. A lower, narrower view makes curves easier to see.
+CAM_X = -6.0              # m behind the device
+CAM_HEIGHT = 4.0          # m above the road
+FOCAL = 1.8               # focal length, as a fraction of the view height
+HORIZON = 0.30            # horizon, as a fraction of the view height from its top
 NEAR_X = 2.0              # m: just past the bottom edge of the view
 
 # Depth samples the road, lines and path are drawn at (denser near, where they are large on screen)
@@ -114,8 +114,6 @@ CAR = (128, 136, 148)
 GLASS = (22, 26, 32)
 TIRE = (12, 12, 14)
 TAIL = (215, 34, 42)
-LEAD_PAD_RADAR = (0, 134, 233)
-LEAD_PAD_VISION = (218, 202, 37)
 
 
 GRASS = (30, 52, 30)      # muted, so the road, lines and path keep their contrast
@@ -815,6 +813,15 @@ class RenderedWorld:
     p = self.camera(rect).project(d_rel, y_right, 0.0)
     return float(p[0]), float(p[1])
 
+  def lead_box(self, rect: rl.Rectangle, d_rel: float, y_right: float) -> LeadBox | None:
+    if not self.lead_drawn(d_rel):
+      return None
+    d, y = d_rel, y_right
+    points = self.camera(rect).project([d - 0.1, d - 0.1, d + 4.6, d + 4.6, d + 1.0, d + 3.0],
+                                       [y - 1.0, y + 1.0, y - 1.0, y + 1.0, y - 0.8, y + 0.8],
+                                       [0.0, 0.0, 0.0, 0.0, 1.48, 1.48])
+    return LeadBox(float(points[:, 0].min()), float(points[:, 1].min()), float(points[:, 0].max()), float(points[:, 1].max()))
+
   def draw(self, rect: rl.Rectangle, model: SceneModel, leads: list[SceneLead], opts: SceneOptions,
            paint_path: PathPainter | None = None, path_half_w: float = PATH_HALF_W,
            lane_change: LaneChangeOverlay | None = None) -> None:
@@ -915,20 +922,18 @@ class RenderedWorld:
   @staticmethod
   def _fog_gradient(cam: ChaseCamera, color: tuple, alpha_near: float, alpha_far: float, pal: Palette = RENDERED,
                     end_x: float | None = None) -> Gradient:
-    """Vertical gradient that matches distance fog on the flat road: far (top) to near (bottom)."""
+    """Vertical gradient that matches distance fog on the flat road: far (top) to near (bottom). With end_x, it
+    also fades out over the last END_FADE of a road that ends there."""
     samples = [pal.fog_end] + [x for x in (120.0, 60.0) if pal.fog_start < x < pal.fog_end] + [pal.fog_start, NEAR_X]
     if end_x is not None:
-      samples = sorted({*samples, end_x, end_x * END_FADE}, reverse=True)
+      samples = sorted(set(samples) | {end_x, end_x * (1.0 - END_FADE)}, reverse=True)
     top, bottom = cam.y_fraction(pal.fog_end), 1.0
     colors, stops = [], []
     for i, x in enumerate(samples):
-      a = alpha_far + (alpha_near - alpha_far) * (i / (len(samples) - 1))
-      colors.append(fogged(color, x, int(255 * a * float(end_fade(x, end_x))), pal))
+      a = (alpha_far + (alpha_near - alpha_far) * (i / (len(samples) - 1))) * float(end_fade(x, end_x))
+      colors.append(fogged(color, x, int(255 * a), pal))
       stops.append((cam.y_fraction(x) - top) / max(bottom - top, 1e-3))
-    # The polygon gradient measures Y from the bottom of the screen.
-    mirror_top = (gui_app.height - 2 * cam.y - top * cam.height) / max(cam.height, 1.0)
-    mirror_bottom = (gui_app.height - 2 * cam.y - bottom * cam.height) / max(cam.height, 1.0)
-    return Gradient(start=(0.0, mirror_bottom), end=(0.0, mirror_top), colors=colors, stops=stops)
+    return vertical_gradient(rl.Rectangle(cam.x, cam.y, cam.width, cam.height), top, bottom, colors, stops)
 
   def _side_road_paths(self, model: SceneModel, max_x: float) -> list[SideRoadPath]:
     """The map's side roads to draw; on any error none (logged once), so the map roads can never stop the scene."""
@@ -1010,7 +1015,7 @@ class RenderedWorld:
       ribbon = np.vstack([cam.project(xs, center - half), cam.project(xs, center + half)[::-1]])
       glow = [rl.Color(*HEADLIGHT_GLOW, 0), rl.Color(*HEADLIGHT_GLOW, int(alpha * 0.5 * pal.night)),
               rl.Color(*HEADLIGHT_GLOW, int(alpha * pal.night))]
-      draw_polygon(rect, ribbon, gradient=Gradient(start=(0.0, top), end=(0.0, 1.0), colors=glow, stops=[0.0, 0.45, 1.0]))
+      draw_polygon(rect, ribbon, gradient=vertical_gradient(rect, top, 1.0, glow, [0.0, 0.45, 1.0]))
 
   @staticmethod
   def path_ribbon_at(cam: ChaseCamera, model: SceneModel, max_x: float, lead_d: float | None,
@@ -1118,17 +1123,19 @@ class RenderedWorld:
 
   # --- lead car ------------------------------------------------------------------------------------------------
 
+  @staticmethod
+  def lead_drawn(d_rel: float) -> bool:
+    return NEAR_X + 2.0 <= d_rel <= 250.0
+
   def draw_lead_vehicle(self, cam: ChaseCamera, lead: SceneLead, pal: Palette = RENDERED) -> None:
     d, y = float(lead.d_rel), float(lead.y_right)
-    if d < NEAR_X + 2.0 or d > 250.0:
+    if not self.lead_drawn(d):
       return
     body, light = fogged(pal.car, d, pal=pal), fogged(mix(pal.car, (255, 255, 255), 0.2), d, pal=pal)
     dark, glass = fogged(mix(pal.car, (0, 0, 0), 0.5), d, pal=pal), fogged(pal.glass, d, pal=pal)
     tail = fogged(TAIL, d, pal=pal)
     if pal.night > 0.0:  # tail lights are lit: they shine through the dark
       tail = rl.Color(*mix((tail.r, tail.g, tail.b), TAIL_GLOW, pal.night), 255)
-    pad = LEAD_PAD_RADAR if lead.is_radar else LEAD_PAD_VISION
-    self._top(cam, d - 0.4, d + 4.9, y - 1.25, y + 1.25, 0.0, rl.Color(*pad, 128))
     self._top(cam, d - 0.1, d + 4.6, y - 1.0, y + 1.0, 0.0, rl.Color(0, 0, 0, 115))
     self._top(cam, d + 1.0, d + 3.0, y - 0.8, y + 0.8, 1.48, light)
     self._poly4(cam.project([d, d, d + 0.5, d + 0.5], [y - 0.92, y + 0.92, y + 0.9, y - 0.9], [1.05, 1.05, 1.08, 1.08]), light)

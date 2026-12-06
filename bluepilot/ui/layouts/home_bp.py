@@ -16,8 +16,10 @@ from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.lib.application import gui_app, FontWeight
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.lib.multilang import tr, trn
+from openpilot.selfdrive.ui.bp.widgets.update_alert_bp import UpdateAlertBP
 from bluepilot.ui.widgets.drive_stats import DriveStatsWidget
 from bluepilot.ui.widgets.model_info import ModelInfoWidget
+from bluepilot.ui.widgets.software_card import SoftwareCard
 from bluepilot.ui.widgets.recent_changes import RecentChangesManager
 from bluepilot.ui.lib.colors import BPColors
 from bluepilot.ui.lib.constants import BPConstants
@@ -50,9 +52,15 @@ def _commit_date(git_commit_date: str) -> str:
 class HomeLayoutBP(HomeLayout):
   def __init__(self):
     super().__init__()
+    # BluePilot's update view (its notes, then upstream's, beside the update's details) in place of upstream's
+    self.update_alert = UpdateAlertBP()
+    self._layout_widgets[HomeLayoutState.UPDATE] = self.update_alert
+    self.update_alert.set_dismiss_callback(lambda: self._set_state(HomeLayoutState.HOME))
     # BP widgets for the left column (PrimeWidget is still created by super but won't be rendered)
     self._drive_stats = DriveStatsWidget()
     self._model_info = ModelInfoWidget()
+    self._software = SoftwareCard()
+    self._software.set_review_callback(self._open_update_view)
 
     # Read BPVERSION once at startup
     self._bp_version = self._read_bp_version()
@@ -99,6 +107,9 @@ class HomeLayoutBP(HomeLayout):
   def set_model_settings_callback(self, callback: Callable[[], None]):
     """Wire model info click to open Models settings panel."""
     self._model_info.set_click_callback(callback)
+
+  def set_software_settings_callback(self, callback: Callable[[], None]):
+    self._software.set_open_callback(callback)
 
   def _get_version_text(self) -> str:
     """Override: parse version into badge parts and return fallback text."""
@@ -206,24 +217,27 @@ class HomeLayoutBP(HomeLayout):
     text_y = y + (h - text_size.y) / 2
     rl.draw_text_ex(font, text, rl.Vector2(int(text_x), int(text_y)), BADGE_FONT_SIZE, 0, rl.WHITE)
 
+  def _open_update_view(self) -> None:
+    self._refresh()
+    if self.update_available:
+      self._set_state(HomeLayoutState.UPDATE)
+
   def _render_left_column(self):
-    """Override: DriveStats instead of PrimeWidget. A paired device has the column to itself; an unpaired one keeps
-    the pairing prompt in the right column, so the Driving Models card shares this one."""
+    """Override: Drive Stats on top in place of PrimeWidget, at its own height. Under it, on a paired device the
+    Software card (the Driving Models card has the right column); unpaired, the pairing prompt keeps the right column
+    and the Driving Models card comes here instead."""
     rect = self.left_column_rect
-    if ui_state.prime_state.is_paired():
-      self._drive_stats.render(rect)
+    stats_height = min(self._drive_stats.preferred_height(), rect.height)
+    self._drive_stats.render(rl.Rectangle(rect.x, rect.y, rect.width, stats_height))
+
+    remaining = rect.height - stats_height - SPACING
+    if remaining <= 0:
       return
-
-    # the card needs more room with a big model in play (two tiles)
-    model_share = 0.62 if self._model_info.has_big_model else 0.35
-    stats_height = rect.height * (1 - model_share) - SPACING / 2
-    model_height = rect.height * model_share - SPACING / 2
-
-    stats_rect = rl.Rectangle(rect.x, rect.y, rect.width, stats_height)
-    self._drive_stats.render(stats_rect)
-
-    model_rect = rl.Rectangle(rect.x, rect.y + stats_height + SPACING, rect.width, model_height)
-    self._model_info.render(model_rect)
+    below = rl.Rectangle(rect.x, rect.y + stats_height + SPACING, rect.width, remaining)
+    if ui_state.prime_state.is_paired():
+      self._software.render(below)
+    else:
+      self._model_info.render(below)
 
   def _render_right_column(self):
     """Override: on a paired device the Driving Models card (the on-device model and the big one) takes the column

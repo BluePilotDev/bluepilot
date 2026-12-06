@@ -9,6 +9,7 @@ it just switched to unbootable and start flashing again. agnos_init runs here ag
 agnos.py), the device's own commands never; the stub reboot returns, as the real one does."""
 import os
 import re
+import signal
 import subprocess
 import tempfile
 import unittest
@@ -64,11 +65,19 @@ class TestAgnosInit(unittest.TestCase):
                  AGNOS_VERSION="not-the-installed-one",
                  UPDATER_EXIT=str(updater_exit), SWAP_FAILS=str(swap_fails), VERIFY_EXIT=str(verify_exit),
                  REBOOT_FAILS=str(reboot_fails))
-      try:
-        subprocess.run(["bash", "-c", RUN], env=env, timeout=timeout, capture_output=True)
-        ended = True
-      except subprocess.TimeoutExpired:
-        ended = False
+      with subprocess.Popen(["bash", "-c", RUN], env=env, start_new_session=True,
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as proc:
+        try:
+          proc.communicate(timeout=timeout)
+          ended = True
+        except subprocess.TimeoutExpired:
+          # Updater stubs can still write to the fixture after Bash is killed.
+          try:
+            os.killpg(proc.pid, signal.SIGKILL)
+          except ProcessLookupError:
+            pass
+          proc.communicate()  # Wait for the shell and its children to close the output pipe.
+          ended = False
       return [line for line in log.read_text().splitlines() if not line.startswith(("sudo rm", "sudo abctl", "sudo chgrp", "sudo chmod"))], ended
 
   def test_an_updater_that_cant_start_flashes_without_its_screen(self):

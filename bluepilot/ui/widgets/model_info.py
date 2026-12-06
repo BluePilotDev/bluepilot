@@ -60,7 +60,7 @@ CONNECTOR_H = 76
 COMPACT_GAP = 20
 LINK_TEXT = "Falls back to"
 NO_BIG_TITLE = "No big model"
-NO_BIG_HINT = "Turn on JetLink in BluePilot settings to add one."
+NO_BIG_HINT = "Add one in Settings > Big Model."
 
 
 def _split_name(name: str) -> tuple[str, str]:
