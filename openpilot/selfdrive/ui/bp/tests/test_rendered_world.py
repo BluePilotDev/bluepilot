@@ -1,4 +1,5 @@
 import unittest
+from unittest import mock
 
 import numpy as np
 import raylib_nb as rl
@@ -109,6 +110,45 @@ class TestRoad(unittest.TestCase):
   def test_fog_is_clear_near_and_capped_far(self):
     self.assertEqual(float(fog_t(5.0)), 0.0)
     self.assertAlmostEqual(float(fog_t(1000.0)), FOG_MAX, places=5)
+
+
+class TestRoadEndFade(unittest.TestCase):
+  def test_shoulders_and_solid_lanes_share_the_pavement_fade(self):
+    scene = RenderedWorld()
+    scene._end_x = 40.0
+    cam = ChaseCamera(0.0, 0.0, 2160.0, 1080.0)
+    rect = rl.Rectangle(0, 0, 2160, 1080)
+    model = three_lane_model()
+    xs = np.array([NEAR_X, 20.0, 40.0], dtype=np.float32)
+
+    with mock.patch.object(scene, "_fog_gradient") as fog, mock.patch.object(scene, "_quad"), \
+         mock.patch("openpilot.selfdrive.ui.bp.onroad.rendered_world.draw_polygon"), mock.patch.object(rl, "draw_rectangle_rec"):
+      scene._draw_grass(rect, cam, xs, edge_bounds(model, xs))
+      scene._draw_lane_lines(rect, cam, model, xs, 40.0, False)
+
+    # The grass plane keeps its normal fog. Both shoulders and all four lines follow the road end.
+    ends = [call.args[5] if len(call.args) > 5 else None for call in fog.call_args_list]
+    self.assertEqual(ends, [None] + [40.0] * 6)
+
+  def test_dashes_near_the_end_fade(self):
+    scene = RenderedWorld()
+    cam = ChaseCamera(0.0, 0.0, 2160.0, 1080.0)
+    rect = rl.Rectangle(0, 0, 2160, 1080)
+    model = three_lane_model()
+    xs = np.array([NEAR_X, 20.0, 36.0], dtype=np.float32)
+
+    def dash_alphas(end_x):
+      scene._end_x = end_x
+      with mock.patch.object(scene, "_quad") as quad, mock.patch("openpilot.selfdrive.ui.bp.onroad.rendered_world.draw_polygon"):
+        scene._draw_lane_lines(rect, cam, model, xs, 36.0, True)
+      return [call.args[1].a for call in quad.call_args_list]
+
+    normal = dash_alphas(None)
+    shortened = dash_alphas(36.0)
+    self.assertGreater(len(normal), 2)
+    self.assertEqual(len(shortened), len(normal))
+    self.assertEqual(shortened[0], normal[0])
+    self.assertLess(shortened[-1], normal[-1])
 
 
 def shifted(model: SceneModel, dy: float, right_edge: float | None = None, probs=None) -> SceneModel:
