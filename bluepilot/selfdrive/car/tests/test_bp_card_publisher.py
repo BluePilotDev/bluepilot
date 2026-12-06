@@ -1,5 +1,6 @@
 import dataclasses
 from types import SimpleNamespace
+from unittest import mock
 
 import openpilot.cereal.messaging as messaging
 from openpilot.cereal import custom
@@ -113,6 +114,12 @@ class TestControllerStateBP(OpenpilotTestCase):
       params.put_bool("enable_lane_full_mode_ang", saved, block=True)
       with self.subTest(saved=saved):
         self.assertEqual(bp_card_publisher._refresh_settings_cache()["bmsEnableLanefullModeAngle"], saved)
+
+  def test_an_unreadable_pid_gain_records_the_settings_default(self):
+    # the lateral controller steers by LC_PID_gain_UI_curv's own default when nothing is saved; the snapshot says the same
+    default = Params().get_default_value("LC_PID_gain_UI_curv")
+    with mock.patch.object(Params, "get", side_effect=RuntimeError("unreadable")):
+      self.assertEqual(bp_card_publisher._refresh_settings_cache()["bmsCenteringPidGain"], default)
 
 
 class TestCarStateBP(OpenpilotTestCase):

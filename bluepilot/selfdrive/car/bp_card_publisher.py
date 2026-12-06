@@ -119,7 +119,7 @@ def _refresh_settings_cache() -> dict:
     "bmsUseCustomTuningProfile":       bool(_get_int(p, "custom_profile_curv", 0)),
     "bmsPredictedCurvatureBlendRatioHigh": _get_float(p, "pc_blend_ratio_high_C_UI_curv", 0.4),
     "bmsPredictedCurvatureBlendRatioLow":  _get_float(p, "pc_blend_ratio_low_C_UI_curv", 0.4),
-    "bmsCenteringPidGain":             _get_float(p, "LC_PID_gain_UI_curv", 3.0),
+    "bmsCenteringPidGain":             _get_float(p, "LC_PID_gain_UI_curv", 1.0),
   }
 
 
