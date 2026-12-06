@@ -1,5 +1,17 @@
 {
   "versions": {
+    "8.0.0": {
+      "agnos_version": "20.6",
+      "changes": [
+        "Synced with current sunnypilot and comma: AGNOS 20.6 and comma's redesigned comma four UI, with every BluePilot 7.1 feature carried over",
+        "Show Lane Changes on Cluster: openpilot's lane changes on the cluster's BlueCruise lane-change display, with Show BlueCruise UI on Cluster on (CAN FD Fords)",
+        "Use Car GPS: your Ford's GPS stands in when the comma has no fix or a weak one, as behind a windshield film that blocks GPS (CAN FD Fords)",
+        "Show MADS Beam: turn it off for sunnypilot's look, a MADS-colored ball with no beam"
+      ],
+      "known_issues": [
+        "After the update the comma compiles for 10 to 15 minutes before the home screen, and the bar can stop for minutes: leave it plugged in"
+      ]
+    },
     "7.1.0": {
       "agnos_version": "19.9",
       "changes": [
