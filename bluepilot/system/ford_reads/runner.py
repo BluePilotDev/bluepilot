@@ -88,7 +88,6 @@ def _read_modules(path: Path) -> None:
 
 
 def run() -> int:
-  os.umask(0o077)
   OUT_DIR.mkdir(exist_ok=True, parents=True)
   with (OUT_DIR / ".lock").open("a") as lock:
     try:
@@ -105,6 +104,7 @@ def run() -> int:
     path = OUT_DIR / f"{name}.json"
     _write_json(status, {"message": "Module read started."})
     success = False
+    message = "Module read interrupted."
     try:
       ford_reads.stop_openpilot()
       _read_modules(path)
@@ -121,4 +121,5 @@ def run() -> int:
 
 
 if __name__ == "__main__":
+  os.umask(0o077)
   sys.exit(run())
