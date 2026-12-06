@@ -71,12 +71,15 @@ class TestUiFrames(unittest.TestCase):
 
   def test_tici_settings(self):
     # One per settings panel, radar overlay size, Lanefull locked, Big Model states, the Software panel states and history,
-    # and the Steering Database card's states and with the setting off.
+    # the Steering Database card's states and with the setting off, and the Big Model log view with and without lines.
     self._check("tici", "settings/", 18 + 1 + 1 + 18 + UPDATER_STATES + SOFTWARE_HISTORY + COMMA_UTILITY_STATES +
-                STEERING_DATABASE_STATES + 1)
+                STEERING_DATABASE_STATES + 1 + 2)
 
   def test_tici_big_model_panel_drawn_in_each_state(self):
     self._check("tici", "settings/big model, ", 18)
+
+  def test_tici_big_model_log_drawn_with_and_without_lines(self):
+    self._check("tici", "settings/big model log, ", 2)
 
   def test_mici_onroad(self):
     # onroad_cases: 31 comma four-only (8 of them the Dashboard theme) + 23 shared (with the path-angle badge, on and

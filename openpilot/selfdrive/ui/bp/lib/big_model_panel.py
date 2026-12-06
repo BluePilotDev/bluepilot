@@ -26,6 +26,8 @@ JETLINK, CHESTNUT = 'jetlink', 'chestnut'
 NO_VALUE = "–"
 # the main card's button: wake the Jetson (bp_jetson_stats borrows the link once, which presents the gadget again)
 WAKE = 'wake'
+# a failure's button: the JetLink lines from the swaglog (layouts/settings/big_model_log.py)
+LOG = 'log'
 
 # a step of the build: done, being done, still to do
 DONE, NOW, TODO = 'done', 'now', 'todo'
@@ -251,11 +253,11 @@ def _jetlink_work(status, phase: str) -> Work:
 def _jetlink_notice(inp: Inputs, status, phase: str, stats: Stats | None) -> Notice | None:
   small = dm.short_name(inp.models.small.name)
   if status.reason:
-    return Notice("JetLink cannot run", str(status.reason), dm.ERROR)
+    return Notice("JetLink cannot run", str(status.reason), dm.ERROR, action=LOG)
   if phase == 'failed':
     progress = jetlink_status.progress(status)
     text = progress[2] if progress is not None else jetson_stats.REASON_LINES['failed']
-    return Notice("The big model failed", text, dm.ERROR)
+    return Notice("The big model failed", text, dm.ERROR, action=LOG)
   if phase == 'reconnecting':
     record = getattr(status, 'progress', None)
     drops = record.get('drops') if isinstance(record, dict) else None

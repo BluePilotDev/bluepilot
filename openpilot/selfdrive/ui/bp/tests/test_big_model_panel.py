@@ -131,10 +131,10 @@ class TestJetLink(unittest.TestCase):
 
   def test_failed_and_unavailable_say_why(self):
     v = jetlink('failed', active_model=None, progress={'stage': 'failed', 'frac': 0.0, 'msg': 'engine build failed'})
-    self.assertEqual(v.notice, bmp.Notice("The big model failed", "engine build failed", dm.ERROR))
+    self.assertEqual(v.notice, bmp.Notice("The big model failed", "engine build failed", dm.ERROR, action=bmp.LOG))
     self.assertEqual(v.tone, dm.ERROR)
     v = jetlink('unavailable', reason="JetLink needs a newer API")
-    self.assertEqual(v.notice, bmp.Notice("JetLink cannot run", "JetLink needs a newer API", dm.ERROR))
+    self.assertEqual(v.notice, bmp.Notice("JetLink cannot run", "JetLink needs a newer API", dm.ERROR, action=bmp.LOG))
     self.assertFalse("newer API" in v.facts, "the notice says why, the header does not repeat it")
     self.assertEqual(v.models[1].detail, bmp.IN_ITS_PLACE, "the on-device model does not wait for a big one that cannot run")
 
