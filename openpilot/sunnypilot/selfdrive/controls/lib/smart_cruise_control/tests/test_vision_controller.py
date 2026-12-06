@@ -213,10 +213,21 @@ class TestSteeringLimitSetsTheCurveSpeed(OpenpilotTestCase):
   """BluePilot: the curve speed is planned for no more lateral acceleration than the car's steering
   gives (the Ford lateral library's limit), where that is below SCC-V's own."""
 
-  def _target(self, reported, subscribed=True, level=2, active=True, bp_lateral_off=False, database_tuning=True):
+  def _target(self, reported, subscribed=True, level=2, active=True, bp_lateral_off=False, database_tuning=True,
+              private_build=True):
+    """private_build: Database Tuning runs only on a private build (common/bluepilot.py is_private_build)."""
+    import os
+    from unittest import mock
+    from openpilot.common.bluepilot import PRIVATE_BUILD_ENV
     from openpilot.sunnypilot.selfdrive.controls.lib.smart_cruise_control import vision_controller as vc
     Params().put_bool("disable_BP_lat_UI", bp_lateral_off)
     Params().put_bool("FordPrefFirmwareLateral", database_tuning)
+    env = mock.patch.dict(os.environ)
+    env.start()
+    self.addCleanup(env.stop)
+    os.environ.pop(PRIVATE_BUILD_ENV, None)
+    if private_build:
+      os.environ[PRIVATE_BUILD_ENV] = "1"
     sm = {'modelV2': generate_modelV2().modelV2, 'carState': generate_carState().carState,
           'controlsState': generate_controlsState().controlsState}
     if subscribed:
@@ -253,6 +264,12 @@ class TestSteeringLimitSetsTheCurveSpeed(OpenpilotTestCase):
     """With "Database Tuning" off (the default), the fallback's limit is not used: SCC-V plans as before."""
     for level in (0, 3):
       v, max_curve, own = self._target(2.4, level=level, active=False, database_tuning=False)
+      self.assertAlmostEqual(v, (own / max_curve) ** 0.5, places=4, msg=level)
+
+  def test_a_public_build_keeps_sccvs_own(self):
+    """Off a private build, "Database Tuning" on does nothing: SCC-V plans as with the setting off."""
+    for level in (0, 3):
+      v, max_curve, own = self._target(2.4, level=level, active=False, database_tuning=True, private_build=False)
       self.assertAlmostEqual(v, (own / max_curve) ** 0.5, places=4, msg=level)
 
   def test_sccvs_own_limit_otherwise(self):

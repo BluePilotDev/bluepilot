@@ -62,9 +62,11 @@ class SmartCruiseControlVision:
     self.is_enabled = False
     self.is_active = False
     self.enabled = self.params.get_bool("SmartCruiseControlVision")
-    # BluePilot: "Disable BP Lateral Control" and "Database Tuning", which apply from the car's start (lateral_accel_max)
+    # BluePilot: "Disable BP Lateral Control" and "Database Tuning" (private builds only), which apply from the car's
+    # start (lateral_accel_max)
+    from openpilot.common.bluepilot import is_private_build
     self.bp_lateral_off = self.params.get_bool("disable_BP_lat_UI")
-    self.bp_database_tuning = self.params.get_bool("FordPrefFirmwareLateral")
+    self.bp_database_tuning = is_private_build() and self.params.get_bool("FordPrefFirmwareLateral")
     self.v_cruise_setpoint = 0.
 
     self.state = VisionState.disabled

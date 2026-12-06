@@ -34,4 +34,9 @@ elif [ "$BP_CONNECT_BACKEND" = "2" ]; then
   export API_HOST="https://api.invalid"
   export ATHENA_HOST="wss://athena.invalid"
 fi
+# A private build (the private repositories, CONTRIBUTING.md "Private safety work") carries bluepilot/PRIVATE_BUILD.
+# Features still in private testing (Database Tuning) run only then (openpilot/common/bluepilot.py is_private_build).
+if [ -f "$(dirname "${BASH_SOURCE[0]}")/bluepilot/PRIVATE_BUILD" ]; then
+  export BP_PRIVATE_BUILD="1"
+fi
 # End BluePilot
