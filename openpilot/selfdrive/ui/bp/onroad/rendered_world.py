@@ -917,7 +917,7 @@ class RenderedWorld:
     if bounds is not None:
       for edge, out in ((bounds[0], -SHOULDER_W), (bounds[1], SHOULDER_W)):
         ribbon = np.vstack([cam.project(xs, np.minimum(edge, edge + out)), cam.project(xs, np.maximum(edge, edge + out))[::-1]])
-        draw_polygon(rect, ribbon, gradient=self._fog_gradient(cam, pal.shoulder, 1.0, 1.0, pal))
+        draw_polygon(rect, ribbon, gradient=self._fog_gradient(cam, pal.shoulder, 1.0, 1.0, pal, self._end_x))
 
   @staticmethod
   def _fog_gradient(cam: ChaseCamera, color: tuple, alpha_near: float, alpha_far: float, pal: Palette = RENDERED,
@@ -1074,11 +1074,12 @@ class RenderedWorld:
           seg = np.array([a, b], dtype=np.float32)
           ys = line_y(ln, seg)
           quad = cam.project([a, a, b, b], [ys[0] - LINE_HALF_W, ys[0] + LINE_HALF_W, ys[1] + LINE_HALF_W, ys[1] - LINE_HALF_W])
-          self._quad(quad, fogged(pal.line, a, int(255 * alpha), pal))
+          dash_alpha = alpha * float(end_fade((a + b) / 2, self._end_x))
+          self._quad(quad, fogged(pal.line, a, int(255 * dash_alpha), pal))
       else:
         ys = line_y(ln, xs)
         ribbon = np.vstack([cam.project(xs, ys - LINE_HALF_W), cam.project(xs, ys + LINE_HALF_W)[::-1]])
-        draw_polygon(rect, ribbon, gradient=self._fog_gradient(cam, pal.line, alpha, alpha * 0.6, pal))
+        draw_polygon(rect, ribbon, gradient=self._fog_gradient(cam, pal.line, alpha, alpha * 0.6, pal, self._end_x))
 
   # --- beside the road: posts, trees, the lead cars -----------------------------------------------------------
 
