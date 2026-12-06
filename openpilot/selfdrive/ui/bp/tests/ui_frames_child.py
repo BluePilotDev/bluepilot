@@ -14,6 +14,7 @@ import contextlib
 import datetime
 import importlib
 import json
+import math
 import os
 import sys
 import time
@@ -47,6 +48,7 @@ CAMERA_W, CAMERA_H = 1928, 1208
 # Draw methods counted per case (module, class, method). A case passes only if the ones it names were called.
 COUNTED = {
   "tici": [
+    ("openpilot.selfdrive.ui.bp.onroad.park_sensors_bp", None, "draw_park_sensors"),
     ("openpilot.selfdrive.ui.bp.onroad.model_renderer_bp", "ModelRendererBP", "_draw_lane_lines"),
     ("openpilot.selfdrive.ui.bp.onroad.model_renderer_bp", "ModelRendererBP", "_draw_path"),
     ("openpilot.selfdrive.ui.bp.onroad.model_renderer_bp", "ModelRendererBP", "_draw_lane_change"),
@@ -129,7 +131,7 @@ DISPLAY_PARAMS = ("FordPrefShowRadarLeadOverlay", "FordPrefRadarOverlayStyle", "
                   "NavigationEnabled", "NavDestination", "CustomModelPathColor", "BPShowMadsBeam", "TorqueBar",
                   "FordPrefHybridPowerFlowAlternate", "DevUIInfo", "BPEgpuBadge", "BPEgpuBadgeBar", "BPDrivingScene", "BPSceneRoadMotion",
                   "BPSceneDashedLines", "BPSceneLeadVehicle", "BPSceneScenery", "BPSceneGround", "BPSceneSky",
-                  "BPSceneMapRoads", "BPLaneChangeAnimation")
+                  "BPSceneMapRoads", "BPLaneChangeAnimation", "BPParkSensors")
 
 
 def onroad_cases(family: str, theme_packs: list[str]) -> list[tuple[str, dict, dict, list[str]]]:
@@ -141,6 +143,9 @@ def onroad_cases(family: str, theme_packs: list[str]) -> list[tuple[str, dict, d
     hybrid = {"FordPrefHybridBatteryStatus": True, "FordPrefHybridPowerFlow": True}
     cases = [
       ("defaults", {}, {}, model + hud + lead + ["!torque bar arc drawn"]),
+      ("park sensors, something near", {"BPParkSensors": True}, {"park_aid": "near"}, model + hud + ["draw_park_sensors"]),
+      ("park sensors, all clear", {"BPParkSensors": True}, {"park_aid": "clear"}, model + hud + ["!draw_park_sensors"]),
+      ("park sensors off", {}, {"park_aid": "near"}, model + hud + ["!draw_park_sensors"]),
       ("lane change animation, changing right", {"BPLaneChangeAnimation": True}, {"lane_change": ("laneChangeStarting", "right")},
        model + hud + ["ModelRendererBP._draw_lane_change", "LaneChangeOverlay.shapes"]),
       ("lane change animation, waiting left, blind spot", {"BPLaneChangeAnimation": True},
@@ -173,19 +178,19 @@ def onroad_cases(family: str, theme_packs: list[str]) -> list[tuple[str, dict, d
     scene = ["RenderedWorld.draw", "RenderedWorld._draw_road", "RenderedWorld._draw_lane_lines", "RenderedWorld._draw_roadside",
              "!ModelRendererBP._draw_lane_lines", "!BlendfulRenderer.draw"]
     cases += [
-      ("rendered world", world, {}, scene + hud + lead + ["RenderedWorld.draw_lead_vehicle"]),
+      ("rendered world", world, {}, scene + hud + lead + ["RenderedWorld.draw_lead_vehicle", "ChevronMetricsBP._draw_tag"]),
       ("rendered world, lane change", {**world, "BPLaneChangeAnimation": True},
        {"lane_change": ("laneChangeStarting", "right")},
        scene + hud + ["LaneChangeOverlay.shapes", "!ModelRendererBP._draw_lane_change"]),
       ("rendered world, lane change off", world, {"lane_change": ("laneChangeStarting", "right")},
        scene + hud + ["!LaneChangeOverlay.shapes"]),
       ("rendered world, openpilot long, overlay off", {**world, "FordPrefShowRadarLeadOverlay": False}, {"op_long": True},
-       scene + hud + lead + ["RenderedWorld.draw_lead_vehicle", "!ModelRendererBP._draw_lead_indicator"]),
+       scene + hud + lead + ["RenderedWorld.draw_lead_vehicle", "!ModelRendererBP._draw_lead_indicator", "!ChevronMetricsBP._draw_tag"]),
       ("rendered world, lead car without the overlay", {**world, "FordPrefShowRadarLeadOverlay": False}, {},
        scene + hud + ["ModelRendererBP._update_leads", "RenderedWorld.draw_lead_vehicle", "!ChevronMetricsBP.draw_lead_status"]),
       ("rendered world, dashed lines, parts off",
        {**world, "BPSceneDashedLines": True, "BPSceneRoadMotion": False, "BPSceneLeadVehicle": False},
-       {}, scene + hud + ["!RenderedWorld.draw_lead_vehicle"]),
+       {}, scene + hud + ["!RenderedWorld.draw_lead_vehicle", "!ChevronMetricsBP._draw_tag"]),
       ("rendered scenery day", {**world, "BPSceneScenery": True, "BPSceneSky": 1}, {},
        scene + ["RenderedWorld._draw_hills", "RenderedWorld._draw_tree", "!RenderedWorld._draw_stars"]),
       ("rendered scenery dusk", {**world, "BPSceneScenery": True, "BPSceneSky": 2}, {},
@@ -393,6 +398,13 @@ def build_messages(opts: dict) -> dict:
   csbp = msg("carStateBP")
   csbp.brakeLightStatus.dataAvailable = True
   csbp.brakeLightStatus.brakeLightsOn = bool(opts.get("brakes"))
+  if opts.get("park_aid"):  # "near": something at the front right and the rear left; "clear": the sensors on, nothing near
+    aid = csbp.parkAid
+    aid.dataAvailable = True
+    aid.frontStatus = aid.rearStatus = 1
+    near = opts["park_aid"] == "near"
+    aid.frontZones = [15, 15, 3, 7] if near else [15] * 4
+    aid.rearZones = [12, 15, 15, 15] if near else [15] * 4
   if opts.get("hybrid"):
     hb, hd = csbp.hybridBattery, csbp.hybridDrive
     hb.dataAvailable = True
@@ -820,6 +832,8 @@ def main() -> None:
         attempt(f"home/drive stats, {name}", draw_stats)
 
       draw_tici_settings(layout, draw, attempt, calls)
+      draw_big_model_panel(layout, draw, attempt)
+      draw_big_model_shortcut(layout, draw, attempt)
     else:
       draw_mici_settings(layout, draw, attempt)
       draw_jetson_stats(draw, attempt)
@@ -1084,6 +1098,58 @@ def draw_home_software(layout, draw, attempt) -> None:
         home._model_info.__dict__.pop("_render", None)
     attempt(f"home/cards, {name}", home_run)
 
+  def tap_opens_software_panel():
+    """A tap on the Software card, off its button, opens the Software panel; one on the button does not."""
+    import subprocess
+    from unittest import mock
+    from openpilot.selfdrive.ui.layouts.home import HomeLayoutState
+    from openpilot.selfdrive.ui.layouts.main import MainState, PanelType
+    from openpilot.system.ui.lib.application import gui_app, MouseEvent, MousePos
+    home, settings = layout._home_layout, layout._layouts[MainState.SETTINGS]
+    real = ui_state.prime_state.prime_type
+
+    def tap(x: float, y: float) -> None:
+      """Press, then release a frame later, as a finger does."""
+      for pressed in (True, False):
+        gui_app.mouse_events.append(MouseEvent(MousePos(x, y), 0, pressed, not pressed, pressed, time.monotonic()))
+        try:
+          draw(layout, 1)
+        finally:
+          gui_app.mouse_events.clear()
+      draw(layout, 2)  # and the frames after it: the panel stays open
+
+    def at_home() -> None:
+      layout.open_settings(PanelType.DEVICE)
+      layout._set_current_layout(MainState.HOME)
+      home._set_state(HomeLayoutState.HOME)
+      draw(layout, 3)
+      if layout._current_mode != MainState.HOME or home.current_state != HomeLayoutState.HOME:
+        raise AssertionError(f"not on the home: {layout._current_mode!r} {home.current_state!r}")
+
+    try:
+      ui_state.prime_state.prime_type = PrimeType.NONE
+      for k in keys:
+        params.remove(k)
+      at_home()
+      card, button = home._software.rect, home._software._button_rect
+      if card.height == 0 or button.height == 0:
+        raise AssertionError(f"the card ({card}) or its button ({button}) was not drawn")
+      tap(card.x + card.width / 2, card.y + (button.y - card.y) / 2)  # the card's facts, above its button
+      if layout._current_mode != MainState.SETTINGS or settings._current_panel != PanelType.SOFTWARE:
+        raise AssertionError(f"a tap on the card shows {layout._current_mode!r}, panel {settings._current_panel!r}")
+
+      at_home()
+      with mock.patch.object(subprocess, "run") as run:
+        tap(button.x + button.width / 2, button.y + button.height / 2)
+      if layout._current_mode != MainState.HOME:
+        raise AssertionError(f"a tap on the button left the home for {layout._current_mode!r}")
+      run.assert_called_once_with(["pkill", "-SIGUSR1", "-f", "openpilot.system.updated.updated"], check=False)
+    finally:
+      ui_state.prime_state.prime_type = real
+      layout.open_settings(PanelType.DEVICE)
+      layout._set_current_layout(MainState.HOME)
+  attempt("home/cards, Software card tap opens the Software panel", tap_opens_software_panel)
+
 
 # BluePilot's updater status (bluepilot/system/updated/status.py) in each state the Software card and panels show:
 # (the status's fields, the stock updater params, managerState's word on the updater, the history written)
@@ -1183,7 +1249,12 @@ def draw_tici_software_panel(layout, draw, attempt) -> None:
           raise AssertionError(f"the failure can't be opened: {targets}")
         if want.action == uv.INSTALL and v.action_text != "Install":
           raise AssertionError(v.action_text)
+        if (sb.CHECK in targets) != want.check_enabled:
+          raise AssertionError(f"Refresh {'missing' if want.check_enabled else 'drawn'}: {targets}")
+        if bool(want.history) != (sb.HISTORY in targets):
+          raise AssertionError(f"history {len(want.history)} but its tap {'missing' if want.history else 'there'}")
     attempt(f"settings/software panel, {name}", run)
+  draw_tici_software_history(layout, draw, attempt)
 
   for state in DownloadState:
     def run_utility(state=state):
@@ -1198,6 +1269,100 @@ def draw_tici_software_panel(layout, draw, attempt) -> None:
     attempt(f"settings/software comma utility, {state.name}", run_utility)
 
   layout.open_settings(PanelType.DEVICE)
+
+
+def draw_tici_software_history(layout, draw, attempt) -> None:
+  """The 3X Software panel's Refresh beside Install, and the full history it opens: from the card, with the updater's
+  40 events and a long failure (scrolled to the end), empty, and closed by its X."""
+  from unittest import mock
+  from openpilot.bluepilot.system.updated import status as st
+  from openpilot.selfdrive.ui.bp.layouts.settings import software_bp as sb
+  from openpilot.selfdrive.ui.bp.layouts.settings.updater_history import UpdaterHistoryDialog
+  from openpilot.selfdrive.ui.layouts.main import MainState, PanelType
+  from openpilot.selfdrive.ui.ui_state import ui_state
+  from openpilot.system.ui.lib.application import gui_app, MouseEvent, MousePos
+  settings = layout._layouts[MainState.SETTINGS]
+
+  def tap(widget, rect) -> None:
+    pos = MousePos(rect.x + rect.width / 2, rect.y + rect.height / 2)
+    for pressed in (True, False):
+      gui_app.mouse_events.append(MouseEvent(pos, 0, pressed, not pressed, pressed, time.monotonic()))
+      try:
+        draw(widget, 1)
+      finally:
+        gui_app.mouse_events.clear()
+
+  def panel_target(panel, name):
+    target = next((t for t in panel._targets if t[0] == name), None)
+    if target is None:
+      raise AssertionError(f"{name} not drawn: {[t[0] for t in panel._targets]}")
+    return target[1]
+
+  def open_panel():
+    layout.open_settings(PanelType.SOFTWARE)
+    panel = settings._panels[PanelType.SOFTWARE].instance
+    panel._reader.force()
+    panel._waiting_since = 0.0
+    draw(layout, 3)
+    return panel
+
+  def refresh():
+    with updater_state("ready"):
+      panel = open_panel()
+      calls = []
+      with mock.patch.object(sb.subprocess, "run", lambda *a, **k: calls.append(a[0])):
+        tap(layout, panel_target(panel, sb.CHECK))
+      if calls != [["pkill", "-SIGUSR1", "-f", sb.STOCK_TITLE]]:
+        raise AssertionError(f"Refresh sent {calls}")
+      draw(layout, 2)
+      if panel._view.action != sb.uv.INSTALL or not panel._view.action_enabled:
+        raise AssertionError(f"Install went with the check: {panel._view}")
+      if panel._view.check_text != "Waiting..." or sb.CHECK in {t[0] for t in panel._targets}:
+        raise AssertionError(f"Refresh still pressable while updated answers: {panel._view.check_text}")
+  attempt("settings/software history, refresh beside install", refresh)
+
+  def full_history():
+    with updater_state("failed with reason"):
+      now = st.wall_time()
+      kinds = [(st.FOUND, "Update found", "bp-8.0-tony-dev d41e2a9, 4 commits"),
+               (st.FAILURE, "Update failed", "Could not resolve host: github.com (the device was offline for the "
+                                             + "whole attempt, after 3 retries)"),
+               (st.RECOVERED, "Working again", "after 2 failed attempts"),
+               (st.DOWNLOADED, "Ready to install", "bp-8.0-tony-dev d41e2a9"),
+               (st.INSTALLED, "Installed", "bp-8.0-tony-dev d41e2a9, was bc11453")]
+      events = [st.Event(now - (st.HISTORY_LEN - i) * 5400, *kinds[i % len(kinds)]) for i in range(st.HISTORY_LEN)]
+      ui_state.params.put(st.HISTORY_PARAM, [e.__dict__ for e in events], block=True)
+      panel = open_panel()
+      try:
+        tap(layout, panel_target(panel, sb.HISTORY))
+        dialog = gui_app._nav_stack[-1]
+        if not isinstance(dialog, UpdaterHistoryDialog):
+          raise AssertionError(f"a tap on History pushed {type(dialog).__name__}")
+        draw(dialog, 3)
+        if len(dialog._entries) != st.HISTORY_LEN or not dialog._error:
+          raise AssertionError(f"{len(dialog._entries)} entries, error {dialog._error!r}")
+        if [t.label for t in dialog._tally][:2] != ["Installed", "Downloaded"]:
+          raise AssertionError(f"tally {dialog._tally}")
+        if dialog._content_h <= gui_app.height:
+          raise AssertionError(f"40 events fit in {dialog._content_h}: nothing to scroll")
+        dialog._scroll.set_offset(-dialog._content_h)
+        draw(dialog, 3)
+        tap(dialog, dialog._close_rect)
+        if gui_app._nav_stack[-1] is dialog:
+          raise AssertionError("the X did not close the history")
+      finally:
+        if gui_app._nav_stack[-1] is not layout and layout in gui_app._nav_stack:
+          gui_app.pop_widgets_to(layout, instant=True)
+  attempt("settings/software history, full", full_history)
+
+  def empty_history():
+    with updater_state("no history"):
+      dialog = UpdaterHistoryDialog()
+      dialog.show_event()
+      draw(dialog, 3)
+      if dialog._entries or dialog._tally:
+        raise AssertionError(f"entries {dialog._entries}")
+  attempt("settings/software history, empty", empty_history)
 
 
 def draw_mici_software_panel(layout, draw, attempt) -> None:
@@ -1417,6 +1582,187 @@ def draw_jetson_stats(draw, attempt) -> None:
       card._reader.get = lambda: view
       draw(card, 3, rect=rl.Rectangle(0, 0, 800, card.rect.height or 200))
     attempt(f"settings/jetson stats, {state}", run)
+
+
+def big_model_panel_states() -> dict:
+  """The Big Model panel's inputs in each state it shows: a JetLink host in each phase, a chestnut in each state and
+  fault, nothing in play."""
+  from openpilot.selfdrive.ui.bp.lib import big_model_panel as bmp, driving_models as dm
+  from openpilot.selfdrive.ui.bp.lib.egpu_badge import ChestnutFaults
+  host = jetson_stats_states()
+  small = "Down To Ride"
+  reading = bmp.ChestnutReading(temp_c=71, memory_temp_c=64, power_w=142, power_limit_w=150, gpu_pct=64,
+                                gpu_clock_mhz=1890, fan_rpm=1450, supply_mv=12100, supply_ma=9800)
+
+  def jet(phase, stats, offroad=True, wake_asked=False, **fields):
+    st = jetlink_status(phase, **fields)
+    return bmp.Inputs(offroad=offroad, models=dm.view(small, st, 'super-speed'), status=st, speed='super-speed', stats=stats,
+                      host_name='Orin Nano Super', wake_asked=wake_asked)
+
+  def nut(state, faults=None, chestnut=reading, offroad=True):
+    return bmp.Inputs(offroad=offroad, models=dm.view(small, None, None, state, "Big Chestnut Model"), chestnut_state=state,
+                      chestnut=chestnut, faults=faults or ChestnutFaults())
+  drops = {'stage': 'connect', 'frac': 0.0, 'msg': 'reconnecting', 'drops': 4}
+  return {
+    "jetlink preparing": jet('preparing', host["waiting"], active_model=None,
+                             progress={'stage': 'compile', 'frac': 0.42, 'msg': 'about 2 min left'}),
+    "jetlink connecting": jet('connecting', host["waiting"], progress={'stage': 'connect', 'frac': 0.0, 'msg': ''}),
+    "jetlink ready": jet('prepared', host["parked reading"]),
+    "jetlink asleep": jet('prepared', host["asleep"]),
+    "jetlink waking": jet('prepared', host["asleep"], wake_asked=True),
+    "jetlink waiting": jet('waiting', host["small model driving"], offroad=False),
+    "jetlink driving": jet('active', host["driving"], offroad=False),
+    "jetlink reconnecting": jet('reconnecting', host["small model driving"], offroad=False, progress=drops),
+    "jetlink failed": jet('failed', host["waiting"], active_model=None,
+                          progress={'stage': 'failed', 'frac': 0.0, 'msg': 'the engine build failed'}),
+    "jetlink unavailable": jet('unavailable', host["link off"], reason="JetLink needs a newer API on the host"),
+    "chestnut loading": nut('loading', chestnut=None, offroad=False),
+    "chestnut driving": nut('active', offroad=False),
+    "chestnut uncompiled": nut('uncompiled'),
+    "chestnut overheated": nut('ready', faults=ChestnutFaults(overheated=True)),
+    "chestnut not detected": nut('disconnected', faults=ChestnutFaults(not_detected=True), chestnut=None),
+    "nothing": bmp.Inputs(models=dm.view(small)),
+  }
+
+
+def draw_big_model_shortcut(layout, draw, attempt) -> None:
+  from openpilot.selfdrive.ui.layouts.main import MainState, PanelType
+  from openpilot.system.ui.lib.application import MousePos
+
+  def tap_shortcut():
+    settings = layout._layouts[MainState.SETTINGS]
+    big_model = PanelType["BIG_MODEL"]
+    layout._set_mode_for_state()
+    layout._sidebar._big_model_btn._handle_mouse_release(MousePos(0, 0))
+    draw(layout, 1)
+
+    assert layout._current_mode == MainState.SETTINGS and settings._current_panel == big_model, "shortcut did not open Big Model"
+    nav = settings._sidebar_scroller
+    row = settings._panels[big_model].button_rect
+    assert nav.rect.y <= row.y and row.y + row.height <= nav.rect.y + nav.rect.height, "selected row is clipped"
+
+    nav.scroll_panel.set_offset(0)
+    draw(layout, 1)
+    assert nav.scroll_panel.offset == 0, "the menu jumped back after scrolling away"
+
+  attempt("settings/big model, shortcut reveals selected row", tap_shortcut)
+
+
+def big_model_panel_view(inputs):
+  """The panel's view of `inputs` with a minute's trend under each reading, as PanelReader keeps them."""
+  from openpilot.selfdrive.ui.bp.lib import big_model_panel as bmp
+  from openpilot.selfdrive.ui.bp.lib.big_model_panel_reader import TREND_LEN
+  view = bmp.view(inputs)
+  if view.stats is None:
+    return view
+  return bmp.with_trends(view, {r.label: tuple((r.num or 0.0) * (0.95 + 0.05 * math.sin(i / 5)) for i in range(TREND_LEN))
+                                for r in view.stats.rings})
+
+
+def draw_big_model_panel(layout, draw, attempt) -> None:
+  """The comma 3X's Big Model panel in each state, then its shortcut cards: the Onroad Badge's opens its choices and
+  Off disables the Heat Bar's, Charge Phone's shows with the iOS link and asks first, an "i" explains its card, Wake (on
+  the main card and the Jetson's card) asks the reader to wake the Jetson. The panel's reader is given each state, so
+  nothing here reads the device."""
+  import raylib_nb as rl
+  from openpilot.common.params import Params
+  from openpilot.selfdrive.ui.bp.lib import big_model_panel as bmp, egpu_badge, jetlink_settings
+  from openpilot.selfdrive.ui.layouts.main import MainState, PanelType
+  from openpilot.system.ui.lib.application import gui_app, MouseEvent, MousePos
+  from openpilot.system.ui.widgets import DialogResult
+  from openpilot.system.ui.widgets.confirm_dialog import ConfirmDialog
+  from openpilot.system.ui.widgets.option_dialog import MultiOptionDialog
+
+  page = layout._layouts[MainState.SETTINGS]._panels[PanelType["BIG_MODEL"]].instance
+  rect = rl.Rectangle(0, 0, 1560, 1030)
+  for state, inputs in big_model_panel_states().items():
+    def run(inputs=inputs):
+      page._reader.update = lambda: big_model_panel_view(inputs)
+      draw(page, 3, rect=rect)
+    attempt(f"settings/big model, {state}", run)
+
+  def names() -> set:
+    return {n for n, _, _ in page._targets}
+
+  def tap(name: str) -> None:
+    targets = {n: r for n, r, _ in page._targets}
+    assert name in targets, f"{name} is not drawn: {sorted(targets)}"
+    r = targets[name]
+    pos, now = MousePos(r.x + r.width / 2, r.y + r.height / 2), time.monotonic()
+    gui_app.mouse_events.extend([MouseEvent(pos, 0, True, False, True, now), MouseEvent(pos, 0, False, True, False, now)])
+    try:
+      draw(page, 1, rect=rect)
+    finally:
+      gui_app.mouse_events.clear()
+
+  def wait_for(key: str, value) -> None:
+    deadline = time.monotonic() + 1
+    while params.get(key) != value:
+      assert time.monotonic() < deadline, f"{key} was not saved as {value}"
+      time.sleep(0.01)
+
+  def show(state: str) -> None:
+    page._reader.update = lambda: big_model_panel_view(states[state])
+    page.show_event()
+    draw(page, 2, rect=rect)
+
+  params = Params()
+  states = big_model_panel_states()
+
+  def taps():
+    saved = {k: params.get(k) for k in (egpu_badge.MODE_PARAM, jetlink_settings.LINK_PARAM)}
+    reader_wake = page._reader.wake
+    woken = []
+    try:
+      # Wake, on a sleeping Jetson, from the main card and from the Jetson's card: the reader is asked, nothing else is
+      # (the reader's own wake touches the device)
+      page._reader.wake = lambda: woken.append(True)
+      show("jetlink asleep")
+      tap(bmp.WAKE)
+      tap("jetson")
+      assert len(woken) == 2, f"Wake asked the reader {len(woken)} times, not twice"
+
+      # the heat bar is a chestnut's setting, and the badge's choices open in a dialog: Off disables the heat bar
+      params.put(egpu_badge.MODE_PARAM, int(egpu_badge.BadgeMode.always), block=True)
+      show("chestnut driving")
+      assert "bar" in names(), "the heat bar is not drawn with a chestnut"
+      tap("badge")
+      dialog = gui_app.get_active_widget()
+      assert isinstance(dialog, MultiOptionDialog), f"the badge's card opened {type(dialog).__name__}"
+      dialog.selection = "Off"
+      dialog._set_result(DialogResult.CONFIRM)
+      wait_for(egpu_badge.MODE_PARAM, int(egpu_badge.BadgeMode.off))
+      draw(page, 1, rect=rect)
+      tap("bar")
+      assert isinstance(gui_app.get_active_widget(), ConfirmDialog), "the heat bar's card does not explain why it is off"
+      gui_app.pop_widgets_to(layout, instant=True)
+
+      # Charge Phone: only with the iOS link, and it asks first
+      params.put(jetlink_settings.LINK_PARAM, 2, block=True)
+      show("jetlink ready")
+      assert "charge" in names(), "no Charge Phone card with the iOS link"
+      tap("charge")
+      assert isinstance(gui_app.get_active_widget(), ConfirmDialog), "Charge Phone did not ask first"
+      gui_app.pop_widgets_to(layout, instant=True)
+      params.put(jetlink_settings.LINK_PARAM, 1, block=True)
+      show("jetlink ready")
+      assert "charge" not in names(), "Charge Phone shows with the USB link"
+
+      # the link opens its choices; an "i" explains its card
+      tap("link")
+      assert isinstance(gui_app.get_active_widget(), MultiOptionDialog), "the link's card did not open its choices"
+      gui_app.pop_widgets_to(layout, instant=True)
+      tap("help:link")
+      assert isinstance(gui_app.get_active_widget(), ConfirmDialog), "the link's i mark did not explain it"
+    finally:
+      page._reader.wake = reader_wake
+      gui_app.pop_widgets_to(layout, instant=True)
+      for k, v in saved.items():
+        if v is None:
+          params.remove(k)
+        else:
+          params.put(k, v, block=True)
+  attempt("settings/big model, taps", taps)
 
 
 if __name__ == "__main__":

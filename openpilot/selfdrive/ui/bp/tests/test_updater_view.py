@@ -3,6 +3,7 @@ takes from the params and managerState (updater_reader)."""
 import dataclasses
 import datetime
 import unittest
+from unittest import mock
 
 from openpilot.bluepilot.system.updated import status as st
 from openpilot.selfdrive.ui.bp.lib import home_cards as hc
@@ -99,6 +100,40 @@ class TestPanelView(unittest.TestCase):
     self.assertEqual(v.detail, "Ready: d41e2a9, Dec 06")
     self.assertEqual(v.notes, "Fixes")
 
+  def test_onroad_disables_install(self):
+    self.assertFalse(view(params(update_available=True), onroad=True).action_enabled)
+
+  def test_install_confirmation_rechecks_offroad(self):
+    from openpilot.selfdrive.ui.bp.layouts.settings import software_bp as sb
+
+    panel = sb.SoftwareLayoutBP.__new__(sb.SoftwareLayoutBP)
+    panel._view = view(params(update_available=True))
+    state = mock.Mock()
+    state.is_offroad.return_value = True
+    with mock.patch.object(sb, "ui_state", state), mock.patch.object(sb, "ConfirmDialog") as dialog, \
+         mock.patch.object(sb.gui_app, "push_widget"):
+      panel._main_action()
+      confirm = dialog.call_args.kwargs["callback"]
+      state.is_offroad.return_value = False
+      confirm(sb.DialogResult.CONFIRM)
+      state.params.put_bool.assert_not_called()
+      state.is_offroad.return_value = True
+      confirm(sb.DialogResult.CONFIRM)
+      state.params.put_bool.assert_called_once_with("DoReboot", True, block=True)
+
+  def test_toggling_updates_does_not_reboot_after_heading_onroad(self):
+    from openpilot.selfdrive.ui.bp.layouts.settings import software_bp as sb
+
+    panel = sb.SoftwareLayoutBP.__new__(sb.SoftwareLayoutBP)
+    panel.disable_updates_toggle = mock.Mock()
+    state = mock.Mock()
+    state.is_offroad.return_value = False
+    with mock.patch.object(sb, "ui_state", state), mock.patch.object(
+      sb.SoftwareLayoutSP, "_handle_reboot", autospec=True,
+    ) as handle_reboot:
+      panel._handle_reboot(sb.DialogResult.CONFIRM)
+      handle_reboot.assert_called_once_with(panel, sb.DialogResult.CANCEL)
+
   def test_work_phase_shows_progress_and_nothing_to_press(self):
     v = view(s=status(phase=st.DOWNLOADING, percent=45.0))
     self.assertEqual((v.title, v.tone, v.action_enabled), ("Downloading", hc.WORK, False))
@@ -181,6 +216,50 @@ class TestPanelView(unittest.TestCase):
     self.assertEqual([r.title for r in rows], ["Update found", "Check failed"])
     self.assertEqual([r.tone for r in rows], [hc.INFO, hc.BAD])
     self.assertEqual(rows[0].when, "10 min ago")
+
+  def test_refresh_beside_download_and_install(self):
+    ready = params(update_available=True, new_description="8.0 / bp-dev / d41e2a9 / Dec 06")
+    for p in (params(fetch_available=True), ready):
+      with self.subTest(action=view(p).action):
+        self.assertEqual((view(p).check_text, view(p).check_enabled), ("Refresh", True))
+        self.assertEqual((view(p, waiting=True).check_text, view(p, waiting=True).check_enabled), ("Waiting...", False))
+        self.assertFalse(view(p, onroad=True).check_enabled)  # the updater doesn't run onroad
+    # where the main button already checks, or nothing can: no second button
+    for v in (view(), view(params(failed_count=2)), view(ready, running=False), view(params(disabled=True)),
+              view(ready, s=status(phase=st.DOWNLOADING, percent=40.0))):
+      with self.subTest(title=v.title):
+        self.assertEqual((v.check_text, v.check_enabled), ("", False))
+
+
+class TestHistory(unittest.TestCase):
+  EVENTS = [st.Event(NOW - 86400 * 3, st.INSTALLED, "Installed", "bp-dev bc11453"),
+            st.Event(NOW - 7200, st.FAILURE, "Update failed", "Could not resolve host: github.com"),
+            st.Event(NOW - 3600, st.RECOVERED, "Working again", "after 1 failed attempt"),
+            st.Event(NOW - 1800, st.FAILURE, "Update failed", "timed out"),
+            st.Event(100, st.ORPHAN, "Stopped a leftover updater", "pid 41"),
+            st.Event(NOW - 600, "future_kind", "Something new")]
+
+  def test_entries_all_of_them_last_kept_first_with_exact_times(self):
+    entries = uv.history_entries(self.EVENTS, NOW)
+    self.assertEqual([e.title for e in entries][:2], ["Something new", "Stopped a leftover updater"])
+    self.assertEqual(len(entries), len(self.EVENTS))  # all of them, not the card's few
+    self.assertEqual(entries[-1].stamp, uv.stamp(NOW - 86400 * 3))
+    self.assertTrue(entries[-1].stamp.endswith(" UTC"))
+    self.assertEqual((entries[1].when, entries[1].stamp), ("time unknown", ""))  # before the clock was set
+    self.assertEqual((entries[3].title, entries[3].detail), ("Working again", "after 1 failed attempt"))
+
+  def test_stamp(self):
+    self.assertEqual(uv.stamp(1_796_500_000.0), "Dec 05 19:46 UTC")
+    self.assertEqual(uv.stamp(100), "")
+
+  def test_tally_by_kind_in_order(self):
+    tally = uv.history_tally(self.EVENTS, NOW)
+    self.assertEqual([(t.label, t.count) for t in tally],
+                     [("Installed", 1), ("Failures", 2), ("Recovered", 1), ("Leftover stopped", 1),
+                      ("Future_kind", 1)])
+    failures = tally[1]
+    self.assertEqual((failures.last, failures.tone), ("30 min ago", hc.BAD))  # the latest of the two
+    self.assertEqual(uv.history_tally([], NOW), ())
 
 
 class TestCardView(unittest.TestCase):

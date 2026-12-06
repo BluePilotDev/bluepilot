@@ -27,10 +27,12 @@ import fcntl
 import json
 import os
 import re
+import select
 import signal
 import subprocess
 import time
 from collections.abc import Callable
+from contextlib import suppress
 from pathlib import Path
 
 from openpilot.common.basedir import BASEDIR
@@ -41,7 +43,9 @@ from openpilot.system.updated import updated as up
 
 STOCK_TITLE = "openpilot.system.updated.updated"
 LS_REMOTE_TIMEOUT = 90.0
+FETCH_IDLE_TIMEOUT = 180.0
 TIMED_OUT = "updated_bp: no answer from origin within"
+FETCH_TIMED_OUT = "updated_bp: fetch made no progress for"
 # for every git command the updater runs; a value already in the environment is kept
 GIT_ENV = {
   "GIT_TERMINAL_PROMPT": "0",          # HTTPS: no username prompt for a private repository
@@ -95,20 +99,34 @@ def parse_git_progress(line: str) -> tuple[str, float, int | None, float | None]
   return what, float(m.group("pct")), done, rate
 
 
-def run_with_progress(cmd: list[str], cwd: str | None, on_line: Callable[[str], None]) -> str:
+def run_with_progress(cmd: list[str], cwd: str | None, on_line: Callable[[str], None],
+                      idle_timeout: float = FETCH_IDLE_TIMEOUT) -> str:
   """As stock's run() (check_output, stderr into stdout, text): the same output, without the progress lines, and the
   same CalledProcessError on failure. Each line, \\r or \\n ended, goes to on_line as it comes."""
   out: list[str] = []
-  with subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as proc:
+  with subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True) as proc:
     assert proc.stdout is not None
     pending = b""
-    while chunk := os.read(proc.stdout.fileno(), 4096):
-      pending += chunk
-      *lines, pending = re.split(rb"[\r\n]", pending)
-      for raw in lines:
-        _line(raw, out, on_line)
+    try:
+      while select.select([proc.stdout], [], [], idle_timeout)[0]:
+        if not (chunk := os.read(proc.stdout.fileno(), 4096)):
+          break
+        pending += chunk
+        *lines, pending = re.split(rb"[\r\n]", pending)
+        for raw in lines:
+          _line(raw, out, on_line)
+      else:
+        raise subprocess.TimeoutExpired(cmd, idle_timeout)
+      rc = proc.wait(timeout=idle_timeout)
+    except subprocess.TimeoutExpired:
+      with suppress(ProcessLookupError):
+        os.killpg(proc.pid, signal.SIGKILL)
+      proc.wait()
+      rc = -signal.SIGKILL
+      _line(pending, out, on_line)
+      pending = b""
+      out.append(f"{FETCH_TIMED_OUT} {idle_timeout:g} s")
     _line(pending, out, on_line)
-    rc = proc.wait()
   output = "\n".join(out) + ("\n" if out else "")
   if rc != 0:
     raise subprocess.CalledProcessError(rc, cmd, output=output)
@@ -159,6 +177,8 @@ def failure_reason(text: str) -> str:
   git's output); git's own fatal/error line when it isn't one FAILURE_REASONS knows."""
   if m := re.search(re.escape(TIMED_OUT) + r" (\d+) s", text or ""):
     return f"Origin didn't answer within {m.group(1)} s"
+  if m := re.search(re.escape(FETCH_TIMED_OUT) + r" (\d+(?:\.\d+)?) s", text or ""):
+    return f"The download stalled for {m.group(1)} s"
   low = (text or "").lower()
   for needle, reason in FAILURE_REASONS:
     if needle in low:

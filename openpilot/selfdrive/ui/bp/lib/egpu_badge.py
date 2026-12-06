@@ -165,6 +165,21 @@ def read_mode(params: Params) -> BadgeMode:
     return BadgeMode.always
 
 
+def read_faults(params: Params) -> ChestnutFaults:
+  """The chestnut's faults, from the offroad alerts hardwared raises: four params reads."""
+  def alert(key: str):
+    try:
+      return params.get(key)
+    except UnknownKeyName:
+      return None
+  pcie = alert(PCIE_ALERT)
+  pcie_text = None
+  if pcie is not None:
+    pcie_text = str(pcie.get('extra') or pcie.get('text') or '') if isinstance(pcie, dict) else str(pcie)
+  return ChestnutFaults(not_detected=alert(NOT_DETECTED_ALERT) is not None, pcie=pcie_text,
+                        model=alert(MODEL_ALERT) is not None, overheated=alert(OVERHEATED_ALERT) is not None)
+
+
 # the settings and the chestnut's alerts, once a second; JetLink's status at jetlink_status' 5 Hz
 SLOW_PERIOD_S = 1.0
 
@@ -201,17 +216,7 @@ class BadgeReader:
     self._link_on = state == 'disconnected' and not self._faults.not_detected and jetlink_adapter.link_on()
 
   def _read_faults(self) -> ChestnutFaults:
-    def alert(key: str):
-      try:
-        return self._params.get(key)
-      except UnknownKeyName:
-        return None
-    pcie = alert(PCIE_ALERT)
-    pcie_text = None
-    if pcie is not None:
-      pcie_text = str(pcie.get('extra') or pcie.get('text') or '') if isinstance(pcie, dict) else str(pcie)
-    return ChestnutFaults(not_detected=alert(NOT_DETECTED_ALERT) is not None, pcie=pcie_text,
-                          model=alert(MODEL_ALERT) is not None, overheated=alert(OVERHEATED_ALERT) is not None)
+    return read_faults(self._params)
 
   def _read_telemetry(self) -> ChestnutTelemetry:
     if self._sm is None:

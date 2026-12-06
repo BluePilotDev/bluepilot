@@ -19,6 +19,7 @@ from openpilot.selfdrive.ui.bp.onroad.powerflow_gauge_arched import PowerflowGau
 from openpilot.selfdrive.ui.bp.onroad.torque_bar_renderer_bp import TorqueBarRendererBP
 from openpilot.selfdrive.ui.bp.onroad.rad_racer_theme import RadRacerTheme
 from openpilot.selfdrive.ui.bp.onroad.egpu_badge_bp import EgpuBadgeBP
+from openpilot.selfdrive.ui.bp.onroad.park_sensors_bp import ParkSensorsOverlay, is_reverse_gear_alert
 from openpilot.selfdrive.ui.bp.mici.onroad.confidence_ball_bp import ConfidenceBallTiciBP
 from openpilot.selfdrive.ui.onroad.driver_state import BTN_SIZE
 from openpilot.selfdrive.ui.sunnypilot.onroad.developer_ui import DeveloperUiState, get_bottom_dev_ui_offset
@@ -96,6 +97,7 @@ class AugmentedRoadViewBP(CameraViewBP, AugmentedRoadView, BlindspotRendererMixi
 
     # BluePilot: Rad Racer 8-bit theme (drawing host; selection lives in theme_scene)
     self._rad_racer_theme = RadRacerTheme()
+    self._park_sensors = ParkSensorsOverlay(self._bp_params)
 
     # BluePilot: external GPU badge (chestnut, JetLink), lower right (BPEgpuBadge)
     self._egpu_badge = EgpuBadgeBP()
@@ -228,6 +230,18 @@ class AugmentedRoadViewBP(CameraViewBP, AugmentedRoadView, BlindspotRendererMixi
 
     # BluePilot: the external GPU badge, under alerts
     self._render_egpu_badge(ui_rect)
+    # BluePilot: park sensor zones while the sensors are on and something is near, under alerts (in Reverse, over
+    # them: the full-screen Reverse Gear alert would cover them)
+    self._park_sensors.update(ui_state.sm, ui_state._started_frame)
+    park_kwargs = {"dev_ui_right": ui_state.developer_ui in (DeveloperUiState.RIGHT, DeveloperUiState.BOTH),
+                   "dev_ui_bottom": get_bottom_dev_ui_offset()}
+    # In Reverse they go over the Reverse Gear alert, splitting the view with it; any other alert (a warning, or
+    # selfdrived not responding) keeps the whole view and is drawn over them
+    alert = get_alert(ui_state.sm)
+    park_over = self._park_sensors.over_alerts and (
+      alert is None or is_reverse_gear_alert(alert, str(ui_state.sm["selfdriveState"].alertType)))
+    if not park_over:
+      self._park_sensors.render(ui_rect, **park_kwargs)
 
     # BluePilot: theme scene foreground — decor + near particles over the HUD, under alerts.
     if _scene is not None and not _scene.replaces_hud():
@@ -236,13 +250,16 @@ class AugmentedRoadViewBP(CameraViewBP, AugmentedRoadView, BlindspotRendererMixi
     # Alerts last so they are never covered by gauges or other overlays.
     # BluePilot: Full-screen alerts (e.g. reverse gear) must use content_rect so they cover
     # the confidence ball strip; otherwise the camera shows through where the ball was.
-    alert = get_alert(ui_state.sm)
     alert_rect = (
       self._content_rect
       if (alert and alert.size == log.SelfdriveState.AlertSize.full and self._show_confidence_ball)
       else ui_rect
     )
+    if park_over:
+      alert_rect = self._park_sensors.alert_rect(alert_rect, ui_rect, **park_kwargs)
     self.alert_renderer.render(alert_rect)
+    if park_over:
+      self._park_sensors.render(ui_rect, **park_kwargs)
 
     bp_ui_log.scissor("AugRoadView", "end")
     rl.end_scissor_mode()

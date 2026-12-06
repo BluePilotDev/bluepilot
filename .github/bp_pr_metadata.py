@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Check live GitHub issue and milestone metadata for pull requests into bp-dev."""
+"""Check live GitHub issue, milestone, and device metadata for pull requests into bp-dev."""
 import argparse
 import json
 import os
 import re
 from collections import defaultdict
+from collections.abc import Iterator
 from pathlib import Path
 
 from bp_release import VERSION
@@ -15,6 +16,9 @@ BASE = "bp-dev"
 RELEASE = re.compile(f"BluePilot {VERSION}$")
 TITLE = re.compile(r"^\[BP ([0-9]+\.[0-9]+)\]", re.I)
 REFS = re.compile(r"^Refs[ \t]+#([1-9][0-9]{0,8})(?![\w/#-])", re.I | re.M)
+DEVICE_IMPACT = re.compile(r"^ {0,3}Device impact:[ \t]*(.*)$")
+DEVICE_VALUES = frozenset(("C3X", "C4", "Both", "None"))
+PASSED = "Issue, milestone, and device impact requirements passed."
 ISSUE_FIELDS = "number title milestone { number title } repository { nameWithOwner }"
 PULLS_QUERY = """
 query($endCursor: String) {
@@ -22,7 +26,7 @@ query($endCursor: String) {
     pulls: pullRequests(states: OPEN, baseRefName: "bp-dev", first: 25, after: $endCursor) {
       pageInfo { hasNextPage endCursor }
       nodes {
-        number title body headRefOid milestone { number title }
+        number title body isDraft headRefOid milestone { number title }
         closingIssuesReferences(first: 100) { nodes { ISSUE_FIELDS } }
       }
     }
@@ -31,20 +35,23 @@ query($endCursor: String) {
 """.replace("ISSUE_FIELDS", ISSUE_FIELDS)
 
 
-def explicit_refs(body: str) -> set[int]:
-  """Read Refs lines outside HTML comments, code blocks and quoted examples."""
+def metadata_lines(body: str) -> Iterator[str]:
+  """Yield lines outside HTML comments and fenced code blocks."""
   body = re.sub(r"<!--.*?-->", "", body, flags=re.S)
   fence = ""
-  issue_numbers = set()
   for line in body.splitlines():
     marker = re.match(r"^[ ]{0,3}(`{3,}|~{3,})(.*)$", line)
     if marker and not fence:
       fence = marker[1]
     elif marker and marker[1].startswith(fence) and not marker[2].strip():
       fence = ""
-    elif not fence and (reference := REFS.match(line)):
-      issue_numbers.add(int(reference[1]))
-  return issue_numbers
+    elif not fence:
+      yield line
+
+
+def explicit_refs(body: str) -> set[int]:
+  """Read Refs lines outside HTML comments, code blocks and quoted examples."""
+  return {int(reference[1]) for line in metadata_lines(body) if (reference := REFS.match(line))}
 
 
 def open_pulls(token: str) -> list[dict]:
@@ -87,6 +94,10 @@ def validate(pr: dict, issues: list[dict]) -> str | None:
   """Return a maintainer-facing failure reason. A matching issue may track several PRs."""
   if not issues:
     return "Link a BluePilot issue using GitHub's Development link, Closes #123, or Refs #123."
+  values = [match[1].strip() for line in metadata_lines(pr["body"] or "") if (match := DEVICE_IMPACT.match(line))]
+  empty_draft = pr["isDraft"] and values in ([], [""])
+  if not empty_draft and (len(values) != 1 or values[0] not in DEVICE_VALUES):
+    return "Use one Device impact line with C3X, C4, Both, or None."
   pr_tag = TITLE.match(pr["title"])
   milestone = pr["milestone"]
   if not (pr_tag or milestone or any(TITLE.match(issue["title"]) or release_version(issue["milestone"]) for issue in issues)):
@@ -108,7 +119,7 @@ def publish(token: str, sha: str, failures: list[tuple[int, str]]) -> None:
   if not SHA.fullmatch(sha):
     raise ValueError("GitHub returned an invalid PR head for the metadata check.")
   state = "failure" if failures else "success"
-  detail = f"PR #{failures[0][0]}: {failures[0][1]}" if failures else "Linked issue and release milestone requirements passed."
+  detail = f"PR #{failures[0][0]}: {failures[0][1]}" if failures else PASSED
   # The combined status omits the creator. The individual statuses include it and are newest first.
   statuses = json.loads(gh(token, "api", f"repos/{REPO}/commits/{sha}/statuses?per_page=100"))
   latest = next((status for status in statuses if status["context"] == PR_METADATA_CHECK), None)
@@ -131,7 +142,7 @@ def evaluate(token: str, pulls: list[dict]) -> tuple[dict[str, list[tuple[int, s
     failures = by_head[pr["headRefOid"]]
     if detail:
       failures.append((number, detail))
-    summary.append(f"- #{number} {detail or 'Issue and milestone requirements passed.'}")
+    summary.append(f"- #{number} {detail or PASSED}")
   return by_head, summary
 
 
