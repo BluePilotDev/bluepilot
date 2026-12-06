@@ -89,6 +89,7 @@ COUNTED = {
     ("openpilot.selfdrive.ui.bp.mici.onroad.hud_renderer_bp", "MiciHudRendererBP", "_draw_steering_wheel"),
     ("openpilot.selfdrive.ui.mici.onroad.hud_renderer", "HudRenderer", "_draw_model_source"),
     ("openpilot.selfdrive.ui.sunnypilot.onroad.blind_spot_indicators", "BlindSpotIndicators", "render"),
+    ("openpilot.selfdrive.ui.sunnypilot.onroad.blendful", "BlendfulRenderer", "_draw_readout"),
     ("openpilot.selfdrive.ui.mici.onroad.navigation", "NavigationPanel", "_render"),
     ("openpilot.selfdrive.ui.bp.mici.onroad.complication", "MiciComplication", "_render_lead_speed"),
     ("openpilot.selfdrive.ui.bp.mici.onroad.complication", "MiciComplication", "_render_current_speed"),
@@ -131,7 +132,8 @@ DISPLAY_PARAMS = ("FordPrefShowRadarLeadOverlay", "FordPrefRadarOverlayStyle", "
                   "NavigationEnabled", "NavDestination", "CustomModelPathColor", "BPShowMadsBeam", "TorqueBar",
                   "FordPrefHybridPowerFlowAlternate", "DevUIInfo", "BPEgpuBadge", "BPEgpuBadgeBar", "BPDrivingScene", "BPSceneRoadMotion",
                   "BPSceneDashedLines", "BPSceneLeadVehicle", "BPSceneScenery", "BPSceneGround", "BPSceneSky",
-                  "BPSceneMapRoads", "BPLaneChangeAnimation", "BPParkSensors")
+                  "BPSceneMapRoads", "BPLaneChangeAnimation", "BPParkSensors",
+                  "BPShowBlendfulReadout")
 
 
 def onroad_cases(family: str, theme_packs: list[str]) -> list[tuple[str, dict, dict, list[str]]]:
@@ -252,6 +254,11 @@ def onroad_cases(family: str, theme_packs: list[str]) -> list[tuple[str, dict, d
       # the external GPU badge stands in for the icon while shown: off here
       ("model source icon", {"BPEgpuBadge": 0}, {"chestnut": True}, model + hud + ["model source icon drawn"]),
       ("no fade, no border", {"mici_hide_onroad_fade": True, "BPHideOnroadBorder": True}, {}, model + hud),
+    ]
+    # Blendful's readout box (top centre): drawn by default, not with Show Blendful Readout off; the line stays
+    cases += [
+      ("blendful readout", {}, {}, model + hud + ["BlendfulRenderer._draw_readout"]),
+      ("blendful readout off", {"BPShowBlendfulReadout": False}, {}, model + hud + ["!BlendfulRenderer._draw_readout"]),
     ]
     renders = {1: "_render_lead_speed", 2: "_render_current_speed", 3: "_render_lead_dist", 4: "_render_lead_time"}
     for value, method in renders.items():
