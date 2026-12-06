@@ -22,20 +22,24 @@ from openpilot.sunnypilot.selfdrive.controls.lib.latcontrol_torque_v0 import Lat
 BP_PARAMS_REFRESH_PERIOD = 0.5  # seconds
 
 
+# BluePilot: the panda's modes that run no car's safety (panda board/main.c is_car_safety_mode)
+NON_CAR_SAFETY_MODELS = ('silent', 'noOutput', 'elm327', 'allOutput')
+
 class ControlsExt(ModelStateBase):
   def __init__(self, CP: structs.CarParams, params: Params):
     ModelStateBase.__init__(self)
     self.CP = CP
     self.params = params
     self._param_update_time: float = 0.0
-    self._bp_unknown_keys_logged: set[str] = set()  # BluePilot: see read_lateral_params
+    self._bp_unknown_keys_logged: set[str] = set()  # BluePilot: see read_params
     self.blinker_pause_lateral = BlinkerPauseLateral()
 
     cloudlog.info("controlsd_ext is waiting for CarParamsSP")
     self.CP_SP = messaging.log_from_bytes(params.get("CarParamsSP", block=True), custom.CarParamsSP)
     cloudlog.info("controlsd_ext got CarParamsSP")
 
-    self.sm_services_ext = ['radarState', 'selfdriveStateSP']
+    # BluePilot: pandaStates for the Ford lateral, controllerStateBP for the steering module's own limit
+    self.sm_services_ext = ['radarState', 'selfdriveStateSP', 'pandaStates', 'controllerStateBP']
     self.pm_services_ext = ['carControlSP']
 
   def initialize_lateral_control(self, lac, CI, dt):
@@ -108,8 +112,8 @@ class ControlsExt(ModelStateBase):
     CC_SP.intelligentCruiseButtonManagement.sendButton = icbm_src.sendButton
     CC_SP.intelligentCruiseButtonManagement.vTarget = icbm_src.vTarget
 
-    # BluePilot: per-frame inputs and settings for a car that asks for them (the library sets
-    # lateralInputsRequired for every Ford); other cars leave them empty
+    # BluePilot: per-frame inputs for a car that asks for them (the library sets lateralInputsRequired
+    # for every Ford), and the BPx settings; other cars leave them empty
     if self.CP_SP.lateralInputsRequired:
       self.fill_lateral_inputs(CC_SP.lateralInputs, sm)
       CC_SP.params = self.published_params()
@@ -122,7 +126,8 @@ class ControlsExt(ModelStateBase):
     now = time.monotonic()
     cached = getattr(self, "_bp_params_cache", None)
     if cached is None or now - getattr(self, "_bp_params_cache_time", 0.0) > BP_PARAMS_REFRESH_PERIOD:
-      cached = self.read_lateral_params() + self.read_bpx_params()  # BluePilot: the BPx settings too
+      # BluePilot: the lateral library's own lateral (classic) reads its tuning every frame, and the BPx settings
+      cached = self.read_lateral_params() + self.read_bpx_params()
       self._bp_params_cache = cached
       self._bp_params_cache_time = now
     return cached
@@ -142,23 +147,38 @@ class ControlsExt(ModelStateBase):
       from opendbc.sunnypilot.car.ford.bluepilot.longitudinal_ext import BPX_LONG_PARAMS
     except ImportError:  # an opendbc without the BPx car code: it has no reader for these either
       return []
-    return self.read_lateral_params([*BPX_LONG_PARAMS, *HUD_PARAMS])
+    try:
+      from opendbc.sunnypilot.car.ford.bluepilot.turn_request import TURN_REQUEST_PARAMS
+    except ImportError:  # an opendbc from before the turn request
+      TURN_REQUEST_PARAMS = {}
+    return self.read_params([*BPX_LONG_PARAMS, *HUD_PARAMS, *TURN_REQUEST_PARAMS])
 
-  def read_lateral_params(self, keys: list[str] | None = None) -> list[dict]:
-    """BluePilot: UI-tunable lateral params for the opendbc lateral, as CarControlSP.params entries.
-    A key never written on the device publishes its params_keys.h default, so the lateral runs
-    the value the settings UI shows (#6 in ford-op/bg-opendbc). ~18 Params reads, so callers go
-    through published_params(), which caches them."""
-    # imported here, not at module level: the key list lives in the opendbc submodule and only
-    # Ford needs it, so a submodule on another layout must not break controlsd for other brands
-    from opendbc.bluepilot_lateral.core.values_ext import BP_LATERAL_PARAMS
-    # BluePilot: Blendful also centers on the lane lines; while it runs (toggle on, tinygrad model, as modeld_tinygrad
-    # launches), Lanefull reaches the car code as off and lane positioning keeps only the In-Lane Offset.
-    # The saved settings are not written. Read directly: models.helpers.get_active_model_runner can write params.
+  def read_lateral_params(self) -> list[dict]:
+    """BluePilot: the lateral library's per-frame settings (its own lateral's tuning), as CarControlSP.params entries.
+    The key list lives in the opendbc submodule and only Ford needs it, so it is imported here, not at module level:
+    a submodule on another layout must not break controlsd for other brands."""
+    try:
+      from opendbc.bluepilot_lateral.classic.values import BP_LATERAL_PARAMS
+    except ImportError:  # an opendbc without BluePilot's own lateral: nothing reads these
+      return []
+    entries = self.read_params(list(BP_LATERAL_PARAMS))
+    # Blendful also centers on the lane lines; while it runs (toggle on, tinygrad model, as modeld_tinygrad launches),
+    # Lanefull reaches the car code as off and lane positioning keeps only the In-Lane Offset (bp-dev #318). The saved
+    # settings are not written. Read directly: models.helpers.get_active_model_runner can write params.
     blendful_running = bool(self.params.get("Blendful")) and \
       self.params.get("ModelRunnerTypeCache") == custom.ModelManagerSP.Runner.tinygrad
+    if blendful_running:
+      for entry in entries:
+        if entry["key"] in ("enable_lane_full_mode_curv", "enable_lane_full_mode_ang"):
+          entry["value"] = b"0"
+    return entries
+
+  def read_params(self, keys: list[str]) -> list[dict]:
+    """BluePilot: settings for the opendbc car code, as CarControlSP.params entries. A key never
+    written on the device publishes its params_keys.h default, so the car code runs the value the
+    settings UI shows (#6 in ford-op/bg-opendbc). Callers go through published_params(), which caches them."""
     entries = []
-    for key in BP_LATERAL_PARAMS if keys is None else keys:
+    for key in keys:
       try:
         value = self.params.get(key, return_default=True)
       except UnknownKeyName:
@@ -169,15 +189,35 @@ class ControlsExt(ModelStateBase):
         continue
       if value is None:
         continue
-      if blendful_running and key in ("enable_lane_full_mode_curv", "enable_lane_full_mode_ang"):
-        value = False
       # same wire format Params writes: bools as "1"/"0" (checked first: bool is an int subclass)
       encoded = (b"1" if value else b"0") if isinstance(value, bool) else str(value).encode()
       entries.append({"key": key, "value": encoded})
     return entries
 
   @staticmethod
+  def lateral_accel_limit(sm: messaging.SubMaster) -> float | None:
+    """BluePilot: the most curvature * v^2 the Ford lateral library reports the steering module, or the
+    panda, takes at this speed, m/s^2; None when nothing is reported. The plan's clip holds it beside
+    openpilot's own roll-compensated limit: the module's and the panda's limits are on the command,
+    so a banked road doesn't widen them. A request above it is clipped there, where it counts as the
+    steering reaching its limit, instead of silently in the car controller."""
+    limit = sm['controllerStateBP'].lateral.lateralAccelLimit if sm.seen['controllerStateBP'] else 0.
+    return limit if limit > 0. else None
+
+  @staticmethod
   def fill_lateral_inputs(li, sm: messaging.SubMaster) -> None:
+    # what the panda allows and has blocked: the controller sends nothing the panda would refuse, and
+    # counts what it refused anyway. Filled whether or not the model fields below are.
+    panda_states = sm['pandaStates']
+    if sm.seen['pandaStates'] and len(panda_states) > 0:
+      # the pandas that run the car's mode: a second panda the car isn't on runs noOutput (car/ford/interface.py)
+      car_pandas = [ps for ps in panda_states if str(ps.safetyModel) not in NON_CAR_SAFETY_MODELS]
+      li.pandaLateralAllowed = all(ps.controlsAllowed or ps.controlsAllowedLateral for ps in (car_pandas or panda_states))
+      li.safetyTxBlocked = sum(ps.safetyTxBlocked for ps in panda_states)
+      # the panda takes no steering frame for a while after its safety mode is set: no panda in a car's mode, or no
+      # current panda state (pandad restarting), tells the controller to wait that out once the car's mode is back
+      li.pandaCarSafety = bool(sm.alive['pandaStates']) and len(car_pandas) > 0
+
     md = sm['modelV2']
     lp = sm['vehicleParameters']
     # valid = both sources seen AND every field below filled from a full-shape modelV2 (33-point

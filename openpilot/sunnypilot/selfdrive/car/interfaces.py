@@ -107,8 +107,12 @@ def initialize_params(params) -> list[dict[str, Any]]:
 
   # ford
   keys.extend([
-    "FordPrefSteerAngleCurvature",
-    "disable_BP_lat_UI",  # BluePilot: init_ford_safety_param_sp sets the BP_LATERAL safety-param bit unless this is set
+    "disable_BP_lat_UI",  # BluePilot: init_ford_lateral_sp gives no BluePilot safety bits when this is set
+    "FordPrefFirmwareLateral",  # BluePilot: firmware control where the module has a row (bluepilot_lateral values_ext)
+    "FordPrefSteerAngleCurvature",  # BluePilot: its own lateral's pinion source (bluepilot_lateral classic/values.py)
+    # BluePilot: what the steering module last answered on this car (by VIN), given back at car init when it misses
+    # the start-up read (bluepilot_lateral strategy.fill_from_last_answer)
+    "FordLateralSupport",
     "send_hands_free_cluster_msg",  # BluePilot: with BPLaneChangeCluster, apply_lane_change_safety_param sets the lane-change display bit
     "BPLaneChangeCluster",
   ])

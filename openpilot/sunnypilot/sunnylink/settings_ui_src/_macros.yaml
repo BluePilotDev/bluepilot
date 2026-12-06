@@ -39,6 +39,15 @@ macros:
   # layers already no-op FordPrefSteerAngleCurvature there (see
   # opendbc/sunnypilot/car/ford/values_ext.py FORD_PINION_GEOMETRY_INDEX), so grey the
   # toggle out too rather than leaving a live-looking control that silently does nothing.
+  # BluePilot's own lateral tuning: grayed out while firmware control steers the car ("Database Tuning" on and
+  # the last start matched a row: ford_lateral_support.py writes FordLateralFirmwareActive at every start). With the
+  # setting on and no row, BluePilot's lateral steers by the tuning, so it stays editable.
+  bp_lateral_tuning:
+    - type: any
+      conditions:
+        - {type: param, key: FordPrefFirmwareLateral, equals: false}
+        - {type: param, key: FordLateralFirmwareActive, equals: false}
+
   not_ford_edge_mk2:
     - type: not
       condition: {type: capability, field: platform, equals: FORD_EDGE_MK2}

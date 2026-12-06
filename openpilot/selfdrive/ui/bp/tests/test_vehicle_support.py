@@ -1,6 +1,7 @@
 """Car-dependent settings: the hybrid/EV gauges need a car whose fingerprint set the hybrid data flags, the BlueCruise
 cluster display a CAN FD Ford that isn't a 16-byte one. A setting the car can't use stays listed, grayed out, saying
 why; before any car is known everything is usable. No window: fonts and textures are stubbed."""
+import contextlib
 from unittest import mock
 
 import raylib_nb as rl
@@ -53,8 +54,10 @@ class TestHybridSupport(OpenpilotTestCase):
         self.assertEqual(cluster_display_supported(CP), shown)
 
   def test_cluster_display_when_the_pin_exposes_tron(self):
-    tron = 1 << 5
-    with mock.patch.object(FordFlags, "TRON", tron, create=True):
+    # the pin's own TRON flag where it has one; otherwise one patched in, as a pin that gains TRON would add it
+    tron = int(FordFlags.TRON) if hasattr(FordFlags, "TRON") else 1 << 5
+    exposed = contextlib.nullcontext() if hasattr(FordFlags, "TRON") else mock.patch.object(FordFlags, "TRON", tron, create=True)
+    with exposed:
       self.assertTrue(cluster_display_supported(_cp(flags=CANFD)))
       self.assertFalse(cluster_display_supported(_cp(flags=CANFD | tron)))
 

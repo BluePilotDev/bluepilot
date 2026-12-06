@@ -249,9 +249,10 @@ class TestBluePilotVehicleVisuals(OpenpilotTestCase):
 
 
 class TestBluePilotLateralToggle(OpenpilotTestCase):
-  def test_disable_toggle_leads_the_lateral_settings(self, schema):
+  def test_who_steers_leads_the_lateral_settings(self, schema):
     keys = [item["key"] for item in schema["vehicle_settings"]["ford"]["items"]]
-    assert keys.index("disable_BP_lat_UI") + 1 == keys.index("FordPrefLateralControl")
+    assert keys.index("disable_BP_lat_UI") + 1 == keys.index("FordPrefFirmwareLateral")
+    assert keys.index("FordPrefFirmwareLateral") + 1 == keys.index("FordPrefLateralControl")
     assert keys.index("disable_BP_lat_UI") < keys.index("FordLowSpeedFactor_ang")
     assert keys.index("disable_BP_lat_UI") < keys.index("enable_human_turn_detection_curv")
 

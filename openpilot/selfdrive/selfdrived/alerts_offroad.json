@@ -56,6 +56,11 @@
     "text": "Car not recognized. sunnypilot was unable to identify your car. It's either unsupported or its ECUs are not recognized. Please select your vehicle manually at https://www.sunnylink.ai/. Need help? Visit https://community.sunnypilot.ai/",
     "severity": 0
   },
+  "Offroad_FordLateralSupport": {
+    "text": "%1",
+    "severity": 0,
+    "_comment": "BluePilot: set extra field to the notice (bluepilot/selfdrive/car/ford_lateral_support.py)."
+  },
   "Offroad_Recalibration": {
     "text": "Device mount changed. sunnypilot detected a change in the device's mounting position. Ensure the device is fully seated in the mount and the mount is firmly secured to the windshield.",
     "severity": 0

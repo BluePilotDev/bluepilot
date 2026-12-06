@@ -9,12 +9,17 @@ import os
 import unittest
 from pathlib import Path
 
-from opendbc.bluepilot_lateral.params.manifest import SETTINGS
+from opendbc.bluepilot_lateral.params.manifest import SETTINGS, STARTUP, TUNING_KEYS
 from openpilot.common.basedir import BASEDIR
 
 SETTINGS_UI = Path(__file__).resolve().parents[1] / "settings_ui.json"
 OFFROAD_ONLY = ("FordPrefLateralControl", "FordPrefSteerAngleCurvature")
 FULL_BLUEPILOT = os.path.isfile(os.path.join(BASEDIR, "BPVERSION"))  # the tree decides, as in process_replay/bp_refs.py
+# who steers: read once, at car start (the panda is told then), and never grayed out
+CHOOSERS = ("disable_BP_lat_UI", "FordPrefFirmwareLateral")
+# the lateral tuning is grayed out while firmware control steers the car (_macros.yaml bp_lateral_tuning)
+GRAYED_WITH_FIRMWARE = {"type": "any", "conditions": [{"type": "param", "key": "FordPrefFirmwareLateral", "equals": False},
+                                                     {"type": "param", "key": "FordLateralFirmwareActive", "equals": False}]}
 
 
 class TestFordSettingsMatchManifest(unittest.TestCase):
@@ -57,6 +62,24 @@ class TestFordSettingsMatchManifest(unittest.TestCase):
         continue
       with self.subTest(key=key):
         assert {"type": "param", "key": "FordPrefLateralControl", "equals": mode} in item.get("visibility", [])
+
+  def test_who_steers_is_read_at_start_with_the_manifests_text(self):
+    for key in CHOOSERS:
+      if key not in self.manifest:  # bp-sunnypilot has no disable toggle
+        continue
+      with self.subTest(key=key):
+        setting, item = self.manifest[key], self.items[key]
+        self.assertEqual(setting.read, STARTUP)
+        self.assertEqual(item["widget"], "toggle")
+        self.assertTrue(item["title"].endswith(setting.label))
+        self.assertEqual(" ".join(item["description"].split()), setting.description)
+        self.assertTrue(item["needs_onroad_cycle"])
+        self.assertNotIn(GRAYED_WITH_FIRMWARE, item.get("enablement", []))
+
+  def test_the_tuning_is_grayed_while_firmware_control_steers(self):
+    for key in TUNING_KEYS:
+      with self.subTest(key=key):
+        self.assertTrue(GRAYED_WITH_FIRMWARE in self.items[key].get("enablement", []), key)
 
 
 if __name__ == "__main__":

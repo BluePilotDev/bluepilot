@@ -7,9 +7,9 @@ order: 99
 kind: vehicle
 sections:
 - id: ford
-  # BluePilot: the lateral library's settings (params/manifest.py in BluePilotDev/bluepilot-lateral), with
-  # BluePilot 7's titles, text and order. test_ford_settings.py checks the keys and limits against the
-  # manifest. No disable toggle: BluePilot is always on in bp-sunnypilot.
+  # BluePilot: the lateral library's settings (params/manifest.py), with BluePilot 7's titles, text and order.
+  # test_ford_settings.py checks the keys and limits against the manifest. The lateral tuning is grayed out while
+  # Database Tuning (firmware control) steers the car (macros bp_lateral_tuning).
   title: Ford BluePilot Settings
   description: BluePilot's Ford lateral control. Items are grouped by category ([Vehicle], [Lateral Tuning]).
   items:
@@ -26,13 +26,23 @@ sections:
       few drives to check. Takes effect the next time the car starts. Not available on
       the Edge (its pinion sensor only reports a relative angle).'
     enablement:
+    - $ref: '#/macros/bp_lateral_tuning'
     - $ref: '#/macros/offroad'
   # --- Lateral Tuning ---
-  # Offroad only: the panda treats the two modes differently, and nothing handles a switch while engaged.
+  # Read once, when the car starts: the panda is told then which steering check to run.
   - key: disable_BP_lat_UI
     widget: toggle
+    needs_onroad_cycle: true
     title: '[Lateral Tuning] Disable BP Lateral Control'
-    description: Disable BluePilot 4-signal Ford lateral control.
+    description: Steer with openpilot's stock Ford command instead of BluePilot's. Applies the next time the car starts.
+  - key: FordPrefFirmwareLateral
+    widget: toggle
+    needs_onroad_cycle: true
+    title: '[Lateral Tuning] Database Tuning'
+    description: "Experimental. At each start, read the steering module's software and, when it is in BluePilot's database,
+      steer with the tuning the database holds for that module. The BluePilot lateral tuning below is then not used.
+      Off, or when the module doesn't answer or isn't in the database: BluePilot's lateral with its tuning. Applies
+      the next time the car starts."
   - key: FordPrefLateralControl
     widget: multiple_button
     title: '[Lateral Tuning] Primary Control Variable'
@@ -43,6 +53,7 @@ sections:
     - value: 1
       label: Angle
     enablement:
+    - $ref: '#/macros/bp_lateral_tuning'
     - $ref: '#/macros/offroad'
   # Angle-mode tuning (shown when Primary Control Variable = Angle)
   - key: FordLowSpeedFactor_ang
@@ -56,6 +67,8 @@ sections:
     - type: param
       key: FordPrefLateralControl
       equals: 1
+    enablement:
+    - $ref: '#/macros/bp_lateral_tuning'
   - key: FordHighSpeedFactor_ang
     widget: option
     title: '[Lateral Tuning] High Speed Adjustment Factor (Angle)'
@@ -67,6 +80,8 @@ sections:
     - type: param
       key: FordPrefLateralControl
       equals: 1
+    enablement:
+    - $ref: '#/macros/bp_lateral_tuning'
   - key: FordHighSpeedDampening_ang
     widget: option
     title: '[Lateral Tuning] High Speed Low Curve Adjustment Factor (Angle)'
@@ -78,6 +93,8 @@ sections:
     - type: param
       key: FordPrefLateralControl
       equals: 1
+    enablement:
+    - $ref: '#/macros/bp_lateral_tuning'
   - key: lane_change_factor_high_ang
     widget: option
     title: '[Lateral Tuning] Lane Change Factor High (Angle)'
@@ -89,6 +106,8 @@ sections:
     - type: param
       key: FordPrefLateralControl
       equals: 1
+    enablement:
+    - $ref: '#/macros/bp_lateral_tuning'
   # Not in BluePilot 7's sunnylink section; names and steps from its comma four menu
   - key: enable_lane_positioning_ang
     widget: toggle
@@ -98,6 +117,8 @@ sections:
     - type: param
       key: FordPrefLateralControl
       equals: 1
+    enablement:
+    - $ref: '#/macros/bp_lateral_tuning'
   - key: enable_lane_full_mode_ang
     widget: toggle
     title: '[Lateral Tuning] Enable Lanefull Mode (Angle)'
@@ -108,6 +129,7 @@ sections:
       key: FordPrefLateralControl
       equals: 1
     enablement:
+    - $ref: '#/macros/bp_lateral_tuning'
     - type: param
       key: enable_lane_positioning_ang
       equals: true
@@ -133,6 +155,7 @@ sections:
       key: FordPrefLateralControl
       equals: 1
     enablement:
+    - $ref: '#/macros/bp_lateral_tuning'
     - type: param
       key: enable_lane_positioning_ang
       equals: true
@@ -148,6 +171,7 @@ sections:
       key: FordPrefLateralControl
       equals: 1
     enablement:
+    - $ref: '#/macros/bp_lateral_tuning'
     - type: param
       key: enable_lane_positioning_ang
       equals: true
@@ -160,6 +184,8 @@ sections:
     - type: param
       key: FordPrefLateralControl
       equals: 0
+    enablement:
+    - $ref: '#/macros/bp_lateral_tuning'
   - key: lane_change_factor_high_curv
     widget: option
     title: '[Lateral Tuning] Lane Change Factor High (Curvature)'
@@ -171,6 +197,8 @@ sections:
     - type: param
       key: FordPrefLateralControl
       equals: 0
+    enablement:
+    - $ref: '#/macros/bp_lateral_tuning'
   - key: enable_lane_positioning_curv
     widget: toggle
     title: '[Lateral Tuning] Enable Lane Positioning (Curvature)'
@@ -179,6 +207,8 @@ sections:
     - type: param
       key: FordPrefLateralControl
       equals: 0
+    enablement:
+    - $ref: '#/macros/bp_lateral_tuning'
   - key: custom_path_offset_curv
     widget: option
     title: '[Lateral Tuning] In-Lane Offset (Curvature)'
@@ -192,6 +222,7 @@ sections:
       key: FordPrefLateralControl
       equals: 0
     enablement:
+    - $ref: '#/macros/bp_lateral_tuning'
     - type: param
       key: enable_lane_positioning_curv
       equals: true
@@ -204,6 +235,7 @@ sections:
       key: FordPrefLateralControl
       equals: 0
     enablement:
+    - $ref: '#/macros/bp_lateral_tuning'
     - type: param
       key: enable_lane_positioning_curv
       equals: true
@@ -230,6 +262,8 @@ sections:
     - type: param
       key: FordPrefLateralControl
       equals: 0
+    enablement:
+    - $ref: '#/macros/bp_lateral_tuning'
   - key: pc_blend_ratio_high_C_UI_curv
     widget: option
     title: '[Lateral Tuning] Predicted Curvature Blend Ratio High (Curvature)'
@@ -242,6 +276,7 @@ sections:
       key: FordPrefLateralControl
       equals: 0
     enablement:
+    - $ref: '#/macros/bp_lateral_tuning'
     - type: param
       key: custom_profile_curv
       equals: 1
@@ -257,6 +292,7 @@ sections:
       key: FordPrefLateralControl
       equals: 0
     enablement:
+    - $ref: '#/macros/bp_lateral_tuning'
     - type: param
       key: custom_profile_curv
       equals: 1
@@ -273,6 +309,7 @@ sections:
       key: FordPrefLateralControl
       equals: 0
     enablement:
+    - $ref: '#/macros/bp_lateral_tuning'
     - type: param
       key: enable_lane_positioning_curv
       equals: true

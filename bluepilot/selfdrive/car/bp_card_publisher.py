@@ -5,15 +5,18 @@ Centralizes controllerStateBP and carStateBP message publishing so that
 card.py only needs a single function call instead of inline BP blocks.
 """
 
+import dataclasses
 import time
 
 import openpilot.cereal.messaging as messaging
 from openpilot.cereal import custom
 from openpilot.common.params import Params
+from openpilot.bluepilot.selfdrive.car.ford_lateral_support import record_degraded
 
 _SETTINGS_INTERVAL = 5.0  # re-read params at most every 5 s
 _settings_last_read: float = 0.0
 _settings_cache: dict = {}
+_degraded_reason: str = ""  # the health check's last reason handed to record_degraded
 
 
 def _get_bool(p: Params, key: str, default: bool = False) -> bool:
@@ -122,7 +125,7 @@ def _refresh_settings_cache() -> dict:
 
 def publish_controller_state_bp(CI, pm):
   """Publish controllerStateBP from the BluePilot car controller's status() (every Ford on bp-full)."""
-  global _settings_last_read, _settings_cache
+  global _settings_last_read, _settings_cache, _degraded_reason
   status = getattr(getattr(CI.CC, "bp", None), "status", None)
   if status is None:
     return
@@ -130,19 +133,31 @@ def publish_controller_state_bp(CI, pm):
   cs_bp_send = messaging.new_message('controllerStateBP')
   cs_bp_send.valid = True
   cs_bp = cs_bp_send.controllerStateBP
-  cs_bp.lateralUncertainty = float(st.lateralUncertainty)
-  cs_bp.angleRateLimited = bool(st.angleRateLimited)
-  cs_bp.curvatureRateLimited = bool(st.curvatureRateLimited)
-  cs_bp.curvatureDeviationLimited = bool(st.curvatureDeviationLimited)
-  cs_bp.humanTurnLateralPaused = bool(st.humanTurnLateralPaused)
-  cs_bp.stallBlipActive = bool(st.stallBlipActive)
-  # BluePilot: mode the controller actually ran, straight off the car controller (not Params).
-  if st.disable_BP_lat_UI:
-    cs_bp.activeLateralMode = custom.ControllerStateBP.LateralMode.openpilot
-  elif st.primary_lateral_control == 1:
-    cs_bp.activeLateralMode = custom.ControllerStateBP.LateralMode.angle
+  # BluePilot: the lateral controller's status, field for field (custom.capnp ControllerStateBP.Lateral)
+  for field, value in dataclasses.asdict(st).items():
+    setattr(cs_bp.lateral, field, value)
+  # BluePilot's own lateral: its own diagnostics, as bp-dev publishes them (None while it doesn't steer)
+  classic_status = getattr(CI.CC.bp, "classic_status", None)
+  classic = classic_status() if classic_status is not None else None
+  if classic is not None:
+    cs_bp.lateralUncertainty = float(classic.lateralUncertainty)
+    cs_bp.angleRateLimited = bool(classic.angleRateLimited)
+    cs_bp.curvatureRateLimited = bool(classic.curvatureRateLimited)
+    cs_bp.curvatureDeviationLimited = bool(classic.curvatureDeviationLimited)
+    cs_bp.humanTurnLateralPaused = bool(classic.humanTurnLateralPaused)
+    cs_bp.stallBlipActive = bool(classic.stallBlipActive)
+  # the mode the controller ran, straight off the car controller (not Params)
+  LateralMode = custom.ControllerStateBP.LateralMode
+  if not st.active:
+    cs_bp.activeLateralMode = LateralMode.openpilot
+  elif classic is not None and classic.primary_lateral_control == 1:
+    cs_bp.activeLateralMode = LateralMode.angle
   else:
-    cs_bp.activeLateralMode = custom.ControllerStateBP.LateralMode.curvature
+    cs_bp.activeLateralMode = LateralMode.curvature
+  # the health check's verdict, kept for the settings pages when it changes
+  if st.degradedReason != _degraded_reason:
+    _degraded_reason = st.degradedReason
+    record_degraded(Params(), _degraded_reason)
 
   # BluePilot: settings snapshot -- refreshed at most every _SETTINGS_INTERVAL s so Params
   # reads don't add latency to every card.py tick.

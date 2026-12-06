@@ -1,7 +1,9 @@
+import time
+
 import raylib_nb as rl
 from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.common.params import Params
-from opendbc.bluepilot_lateral.core.lateral_curv_ext import PrimaryLateralControl
+from opendbc.bluepilot_lateral.classic.lateral_curv_ext import PrimaryLateralControl
 from openpilot.cereal import custom, log
 from openpilot.selfdrive.ui.mici.onroad.hud_renderer import (
   FONT_SIZES, KM_TO_MILE, CRUISE_DISABLED_CHAR, SET_SPEED_PERSISTENCE,
@@ -20,7 +22,7 @@ from openpilot.selfdrive.ui.bp.lib.ui_debug_logger import bp_ui_log
 # BluePilot: seasonal theme packs (steering wheel icon override)
 from openpilot.selfdrive.ui.bp.lib import theme_pack
 from openpilot.system.ui.lib.application import gui_app
-from openpilot.selfdrive.ui.bp.lib.lateral_mode_badge import draw_lateral_mode_badge
+from openpilot.selfdrive.ui.bp.lib.lateral_mode_badge import LateralBadge, draw_lateral_mode_badge
 # BluePilot: Override upstream Mici torque bar with BP shared state math.
 from openpilot.selfdrive.ui.bp.mici.onroad.torque_bar_bp import TorqueBarBP as TorqueBar
 from openpilot.system.ui.widgets import Widget
@@ -114,8 +116,8 @@ class MiciHudRendererBP(HudRendererSP):
     self._animate_wheel_param_counter = 0
     self._show_brake_status = self._bp_params.get_bool("ShowBrakeStatus")
     self.show_lateral_control = self._bp_params.get_bool("BpShowLateralControl")
-    # BluePilot: actual mode from controllerStateBP (None = not published, e.g. non-Ford)
-    self.lateral_mode = None
+    # BluePilot: the mode and path angle from controllerStateBP (mode None: not published, e.g. non-Ford)
+    self.lateral_mode = LateralBadge()
     # BluePilot: Track overlay hit-area for click-to-toggle
     self._overlay_center_x = 0
     self._overlay_center_y = 0
@@ -149,7 +151,7 @@ class MiciHudRendererBP(HudRendererSP):
 
     if self.show_lateral_control:
       sm = ui_state.sm
-      self.lateral_mode = sm['controllerStateBP'].activeLateralMode if sm.alive['controllerStateBP'] else None
+      self.lateral_mode.update(sm, time.monotonic())
 
     bp_ui_log.state("MiciHudRenderer", "brakes_on", self._brakes_on)
 
@@ -270,7 +272,7 @@ class MiciHudRendererBP(HudRendererSP):
 
   def _draw_lateral_control_overlay(self, center_x: int, center_y: int, wheel_size: int) -> None:
     """Draw the lateral-mode badge beside the wheel while keeping its center as the existing touch target."""
-    if not self.show_lateral_control or self._show_wheel_critical or self._wheel_alpha_filter.x <= 0 or self.lateral_mode is None:
+    if not self.show_lateral_control or self._show_wheel_critical or self._wheel_alpha_filter.x <= 0 or self.lateral_mode.mode is None:
       self._overlay_size = 0
       return
     self._overlay_center_x = center_x
@@ -282,7 +284,7 @@ class MiciHudRendererBP(HudRendererSP):
 
   def _handle_mouse_press(self, mouse_pos):
     """Toggle FordPrefLateralControl between PrimaryLateralControl.curvature and .angle on overlay click."""
-    if self._overlay_size <= 0 or self.lateral_mode not in (LateralMode.curvature, LateralMode.angle):
+    if self._overlay_size <= 0 or self.lateral_mode.mode not in (LateralMode.curvature, LateralMode.angle):
       return
 
     hit_rect = rl.Rectangle(

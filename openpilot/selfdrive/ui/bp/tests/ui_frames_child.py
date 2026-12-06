@@ -884,6 +884,7 @@ def main() -> None:
       draw_tici_settings(layout, draw, attempt, calls)
       draw_big_model_panel(layout, draw, attempt)
       draw_big_model_shortcut(layout, draw, attempt)
+      draw_steering_database(layout, draw, attempt)
     else:
       draw_mici_settings(layout, draw, attempt)
       draw_jetson_stats(draw, attempt)
@@ -1807,6 +1808,104 @@ def draw_mici_software_panel(layout, draw, attempt) -> None:
         assert button.enabled == (state is not DownloadState.DOWNLOADING)
         assert button._click_callback == comma_utility.start
     attempt(f"settings/software comma utility, {state.name}", run_utility)
+
+
+def steering_database_states() -> dict:
+  """The FordLateralSupport record for each way a start can go (None: not read yet), as the Steering Database card
+  shows them."""
+  from opendbc.bluepilot_lateral.core.strategy import NO_ANSWER, STRATEGY_TABLE, UNKNOWN_DATA_FILE, UNKNOWN_STRATEGY
+  from opendbc.bluepilot_lateral.host_types import LateralController as C, SupportLevel as L
+
+  def row(level, limit=None):
+    return next(r for r in STRATEGY_TABLE if r.level == level and r.modules and r.modules[0][1] != "*" and
+                (limit is None or (r.lat_accel_limit is not None) == limit))
+
+  def rec(r=None, **fields):
+    strategy, data_file = r.modules[0] if r is not None else ("", "")
+    base = {"vin": "VIN", "fingerprint": "FORD_F_150_MK14", "matchedBy": "fw", "fuzzy": False, "active": True,
+            "controller": int(C.firmware), "firmwareSetting": True, "level": int(r.level if r is not None else L.fallback),
+            "reason": "", "pathAngle": bool(r is not None and r.path_angle), "strategy": strategy, "dataFile": data_file,
+            "calibration": r.calibrations[0] if r is not None and r.calibrations else "", "otaCounter": "",
+            "fromLastAnswer": False, "degradedReason": "", "dashcamOnly": False, "passive": False}
+    return {**base, **fields}
+
+  classic = int(C.classic)
+  return {
+    "full": rec(row(L.full, limit=True)),
+    "full, no limit": rec(row(L.full, limit=False)),
+    "curvature": rec(row(L.curvature)),
+    "next start": rec(row(L.full, limit=True), firmwareSetting=False, controller=classic),
+    "not read": None,
+    "no answer": rec(None, controller=classic, reason=NO_ANSWER),
+    "not in database": rec(None, strategy="ZZ9Z-14D003-AA", dataFile="ZZ9Z-14D004-AA", calibration="ZZ9Z-14D005-AA",
+                           otaCounter="0a1b", reason=UNKNOWN_STRATEGY, controller=classic),
+    "other data file": rec(None, strategy=row(L.full).modules[0][0], dataFile="ZZ9Z-14D004-AA", reason=UNKNOWN_DATA_FILE,
+                           controller=classic),
+    "kept on bp lateral": rec(row(L.fallback), controller=classic),
+    "not supported": rec(row(L.not_supported), passive=True, dashcamOnly=True),
+    "bp lateral off": rec(row(L.full), active=False, controller=int(C.stock)),
+    "degraded": rec(row(L.full, limit=True), degradedReason="Steering module inputs faulty"),
+  }
+
+
+def draw_steering_database(layout, draw, attempt) -> None:
+  """The comma 3X's Steering Database card in each state, at the bottom of the BluePilot panel, scrolled to: it is
+  drawn, it fits on the screen whole, and it is gone with "Database Tuning" off."""
+  from openpilot.common.params import Params
+  from openpilot.selfdrive.ui.layouts.main import MainState, PanelType
+
+  params = Params()
+  saved = {k: params.get(k) for k in ("FordPrefFirmwareLateral", "FordLateralSupport")}
+  page = layout._layouts[MainState.SETTINGS]._panels[PanelType["BLUEPILOT"]].instance
+  card = page._steering_db_card
+  drawn = []
+  real_render = card._render
+
+  def counted(rect):
+    drawn.append(True)
+    return real_render(rect)
+  card._render = counted
+
+  def bottom():
+    draw(layout, 2)  # lays the list out with the card's height
+    page._scroller.scroll_to(card)  # clamped to the end of the list: the card is last
+    draw(layout, 2)
+
+  try:
+    for state, record in steering_database_states().items():
+      def run(record=record, state=state):
+        params.put_bool("FordPrefFirmwareLateral", True, block=True)
+        if record is None:
+          params.remove("FordLateralSupport")
+        else:
+          params.put("FordLateralSupport", record, block=True)
+        layout.open_settings(PanelType["BLUEPILOT"])
+        page._update_toggles()
+        drawn.clear()
+        bottom()
+        assert card.is_visible and drawn, "the card was not drawn with Database Tuning on"
+        view = page._scroller._rect
+        assert card.rect.y >= view.y and card.rect.y + card.rect.height <= view.y + view.height + 1, \
+          f"the card {card.rect.y:.0f}..{card.rect.y + card.rect.height:.0f} is not whole on screen {view.y:.0f}..{view.y + view.height:.0f}"
+      attempt(f"settings/steering database, {state}", run)
+
+    def off():
+      params.put_bool("FordPrefFirmwareLateral", False, block=True)
+      layout.open_settings(PanelType["BLUEPILOT"])
+      page._update_toggles()
+      drawn.clear()
+      bottom()
+      assert not card.is_visible and not drawn, "the card is shown with Database Tuning off"
+    attempt("settings/steering database, off", off)
+  finally:
+    card._render = real_render
+    for k, v in saved.items():
+      if v is None:
+        params.remove(k)
+      else:
+        params.put(k, v, block=True)
+    layout.open_settings(PanelType.DEVICE)
+
 
 
 def draw_tici_settings(layout, draw, attempt, calls) -> None:

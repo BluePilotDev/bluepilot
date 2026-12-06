@@ -13,6 +13,8 @@ from openpilot.common.realtime import DT_MDL
 from openpilot.selfdrive.car.cruise import V_CRUISE_UNSET
 from openpilot.sunnypilot import PARAMS_UPDATE_PERIOD
 from openpilot.sunnypilot.selfdrive.controls.lib.smart_cruise_control import MIN_V
+from opendbc.bluepilot_lateral.core.strategy import fallback_curve_speed_lat_accel  # BluePilot
+from opendbc.bluepilot_lateral.host_types import SupportLevel  # BluePilot
 
 VisionState = custom.LongitudinalPlanSP.SmartCruiseControl.VisionState
 
@@ -60,6 +62,9 @@ class SmartCruiseControlVision:
     self.is_enabled = False
     self.is_active = False
     self.enabled = self.params.get_bool("SmartCruiseControlVision")
+    # BluePilot: "Disable BP Lateral Control" and "Database Tuning", which apply from the car's start (lateral_accel_max)
+    self.bp_lateral_off = self.params.get_bool("disable_BP_lat_UI")
+    self.bp_database_tuning = self.params.get_bool("FordPrefFirmwareLateral")
     self.v_cruise_setpoint = 0.
 
     self.state = VisionState.disabled
@@ -97,7 +102,29 @@ class SmartCruiseControlVision:
       max_curve = self.max_pred_lat_acc / (v_ego**2)
 
       # Get the target velocity for the maximum curve
-      self.v_target = (_A_LAT_REG_MAX / max_curve) ** 0.5
+      # BluePilot: no faster than the car's steering takes the curve round (lateral_accel_max)
+      self.v_target = (self.lateral_accel_max(sm, v_ego, self.bp_lateral_off, self.bp_database_tuning) / max_curve) ** 0.5
+
+  @staticmethod
+  def lateral_accel_max(sm, v_ego: float, bp_lateral_off: bool = False, database_tuning: bool = False) -> float:
+    """BluePilot: the lateral acceleration to plan a curve's speed for, m/s^2: _A_LAT_REG_MAX, or less
+    where the Ford lateral library reports that the steering module, or the panda, gives less at this
+    speed (controllerStateBP.lateral.lateralAccelLimit, the limit the plan's curvature clip holds too).
+    On a Ford steered on the fallback (no row of its module's own), with "Database Tuning" on and BluePilot's lateral
+    control on (the setting "Disable BP Lateral Control" off), _A_LAT_REG_MAX is replaced by the lowest of every held module's
+    limit at this speed (strategy.fallback_curve_speed_lat_accel).
+    The limit falls with speed, so the one at the car's speed holds at the lower target speed."""
+    try:
+      lateral = sm['controllerStateBP'].lateral
+    except KeyError:  # not subscribed (tests)
+      return _A_LAT_REG_MAX
+    own = _A_LAT_REG_MAX
+    # no row of its own, or not supported, with Database Tuning on; Database Tuning off or BP lateral off, SCC-V's own
+    if database_tuning and not bp_lateral_off and lateral.supportLevel in (SupportLevel.fallback, SupportLevel.not_supported):
+      fallback = fallback_curve_speed_lat_accel(v_ego)
+      own = fallback if fallback > 0. else own
+    limit = lateral.lateralAccelLimit
+    return min(own, limit) if limit > 0. else own
 
   def _update_state_machine(self) -> tuple[bool, bool]:
     # ENABLED, ENTERING, TURNING, LEAVING, OVERRIDING
