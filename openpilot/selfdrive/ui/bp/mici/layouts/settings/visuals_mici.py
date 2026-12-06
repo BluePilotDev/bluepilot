@@ -22,6 +22,7 @@ from openpilot.selfdrive.ui.bp.mici.widgets.button_bp import (
 )
 # BluePilot: seasonal theme packs (discovered on disk at panel build time)
 from openpilot.selfdrive.ui.bp.lib import theme_pack
+from openpilot.selfdrive.ui.bp.lib.bp_icon import bp_icon
 from openpilot.selfdrive.ui.bp.lib import egpu_badge
 from openpilot.selfdrive.ui.bp.lib.model_path_color_bp import PARAM_KEY as MODEL_PATH_COLOR_PARAM, model_path_color_label
 from openpilot.selfdrive.ui.bp.widgets.model_path_color_dialog_bp import ModelPathColorDialogBP
@@ -44,7 +45,8 @@ class VisualsLayoutMici(NavScroller):
     self._model_path_color = BigButtonBP(
       "Model Path Color",
       model_path_color_label(Params().get(MODEL_PATH_COLOR_PARAM, return_default=True)),
-      value_size=24,
+      bp_icon("path_color"),
+      value_size=24, icon_size=80,
     )
     self._model_path_color.set_click_callback(self._show_model_path_color_dialog)
     # BluePilot: one theme selector for everything (8-Bit Racer + seasonal packs),

@@ -18,9 +18,10 @@ def issue(number=385, *, title="[BP 8.0] [Release] Prepare notes", milestone=REL
   return {"number": number, "title": title, "milestone": milestone, "repository": {"nameWithOwner": repo or metadata.REPO}}
 
 
-def pull(number=424, *, title="[BP 8.0] [Release] Prepare notes", milestone=RELEASE, body="Refs #385", links=()):
+def pull(number=424, *, title="[BP 8.0] [Release] Prepare notes", milestone=RELEASE,
+         body="Refs #385\nDevice impact: None", links=(), is_draft=False):
   return {"number": number, "title": title, "milestone": milestone, "body": body, "headRefOid": "a" * 40,
-          "closingIssuesReferences": {"nodes": links}}
+          "closingIssuesReferences": {"nodes": links}, "isDraft": is_draft}
 
 
 class TestIssueAndMilestone(unittest.TestCase):
@@ -66,7 +67,7 @@ class TestIssueAndMilestone(unittest.TestCase):
 
   def test_status_is_idempotent_and_a_failure_replaces_success(self):
     status = {"context": metadata.PR_METADATA_CHECK, "state": "success", "creator": {"login": "github-actions[bot]"},
-              "description": "Linked issue and release milestone requirements passed."}
+              "description": metadata.PASSED}
     with mock.patch.dict(os.environ, {"GITHUB_RUN_ID": "12345"}), mock.patch.object(metadata, "gh") as gh:
       gh.return_value = json.dumps([status])
       metadata.publish("token", "a" * 40, [])
@@ -78,3 +79,34 @@ class TestIssueAndMilestone(unittest.TestCase):
       metadata.publish("token", "a" * 40, [])
       self.assertEqual(gh.call_count, 5)
       self.assertTrue("state=success" in gh.call_args.args)
+
+
+class TestDeviceImpact(unittest.TestCase):
+  def test_ready_pr_accepts_each_scope(self):
+    for value in ("C3X", "C4", "Both", "None"):
+      with self.subTest(value=value):
+        self.assertIsNone(metadata.validate(pull(body=f"Refs #385\nDevice impact: {value}"), [issue()]))
+
+  def test_ready_pr_requires_one_plain_valid_declaration(self):
+    for text in ("", "Device impact:", "Device impact: C3X, C4", "Device impact: Other",
+                 "Device impact: C4\nDevice impact: C4", "<!-- Device impact: C3X -->",
+                 "> Device impact: C4", "    Device impact: None", "```text\nDevice impact: Both\n```",
+                 "~~~text\nDevice impact: Both\n~~~"):
+      with self.subTest(text=text):
+        self.assertRegex(metadata.validate(pull(body=f"Refs #385\n{text}"), [issue()]), "Use one Device impact line")
+
+  def test_draft_can_leave_device_impact_blank(self):
+    for body in (None, "Refs #385", "Refs #385\nDevice impact:"):
+      with self.subTest(body=body):
+        self.assertIsNone(metadata.validate(pull(body=body, is_draft=True), [issue()]))
+    self.assertRegex(metadata.validate(pull(body="Refs #385\nDevice impact: Other", is_draft=True), [issue()]), "Device impact")
+
+  def test_ready_pr_with_same_head_cannot_borrow_draft_status(self):
+    draft = pull(body="Refs #385", is_draft=True)
+    ready = pull(425, body="Refs #385")
+    with mock.patch.object(metadata, "resolve_refs", return_value={385: issue()}):
+      statuses, _ = metadata.evaluate("token", [draft, ready])
+    self.assertEqual(len(statuses), 1)
+    [(number, detail)] = statuses["a" * 40]
+    self.assertEqual(number, 425)
+    self.assertRegex(detail, "Device impact")

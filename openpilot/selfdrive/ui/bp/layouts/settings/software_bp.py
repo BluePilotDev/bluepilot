@@ -2,9 +2,11 @@
 BluePilot: the comma 3X Software panel, drawn as cards.
 
 Left: the updater's state (what it is doing, with the step's progress, or how this build stands), with the one action
-that fits (check, download, install and reboot); under it the details (version, branch, commit, origin against this
+that fits (check, download, install and reboot), and beside Download or Install a Refresh that checks origin again;
+under it the details (version, branch, commit, origin against this
 build, last and next check, failures, AGNOS, whether the updater runs). Right: the history (updates found, downloaded,
-installed, failures and recoveries, a local build kept, a leftover updater stopped), and the panel's other actions:
+installed, failures and recoveries, a local build kept, a leftover updater stopped; a tap opens all of it, full
+screen), and the panel's other actions:
 branch, restart the updater, what's new, uninstall, and (with advanced controls shown) turning updates off or on.
 
 It subclasses sunnypilot's panel and keeps its flows (the branch picker, Disable Updates with its reboot prompt,
@@ -21,6 +23,7 @@ import raylib_nb as rl
 from openpilot.bluepilot.system.updated import status as st
 from openpilot.selfdrive.ui.bp.lib import home_cards as hc
 from openpilot.selfdrive.ui.bp.lib import updater_view as uv
+from openpilot.selfdrive.ui.bp.layouts.settings.updater_history import UpdaterHistoryDialog
 from openpilot.selfdrive.ui.bp.lib.driving_models_draw import fit, tint
 from openpilot.selfdrive.ui.bp.lib.updater_reader import UpdaterReader
 from openpilot.selfdrive.ui.layouts.settings.software import time_ago
@@ -60,6 +63,7 @@ LABEL_SIZE = 40
 VALUE_SIZE = 44
 BUTTON_SIZE = 44
 MAIN_BUTTON_W, BUTTON_H = 420, 100
+CHECK_BUTTON_W = 300        # Refresh, beside Download or Install
 ACTION_H, ACTION_GAP = 96, 16
 BAR_H = 16
 CELL_H = 104
@@ -69,6 +73,7 @@ UPDATED_TIMEOUT = 10.0      # as upstream's panel: how long a press waits for up
 STOCK_TITLE = "openpilot.system.updated.updated"
 
 BRANCH, RESTART, NOTES, UNINSTALL, UPDATES = "branch", "restart", "notes", "uninstall", "updates"
+CHECK, HISTORY = "check", "history"
 
 
 def _font(weight: FontWeight = FontWeight.MEDIUM) -> rl.Font:
@@ -140,7 +145,7 @@ class SoftwareLayoutBP(SoftwareLayoutSP):
 
   def _main_action(self) -> None:
     v = self._view
-    if not v.action_enabled:
+    if not v.action_enabled or not ui_state.is_offroad():
       return
     if v.action == hc.CHECK:
       self._signal("SIGUSR1")
@@ -148,9 +153,17 @@ class SoftwareLayoutBP(SoftwareLayoutSP):
       self._signal("SIGHUP")
     elif v.action == uv.INSTALL:
       def confirm(result: DialogResult):
-        if result == DialogResult.CONFIRM:
+        if result == DialogResult.CONFIRM and ui_state.is_offroad():
           ui_state.params.put_bool("DoReboot", True, block=True)
       gui_app.push_widget(ConfirmDialog(tr("Install the update and reboot now?"), tr("Reboot"), callback=confirm))
+
+  def _check(self) -> None:
+    """Refresh: check origin again with an update already found or downloaded (a check never fetches)."""
+    if self._view.check_enabled:
+      self._signal("SIGUSR1")
+
+  def _history(self) -> None:
+    gui_app.push_widget(UpdaterHistoryDialog())
 
   def _restart(self) -> None:
     def confirm(result: DialogResult):
@@ -168,8 +181,13 @@ class SoftwareLayoutBP(SoftwareLayoutSP):
 
   def _toggle_updates(self) -> None:
     """sunnypilot's Disable Updates, with its reboot prompt."""
+    if not ui_state.is_offroad():
+      return
     self.disable_updates_toggle.action_item.set_state(not self._reader.params.disabled)
     self._on_disable_updates_toggled(not self._reader.params.disabled)
+
+  def _handle_reboot(self, result: DialogResult) -> None:
+    super()._handle_reboot(result if ui_state.is_offroad() else DialogResult.CANCEL)
 
   def _actions(self) -> list[tuple[str, str, Callable[[], None], bool]]:
     """(name, label, action, enabled) for the buttons under the history."""
@@ -240,6 +258,20 @@ class SoftwareLayoutBP(SoftwareLayoutSP):
       _bar(rl.Rectangle(x, by + BUTTON_H - BAR_H - 14, left_w, BAR_H), v.progress.fraction, tone)
     if v.action_text and not busy:
       self._draw_main_button(button)
+    if v.check_text and not busy:
+      self._draw_check_button(rl.Rectangle(button.x - GAP - CHECK_BUTTON_W, by, CHECK_BUTTON_W, BUTTON_H))
+
+  def _draw_check_button(self, b: rl.Rectangle) -> None:
+    v = self._view
+    pressed = v.check_enabled and self._down(b)
+    _card(b, BUTTON_DOWN if pressed else BUTTON, 24)
+    rl.draw_rectangle_rounded_lines_ex(b, _roundness(b, 24), 12, 2, BUTTON_LINE)
+    label = fit(_font(FontWeight.BOLD), tr(v.check_text), BUTTON_SIZE, b.width - 32)
+    size = measure_text_cached(_font(FontWeight.BOLD), label, BUTTON_SIZE)
+    _text(label, b.x + (b.width - size.x) / 2, b.y + (b.height - size.y) / 2, BUTTON_SIZE,
+          rl.WHITE if v.check_enabled else DIM, FontWeight.BOLD)
+    if v.check_enabled:
+      self._targets.append((CHECK, b, self._check))
 
   def _draw_main_button(self, b: rl.Rectangle) -> None:
     v = self._view
@@ -280,8 +312,15 @@ class SoftwareLayoutBP(SoftwareLayoutSP):
     x, w = rect.x + PAD, rect.width - 2 * PAD
     y = rect.y + PAD
     _text(tr("History"), x, y, HEADER_SIZE, rl.WHITE, FontWeight.BOLD)
-    y += HEADER_SIZE + 24
     rows = self._view.history
+    if rows:
+      # the whole card opens the full history; the header says so
+      more = f"{tr('All')} {len(rows)}  >"
+      size = measure_text_cached(_font(FontWeight.SEMI_BOLD), more, LABEL_SIZE)
+      _text(more, x + w - size.x, y + (HEADER_SIZE - LABEL_SIZE) / 2, LABEL_SIZE,
+            BPColors.ACCENT if not self._down(rect) else MUTED, FontWeight.SEMI_BOLD)
+      self._targets.append((HISTORY, rect, self._history))
+    y += HEADER_SIZE + 24
     if not rows:
       for i, line in enumerate(wrap_text(_font(), tr(uv.HISTORY_EMPTY), TEXT_SIZE, int(w))[:6]):
         _text(line, x, y + i * (TEXT_SIZE + 10), TEXT_SIZE, DIM)
