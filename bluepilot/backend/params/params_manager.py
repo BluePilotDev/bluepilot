@@ -22,6 +22,15 @@ _PARAM_TYPE_CACHE: dict[str, str] | None = None
 _PARAM_ATTRIBUTES_CACHE: dict[str, list[str]] | None = None
 PARAMS_KEYS_H = Path(__file__).resolve().parents[3] / "openpilot" / "common" / "params_keys.h"
 
+# Parameter names follow the names declared in openpilot/common/params_keys.h.
+_PARAM_NAME = re.compile(r"[A-Za-z0-9_]+")
+
+
+def is_param_name(key: Any) -> bool:
+    """True when `key` is one plain param name (letters, digits, '_'), safe to join onto the params folder."""
+    return isinstance(key, str) and _PARAM_NAME.fullmatch(key) is not None
+
+
 CAR_PARAM_KEYS = {
     "CarParams", "CarParamsCache", "CarParamsPersistent", "CarParamsPrevRoute",
     "CarParamsSP", "CarParamsSPCache", "CarParamsSPPersistent"
@@ -42,6 +51,8 @@ except ImportError as e:
         def _read_file(self, key):
             """Read param file directly"""
             try:
+                if not is_param_name(key):
+                    return None
                 param_path = os.path.join(self.params_dir, key)
                 if not os.path.exists(param_path):
                     return None
@@ -87,6 +98,9 @@ except ImportError as e:
         def put(self, key, value):
             """Write param to file"""
             try:
+                if not is_param_name(key):
+                    logger.warning(f"Refused param write: {key!r} is not a plain param name")
+                    return -1
                 param_path = os.path.join(self.params_dir, key)
                 if isinstance(value, str):
                     value = value.encode('utf-8')
@@ -123,6 +137,8 @@ READONLY_PARAMS = {
     "GitRemote",
     "Updated",
     "Passive",
+    # the manager's own state: the portal's onroad lockout reads it, so a request must not set it
+    "IsOffroad",
 }
 
 # Params that require extra warnings before modification
@@ -220,6 +236,9 @@ def _load_param_attributes_cache() -> dict[str, list[str]]:
 
 def write_param_direct(key: str, value: Any) -> tuple[bool, str | None]:
     """Directly write a parameter file when Params API rejects the key."""
+    if not is_param_name(key):
+        logger.warning(f"Refused a direct param write: {key!r} is not a plain param name")
+        return False, "invalid parameter key"
     try:
         os.makedirs(PARAMS_DIR, exist_ok=True)
 
@@ -371,6 +390,12 @@ def set_param_value(key: str, value: Any, params: Params | None = None) -> dict[
     Returns:
         Result dictionary with success status and message
     """
+    if not is_param_name(key):
+        return {
+            "success": False,
+            "error": "Invalid parameter key: a key is one plain name (letters, digits and '_')"
+        }
+
     if params is None:
         params = Params()
 
@@ -427,9 +452,15 @@ def set_param_value(key: str, value: Any, params: Params | None = None) -> dict[
         }
 
 
+# Flagged BACKUP but never exported or restored: the model downloader trusts the URLs and hashes in these caches,
+# and the fetcher rebuilds them from its own source
+NOT_BACKED_UP = frozenset({"ModelManager_ModelsCache", "ModelManager_ModelsCache_Chestnut"})
+
+
 def backup_param_keys() -> list[str]:
-    """The params params_keys.h flags BACKUP."""
-    return sorted(key for key, flags in _load_param_attributes_cache().items() if 'BACKUP' in flags)
+    """The params params_keys.h flags BACKUP, but for NOT_BACKED_UP."""
+    return sorted(key for key, flags in _load_param_attributes_cache().items()
+                  if 'BACKUP' in flags and key not in NOT_BACKED_UP)
 
 
 def export_backup_params(params: Params) -> dict[str, Any]:
@@ -489,7 +520,11 @@ def restore_backup_params(backup: dict[str, Any], params: Params, onroad: bool) 
             skipped.append(key)
             continue
         try:
-            params.put(key, _restore_value(_get_param_type_name(params, key), value), block=True)
+            restore_value = _restore_value(_get_param_type_name(params, key), value)
+            params.put(key, restore_value, block=True)
+            # Params.put drops the native write's error (a full disk, say), so the value is read back
+            if params.get(key) != restore_value:
+                raise OSError("the value was not written")
             restored.append(key)
         except Exception as e:
             logger.warning(f"Failed to restore param {key}: {e}")
@@ -686,7 +721,7 @@ def decode_bytes_param(key: str, raw_bytes: bytes) -> dict[str, Any] | None:
 
 
 def _get_param_mtime(params_dir: str | None, key: str) -> float | None:
-    if not params_dir:
+    if not params_dir or not is_param_name(key):
         return None
     try:
         param_path = os.path.join(params_dir, key)

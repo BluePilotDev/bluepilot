@@ -351,6 +351,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"show_lead_speed", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"FordPrefShowRadarLeadOverlay", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"FordPrefRadarOverlaySize", {PERSISTENT | BACKUP, INT, "1"}},
+    {"FordPrefRadarOverlayStyle", {PERSISTENT | BACKUP, INT, "0"}},  // comma 3X camera and plain views: 0=boxes under a chevron, 1=a tag beside the chevron (the rendered world's form)
     {"FordPrefHybridBatteryStatus", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"FordPrefHybridPowerFlow", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"FordPrefHybridDriveGaugeSize", {PERSISTENT | BACKUP, INT, "1"}},
@@ -372,6 +373,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"BPSceneSky", {PERSISTENT | BACKUP, INT, "0"}},
     {"BPHideCameraView", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"BPSceneMapRoads", {PERSISTENT | BACKUP, BOOL, "0"}},  // rendered world: roads from downloaded maps
+    {"BPLaneChangeAnimation", {PERSISTENT | BACKUP, BOOL, "0"}},  // comma 3X: highlight the lane you are changing into
     {"BPRadRacerTheme", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"BPThemePack", {PERSISTENT | BACKUP, STRING}},
     {"BPThemeAutoSeasonal", {PERSISTENT | BACKUP, BOOL, "0"}},

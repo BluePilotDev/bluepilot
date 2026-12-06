@@ -1,7 +1,7 @@
 import numpy as np
 import raylib_nb as rl
 from openpilot.common.filter_simple import FirstOrderFilter
-from openpilot.common.params import Params
+from openpilot.common.params import Params, UnknownKeyName
 from openpilot.selfdrive.ui.onroad.model_renderer import ModelRenderer, LeadVehicle, CLIP_MARGIN, MIN_DRAW_DISTANCE, MAX_DRAW_DISTANCE
 from openpilot.selfdrive.ui.bp.onroad.chevron_metrics_bp import ChevronMetricsBP
 from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus
@@ -46,14 +46,22 @@ MINIMAL_VIEW_NEUTRAL_LANE_COLOR = rl.Color(185, 205, 225, 255)
 # BluePilot: Rad Racer 8-bit theme road styling
 # BluePilot: Rad Racer road constants + drawing methods moved to rad_racer_road.py so the
 # comma four (MICI) renderer can share them; values unchanged.
+from openpilot.selfdrive.ui.bp.onroad.lane_change_bp import LaneChangeOverlay, draw_ribbons
 from openpilot.selfdrive.ui.bp.onroad.rad_racer_road import (
   RadRacerRoadMixin, RAD_RACER_ROAD_EDGE_WIDTH, RAD_RACER_DASH_LEN_M, RAD_RACER_GAP_LEN_M,
 )
+from openpilot.selfdrive.ui.bp.onroad.lead_readout_bp import JUMP_FRAC, JUMP_M
+from openpilot.selfdrive.ui.bp.onroad.lead_tag_bp import LeadBox
 from openpilot.selfdrive.ui.bp.onroad.scenic_sky import SKY_AUTO, SkyClock
 from openpilot.selfdrive.ui.bp.onroad.rendered_world import (
   PATH_HALF_W,
   DRIVING_SCENE_SCENIC, DRIVING_SCENES_DRAWN, migrate_scenic_scene, RenderedWorld, SceneLead, SceneModel, SceneOptions,
 )
+
+
+def chevron_box(glow) -> LeadBox:
+  xs, ys = zip(*glow, strict=True)
+  return LeadBox(min(xs), min(ys), max(xs), max(ys))
 
 
 class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
@@ -80,6 +88,7 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
 
     # BluePilot: Cache params to avoid per-frame disk I/O (refreshed in existing 60-frame block)
     self.ford_overlay_enabled = self._bp_params.get_bool("FordPrefShowRadarLeadOverlay")
+    self._overlay_tag = self._read_overlay_tag()
     self._disable_lane_line_status_color = self._bp_params.get_bool("BPDisableLaneLineStatusColor")
     self._hide_camera_view = self._bp_params.get_bool("BPHideCameraView")
     self._rainbow_lane_lines = self._bp_params.get_bool("BPRainbowLines")
@@ -102,6 +111,8 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
     self._scene_model = SceneModel()
     migrate_scenic_scene(self._bp_params)
     self._read_scene_params()
+    self._lane_change = LaneChangeOverlay()
+    self._lane_change_anim = self._bp_params.get_bool("BPLaneChangeAnimation")
 
     # BluePilot: Lead position smoothing filters to reduce radar jitter
     dt = 1 / gui_app.target_fps
@@ -136,8 +147,10 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
     self._rad_racer = rad_racer
 
     self.ford_overlay_enabled = self._bp_params.get_bool("FordPrefShowRadarLeadOverlay")
+    self._overlay_tag = self._read_overlay_tag()
     self._disable_lane_line_status_color = self._bp_params.get_bool("BPDisableLaneLineStatusColor")
     self._rainbow_lane_lines = self._bp_params.get_bool("BPRainbowLines")
+    self._lane_change_anim = self._bp_params.get_bool("BPLaneChangeAnimation")
     new_pack = theme_pack.get_active_pack()
     if (new_pack is None) != (self._theme_pack is None):
       self._transform_dirty = True  # themed lane widths differ; re-project on toggle
@@ -175,6 +188,16 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
   def rendered_world_active(self) -> bool:
     """The rendered world replaces the plain Minimal Driving View; Rad Racer, a road of its own, wins over it."""
     return self._hide_camera_view and self._driving_scene in DRIVING_SCENES_DRAWN and not self._rad_racer
+
+  def _read_overlay_tag(self) -> bool:
+    try:
+      return self._bp_params.get("FordPrefRadarOverlayStyle", return_default=True) == 1
+    except UnknownKeyName:
+      return False
+
+  @property
+  def overlay_tag_active(self) -> bool:
+    return self.ford_overlay_enabled and self._overlay_tag
 
   def _render(self, rect: rl.Rectangle):
     sm = ui_state.sm
@@ -249,6 +272,7 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
       period = RAD_RACER_DASH_LEN_M + RAD_RACER_GAP_LEN_M
       self._dash_phase = (self._dash_phase + max(0.0, v_ego) / gui_app.target_fps) % period
 
+    lane_change = self._update_lane_change(sm, model_updated)
     if rendered_world:
       # BluePilot: the rendered world draws the road, lines, path and leads itself
       v_ego = sm['carState'].vEgo if sm.valid['carState'] else 0.0
@@ -261,6 +285,8 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
                                 self._paint_scene_path, self._path_half_w)
     else:
       self._draw_lane_lines()
+      if lane_change is not None:
+        self._draw_lane_change(lane_change)
       self._draw_path()
       self.blendful.draw(self._rect)  # sunnypilot's lane-center line, as upstream's _render draws it
 
@@ -272,6 +298,9 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
       self.chevron_metrics.ford_overlay_enabled = self.ford_overlay_enabled
       self.chevron_metrics.lead_is_radar = self._lead_is_radar
       self.chevron_metrics.overlay_scale = self._overlay_scale
+      self.chevron_metrics.tag_boxes = [
+        chevron_box(lead.glow) if lead.glow else None for lead in self._lead_vehicles
+      ] if self.overlay_tag_active else None
       self.chevron_metrics.draw_lead_status(sm, radar_state, self._rect, self._lead_vehicles)
 
   def _update_scene_model(self, path_x_array) -> None:
@@ -311,6 +340,34 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
                                self._lead_is_radar[i]))
     return leads
 
+  def _update_lane_change(self, sm, model_updated: bool) -> LaneChangeOverlay | None:
+    """Advance the lane change animation; the overlay when it has something to draw this frame, else None."""
+    if not self._lane_change_anim or self._rad_racer:
+      return None
+    meta = sm['modelV2'].meta
+    cs = sm['carState']
+    lines = [ln.raw_points for ln in self._lane_lines] if model_updated else None
+    probs = list(self._lane_line_probs) if model_updated else None
+    self._lane_change.update(meta.laneChangeState, meta.laneChangeDirection, cs.leftBlindspot, cs.rightBlindspot,
+                             lines, probs, 1 / gui_app.target_fps)
+    return self._lane_change if self._lane_change.visible else None
+
+  def _draw_lane_change(self, lane_change: LaneChangeOverlay) -> None:
+    """The lane change animation in the camera view, projected through the road camera like the lane lines."""
+    clip = self._clip_region
+
+    def project(points: np.ndarray) -> np.ndarray:
+      proj = self._car_space_transform @ points.T
+      out = np.full((points.shape[0], 2), np.nan, dtype=np.float32)
+      ok = proj[2] > 1e-3
+      out[ok] = (proj[:2, ok] / proj[2, ok]).T
+      inside = ((out[:, 0] >= clip.x) & (out[:, 0] <= clip.x + clip.width) &
+                (out[:, 1] >= clip.y) & (out[:, 1] <= clip.y + clip.height))
+      out[~inside] = np.nan
+      return out
+
+    draw_ribbons(self._rect, lane_change.shapes(near_x=2.0), project)
+
   def _update_lead_radar_status(self, radar_state):
     """Track whether each lead is radar-sourced for coloring."""
     leads = [radar_state.leadOne, radar_state.leadTwo]
@@ -329,8 +386,10 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
     boxed_overlay = self.ford_overlay_enabled and not self._rad_racer
     for i, lead_data in enumerate(leads):
       if lead_data and lead_data.present:
-        # Reset filters when a lead first appears so we don't lerp from stale data
-        if not self._lead_was_active[i]:
+        # Reset filters when a lead first appears so we don't lerp from stale data, or when it jumps (a cut-in, or
+        # the lead changing to another car), so the car is drawn at the new lead at once instead of sliding there
+        d_was = self._lead_d_filters[i].x
+        if not self._lead_was_active[i] or abs(lead_data.dRel - d_was) > max(JUMP_M, JUMP_FRAC * d_was):
           self._lead_d_filters[i] = FirstOrderFilter(lead_data.dRel, 0.4, dt)
           self._lead_y_filters[i] = FirstOrderFilter(lead_data.yRel, LEAD_LATERAL_SMOOTHING_S, dt)
           self._lead_v_filters[i] = FirstOrderFilter(lead_data.vRel, 0.3, dt)
@@ -746,8 +805,8 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
 
   def _draw_lead_indicator(self):
     """Draw lead vehicles with dynamic colors based on detection source (radar vs vision)."""
-    if self.ford_overlay_enabled:
-      #Chevron is handled by the Metric renderer.
+    if self.ford_overlay_enabled and not self.overlay_tag_active:
+      # The boxed overlay draws its own chevron.
       return
 
     for i, lead in enumerate(self._lead_vehicles):
