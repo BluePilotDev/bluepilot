@@ -80,7 +80,7 @@ class BluePilotLayoutMici(NavScroller):
     # Sub-panels
     vehicle_panel = VehicleLayoutMici()
     vehicle_btn = BluePilotBigButton(
-      tr("vehicle"), "", "../../../bluepilot/assets/icons_mici/settings/car_icon.png", icon_size=80,
+      tr("vehicle"), "", bp_icon("cluster"), icon_size=80,
     )
     vehicle_btn.set_click_callback(lambda: gui_app.push_widget(vehicle_panel))
 
@@ -92,19 +92,19 @@ class BluePilotLayoutMici(NavScroller):
 
     visuals_panel = VisualsLayoutMici()
     visuals_btn = BluePilotBigButton(
-      tr("visuals"), "", "../../sunnypilot/selfdrive/assets/offroad/icon_visuals.png", icon_size=80,
+      tr("visuals"), "", bp_icon("scenery"), icon_size=80,
     )
     visuals_btn.set_click_callback(lambda: gui_app.push_widget(visuals_panel))
 
     long_panel = LongitudinalLayoutMici()
     long_btn = BluePilotBigButton(
-      tr("long. tuning"), "", "icons/speed_limit.png", icon_size=80,
+      tr("long. tuning"), "", bp_icon("gauge"), icon_size=80,
     )
     long_btn.set_click_callback(lambda: gui_app.push_widget(long_panel))
 
     lat_panel = LateralLayoutMici()
     lat_btn = BluePilotBigButton(
-      tr("lat. tuning"), "", "icons_mici/wheel.png", icon_size=80,
+      tr("lat. tuning"), "", bp_icon("curvature"), icon_size=80,
     )
     lat_btn.set_click_callback(lambda: gui_app.push_widget(lat_panel))
 
