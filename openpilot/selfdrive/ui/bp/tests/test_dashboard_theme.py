@@ -1,12 +1,14 @@
 """The comma four's Dashboard theme: how it is selected, and the numbers it draws from."""
 import math
 import unittest
+from typing import cast
 from unittest import mock
 
+from openpilot.common.params import Params
 from openpilot.selfdrive.ui.bp.lib import theme_pack
 
 
-class _Params:
+class _FakeParams:
   def __init__(self, values: dict):
     self._values = values
 
@@ -15,6 +17,11 @@ class _Params:
 
   def get_bool(self, key):
     return bool(self._values.get(key))
+
+
+def _Params(values: dict) -> Params:
+  """A stand-in for Params that reads from a dict."""
+  return cast(Params, _FakeParams(values))
 
 
 class TestDashboardSelection(unittest.TestCase):
@@ -75,7 +82,9 @@ class TestDashboardNumbers(unittest.TestCase):
     from openpilot.common.basedir import BASEDIR
     folder = os.path.join(BASEDIR, "bluepilot", "assets", "icons_mici")
     with open(os.path.join(folder, "make_dashboard_wheel.py")) as f:
-      drawn = float(re.search(r"^RIM_INNER = ([\d.]+)", f.read(), re.M).group(1))
+      match = re.search(r"^RIM_INNER = ([\d.]+)", f.read(), re.M)
+    assert match is not None
+    drawn = float(match.group(1))
     assert drawn == self.dm.RIM_INNER
     assert os.path.isfile(os.path.join(folder, "dashboard_wheel.png"))
     assert os.path.isfile(os.path.normpath(os.path.join(BASEDIR, "openpilot", "selfdrive", "assets", self.dm.WHEEL_TEXTURE)))
@@ -119,6 +128,7 @@ class TestDashboardNumbers(unittest.TestCase):
     fake.sm.valid = {"carControl": True}
     with mock.patch.object(self.dm, "ui_state", fake):
       angle = self.dm.TargetWheelAngle().update()
+    assert angle is not None
 
     vm = VehicleModel(cp_capnp)
     vm.update_params(Lp.stiffnessFactor, Lp.steerRatio)

@@ -210,6 +210,7 @@ class DashboardMici(Widget):
       self._wheel_size = size
       self._wheel_txt = gui_app.texture(WHEEL_TEXTURE, size, size)
     wheel = self._wheel_txt
+    assert wheel is not None  # loaded just above
     cx = rect.x + rect.width / 2
     cy = rect.y + rect.height / 2
     center = rl.Vector2(cx, cy)
