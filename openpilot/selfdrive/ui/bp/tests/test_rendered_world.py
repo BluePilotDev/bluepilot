@@ -4,8 +4,8 @@ import numpy as np
 import raylib_nb as rl
 
 from openpilot.selfdrive.ui.bp.onroad.rendered_world import (
-  PATH_END_STEPS,
-  forward_path, round_far_end,
+  PATH_END_STEPS, UNSURE_REACH,
+  forward_path, path_leaves_road, round_far_end,
   CAM_HEIGHT, FOG_MAX, NEAR_X, XS, ChaseCamera, RenderedWorld, SceneModel, SceneSmoother, dashed_lines,
   edge_bounds, fog_t, lane_center, repeating, road_bounds,
 )
@@ -200,6 +200,12 @@ class TestSceneSmoother(unittest.TestCase):
     model.road_edges = []
     self.assertIsNone(edge_bounds(SceneSmoother().smooth(model, 0.05), XS))
 
+  def test_unreliable_model_edges_shorten_the_road_with_maps_off(self):
+    model = three_lane_model()
+    model.edge_std = 4.0
+    drawn = SceneSmoother().smooth(model, 0.05, map_enabled=False)
+    self.assertAlmostEqual(drawn.max_x, UNSURE_REACH)
+
 
 class TestPath(unittest.TestCase):
   def setUp(self):
@@ -257,6 +263,18 @@ class TestPath(unittest.TestCase):
 
   def test_a_straight_path_is_unchanged_by_the_turn_rule(self):
     np.testing.assert_array_equal(forward_path(self.model.path), self.model.path)
+
+  def test_the_path_ends_at_the_drawn_road_edge(self):
+    x = np.linspace(0.0, 192.0, 33, dtype=np.float32)
+    bend = np.where(x > 40.0, (x - 40.0) ** 2 / 200.0, 0.0).astype(np.float32)
+    self.model.road_edges = [np.stack([x, bend - 6.0], -1), np.stack([x, bend + 6.0], -1)]
+    crossing = path_leaves_road(self.model.path, self.model)
+    assert crossing is not None
+    self.assertGreater(crossing, 70.0)
+    self.assertLess(crossing, 85.0)
+    drawn = RenderedWorld.path_ribbon_at(self.cam, self.model, 150.0, None, 0.9)
+    assert drawn is not None
+    self.assertAlmostEqual(float(drawn[1][-1]), crossing, places=4)
 
 
 class TestForwardPath(unittest.TestCase):

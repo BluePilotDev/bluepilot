@@ -1,0 +1,56 @@
+name: BluePilot changelog
+
+on:
+  push:
+    branches: [bp-dev]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Report changelog scope without updating the draft PR
+        type: boolean
+        default: true
+
+concurrency:
+  group: bp-changelog
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  issues: read
+  pull-requests: read
+
+jobs:
+  changelog:
+    if: github.repository == 'BluePilotDev/bluepilot' && github.ref == 'refs/heads/bp-dev'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: bpx-sync
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        ref: bp-dev
+        fetch-depth: 0
+        filter: blob:none
+        sparse-checkout-cone-mode: false
+        sparse-checkout: |
+          /.github/
+          /BPVERSION
+          /BP_CHANGES.json
+          /launch_env.sh
+        persist-credentials: false
+    - uses: actions/create-github-app-token@v2
+      id: app
+      if: github.event_name == 'push' || !inputs.dry_run
+      with:
+        app-id: ${{ secrets.SYNC_APP_ID }}
+        private-key: ${{ secrets.SYNC_APP_PRIVATE_KEY }}
+        owner: BluePilotDev
+        repositories: bluepilot
+        permission-contents: write
+        permission-pull-requests: write
+        permission-issues: read
+    - name: Refresh the draft changelog PR
+      env:
+        GH_TOKEN: ${{ github.token }}
+        BP_TOKEN: ${{ steps.app.outputs.token }}
+      run: python3 .github/bp_changelog.py
