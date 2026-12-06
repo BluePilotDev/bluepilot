@@ -37,7 +37,7 @@ Every BluePilot install is a branch name in the installer URL (the URL is case s
 | I want | Branch | Short link | Install URL |
 |---|---|---|---|
 | The latest release, kept current by the built-in updater | `bp-current` | `bit.ly/bp-current` | `installer.comma.ai/BluePilotDev/bp-current` |
-| One specific version, which stays put until I choose to move | `bp-X.Y` (today: `bp-8.0`) | `bit.ly/bp-80` | `installer.comma.ai/BluePilotDev/bp-8.0` |
+| One specific version, which stays put until I choose to move | `bp-X.Y` (today: `bp-7.1`) | `bit.ly/bp-71` | `installer.comma.ai/BluePilotDev/bp-7.1` |
 | sunnypilot with BluePilot's Ford lateral control only | `bp-sunnypilot` | `bit.ly/bp-sp` | `installer.comma.ai/BluePilotDev/bp-sunnypilot` |
 | The development branch, for contributors (not recommended for driving) | `bp-dev` | `bit.ly/bp-dev` | `installer.comma.ai/BluePilotDev/bp-dev` |
 
