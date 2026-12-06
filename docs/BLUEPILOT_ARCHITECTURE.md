@@ -1,7 +1,7 @@
 # How BluePilot is put together
 
 A map of BluePilot's own code for someone opening the repo for the first time. The rules for changing it (which repo,
-which branch, what CI checks) are in [AGENTS.md](../AGENTS.md); this page explains what is where and why.
+which branch, what CI checks) are in [Contributing](CONTRIBUTING.md); this page explains what is where and why.
 
 ## Three layers
 
