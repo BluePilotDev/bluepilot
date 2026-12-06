@@ -1,13 +1,10 @@
-"""BP_CHANGES.json has notes for the version in BPVERSION.
-
-The Recent Changes dialog (bluepilot/ui/widgets/recent_changes.py) opens after every update and shows the entry for
-BPVERSION; with no entry it opens empty, as 7.0.0 did.
-"""
+"""Validate the release notes and device tags shown by the shared Changes view."""
 import json
 from pathlib import Path
 import unittest
 
-from bluepilot.ui.widgets.recent_changes import CATEGORIES, DEVICE_BADGE_COLORS, _parse_item_tags
+from openpilot.selfdrive.ui.bp.lib.update_notes import BP_CATEGORIES, bp_release, read_bp_release
+from openpilot.selfdrive.ui.bp.widgets.update_alert_bp import TAG_COLORS
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -18,22 +15,29 @@ class TestBPChanges(unittest.TestCase):
     self.versions = json.loads((ROOT / "BP_CHANGES.json").read_text(encoding="utf-8"))["versions"]
 
   def test_the_current_version_has_notes(self):
-    entry = self.versions.get(self.version)
-    self.assertIsNotNone(entry, f"BP_CHANGES.json has no entry for BPVERSION {self.version}")
-    self.assertTrue(any(entry.get(key) for key, _, _ in CATEGORIES), f"the {self.version} entry has no items")
+    release = read_bp_release(str(ROOT), self.version)
+    self.assertIsNotNone(release, f"BP_CHANGES.json has no entry for BPVERSION {self.version}")
+    assert release is not None
+    self.assertTrue(release.sections, f"the {self.version} entry has no items")
 
   def test_every_entry_reads_as_the_dialog_reads_it(self):
-    keys = {key for key, _, _ in CATEGORIES}
     for version, entry in self.versions.items():
       with self.subTest(version=version):
         self.assertIsInstance(entry.get("agnos_version", ""), str)
-        for key in keys & entry.keys():
-          self.assertIsInstance(entry[key], list)
-          for item in entry[key]:
+        expected_count = 0
+        for key, _, _ in BP_CATEGORIES:
+          items = entry.get(key, [])
+          self.assertIsInstance(items, list)
+          for item in items:
             self.assertIsInstance(item, str)
-            text, tags = _parse_item_tags(item)
-            self.assertTrue(text.strip())
-            self.assertFalse(set(tags) - DEVICE_BADGE_COLORS.keys())
+          expected_count += len(items)
+
+        release = bp_release(version, entry)
+        parsed = [item for section in release.sections for item in section.items]
+        self.assertEqual(len(parsed), expected_count, "release notes dropped a changelog entry")
+        for item in parsed:
+          self.assertTrue(item.text.strip())
+          self.assertFalse(set(item.tags) - TAG_COLORS.keys())
 
 
 if __name__ == "__main__":
