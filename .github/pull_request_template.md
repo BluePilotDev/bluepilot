@@ -1,6 +1,7 @@
 ## What and why
 
 <!-- Explain the change and its purpose. Link the tracking issue with Closes #123 or Refs #123.
+     Search for related PRs and link relevant matches here. Explain the relationship and identify any prerequisite PRs.
      For scheduled public work, assign the release milestone and BluePilot Development project to the issue and PR. -->
 
 ## With the feature off
@@ -12,7 +13,8 @@
 ## How it was tested
 
 <!-- Driving changes: the car, the device, the route, and what the logs show. Say what was and wasn't driven.
-     UI changes: which device you saw it on (comma 3X and comma four run different UI code).
+     UI or device changes: report the outcome on each affected model (comma 3X or comma four).
+     Include the vehicle and network conditions when they affect the outcome.
      Delete what doesn't apply. -->
 
 ## Screenshots
