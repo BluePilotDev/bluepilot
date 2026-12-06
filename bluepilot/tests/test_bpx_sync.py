@@ -238,9 +238,10 @@ class TestPrBody(SyncRepo):
     self.assertEqual(validation, [f"- [ ] {c}" for c in
                                   ("build release", "static analysis", "unit tests", "process replay", "install smoke", "bluepilot-hooks")])
 
-  def test_bp_dev_sync_links_the_issue_and_lists_the_metadata_check(self):
+  def test_bp_dev_sync_includes_the_required_metadata(self):
     body = bpx.pr_body(self.summary(target="bp-dev"))
     self.assertRegex(body, r"(?m)^Refs #225$")
+    self.assertRegex(body, r"(?m)^Device impact: Both$")
     self.assertRegex(body, r"(?m)^- \[ \] PR metadata$")
 
 

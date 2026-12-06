@@ -5,7 +5,7 @@ Placed as its own sub-panel until the MICI menu redesign settles where it lives.
 from collections.abc import Callable
 
 from openpilot.bluepilot import jetlink_adapter
-from openpilot.selfdrive.ui.bp.lib import jetlink_settings, jetlink_status
+from openpilot.selfdrive.ui.bp.lib import jetlink_settings, jetlink_status, jetson_stats
 from openpilot.selfdrive.ui.bp.mici.widgets.button_bp import BigButtonBP, BigParamControlBP
 from openpilot.selfdrive.ui.mici.widgets.button import GreyBigButton
 from openpilot.selfdrive.ui.ui_state import ui_state
@@ -58,6 +58,26 @@ class JetlinkStatusCard(GreyBigButton):
       self.set_value(value)
 
 
+class JetsonStatsCard(GreyBigButton):
+  """The Jetson's temperature and power as the title, GPU load or why there is no reading under it. Not tappable. Its
+  reader asks for a parked sample only while this page is drawn."""
+
+  def __init__(self):
+    super().__init__("jetson", "")
+    self._reader = jetson_stats.StatsReader()
+    self._shown: tuple[str, str] | None = None
+
+  def _update_state(self):
+    super()._update_state()
+    view = self._reader.get()
+    text = jetson_stats.card_title(view)
+    value = jetson_stats.headline(view)
+    if (text, value) != self._shown:
+      self._shown = (text, value)
+      self.set_text(text)
+      self.set_value(value)
+
+
 class JetlinkLayoutMici(NavScroller):
   def __init__(self, back_callback: Callable[[], None] | None = None):
     super().__init__()
@@ -70,11 +90,13 @@ class JetlinkLayoutMici(NavScroller):
     self.charge_phone = BigParamControlBP("jetlink: charge phone", jetlink_settings.CHARGE_PHONE_PARAM)
     self.charge_phone.set_enabled(lambda: ui_state.is_offroad())
     self.status = JetlinkStatusCard()
+    self.jetson_stats = JetsonStatsCard()
 
     self._scroller.add_widgets([
       self.link,
       self.status,
       self.charge_phone,
+      self.jetson_stats,
     ])
     ui_state.add_offroad_transition_callback(self._update_buttons)
 

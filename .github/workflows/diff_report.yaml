@@ -1,59 +1,123 @@
 name: diff report
 
 on:
-  pull_request_target:
-    types: [opened, synchronize, reopened]
+  workflow_run:
+    workflows: [tests]
+    types: [completed]
+
+permissions:
+  actions: read
+  pull-requests: write
 
 jobs:
   comment:
     name: comment
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow.path == '.github/workflows/tests.yaml' &&
+      github.event.workflow_run.conclusion != 'cancelled'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: read
-      pull-requests: write
-      actions: read
-      checks: read  # BluePilot: the wait step lists the PR's check runs
+    timeout-minutes: 3
+    concurrency:
+      group: replay-diff-${{ github.event.workflow_run.head_repository.id }}-${{ github.event.workflow_run.head_branch }}
     steps:
-    - name: Wait for process replay
-      id: wait
-      continue-on-error: true
-      uses: lewagon/wait-on-check-action@1d57e2c51a58d812d2765e036a028b6bdb5a6154
-      with:
-        ref: ${{ github.event.pull_request.head.sha }}
-        check-name: process replay
-        repo-token: ${{ secrets.GITHUB_TOKEN }}
-        allowed-conclusions: success,failure
-        wait-interval: 20
-    - name: Get tests run ID
-      if: steps.wait.outcome == 'success'
-      id: tests-run
+    - name: Publish the replay artifact
       env:
-        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        GH_TOKEN: ${{ github.token }}
+      shell: python
       run: |
-        run_id=$(gh api \
-          "repos/${{ github.repository }}/actions/workflows/tests.yaml/runs?event=pull_request&head_sha=${{ github.event.pull_request.head.sha }}&per_page=1" \
-          --jq '.workflow_runs[0].id // empty')
-        if [ -z "$run_id" ]; then
-          echo "No tests.yaml run found for ${{ github.event.pull_request.head.sha }}" >&2
-          exit 1
-        fi
-        echo "run-id=$run_id" >> "$GITHUB_OUTPUT"
-    - name: Download diff
-      if: steps.wait.outcome == 'success'
-      continue-on-error: true
-      uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
-      with:
-        github-token: ${{ secrets.GITHUB_TOKEN }}
-        repository: ${{ github.repository }}
-        run-id: ${{ steps.tests-run.outputs.run-id }}
-        name: diff_report_${{ github.event.number }}
-        path: .
-    - name: Comment on PR
-      if: steps.wait.outcome == 'success' && hashFiles('diff_report.txt') != ''
-      uses: thollander/actions-comment-pull-request@24bffb9b452ba05a4f3f77933840a6a841d1b32b
-      with:
-        file-path: diff_report.txt
-        comment-tag: diff_report
-        pr-number: ${{ github.event.number }}
-        github-token: ${{ secrets.GITHUB_TOKEN }}
+        import io
+        import json
+        import os
+        import re
+        import subprocess
+        import zipfile
+        from pathlib import Path
+        from urllib.parse import urlencode
+
+        event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
+        run = event["workflow_run"]
+        head_repo = run.get("head_repository")
+        if not head_repo:
+          raise SystemExit(0)
+
+        repo = f'repos/{event["repository"]["full_name"]}'
+        run_api = f'{repo}/actions/runs/{run["id"]}'
+        run_link = f'[Tests run]({run["html_url"]})'
+        marker = '<!-- thollander/actions-comment-pull-request "diff_report" -->'
+        revision = (run["run_number"], run["run_attempt"])
+
+        def api(path, *args):
+          return subprocess.check_output(["gh", "api", path, *args])
+
+        def pages(path, key=None):
+          for page in json.loads(api(path, "--paginate", "--slurp")):
+            yield from page[key] if key else page
+
+        def matches_run(pr):
+          head = pr["head"]
+          return (pr["state"] == "open" and pr["base"]["repo"]["id"] == event["repository"]["id"]
+                  and (head.get("repo") or {}).get("id") == head_repo["id"]
+                  and head["ref"] == run["head_branch"] and head["sha"] == run["head_sha"])
+
+        numbers = {pr["number"] for pr in run.get("pull_requests", [])}
+        if not numbers:
+          # GitHub omits pull_requests for forks. Match the live head and skip ambiguous branches.
+          query = urlencode({"state": "open", "head": f'{head_repo["owner"]["login"]}:{run["head_branch"]}'})
+          numbers = {pr["number"] for pr in pages(f"{repo}/pulls?{query}") if matches_run(pr)}
+        if len(numbers) != 1:
+          raise SystemExit(0)
+        number = numbers.pop()
+        pr_api = f"{repo}/pulls/{number}"
+        if not matches_run(json.loads(api(pr_api))):
+          raise SystemExit(0)
+
+        # A partial re-run can retain artifacts from an earlier attempt. Only publish this attempt's replay.
+        jobs = pages(f'{run_api}/attempts/{run["run_attempt"]}/jobs', "jobs")
+        replay = next((job for job in jobs if job["name"] == "process replay"), None)
+        if not replay or not replay["started_at"] or not replay["completed_at"]:
+          raise SystemExit(0)
+        query = urlencode({"name": f"diff_report_{number}"})
+        artifacts = [
+          artifact for artifact in pages(f"{run_api}/artifacts?{query}", "artifacts")
+          if not artifact["expired"] and replay["started_at"] <= artifact["created_at"] <= replay["completed_at"]
+        ]
+        if len(artifacts) != 1:
+          raise SystemExit(0)
+        artifact, = artifacts
+
+        # Read a single bounded text member in memory. PR artifacts never run or write to the workspace.
+        max_chars = 60_000
+        report = "The replay diff is too large for a PR comment. Download it from the tests run."
+        if artifact["size_in_bytes"] <= 4 * max_chars:
+          try:
+            payload = api(f'{repo}/actions/artifacts/{artifact["id"]}/zip')
+            with zipfile.ZipFile(io.BytesIO(payload)) as archive:
+              info = archive.getinfo("diff_report.txt")
+              if info.file_size <= 4 * max_chars:
+                text = archive.read(info).decode("utf-8").strip().replace("@", "@\u200b")
+                if not text:
+                  raise SystemExit(0)
+                if len(text) <= max_chars:
+                  report = text
+          except (KeyError, RuntimeError, UnicodeError, zipfile.BadZipFile):
+            raise SystemExit(0)
+
+        comments_api = f"{repo}/issues/{number}/comments"
+        comments = pages(comments_api)
+        existing = next((comment for comment in comments
+                         if (comment.get("user") or {}).get("login") == "github-actions[bot]"
+                         and marker in comment["body"]), None)
+        if existing:
+          previous = re.match(r'<!-- replay-run:(\d+):(\d+) -->', existing["body"])
+          if previous and tuple(map(int, previous.groups())) > revision:
+            raise SystemExit(0)
+
+        # A push may have arrived while reading the report or loading comments.
+        if not matches_run(json.loads(api(pr_api))):
+          raise SystemExit(0)
+        body = f"<!-- replay-run:{revision[0]}:{revision[1]} -->\n{marker}\n{report}\n\n{run_link}"
+        if not existing:
+          api(comments_api, "--method", "POST", "-f", f"body={body}")
+        elif existing["body"] != body:
+          api(f'{repo}/issues/comments/{existing["id"]}', "--method", "PATCH", "-f", f"body={body}")

@@ -524,6 +524,35 @@ struct GpsLocationSP @0xcb9fd56c7057593a {
 struct ModelDataV2BP @0xc2243c65e0340384 {
   acceleratorState @0 :AcceleratorState;  # jetlink.openpilot STATES; none with the link off or no usable JetLink
   handovers @1 :UInt32;  # swaps and hand-backs since this modeld started: each step is a change of driving model
+  # while the big model drives (valid false otherwise): the host's health from its last answer that carried it, about
+  # once a second, and the link's numbers for the last frame
+  host @2 :HostTelemetry;
+  link @3 :LinkStats;
+
+  # JetLink's server telemetry (a Jetson's TegraTelemetry); a field the host does not send stays 0
+  struct HostTelemetry {
+    valid @0 :Bool;
+    tempC @1 :Float32;         # junction (tj) or GPU zone
+    memoryTempC @2 :Float32;   # SoC or CPU zone
+    powerW @3 :Float32;        # the board's input
+    powerLimitW @4 :Float32;   # the power mode's budget
+    supplyMv @5 :UInt32;
+    supplyMa @6 :UInt32;
+    gpuLoadPct @7 :UInt8;
+    gpuClockMhz @8 :UInt32;
+    fanRpm @9 :UInt32;
+  }
+
+  # the frame as the server timed it, and the link's counts since the big model took over
+  struct LinkStats {
+    valid @0 :Bool;
+    serverGpuMs @1 :Float32;
+    serverQueueMs @2 :Float32;
+    serverTotalMs @3 :Float32;  # excludes USB
+    heldFrames @4 :UInt32;      # late replies: the previous output published again
+    overFrames @5 :UInt32;      # frames past the 50 ms budget
+    framesLost @6 :UInt32;      # frames sent and never answered
+  }
 
   # zoompilot's ModelDataV2ZP.AcceleratorState ordinals, so one reader serves both forks' logs
   enum AcceleratorState {
@@ -666,6 +695,7 @@ struct CarStateBP @0xb057204d7deadf3f {
   hybridBattery @1 :HybridBattery;
   brakeLightStatus @2 :BrakeLightStatus;
   gps @3 :Gps;
+  parkAid @4 :ParkAid;
 
   # Ford APIM GPS; ubloxd's fallback when the u-blox has no fix
   struct Gps {
@@ -709,6 +739,19 @@ struct CarStateBP @0xb057204d7deadf3f {
   struct BrakeLightStatus {
     dataAvailable @0 :Bool;
     brakeLightsOn @1 :Bool;
+  }
+
+  # Ford park aid (camera bus ParkAid_Aud_Warn_Stat/Stat2). Each zone is a step, not a distance: 15 clear,
+  # lower closer, 0 off. Zones run left to right as seen from the driver's seat: corner, center, center, corner.
+  struct ParkAid {
+    dataAvailable @0 :Bool;     # both park aid frames arrived in the last second
+    frontStatus @1 :UInt8;      # the module's: 0 disabled, 1 enabled, 3 faulted
+    rearStatus @2 :UInt8;
+    frontZones @3 :List(UInt8);
+    rearZones @4 :List(UInt8);
+    frontChime @5 :UInt8;       # the chime step the module asks for, 0 none
+    rearChime @6 :UInt8;
+    fault @7 :UInt8;            # PrkAid_D_Falt: 0 no fault
   }
 }
 

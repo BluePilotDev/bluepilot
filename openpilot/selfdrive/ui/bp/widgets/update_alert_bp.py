@@ -22,6 +22,7 @@ from openpilot.selfdrive.ui.bp.lib import home_cards as hc
 from openpilot.selfdrive.ui.bp.lib import update_notes as un
 from openpilot.selfdrive.ui.bp.lib.driving_models_draw import fit, tint
 from openpilot.selfdrive.ui.bp.lib.updater_reader import os_version
+from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.selfdrive.ui.widgets.offroad_alerts import UpdateAlert
 from openpilot.system.ui.lib.application import gui_app, FontWeight, FONT_SCALE, MousePos
 from openpilot.system.ui.lib.text_measure import measure_text_cached
@@ -121,7 +122,7 @@ class UpdateAlertBP(UpdateAlert):
     self.cur_root = BASEDIR
     self.agnos_running: str | None = None    # None: the device's (the frame tests set one)
     self._install_btn = self._child(_Button("Reboot and Update", primary=True))
-    self._install_btn.set_click_callback(HARDWARE.reboot)
+    self._install_btn.set_click_callback(self._install_update)
     self._later_btn = self._child(_Button("Later", primary=False))
 
     self._new_description = ""
@@ -138,6 +139,10 @@ class UpdateAlertBP(UpdateAlert):
     self._content_h = 0.0
 
   # -- state ---------------------------------------------------------------------------------------------------------
+
+  def _install_update(self) -> None:
+    if ui_state.is_offroad() and self.params.get_bool("UpdateAvailable"):
+      HARDWARE.reboot()
 
   def set_dismiss_callback(self, callback):
     super().set_dismiss_callback(callback)

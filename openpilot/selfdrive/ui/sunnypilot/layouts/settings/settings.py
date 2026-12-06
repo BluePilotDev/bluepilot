@@ -27,9 +27,13 @@ from openpilot.selfdrive.ui.sunnypilot.layouts.settings.visuals import VisualsLa
 # BluePilot: settings panel imports
 from openpilot.common.bluepilot import is_bluepilot
 if is_bluepilot():
+  from openpilot.selfdrive.ui.bp.lib.bp_icon import BP_ICON
   from openpilot.selfdrive.ui.bp.layouts.settings.bluepilot import BluePilotLayout
   from openpilot.selfdrive.ui.bp.layouts.settings.software_bp import SoftwareLayoutBP
   from openpilot.selfdrive.ui.bp.layouts.settings.bp_web_panel import BPWebPanel
+  # BluePilot: external GPU settings
+  from openpilot.selfdrive.ui.bp.layouts.settings.big_model import BigModelLayout
+  # End BluePilot
 from openpilot.system.ui.lib.application import gui_app, MousePos
 from openpilot.system.ui.lib.multilang import tr_noop
 from openpilot.system.ui.lib.text_measure import measure_text_cached
@@ -37,6 +41,12 @@ from openpilot.system.ui.lib.wifi_manager import WifiManager
 from openpilot.system.ui.sunnypilot.lib.styles import style
 from openpilot.system.ui.widgets import Widget
 from openpilot.system.ui.widgets.scroller_tici import Scroller
+
+# BluePilot: reveal the selected navigation row when a sidebar shortcut opens Settings
+if is_bluepilot():
+  from openpilot.selfdrive.ui.bp.widgets.settings_nav_scroller_bp import SettingsNavScrollerBP
+  Scroller = SettingsNavScrollerBP
+# End BluePilot
 
 # from openpilot.selfdrive.ui.sunnypilot.layouts.settings.navigation import NavigationLayout
 
@@ -56,7 +66,7 @@ PanelType = IntEnum(
     "NAVIGATION",
     "TRIPS",
     "VEHICLE",
-  ] + (["BLUEPILOT", "BP_PORTAL"] if is_bluepilot() else []),  # BluePilot: settings panels
+  ] + (["BLUEPILOT", "BP_PORTAL", "BIG_MODEL"] if is_bluepilot() else []),  # BluePilot: settings panels
   start=0,
 )
 OP.PanelType = PanelType  # type: ignore[assignment] # ty: ignore[invalid-assignment]
@@ -132,10 +142,18 @@ class SettingsLayoutSP(OP.SettingsLayout):
       PanelType.VEHICLE: PanelInfo(tr_noop("Vehicle"), VehicleLayout(), icon="../../sunnypilot/selfdrive/assets/offroad/icon_vehicle.png"),
       PanelType.FIREHOSE: PanelInfo(tr_noop("Firehose"), FirehoseLayout(), icon="../../sunnypilot/selfdrive/assets/offroad/icon_firehose.png"),
       PanelType.DEVELOPER: PanelInfo(tr_noop("Developer"), DeveloperLayoutSP(), icon="icons/shell.png"),
-      # BluePilot: settings and portal panels
-      **(({PanelType.BLUEPILOT: PanelInfo(tr_noop("BluePilot"), BluePilotLayout(), icon="icons/chffr_wheel.png"),
+      # BluePilot: Big Model (JetLink, chestnut), settings and portal panels
+      **(({PanelType.BIG_MODEL: PanelInfo(tr_noop("Big Model"), BigModelLayout(),
+                                          icon="../../../bluepilot/assets/offroad/icon_big_model.png"),
+           PanelType.BLUEPILOT: PanelInfo(tr_noop("BluePilot"), BluePilotLayout(), icon=BP_ICON),
            PanelType.BP_PORTAL: PanelInfo(tr_noop("BP Portal"), BPWebPanel(), icon="icons/network.png")}) if is_bluepilot() else {}),
     }
+    # BluePilot: the Big Model panel's SELECT opens the Models panel's big-model picker
+    if is_bluepilot():
+      big_model, models = self._panels[PanelType.BIG_MODEL].instance, self._panels[PanelType.MODELS].instance
+      if isinstance(big_model, BigModelLayout) and isinstance(models, ModelsLayout):
+        big_model.set_pick_model_callback(lambda: models._open_source_dialog("chestnut"))
+    # End BluePilot
 
     # BluePilot: use the Software panel that renders the updater's progress and history.
     if is_bluepilot():
@@ -212,3 +230,8 @@ class SettingsLayoutSP(OP.SettingsLayout):
     super().show_event()
     self._panels[self._current_panel].instance.show_event()
     self._sidebar_scroller.show_event()
+    # BluePilot: schedule the reveal after the scroller resets, using the first frame's viewport
+    if is_bluepilot() and self._current_panel.name == "BIG_MODEL" and isinstance(self._sidebar_scroller, SettingsNavScrollerBP):
+      row_index = list(self._panels).index(self._current_panel)
+      self._sidebar_scroller.reveal_row_on_next_frame((row_index + 1) * OP.NAV_BTN_HEIGHT)
+    # End BluePilot

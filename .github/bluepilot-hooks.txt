@@ -8,7 +8,9 @@
 .gitignore                                                                             # local agent docs and tools
 .gitmodules                                                                            # JetLink submodule (jetlink_repo)
 README.md                                                                              # BluePilot's README
+docs/AI_POLICY.md                                                                      # BluePilot model, disclosure, and review requirements
 docs/CONTRIBUTING.md                                                                   # BluePilot's contributing guide
+docs/SAFETY.md                                                                         # BluePilot driving change validation
 launch_chffrplus.sh                                                                    # boot logo
 launch_env.sh                                                                          # connect backend (comma / Konik / offline)
 opendbc_repo                                                                           # points at ford-op/opendbc bp-full (BluePilot's Ford car code), not bp-opendbc
@@ -27,7 +29,7 @@ openpilot/selfdrive/selfdrived/selfdrived.py                                    
 openpilot/selfdrive/ui/layouts/main.py                                                 # BluePilot sidebar (debug, network, BluePilot settings buttons), home, onroad view, debug panel; Driving Models card opens Models
 openpilot/selfdrive/ui/mici/layouts/main.py                                            # BluePilot home and onroad view; Driving Models page right of home while a big model is in play (comma four)
 openpilot/selfdrive/ui/mici/layouts/settings/device/prime.py                           # pairing on the selected connect backend
-openpilot/selfdrive/ui/sunnypilot/layouts/settings/settings.py                         # BluePilot and portal settings panels
+openpilot/selfdrive/ui/sunnypilot/layouts/settings/settings.py                         # BluePilot, Big Model and portal settings panels
 openpilot/selfdrive/ui/sunnypilot/layouts/settings/vehicle/__init__.py                 # BluePilot platform selector
 openpilot/selfdrive/ui/sunnypilot/mici/layouts/settings.py                             # BluePilot settings button; Models panel shared with the Driving Models page (comma four)
 openpilot/selfdrive/ui/sunnypilot/model_info.py                                        # JetLink's default big model in the pickers

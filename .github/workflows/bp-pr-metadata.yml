@@ -3,7 +3,7 @@ name: BluePilot PR metadata
 on:
   pull_request_target:
     branches: [bp-dev]
-    types: [opened, reopened, synchronize, edited, milestoned, demilestoned, ready_for_review, closed]
+    types: [opened, reopened, synchronize, edited, milestoned, demilestoned, ready_for_review, converted_to_draft, closed]
   issues:
     types: [edited, milestoned, demilestoned, deleted, transferred]
   milestone:
@@ -39,7 +39,7 @@ jobs:
         ref: ${{ github.sha }}
         sparse-checkout: .github
         persist-credentials: false
-    - name: Validate live issue and milestone metadata
+    - name: Validate live PR metadata
       env:
         GH_TOKEN: ${{ github.token }}
         PR_NUMBER: ${{ (github.event.action != 'closed' && github.event.pull_request.number) || inputs.pr_number }}

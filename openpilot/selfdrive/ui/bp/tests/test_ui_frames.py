@@ -17,6 +17,7 @@ import unittest
 CHILD = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ui_frames_child.py")
 NO_WINDOW = 77
 UPDATER_STATES = 10
+SOFTWARE_HISTORY = 3  # the 3X Software panel's Refresh, and its full history full and empty (draw_tici_software_history)
 
 
 def run_family(family: str) -> tuple[int, str]:
@@ -62,25 +63,32 @@ class TestUiFrames(unittest.TestCase):
 
   # theme pack cases: one per folder in openpilot/selfdrive/assets/bp_themes (11), plus any user packs in /data/bp_themes
   def test_tici_onroad(self):
-    # onroad_cases: 9 3X-only + 21 shared + 11 theme packs; vision overlay motion, main layout, controls debug panel
-    self._check("tici", "onroad/", 9 + 21 + 11 + 3)
+    # onroad_cases: 35 3X-only + 21 shared + 11 theme packs; vision overlay motion, main layout, controls debug panel
+    self._check("tici", "onroad/", 35 + 21 + 11 + 3)
 
   def test_tici_settings(self):
-    # one per settings panel (15 sunnypilot + BLUEPILOT + BP_PORTAL), radar overlay size, Lanefull locked
-    self._check("tici", "settings/", 17 + 1 + 1 + UPDATER_STATES)
+    # One per settings panel, radar overlay size, Lanefull locked, Big Model states, and the Software panel states and history.
+    self._check("tici", "settings/", 18 + 1 + 1 + 18 + UPDATER_STATES + SOFTWARE_HISTORY)
+
+  def test_tici_big_model_panel_drawn_in_each_state(self):
+    self._check("tici", "settings/big model, ", 18)
 
   def test_mici_onroad(self):
     # onroad_cases: 20 comma four-only + 21 shared + 11 theme packs; main layout
     self._check("mici", "onroad/", 20 + 21 + 11 + 1)
 
   def test_mici_settings(self):
-    self._check("mici", "settings/", 100 + 1 + UPDATER_STATES)
+    self._check("mici", "settings/", 101 + 9 + 1 + UPDATER_STATES)
 
   def test_software_panels_and_home_card(self):
     self._check("tici", "settings/software panel, ", UPDATER_STATES)
+    self._check("tici", "settings/software history, ", SOFTWARE_HISTORY)
     self._check("mici", "settings/software mici, ", 1 + UPDATER_STATES)
     self._check("tici", "home/software", 8 + UPDATER_STATES)
-    self._check("tici", "home/cards", 2)
+    self._check("tici", "home/cards", 2 + 1)  # paired, unpaired, and a tap on the Software card opening the panel
+
+  def test_mici_jetson_stats_drawn_in_each_state(self):
+    self._check("mici", "settings/jetson stats, ", 9)
 
   def test_mici_home_pages(self):
     # the page order, the Driving Models page in each state, the page gone while in view, its tap
@@ -89,10 +97,13 @@ class TestUiFrames(unittest.TestCase):
   def test_tici_driving_models_card(self):
     self._check("tici", "home/driving models", 2 * 6)
 
+  def test_tici_drive_stats_card(self):
+    self._check("tici", "home/drive stats", 2)
+
   def test_tici_update_view(self):
     # a release (each of its three tabs), a dev build (BluePilot and SP tabs), a build it can't read, while it reads,
-    # and the home opening it
-    self._check("tici", "home/update view", 3 + 2 + 1 + 1 + 1)
+    # the home opening it, and install availability on tap
+    self._check("tici", "home/update view", 3 + 2 + 1 + 1 + 1 + 1)
 
   def test_tici_bluepilot_settings_page_drawn_with_sections_open(self):
     calls = self._results("tici")["settings/BLUEPILOT"]["calls"]

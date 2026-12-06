@@ -12,7 +12,8 @@ from bluepilot.backend.params import params_manager
 
 
 def backup_keys_in_header():
-  return sorted(key for key, flags in params_manager._load_param_attributes_cache().items() if "BACKUP" in flags)
+  return sorted(key for key, flags in params_manager._load_param_attributes_cache().items()
+                if "BACKUP" in flags and key not in params_manager.NOT_BACKED_UP)
 
 
 def non_default_value(params, key):
@@ -126,6 +127,37 @@ class TestRestoreRules(ParamsTestCase):
     restored = self.params.get("custom_path_offset_curv")
     self.assertEqual(restored, 2.0)
     self.assertIs(type(restored), float)
+
+  def test_model_caches_are_neither_exported_nor_restored(self):
+    # the model downloader trusts the URLs and hashes in these caches, so a backup must not supply them
+    caches = ("ModelManager_ModelsCache", "ModelManager_ModelsCache_Chestnut")
+    for key in caches:
+      self.assertTrue("BACKUP" in params_manager._load_param_attributes_cache()[key], key)
+      self.params.put(key, {"bundles": []}, block=True)
+    self.assertFalse(set(caches) & set(params_manager.export_backup_params(self.params)))
+    for key in caches:
+      self.params.remove(key)
+    backup = {key: json.dumps({"bundles": [{"url": "https://example.invalid/model"}]}) for key in caches}
+    result = params_manager.restore_backup_params(backup, self.params, onroad=False)
+    self.assertEqual(sorted(result["skipped"]), sorted(caches))
+    for key in caches:
+      self.assertIsNone(self.params.get(key))
+
+  def test_a_write_that_does_not_land_is_reported_failed(self):
+    # Params.put drops the native write's error (a full disk, say): a restored value is read back
+    with mock.patch.object(self.params, "put"):  # the write goes nowhere
+      result = params_manager.restore_backup_params({"IsMetric": True}, self.params, onroad=False)
+    self.assertEqual(result["restored"], [])
+    self.assertEqual([f["param"] for f in result["failed"]], ["IsMetric"])
+    self.assertFalse(result["success"])
+
+
+class TestOnroadStateIsReadOnly(ParamsTestCase):
+  def test_the_portal_cannot_write_isoffroad(self):
+    # the portal's onroad lockout (restore included) reads IsOffroad, which only the manager may set
+    result = params_manager.set_param_value("IsOffroad", True, self.params)
+    self.assertFalse(result["success"])
+    self.assertIsNone(self.params.get("IsOffroad"))
 
 
 class TestCategory(unittest.TestCase):
