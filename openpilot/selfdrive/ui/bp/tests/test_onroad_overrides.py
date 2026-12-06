@@ -81,6 +81,26 @@ class TestOnroadOverrides(OpenpilotTestCase):
       renderer._render(RECT)
     draw_path.assert_called_once_with()
 
+  def test_scene_path_colors_with_the_far_path_doubling_back(self):
+    from openpilot.selfdrive.ui.bp.onroad.model_renderer_bp import ModelRendererBP
+    renderer = self._plain_model_renderer(ModelRendererBP)
+    x = np.array([0.0, 10.0, 20.0, 30.0, 25.0], dtype=np.float32)
+    renderer._path.raw_points = np.column_stack((x, np.zeros_like(x), np.zeros_like(x)))
+    acceleration = np.array([-2.0, -2.0, -2.0, 1.0, 1.0], dtype=np.float32)
+    renderer._acceleration_x = acceleration
+    projected = renderer._path.projected_points
+    sampled = []
+
+    with mock.patch.object(renderer, "_update_path_gradient", side_effect=lambda: sampled.append(renderer._acceleration_x.copy())), \
+         mock.patch.object(renderer, "_draw_path") as draw_path:
+      renderer._paint_scene_path(np.zeros((4, 2), np.float32), np.array([5.0, 15.0, 5.0, 15.0], np.float32))
+
+    draw_path.assert_called_once_with()
+    self.assertEqual(len(sampled), 1)
+    np.testing.assert_allclose(sampled[0], [-2.0, -2.0, -2.0, -2.0])
+    self.assertIs(renderer._acceleration_x, acceleration)
+    self.assertIs(renderer._path.projected_points, projected)
+
   def test_tici_path_narrows_while_lateral_is_inactive(self):
     # upstream's _render sets the path's half width each frame (0.9 m steering, 0.4 m not)
     from openpilot.selfdrive.ui.bp.onroad.model_renderer_bp import ModelRendererBP
