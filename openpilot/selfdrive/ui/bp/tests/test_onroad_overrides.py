@@ -312,6 +312,24 @@ class TestOnroadOverrides(OpenpilotTestCase):
     # openpilot unavailable: upstream keeps the last bar and fades it out, though radar still has the lead
     self.assertEqual(self._lead_sprites(renderer, theme, _lead_frame(available=False)), [])
 
+  def test_mici_rad_racer_ego_car_sits_on_the_road_at_its_own_row(self):
+    renderer, theme = self._mici_rad_racer()
+    # a path 0.1 m left of the camera (Camera Offset, say) that starts 1 m out: its nearest point projects ~500 px
+    # below the 240 px screen, where the 0.1 m reads as 50 px
+    renderer._path.raw_points = np.array([[x, 0.1, 0.0] for x in (1, 2, 3, *range(5, 101, 5))], dtype=np.float32)
+    rect = rl.Rectangle(0, 0, 536, 240)
+    renderer._clip_region = rl.Rectangle(-500, -500, 536 + 1000, 240 + 1000)
+    renderer._path.projected_points = renderer._map_line_to_polygon(
+      renderer._path.raw_points, 0.9, ROAD_Z, len(renderer._path.raw_points) - 1, 100.0, allow_invert=False)
+    with mock.patch.object(self.ui_state, "sm", _lead_frame(present=False)), \
+         mock.patch.object(rl, "draw_texture_pro") as draw:
+      theme.render_foreground(rect, renderer, rect.height - 4)
+    (dst,) = [args[2] for args, _ in draw.call_args_list if args[0] is theme._ego_tex]
+    # the car's bottom row (240 - 4 - 2) is 500 * 1.2 / (234 - 120) m out; there the path is 500 * 0.1 / that left
+    distance = 500.0 * ROAD_Z / (dst.y + dst.height - 120.0)
+    self.assertAlmostEqual(dst.y + dst.height, 234.0, places=3)
+    self.assertAlmostEqual(dst.x + dst.width / 2, 268.0 - 500.0 * 0.1 / distance, places=2)
+
   def _mici_bars_drawn(self, rad_racer):
     renderer, theme = self._mici_rad_racer()
     self._lead_sprites(renderer, theme, _lead_frame())  # gives lead one a bar
