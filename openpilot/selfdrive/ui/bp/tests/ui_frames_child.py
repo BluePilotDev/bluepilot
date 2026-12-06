@@ -1084,6 +1084,61 @@ def draw_home_software(layout, draw, attempt) -> None:
         home._model_info.__dict__.pop("_render", None)
     attempt(f"home/cards, {name}", home_run)
 
+  def tap_opens_software_panel():
+    """A tap on the Software card, off its button, opens the Software panel; one on the button does not."""
+    import subprocess
+    from openpilot.selfdrive.ui.layouts.home import HomeLayoutState
+    from openpilot.selfdrive.ui.layouts.main import MainState, PanelType
+    from openpilot.system.ui.lib.application import gui_app, MouseEvent, MousePos
+    home, settings = layout._home_layout, layout._layouts[MainState.SETTINGS]
+    real = ui_state.prime_state.prime_type
+    calls = []
+    real_pkill = subprocess.run
+
+    def tap(x: float, y: float) -> None:
+      """Press, then release a frame later, as a finger does."""
+      for pressed in (True, False):
+        gui_app.mouse_events.append(MouseEvent(MousePos(x, y), 0, pressed, not pressed, pressed, time.monotonic()))
+        try:
+          draw(layout, 1)
+        finally:
+          gui_app.mouse_events.clear()
+      draw(layout, 2)  # and the frames after it: the panel stays open
+
+    def at_home() -> None:
+      layout.open_settings(PanelType.DEVICE)
+      layout._set_current_layout(MainState.HOME)
+      home._set_state(HomeLayoutState.HOME)
+      draw(layout, 3)
+      if layout._current_mode != MainState.HOME or home.current_state != HomeLayoutState.HOME:
+        raise AssertionError(f"not on the home: {layout._current_mode!r} {home.current_state!r}")
+
+    try:
+      ui_state.prime_state.prime_type = PrimeType.NONE
+      for k in keys:
+        params.remove(k)
+      at_home()
+      card, button = home._software.rect, home._software._button_rect
+      if card.height == 0 or button.height == 0:
+        raise AssertionError(f"the card ({card}) or its button ({button}) was not drawn")
+      tap(card.x + card.width / 2, card.y + (button.y - card.y) / 2)  # the card's facts, above its button
+      if layout._current_mode != MainState.SETTINGS or settings._current_panel != PanelType.SOFTWARE:
+        raise AssertionError(f"a tap on the card shows {layout._current_mode!r}, panel {settings._current_panel!r}")
+
+      at_home()
+      subprocess.run = lambda *a, **k: calls.append(a)  # the button's SIGUSR1 to updated
+      tap(button.x + button.width / 2, button.y + button.height / 2)
+      if layout._current_mode != MainState.HOME:
+        raise AssertionError(f"a tap on the button left the home for {layout._current_mode!r}")
+      if not calls:
+        raise AssertionError("a tap on the button did not ask updated to check")
+    finally:
+      subprocess.run = real_pkill
+      ui_state.prime_state.prime_type = real
+      layout.open_settings(PanelType.DEVICE)
+      layout._set_current_layout(MainState.HOME)
+  attempt("home/cards, Software card tap opens the Software panel", tap_opens_software_panel)
+
 
 # BluePilot's updater status (bluepilot/system/updated/status.py) in each state the Software card and panels show:
 # (the status's fields, the stock updater params, managerState's word on the updater, the history written)

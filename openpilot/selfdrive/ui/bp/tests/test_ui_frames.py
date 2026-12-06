@@ -80,7 +80,7 @@ class TestUiFrames(unittest.TestCase):
     self._check("tici", "settings/software panel, ", UPDATER_STATES)
     self._check("mici", "settings/software mici, ", 1 + UPDATER_STATES)
     self._check("tici", "home/software", 8 + UPDATER_STATES)
-    self._check("tici", "home/cards", 2)
+    self._check("tici", "home/cards", 2 + 1)  # paired, unpaired, and a tap on the Software card opening the panel
 
   def test_mici_jetson_stats_drawn_in_each_state(self):
     self._check("mici", "settings/jetson stats, ", 9)
