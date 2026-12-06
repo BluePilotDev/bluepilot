@@ -29,6 +29,7 @@ from openpilot.common.bluepilot import is_bluepilot
 if is_bluepilot():
   from openpilot.selfdrive.ui.bp.lib.bp_icon import BP_ICON
   from openpilot.selfdrive.ui.bp.layouts.settings.bluepilot import BluePilotLayout
+  from openpilot.selfdrive.ui.bp.layouts.settings.software_bp import SoftwareLayoutBP
   from openpilot.selfdrive.ui.bp.layouts.settings.bp_web_panel import BPWebPanel
   # BluePilot: external GPU settings
   from openpilot.selfdrive.ui.bp.layouts.settings.big_model import BigModelLayout
@@ -152,6 +153,11 @@ class SettingsLayoutSP(OP.SettingsLayout):
       big_model, models = self._panels[PanelType.BIG_MODEL].instance, self._panels[PanelType.MODELS].instance
       if isinstance(big_model, BigModelLayout) and isinstance(models, ModelsLayout):
         big_model.set_pick_model_callback(lambda: models._open_source_dialog("chestnut"))
+    # End BluePilot
+
+    # BluePilot: use the Software panel that renders the updater's progress and history.
+    if is_bluepilot():
+      self._panels[PanelType.SOFTWARE].instance = SoftwareLayoutBP()
     # End BluePilot
 
   def _draw_sidebar(self, rect: rl.Rectangle):

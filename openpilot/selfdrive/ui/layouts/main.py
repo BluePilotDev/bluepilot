@@ -97,6 +97,10 @@ class MainLayout(Widget):
     if is_bluepilot() and hasattr(self._home_layout, 'set_model_settings_callback'):
       # ty: HomeLayout is HomeLayoutBP here, which ty can't see; MODELS by name as above
       self._home_layout.set_model_settings_callback(lambda: self.open_settings(PanelType["MODELS"]))  # ty: ignore[not-callable]
+    # BluePilot: the home Software card opens the Software panel.
+    if is_bluepilot() and hasattr(self._home_layout, 'set_software_settings_callback'):
+      self._home_layout.set_software_settings_callback(lambda: self.open_settings(PanelType.SOFTWARE))  # ty: ignore[not-callable]
+    # End BluePilot
     self._settings_layout.set_callbacks(on_close=self._set_mode_for_state)
 
     for layout in (self._layouts[MainState.ONROAD], self._home_body_layout):

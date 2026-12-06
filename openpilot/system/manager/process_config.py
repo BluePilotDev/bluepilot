@@ -216,6 +216,10 @@ if is_bluepilot():
     RestartingPythonProcess(map_ahead_gate.PROCESS, "openpilot.bluepilot.selfdrive.map_ahead.map_aheadd",
                             map_ahead_gate.should_run),
   ]
+
+  # BluePilot: keep updated's manager entry and conditions while publishing BluePilot progress and history.
+  from openpilot.bluepilot.system.updated import process as bp_updated
+  procs = bp_updated.replace(procs)
   # End BluePilot
 
 if os.path.exists("../../sunnypilot/sunnylink/uploader.py"):
