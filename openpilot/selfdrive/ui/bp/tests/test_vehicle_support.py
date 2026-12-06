@@ -106,7 +106,7 @@ class TestSettingsRows(OpenpilotTestCase):
         for item in (layout._show_hands_free_ui, layout._lane_change_cluster):
           self._assert_tici_row(layout._vehicle_header, item, supported)
         reader = layout._module_read_btn
-        self.assertIn(reader, layout._vehicle_header._managed_items)
+        self.assertTrue(reader in layout._vehicle_header._managed_items)
         self.assertEqual(layout._vehicle_header._item_visible.get(id(reader), True), CP is not None)
         self.assertTrue(reader.action_item.enabled)
 
@@ -136,6 +136,6 @@ class TestSettingsRows(OpenpilotTestCase):
           self.assertEqual(item.enabled, supported)
           self.assertEqual(item.value, "" if supported else MICI_NOTE)
         self.assertTrue(panel.car_gps.is_visible)
-        self.assertIn(panel.module_read_btn, panel._scroller._items)
+        self.assertTrue(panel.module_read_btn in panel._scroller._items)
         self.assertEqual(panel.module_read_btn.is_visible, CP is not None)
         self.assertTrue(panel.module_read_btn.enabled)
