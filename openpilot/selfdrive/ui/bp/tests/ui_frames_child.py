@@ -1039,6 +1039,25 @@ def draw_update_view(layout, draw, attempt, snap) -> None:
     f.write(UPDATE_VIEW_CHANGELOG + changelog)
   shutil.copy(os.path.join(BASEDIR, "RELEASES.md"), release)
 
+  # a dev build: a git repo with the installed build's notes and a few commits after it (CI's shallow clone has no
+  # history of its own to read)
+  dev = os.path.join(tmp, "dev")
+  os.makedirs(dev)
+  for name in ("BPVERSION", "BP_CHANGES.json", "CHANGELOG.md", "RELEASES.md"):
+    shutil.copy(os.path.join(BASEDIR, name), dev)
+
+  def git(*args: str) -> str:
+    return subprocess.run(["git", "-c", "user.name=ui frames", "-c", "user.email=ui-frames@localhost", "-c",
+                           "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", *args], cwd=dev, capture_output=True,
+                          text=True, check=True).stdout.strip()
+  git("init", "-q")
+  git("add", "-A")
+  git("commit", "-q", "-m", "installed build")
+  installed = git("rev-parse", "HEAD")
+  for subject in ("[BP 8.0] [UI] Update view: commits first on a dev build", "[BP 8.0] [Docs] Device validation scope",
+                  "[BP 8.0] [Boot] Remove the Adreno EGL link repair"):
+    git("commit", "-q", "--allow-empty", "-m", subject)
+
   def setup(new_root: str, desc: str, commit: str = "", notes: bytes = b""):
     for k in keys:
       params.remove(k)
@@ -1056,13 +1075,12 @@ def draw_update_view(layout, draw, attempt, snap) -> None:
     return view
 
   def cases():
-    head = subprocess.run(["git", "rev-parse", "HEAD~6"], cwd=BASEDIR, capture_output=True, text=True).stdout.strip()
     return {
       "release, BluePilot": (release, "8.0 / bp-current / d41e2a9 / Dec 06", "", b"", BLUEPILOT),
       "release, SP": (release, "8.0 / bp-current / d41e2a9 / Dec 06", "", b"", SP),
       "release, OP": (release, "8.0 / bp-current / d41e2a9 / Dec 06", "", b"", OP),
-      "dev build": (BASEDIR, "8.0 / bp-8.0-tony-dev / 29e908b / Dec 05", head, b"", BLUEPILOT),
-      "dev build, SP": (BASEDIR, "8.0 / bp-8.0-tony-dev / 29e908b / Dec 05", head, b"", SP),
+      "dev build": (dev, "8.0 / bp-8.0-tony-dev / 29e908b / Dec 05", installed, b"", BLUEPILOT),
+      "dev build, SP": (dev, "8.0 / bp-8.0-tony-dev / 29e908b / Dec 05", installed, b"", SP),
       "unreadable build": (os.path.join(tmp, "missing"), "8.0 / bp-current / d41e2a9 / Dec 06", "",
                            parse_markdown(UPDATE_VIEW_CHANGELOG.split("\n\n", 1)[0]).encode(), SP),
     }
@@ -1085,7 +1103,7 @@ def draw_update_view(layout, draw, attempt, snap) -> None:
         if name.startswith("release") and (not n.bp or n.bp[0].version != "8.0.1" or n.agnos_to != "21.0"
                                            or n.sp[0].version != "2026.003.000" or not n.op):
           raise AssertionError(f"release notes read as {n}")
-        if name.startswith("dev build") and (not n.commits or not n.bp or not n.bp[0].installed or not n.sp[0].installed):
+        if name.startswith("dev build") and (n.commits_total != 3 or not n.bp or not n.bp[0].installed or not n.sp[0].installed):
           raise AssertionError(f"dev build read as {n}")
         if name == "unreadable build" and (n.bp or n.op or not n.sp or n.sp[0].version != "2026.003.000"):
           raise AssertionError(f"unreadable build read as {n}")
