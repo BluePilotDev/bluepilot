@@ -1,7 +1,7 @@
 """
 BluePilot: the comma four's Models page with sunnypilot's Camera Offset added.
 
-sunnypilot puts CameraOffset (metres, + moves the model's centre left) on the comma 3X's Models page and on
+sunnypilot puts CameraOffset (meters, + moves the model's center left) on the comma 3X's Models page and on
 sunnylink, but not on the comma four's. Same param, range and condition as the comma 3X
 (selfdrive/ui/sunnypilot/layouts/settings/models.py): shown while a model bundle is active. It moves where the model
 steers: modeld_v2's CameraOffsetHelper shears the model's input transform, re-reading the param about every 3 s.
@@ -11,12 +11,12 @@ from openpilot.selfdrive.ui.bp.mici.widgets.floatbutton import BigParamFloatCont
 from openpilot.selfdrive.ui.ui_state import ui_state
 
 CAMERA_OFFSET_PARAM = "CameraOffset"
-CAMERA_OFFSET_RANGE = (-0.35, 0.35)  # metres, as the comma 3X's control (-35..35 cm) and sunnylink
+CAMERA_OFFSET_RANGE = (-0.35, 0.35)  # meters, as the comma 3X's control (-35..35 cm) and sunnylink
 CAMERA_OFFSET_STEP = 0.01
 
 
 def format_camera_offset(value: float) -> str:
-  """The value as the comma 3X's description puts it: + moves the model's centre left, - right."""
+  """The value as the comma 3X's description puts it: + moves the model's center left, - right."""
   if round(value, 2) == 0:
     return "0.00 m"
   return f"{abs(value):.2f} m {'left' if value > 0 else 'right'}"
