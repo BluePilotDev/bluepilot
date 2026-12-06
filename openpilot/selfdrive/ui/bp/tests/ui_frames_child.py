@@ -102,6 +102,12 @@ COUNTED = {
     # the power-flow gauge's two drawings (its _render runs every frame and returns early when the gauge is off)
     ("openpilot.selfdrive.ui.bp.mici.onroad.powerflow_gauge", "MiciPowerflowGauge", "draw_vertical_gauge"),
     ("openpilot.selfdrive.ui.bp.mici.onroad.powerflow_gauge", "MiciPowerflowGauge", "draw_circular_gauge"),
+    ("openpilot.selfdrive.ui.bp.mici.onroad.dashboard_mici", "DashboardMici", "_draw_long"),
+    ("openpilot.selfdrive.ui.bp.mici.onroad.dashboard_mici", "DashboardMici", "_draw_wheel"),
+    ("openpilot.selfdrive.ui.bp.mici.onroad.dashboard_mici", "DashboardMici", "_draw_info"),
+    ("openpilot.selfdrive.ui.bp.mici.onroad.dashboard_mici", "DashboardMici", "_draw_egpu"),
+    ("openpilot.selfdrive.ui.bp.mici.onroad.dashboard_mici", "DashboardMici", "_draw_follow"),
+    ("openpilot.selfdrive.ui.bp.mici.onroad.dashboard_mici", "TargetWheelAngle", "update"),
   ],
 }
 
@@ -256,6 +262,22 @@ def onroad_cases(family: str, theme_packs: list[str]) -> list[tuple[str, dict, d
     renders = {1: "_render_lead_speed", 2: "_render_current_speed", 3: "_render_lead_dist", 4: "_render_lead_time"}
     for value, method in renders.items():
       cases.append((f"complication {value}", {"mici_complication": value}, {}, model + hud + [f"MiciComplication.{method}"]))
+    # the Dashboard theme: an instrument panel in place of the road view, the model and the HUD
+    dash = ["DashboardMici._draw_long", "DashboardMici._draw_wheel", "DashboardMici._draw_info", "TargetWheelAngle.update",
+            "!ModelRendererBP._draw_lane_lines", "!MiciHudRendererBP._draw_steering_wheel", "!long indicator drawn"]
+    cases += [
+      # follow distance only in the external GPU's place when there is none
+      ("dashboard", {"BPThemePack": "dashboard"}, {}, dash + ["DashboardMici._draw_follow", "!DashboardMici._draw_egpu"]),
+      ("dashboard, openpilot long", {"BPThemePack": "dashboard"}, {"op_long": True}, dash),
+      ("dashboard, disengaged", {"BPThemePack": "dashboard"}, {"engaged": False}, dash),
+      ("dashboard, MADS", {"BPThemePack": "dashboard"}, {"engaged": False, "mads": True}, dash),
+      ("dashboard, auto seasonal", {"BPThemePack": "dashboard", "BPThemeAutoSeasonal": True}, {}, dash),
+      ("dashboard, blind spot", {"BPThemePack": "dashboard", "BlindSpot": True, "ShowBlindspotOverlay": True},
+       {"blind_spot": True}, dash + ["BlindspotRendererMixin._draw_blindspot_screen_edges"]),
+      ("dashboard, chestnut", {"BPThemePack": "dashboard"}, {"chestnut": True},
+       dash + ["EgpuBadgeBP.draw", "DashboardMici._draw_egpu", "!DashboardMici._draw_follow"]),
+      ("dashboard, not started", {"BPThemePack": "dashboard"}, {"started": False}, ["!DashboardMici._draw_long"]),
+    ]
   cases += [
     ("rad racer", {"BPThemePack": "rad_racer"}, {}, ["RadRacerTheme.render_background", "RadRacerTheme.render_foreground"]),
     ("rad racer, openpilot long", {"BPThemePack": "rad_racer"}, {"op_long": True},

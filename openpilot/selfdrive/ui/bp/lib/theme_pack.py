@@ -9,7 +9,8 @@ A theme pack is a directory of plain assets — no code:
 Packs are discovered in BUNDLED_DIR (shipped with the repo) and USER_DIR (device-local,
 drop packs in over SSH). Selection is the BPThemePack string param holding the pack's
 directory name; empty/missing/unknown means no theme pack, and the special value
-RAD_RACER selects the built-in 8-Bit Racer code theme instead of a pack.
+RAD_RACER selects the built-in 8-Bit Racer code theme instead of a pack, and DASHBOARD
+the comma four's instrument-panel layout (no camera; see mici/onroad/dashboard_mici.py).
 
 This module is imported by soundd as well as the UI, so raylib_nb is only imported inside
 the texture/color helpers, never at module level.
@@ -25,6 +26,7 @@ from openpilot.common.params import Params
 PARAM_KEY = "BPThemePack"
 AUTO_PARAM_KEY = "BPThemeAutoSeasonal"
 RAD_RACER = "rad_racer"  # param value: the built-in 8-Bit Racer code theme (not a pack on disk)
+DASHBOARD = "dashboard"  # param value: the comma four's Dashboard layout (a code theme, MICI only for now)
 BUNDLED_DIR = os.path.join(BASEDIR, "openpilot", "selfdrive", "assets", "bp_themes")
 USER_DIR = "/data/bp_themes"
 _PARAM_POLL_S = 2.0
@@ -203,6 +205,9 @@ def _effective_name(params: Params | None = None) -> str:
   """
   p = params or Params()
   name = _param_value(p)
+  # Dashboard is a layout, not decoration: a holiday pack never takes its place
+  if name.lower() == DASHBOARD:
+    return name
   if p.get_bool(AUTO_PARAM_KEY):
     season = seasonal_pack()
     if season and _resolve(season) is not None:
@@ -219,11 +224,17 @@ def rad_racer_active(params: Params | None = None) -> bool:
   return _effective_name(params).lower() == RAD_RACER
 
 
-def selector_entries() -> list[tuple[str, str]]:
+def dashboard_active(params: Params | None = None) -> bool:
+  """True when the theme selector is set to the Dashboard layout (comma four only; a comma 3X ignores the value)."""
+  return _effective_name(params).lower() == DASHBOARD
+
+
+def selector_entries(include_dashboard: bool = False) -> list[tuple[str, str]]:
   """(label, param value) pairs for the theme selector — the single source of truth for
   both the C3X and MICI settings pages, so the toggle behaves identically on each.
   Packs are listed in calendar order of their season windows (Jan→Dec); packs without
-  a season.json follow, alphabetical."""
+  a season.json follow, alphabetical. include_dashboard adds Dashboard, which only the
+  comma four (MICI) draws so far."""
   year = datetime.date.today().year
 
   def _calendar_key(name: str):
@@ -233,7 +244,8 @@ def selector_entries() -> list[tuple[str, str]]:
       return (1, 0, 0, name)
     return (0, win[0].month, win[0].day, name)
 
-  return [("Off", ""), ("8-Bit Racer", RAD_RACER)] + [(name, name) for name in sorted(list_packs(), key=_calendar_key)]
+  code_themes = [("Off", ""), ("8-Bit Racer", RAD_RACER)] + ([("Dashboard", DASHBOARD)] if include_dashboard else [])
+  return code_themes + [(name, name) for name in sorted(list_packs(), key=_calendar_key)]
 
 
 _cache: dict = {"checked_at": 0.0, "name": None, "pack": None}
@@ -259,15 +271,15 @@ def active_pack_name() -> str:
 
 
 if __name__ == "__main__":
-  # CLI for scripts/launchers: python3 -m openpilot.selfdrive.ui.bp.lib.theme_pack [pack|off|rad_racer] [minimal|camera]
+  # CLI for scripts/launchers: python3 -m openpilot.selfdrive.ui.bp.lib.theme_pack [pack|off|rad_racer|dashboard] [minimal|camera]
   # The optional second arg toggles BPHideCameraView, for previewing over rlog-only replays
   # where the camera feed is black.
   import sys
   _name = sys.argv[1] if len(sys.argv) > 1 else ""
   if _name.lower() == "off":
     _name = ""
-  if _name and _name.lower() != RAD_RACER and _resolve(_name) is None:
-    print(f"unknown pack '{_name}' (available: {', '.join(list_packs()) or 'none'}, or '{RAD_RACER}')")
+  if _name and _name.lower() not in (RAD_RACER, DASHBOARD) and _resolve(_name) is None:
+    print(f"unknown pack '{_name}' (available: {', '.join(list_packs()) or 'none'}, '{RAD_RACER}' or '{DASHBOARD}')")
     sys.exit(1)
   params = Params()
   # block: launchers start the UI right after this process — the value must be on disk
