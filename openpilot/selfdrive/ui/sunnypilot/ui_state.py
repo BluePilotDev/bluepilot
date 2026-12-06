@@ -10,12 +10,19 @@ from enum import Enum
 from openpilot.cereal import messaging, log, custom
 from opendbc.car.structs import car
 from opendbc.sunnypilot.car.interfaces import has_bsm
+from openpilot.common.bluepilot import is_bluepilot
 from openpilot.common.params import Params
 from openpilot.selfdrive.ui.sunnypilot.layouts.settings.display import OnroadBrightness
 from openpilot.sunnypilot.models.helpers import ACTIVE_BUNDLE_KEYS, get_active_source
 from openpilot.sunnypilot.sunnylink.sunnylink_state import SunnylinkState
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.system.ui.sunnypilot.widgets.screen_saver import ScreenSaverSP
+
+# BluePilot: skip an unreadable vehicle cache left by another fork.
+if is_bluepilot():
+  from bluepilot.selfdrive.car.cached_car_params import read_cached_params
+# End BluePilot
+
 
 OpenpilotState = log.SelfdriveState.OpenpilotState
 MADSState = custom.ModularAssistiveDrivingSystem.ModularAssistiveDrivingSystemState
@@ -167,8 +174,15 @@ class UIStateSP:
   def update_params(self) -> None:
     CP_SP_bytes = self.params.get("CarParamsSPPersistent")
     if CP_SP_bytes is not None:
-      self.CP_SP = messaging.log_from_bytes(CP_SP_bytes, custom.CarParamsSP)
-      self.has_icbm = self.CP_SP.intelligentCruiseButtonManagementAvailable and self.params.get_bool("IntelligentCruiseButtonManagement")
+      # BluePilot: keep the last readable sunnypilot parameters when the cache is invalid.
+      if is_bluepilot():
+        CP_SP = read_cached_params(CP_SP_bytes, custom.CarParamsSP, "CarParamsSPPersistent")
+      else:
+        CP_SP = messaging.log_from_bytes(CP_SP_bytes, custom.CarParamsSP)
+      if CP_SP is not None:
+        self.CP_SP = CP_SP
+        self.has_icbm = self.CP_SP.intelligentCruiseButtonManagementAvailable and self.params.get_bool("IntelligentCruiseButtonManagement")
+      # End BluePilot
 
     self._enforce_constraints()
     source = get_active_source(chestnut=self.chestnut_present, chestnut_active=self.chestnut_active,
