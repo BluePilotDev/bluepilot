@@ -52,14 +52,14 @@ from openpilot.selfdrive.ui.bp.onroad.lane_change_bp import LaneChangeOverlay, d
 from openpilot.selfdrive.ui.bp.onroad.rad_racer_road import (
   RadRacerRoadMixin, RAD_RACER_ROAD_EDGE_WIDTH, RAD_RACER_DASH_LEN_M, RAD_RACER_GAP_LEN_M,
 )
+from openpilot.selfdrive.ui.bp.onroad.lead_readout_bp import JUMP_FRAC, JUMP_M
+from openpilot.selfdrive.ui.bp.onroad.lead_tag_bp import LeadBox
 from openpilot.selfdrive.ui.bp.onroad.map_roads_bp import MapRoads
 from openpilot.selfdrive.ui.bp.onroad.scenic_sky import SKY_AUTO, SkyClock
 from openpilot.selfdrive.ui.bp.onroad.rendered_world import (
   PATH_HALF_W,
   DRIVING_SCENE_SCENIC, DRIVING_SCENES_DRAWN, migrate_scenic_scene, RenderedWorld, SceneLead, SceneModel, SceneOptions,
 )
-from openpilot.selfdrive.ui.bp.onroad.lead_readout_bp import JUMP_FRAC, JUMP_M
-from openpilot.selfdrive.ui.bp.onroad.lead_tag_bp import LeadBox
 
 
 def chevron_box(glow) -> LeadBox:

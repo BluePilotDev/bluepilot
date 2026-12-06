@@ -571,15 +571,15 @@ class SceneSmoother:
 
     model_center = self._center
     std = self._smooth_std(model.edge_std, dt)
-    max_x = road_reach(std, model.max_x) if map_enabled else model.max_x
+    max_x = road_reach(std, model.max_x)
     if not map_enabled:
       self._map, self._map_on = None, 0.0
     drawn_center, edges = model_center, self._edges
-    aligned = align_map_road(map_road.points, model.path) if map_road is not None and has_path else None
+    aligned = align_map_road(map_road.points, model.path) if map_enabled and map_road is not None and has_path else None
     self._map_on += (dt / (MAP_TAU + dt)) * ((1.0 if aligned is not None else 0.0) - self._map_on)
     if aligned is not None:
       self._map = aligned
-    if self._map is not None and self.map_contributes:
+    if self._map is not None and self._map_on > 1e-3:
       # past MAP_BLEND_FROM, your road follows the map as far as the model is unsure of it, shifted sideways to
       # meet the model's road where they were lined up
       map_y, map_x = map_road_y(self._map, xs)
@@ -605,10 +605,6 @@ class SceneSmoother:
       road_edges=[] if edges is None else [at(edges[0]), at(edges[1])],
       path=path, max_x=max_x, path_max_x=model.path_max_x, edge_std=self._edge_std or 0.0,
     )
-
-  @property
-  def map_contributes(self) -> bool:
-    return self._map is not None and self._map_on > 1e-3
 
   def _smooth_std(self, std: float, dt: float) -> float:
     """The road-edge uncertainty over EDGE_STD_TAU: one frame's doubt does not pull the road in. Not reset with the
@@ -859,12 +855,7 @@ class RenderedWorld:
       draw_ribbons(rect, lane_change.shapes(near_x=NEAR_X, far_x=max_x),
                    lambda points: cam.project(points[:, 0], points[:, 1]).astype(np.float32))
     lead_d = min((ld.d_rel for ld in leads), default=None) if opts.lead_vehicle else None
-    path_end = max_x
-    if opts.map_roads and self._smoother.map_contributes:
-      crossing = path_leaves_road(forward_path(model.path), model)
-      if crossing is not None:
-        path_end = min(path_end, crossing)
-    drawn_path = self.path_ribbon_at(cam, model, path_end, lead_d, path_half_w)
+    drawn_path = self.path_ribbon_at(cam, model, max_x, lead_d, path_half_w)
     if drawn_path is not None:
       ribbon, ribbon_x = drawn_path
       if paint_path is not None:
@@ -1033,7 +1024,7 @@ class RenderedWorld:
   def path_ribbon_at(cam: ChaseCamera, model: SceneModel, max_x: float, lead_d: float | None,
                      half_w: float) -> tuple[np.ndarray, np.ndarray] | None:
     """The path as a screen polygon, from the bottom of the view to its end (short of the lead car, where a sharp
-    turn swings it sideways), and each left-edge
+    turn swings it sideways, or where it leaves the drawn road), and each left-edge
     point's distance ahead, so a color per distance (the camera view's acceleration colors) lines up with it. Its
     width is kept across the path, so it does not thin in a curve."""
     path = model.path
@@ -1045,6 +1036,9 @@ class RenderedWorld:
     path = forward_path(path)
     if path.shape[0] < model.path.shape[0]:  # a sharp turn: the path ends where it swings sideways
       end = min(end, float(path[-1, 0]))
+    crossing = path_leaves_road(path, model)
+    if crossing is not None:
+      end = min(end, crossing)
     if end <= NEAR_X + 0.5:
       return None
     inside = path[(path[:, 0] > NEAR_X) & (path[:, 0] < end)]

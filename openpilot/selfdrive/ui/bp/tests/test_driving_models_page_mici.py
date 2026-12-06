@@ -117,6 +117,74 @@ class TestDrivingModelsPageMici(OpenpilotTestCase):
   def test_hidden_while_another_page_is_in_view_does_nothing(self):
     self.hide(536).assert_not_called()
 
+  def scroller(self):
+    """The main layout's pages in the real scroller: home, this page, the parked camera preview, 536 px each."""
+    from openpilot.system.ui.widgets import Widget
+    from openpilot.system.ui.widgets.scroller import _Scroller
+    from openpilot.selfdrive.ui.bp.mici.layouts.driving_models_page import keep_page_in_view
+
+    class Page(Widget):
+      def _render(self, rect):
+        pass
+
+    home, preview, page = Page(), Page(), self.page()
+    for w in (home, preview):
+      w.set_rect(rl.Rectangle(0, 0, 536, 240))
+    scroller = _Scroller([home, page, preview], snap_items=True, spacing=0, pad=0, scroll_indicator=False,
+                         edge_shadows=False)
+    scroller.set_rect(rl.Rectangle(0, 0, 536, 240))
+    page.set_hidden_callback(lambda: scroller.scroll_to(home.rect.x, smooth=True))  # as the main layout's _scroll_to
+    page.set_order_callback(lambda joined: keep_page_in_view(scroller, home, joined))
+    return scroller, home, page, preview
+
+  def test_joining_keeps_the_parked_preview_in_view(self):
+    # a big model arrives while the preview is the page in view: the preview stays, the page lands left of it
+    scroller, home, page, preview = self.scroller()
+    scroller._layout()
+    scroller.scroll_panel.set_offset(-536)
+    scroller._layout()
+    self.assertEqual((home.rect.x, preview.rect.x), (-536, 0))
+    self.link_up()
+    self.frame(1.0)
+    scroller._layout()
+    self.assertEqual((home.rect.x, page.rect.x, preview.rect.x), (-1072, -536, 0))
+
+  def test_joining_with_home_in_view_leaves_home(self):
+    scroller, home, page, preview = self.scroller()
+    scroller._layout()
+    self.link_up()
+    self.frame(1.0)
+    scroller._layout()
+    self.assertEqual((home.rect.x, page.rect.x, preview.rect.x), (0, 536, 1072))
+
+  def test_leaving_with_the_preview_in_view_keeps_it(self):
+    for started in (False, True):   # the big model gone, or the car started (the timed scroll to onroad follows)
+      with self.subTest(started=started):
+        self.ui_state.started = False
+        scroller, home, page, preview = self.scroller()
+        self.link_up()
+        scroller._layout()
+        scroller.scroll_panel.set_offset(-1072)
+        scroller._layout()
+        self.assertEqual(preview.rect.x, 0)
+        self.status.return_value = None
+        self.ui_state.started = started
+        self.frame(1.0)
+        scroller._layout()
+        self.assertEqual((home.rect.x, preview.rect.x), (-536, 0))
+
+  def test_leaving_in_view_still_goes_home(self):
+    scroller, home, page, preview = self.scroller()
+    self.link_up()
+    scroller._layout()
+    scroller.scroll_panel.set_offset(-536)
+    scroller._layout()
+    self.assertEqual(page.rect.x, 0)
+    self.status.return_value = None
+    self.frame(1.0)
+    scroller._layout()
+    self.assertEqual(scroller._scrolling_to[0], 0)   # the hidden callback's scroll home, not a one-page move
+
   def test_no_big_model_skips_jetlink_and_the_view(self):
     # the link off and no chestnut: what most users have, every frame on the home screen
     from openpilot.selfdrive.ui.bp.lib import driving_models
