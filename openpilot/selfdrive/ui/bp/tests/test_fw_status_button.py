@@ -93,7 +93,7 @@ class TestFwStatusButtonMici(TestFwStatusButton):
     for brand, shown in (("ford", True), ("toyota", False), (None, False)):
       with self.subTest(brand=brand):
         layout = self._layout(brand)
-        self.assertIn(layout.fw_report_btn, layout._scroller._items)
+        self.assertTrue(layout.fw_report_btn in layout._scroller._items, "Firmware report button is missing from Vehicle")
         self.assertEqual(layout.fw_report_btn.is_visible, shown)
 
   def test_confirm_sends_on_a_thread_then_shows_the_outcome(self):
@@ -103,7 +103,8 @@ class TestFwStatusButtonMici(TestFwStatusButton):
       layout._report_fw_status()
       confirm = self.pushed.pop()
       layout.fw_report_btn._long_press_callback()  # holding the button says what's sent
-      self.assertIn("first 12 characters of the VIN", " ".join(c.value for c in self.pushed.pop()._scroller._items))
+      details = " ".join(c.value for c in self.pushed.pop()._scroller._items)
+      self.assertTrue("first 12 characters of the VIN" in details, details)
       confirm._confirm_callback()
       self.assertFalse(layout.fw_report_btn.enabled)  # busy while sending
       layout._fw_report_thread.join(5)
