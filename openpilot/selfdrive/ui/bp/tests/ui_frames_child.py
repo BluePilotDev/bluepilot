@@ -1107,6 +1107,10 @@ def draw_update_view(layout, draw, attempt, snap) -> None:
           raise AssertionError(f"dev build read as {n}")
         if name == "unreadable build" and (n.bp or n.op or not n.sp or n.sp[0].version != "2026.003.000"):
           raise AssertionError(f"unreadable build read as {n}")
+        agnos = [(value, note) for label, value, _, note in view._hero_facts()[2] if label == "AGNOS"]
+        want = {"release": [("20.6 to 21.0", "")], "dev build": [("20.6", ", unchanged")]}  # the word dimmed after it
+        if (kind := name.split(",")[0]) in want and agnos != want[kind]:
+          raise AssertionError(f"AGNOS row {agnos}, want {want[kind]}")
       attempt(f"home/update view, {name}", run)
 
     def loading():

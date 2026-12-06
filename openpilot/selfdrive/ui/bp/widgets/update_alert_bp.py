@@ -231,7 +231,8 @@ class UpdateAlertBP(UpdateAlert):
     rl.draw_rectangle_rounded(rect, roundness, 10, CARD_BG)
     rl.draw_rectangle_rounded_lines_ex(rect, roundness, 10, 1, CARD_BORDER)
 
-  def _hero_facts(self) -> tuple[str, str, list[tuple[str, str, rl.Color]]]:
+  def _hero_facts(self) -> tuple[str, str, list[tuple[str, str, rl.Color, str]]]:
+    """The title, the line under it, and the fact rows: label, value, the value's color, and a note after it, dimmed."""
     n = self._notes
     # the descriptions' first part is sunnypilot's version, not BluePilot's: BluePilot's comes from each build's BPVERSION
     _, branch, new_sha, new_date = hc.version_parts(self._new_description)
@@ -241,15 +242,15 @@ class UpdateAlertBP(UpdateAlert):
     title = f"BluePilot {bp_to}" if bp_to else "BluePilot update"
     sub = "  /  ".join(p for p in (branch, new_date) if p)
     facts = [
-      ("Installed", "  ".join(p for p in (bp_from, cur_sha) if p) or "-", TEXT),
-      ("New", "  ".join(p for p in (bp_to, new_sha) if p) or "-", GOOD),
+      ("Installed", "  ".join(p for p in (bp_from, cur_sha) if p) or "-", TEXT, ""),
+      ("New", "  ".join(p for p in (bp_to, new_sha) if p) or "-", GOOD, ""),
     ]
     if n is not None and n.commits_total:
-      facts.append(("Commits", f"{n.commits_total} new", TEXT))
+      facts.append(("Commits", f"{n.commits_total} new", TEXT, ""))
     if n is not None and n.agnos_to:
-      facts.append(("AGNOS", f"{n.agnos_from} to {n.agnos_to}", AMBER))
+      facts.append(("AGNOS", f"{n.agnos_from} to {n.agnos_to}", AMBER, ""))
     elif n is not None and n.agnos_from:
-      facts.append(("AGNOS", f"{n.agnos_from}, unchanged", TEXT))
+      facts.append(("AGNOS", n.agnos_from, TEXT, ", unchanged"))  # the word dimmed: the version reads first
     return title, sub, facts
 
   def _draw_hero(self, rect: rl.Rectangle) -> None:
@@ -274,11 +275,15 @@ class UpdateAlertBP(UpdateAlert):
     rl.draw_line_ex(rl.Vector2(x, y), rl.Vector2(x + w, y), 2, DIVIDER)
     y += 14
 
-    label_w = max(measure_text_cached(medium, label, LABEL_SIZE).x for label, _, _ in facts) + 30
-    for label, value, color in facts:
+    label_w = max(measure_text_cached(medium, label, LABEL_SIZE).x for label, _, _, _ in facts) + 30
+    for label, value, color, note in facts:
       ty = y + (ROW_H - VALUE_SIZE) / 2
       rl.draw_text_ex(medium, label, rl.Vector2(x, ty + (VALUE_SIZE - LABEL_SIZE) / 2), LABEL_SIZE, 0, DIM)
-      rl.draw_text_ex(semi, fit(semi, value, VALUE_SIZE, w - label_w), rl.Vector2(x + label_w, ty), VALUE_SIZE, 0, color)
+      value = fit(semi, value, VALUE_SIZE, w - label_w)
+      rl.draw_text_ex(semi, value, rl.Vector2(x + label_w, ty), VALUE_SIZE, 0, color)
+      value_w = measure_text_cached(semi, value, VALUE_SIZE).x
+      if note and label_w + value_w + measure_text_cached(medium, note, VALUE_SIZE).x <= w:  # dropped when it can't fit
+        rl.draw_text_ex(medium, note, rl.Vector2(x + label_w + value_w, ty), VALUE_SIZE, 0, DIM)
       y += ROW_H
 
     # the buttons at the foot, and over them what an AGNOS flash means
