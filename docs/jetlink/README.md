@@ -6,8 +6,8 @@ model is ready, and takes back over whenever the link drops or falls behind.
 
 JetLink is [zoompilot/jetlink](https://github.com/zoompilot/jetlink) by Zeph Leggett, MIT-licensed. BluePilot pins
 the `jetlink_repo` submodule to `d194cb694`, one commit after v0.10.4, for compatibility with tinygrad's QCOM
-memory allocation API. **It is experimental.** If the link drops or lags while engaged, the comma says
-**TAKE CONTROL** and stays engaged on the small model. Be ready to take over.
+memory allocation API. **It is experimental.** If the link drops or lags while engaged, the comma chimes once,
+shows **Big Model Lost** and stays engaged on the small model. Be ready to take over.
 
 - [For owners](#for-owners): what you need, setting it up, what the comma shows, what to do.
 - [For developers](#for-developers): where the code is, logs, tests, and moving the pin.
@@ -77,7 +77,7 @@ as no chestnut is fitted. The model that runs when you have not picked one is Je
 | Alert | What happened | What to do |
 |---|---|---|
 | Big Model Ready / Re-engage to switch | The big model became ready while engaged. The small model still drives. | Nothing, or disengage and re-engage to switch. |
-| TAKE CONTROL / Big model lost: small model driving | The link dropped or fell behind while the big model drove. The comma stays engaged on the small model. | Take control, and check the cable and the computer. |
+| Big Model Lost / On-device model driving | The link dropped or fell behind while the big model drove. The comma chimes once and stays engaged on the small model. | Nothing; check the cable and the computer when stopped. |
 
 ### Good to know
 
@@ -92,7 +92,8 @@ as no chestnut is fitted. The model that runs when you have not picked one is Je
 - When the comma powers off for good, it first asks the computer to shut down, and waits for it for at most 30
   seconds.
 - Switching between the small and big models is a step change in what steers the car. Re-engaging is the only way
-  the big model takes over. The hand-back to the small model happens on its own and comes with the TAKE CONTROL alert.
+  the big model takes over. The hand-back to the small model happens on its own and comes with the Big Model Lost
+  alert.
 
 ## For developers
 
