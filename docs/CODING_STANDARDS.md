@@ -145,8 +145,9 @@ When a mistake repeats, add its row here, and add a check for it if one can be w
 Follow the [two-repo workflow](CONTRIBUTING.md#a-ford-feature-in-two-repos) to stage both parts of a Ford feature.
 
 - **Merging to `bp-full` does not change what `bp-dev` runs.** `bp-dev` runs the pinned `opendbc_repo` commit. The
-  pin moves by a PR here, or by the sync job, which moves it to the tip of `bp-full` only when upstream sunnypilot
-  moves its own opendbc pin. So car code can arrive on `bp-dev` without its openpilot half.
+  pin moves by a PR here, or by the [bpx sync job](CONTRIBUTING.md#how-code-reaches-each-branch), which moves it to
+  the tip of `bp-full` only when upstream sunnypilot moves its own opendbc pin. So car code can arrive on `bp-dev`
+  without its openpilot half.
 - **Order:** the car half first, in `bp-full`, doing nothing new until its setting is on; then one PR here with the
   openpilot half and the pin. Car code that publishes new data with no setting to hold it back needs its log field
   on `bp-dev` first.

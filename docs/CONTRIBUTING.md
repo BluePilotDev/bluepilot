@@ -37,20 +37,61 @@ The public BluePilot project spans four repositories. Route changes to the repos
 | Everything else: the BluePilot UI, the portal, settings, BluePilot processes, the openpilot side of a Ford feature | this repo | `bp-dev` |
 
 How the pieces arrive here: `opendbc_repo` is a submodule pointing at one commit of ford-op/opendbc `bp-full` (the
-pin), which carries the library as its own nested submodule (`opendbc/bluepilot_lateral`). A sync job merges upstream
-sunnypilot; leave that to it. A fix for upstream's own behavior goes to sunnypilot or comma, and reaches BluePilot
-through the sync.
+pin), which carries the library as its own nested submodule (`opendbc/bluepilot_lateral`, on the library's `release`
+branch). Sync jobs bring upstream in, as [How code reaches each branch](#how-code-reaches-each-branch) describes; leave
+that to them. A fix for upstream's own behavior goes to sunnypilot or comma, and reaches BluePilot through the sync.
 
 Car code in opendbc never imports openpilot. A setting or value the car code needs is published to it from this repo,
 so a Ford feature is often two PRs: see the next section.
 
+### How code reaches each branch
+
+Each layer of code has three public stages. Upstream changes enter only through these public branches.
+
+| Layer | Upstream | Public integration | Public BluePilot |
+|---|---|---|---|
+| Lateral library | BluePilotDev/bluepilot-lateral `main`: BluePilot's own, no upstream | `release`, moved to each published library release | pinned by `bp-opendbc` and `bp-full` |
+| Car code | ford-op/opendbc `master`: an exact copy of sunnypilot's opendbc | `bp-opendbc`: sunnypilot's opendbc plus BluePilot's hooks and the library | `bp-full`: `bp-opendbc` plus BluePilot's Ford car code |
+| Openpilot | ford-op/bp-sunnypilot `sunnypilot-clean`: an exact copy of sunnypilot | `bp-sunnypilot`: sunnypilot plus Ford steering, pinning `bp-opendbc` | this repo's `bp-sunnypilot` (an exact copy), merged into `bp-dev`, which pins `bp-full` |
+
+The exact-copy branches (`master`, `sunnypilot-clean` and this repo's `bp-sunnypilot`) are written only by their sync
+jobs. Four jobs move the code, in this order:
+
+1. **Car code upstream sync** (nightly, ford-op/opendbc). Fast-forwards `master` to sunnypilot's opendbc, then opens
+   a sync PR into `bp-opendbc`. It merges the PR itself when it is clean and the required checks pass; a conflict waits
+   for a person.
+2. **Openpilot upstream sync** (nightly, four hours after step 1, ford-op/bp-sunnypilot). Fast-forwards
+   `sunnypilot-clean` to sunnypilot, then opens a sync PR into `bp-sunnypilot` with `opendbc_repo` at the `bp-opendbc`
+   commit that carries sunnypilot's opendbc pin. It merges itself when clean and green; any other sync waits for a
+   maintainer.
+3. **public-sync** (checks every three hours, ford-op/bp-sunnypilot). Copies `bp-sunnypilot` to this repo's
+   `bp-sunnypilot`, only when every check on its tip is green and no sync is pending.
+4. **bpx sync** (triggered by step 3, this repo). Merges the new car-code pin into `bp-full` when it isn't there, then
+   opens the sync PR into `bp-dev` with `opendbc_repo` at the `bp-full` commit that has it. It merges on green with a
+   merge commit; a conflict or a red check goes into one issue.
+
+A library release reaches the build separately: publishing it moves `release` and opens the pin-bump PRs in
+ford-op/opendbc and ford-op/bp-sunnypilot.
+
+Resolve an upstream conflict in its sync PR, nowhere else.
+
 ### Private safety work
 
-Use private `ford-op` repositories for risky or experimental lateral or longitudinal safety work that needs
-restricted review. Keep related branches, dependency pins, test artifacts, and validation evidence private.
-Use the public repositories in the routing table for routine development. To publish an approved change from
-private work, start from a clean public base and open a normal PR in the owning repository with the approved
-changes, public dependency pins, and the applicable safety validation.
+Use private `ford-op` repositories for risky or experimental Ford control work (lateral or longitudinal safety)
+that needs restricted review. UI and openpilot work goes straight to public `bp-dev`, even when it supports a private
+control feature. Keep related branches, dependency pins, test artifacts, and validation evidence private.
+
+Private work never takes upstream changes directly. It takes them from its public source after the public sync has
+resolved them, so nobody resolves the same upstream change a second time in private.
+
+To publish an approved change, cut a branch from the exact public branch you are publishing to, bring the feature's
+commits over, and open public PRs in order: the library to `main`, the car code to `bp-full`, then the `opendbc_repo`
+pin in `bp-dev`. Each PR carries public dependency pins and meets the [driving requirements](SAFETY.md#driving-changes-in-bluepilot).
+Restate the drive evidence in public terms (route, car, device and logs a public reviewer can open) and leave out
+links and references to private repositories, branches, issues and routes.
+
+The [private twin sync proposal](proposals/private-twin-sync.md) describes how the private repositories would track
+their public sources nightly. It is not active yet.
 
 ## A Ford feature in two repos
 
@@ -61,7 +102,8 @@ Most Ford features have two halves: car code (reading or sending CAN) in ford-op
 say so. A maintainer will split it. That is better than not sending it.
 
 **The pin controls what runs.** Merging car code into `bp-full` leaves `bp-dev` on the previous pin until a
-pull request or the [upstream sync](CODING_STANDARDS.md#car-code-and-openpilot-integration) moves it.
+pull request or the [bpx sync](#how-code-reaches-each-branch) moves it
+([details](CODING_STANDARDS.md#car-code-and-openpilot-integration)).
 
 **The steps:**
 
@@ -94,7 +136,9 @@ Follow the [car code and openpilot integration rules](CODING_STANDARDS.md#car-co
 - `bp-X.Y` branches, such as `bp-7.1`, are created by the release job. They take patch PRs that cherry-pick
   fixes already on `bp-dev`. Follow the [patch release guide](RELEASING.md#releasing-a-patch-721).
 - `bp-current` tracks the newest stable release and is moved by the release job.
-- `bp-sunnypilot` is an automated mirror of ford-op/bp-sunnypilot and the upstream reference for the hook check.
+- `bp-sunnypilot` is an exact copy of ford-op/bp-sunnypilot's `bp-sunnypilot`, written only by the
+  [public-sync job](#how-code-reaches-each-branch). The bpx sync job merges it into `bp-dev`. It is also the upstream
+  reference for the hook check.
 - `bp-7.0` and older are frozen releases.
 
 Use a topic branch or fork and a PR to update protected branches. Name topic branches
