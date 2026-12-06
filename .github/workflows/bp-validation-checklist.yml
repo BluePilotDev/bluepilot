@@ -1,0 +1,39 @@
+name: BluePilot validation checklist
+
+on:
+  workflow_run:
+    workflows: [tests, install smoke, bluepilot hooks, BluePilot PR metadata]
+    types: [requested, completed]
+
+# Each run reviews the current open PRs, so a newer pending run can pick up the same work.
+concurrency:
+  group: bp-dev-validation-checklist
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  checks: read
+  statuses: read
+  pull-requests: write
+
+jobs:
+  update:
+    name: Update CI validation checkboxes
+    if: >-
+      github.repository == 'BluePilotDev/bluepilot' && github.ref == 'refs/heads/bp-dev' &&
+      ((github.event.workflow_run.event == 'pull_request' &&
+        (github.event.action == 'completed' || github.event.workflow_run.name == 'tests')) ||
+       (github.event.action == 'completed' && github.event.workflow_run.name == 'BluePilot PR metadata'))
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    steps:
+    # The default branch supplies all executable files. The workflow reads PR and check metadata through GitHub.
+    - uses: actions/checkout@v7
+      with:
+        ref: ${{ github.sha }}
+        sparse-checkout: .github
+        persist-credentials: false
+    - name: Update open bp-dev PRs
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: python3 .github/bp_validation_checklist.py --apply

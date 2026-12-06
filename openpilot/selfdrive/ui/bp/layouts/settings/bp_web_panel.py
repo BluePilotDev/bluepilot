@@ -11,6 +11,7 @@ from openpilot.system.ui.lib.application import FontWeight, MousePos
 from openpilot.system.ui.widgets.label import gui_label
 from openpilot.system.ui.widgets.scroller_tici import Scroller
 from openpilot.system.ui.widgets.list_view import toggle_item
+from openpilot.selfdrive.ui.bp.lib.bp_icon import bp_list_icon
 from openpilot.system.ui.lib.multilang import tr
 from openpilot.selfdrive.ui.ui_state import ui_state
 
@@ -329,6 +330,7 @@ class BPWebPanel(Widget):
       lambda: tr("Enable the web server for viewing logs and videos over WiFi."),
       initial_state=self._params.get_bool("EnableWebRoutesServer"),
       callback=self._on_toggle,
+      icon=bp_list_icon("web_server"),
     )
 
     # QR code & URL display section
