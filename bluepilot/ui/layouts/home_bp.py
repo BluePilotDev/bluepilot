@@ -1,11 +1,10 @@
 """
 BluePilot Home Layout
-Extends the stock HomeLayout to replace PrimeWidget in the left column
-with DriveStats and ModelInfo widgets, and renders badge-styled version
-header matching the old Qt OffroadHomeSP layout.
+Extends the stock HomeLayout: the left column has Drive Stats in place of PrimeWidget, with the Software card under it
+on a paired device (the Driving Models card takes the right column) or the Driving Models card on an unpaired one
+(the pairing prompt keeps the right column). The header has badge-styled version text, as the old Qt OffroadHomeSP.
 """
 
-import datetime
 import os
 import time
 import raylib_nb as rl
@@ -16,6 +15,7 @@ from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.lib.application import gui_app, FontWeight
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.lib.multilang import tr, trn
+from openpilot.selfdrive.ui.bp.lib.home_cards import commit_date
 from openpilot.selfdrive.ui.bp.widgets.update_alert_bp import UpdateAlertBP
 from bluepilot.ui.widgets.drive_stats import DriveStatsWidget
 from bluepilot.ui.widgets.model_info import ModelInfoWidget
@@ -37,16 +37,6 @@ BADGE_CONFIGS = [
   BPColors.BADGE_COMMIT,
   BPColors.BADGE_DATE,
 ]
-
-
-def _commit_date(git_commit_date: str) -> str:
-  """GitCommitDate ("'1796492062 2026-12-05 12:34:22 -0500'") as the description's date: "Dec 05"; "" if unreadable."""
-  for token in (git_commit_date or "").strip("'\" ").split():
-    try:
-      return datetime.datetime.strptime(token, "%Y-%m-%d").strftime("%b %d")
-    except ValueError:
-      continue
-  return ""
 
 
 class HomeLayoutBP(HomeLayout):
@@ -109,6 +99,7 @@ class HomeLayoutBP(HomeLayout):
     self._model_info.set_click_callback(callback)
 
   def set_software_settings_callback(self, callback: Callable[[], None]):
+    """A tap on the Software card (not its button) opens the Software settings panel."""
     self._software.set_open_callback(callback)
 
   def _get_version_text(self) -> str:
@@ -125,10 +116,11 @@ class HomeLayoutBP(HomeLayout):
         brand_text = f"bluepilot v{self._bp_version}" if self._bp_version else "bluepilot"
         self._badge_parts = (brand_text,)
     else:
+      # no description until updated writes one (it never does when it can't start): the manager's git params
       brand_text = f"bluepilot v{self._bp_version}" if self._bp_version else "bluepilot"
       branch = self.params.get("GitBranch") or ""
       commit = (self.params.get("GitCommit") or "")[:7]
-      date = _commit_date(self.params.get("GitCommitDate") or "")
+      date = commit_date(self.params.get("GitCommitDate") or "")
       self._badge_parts = (brand_text, branch, commit, date) if branch and commit and date else (brand_text,)
 
     return result
@@ -218,6 +210,7 @@ class HomeLayoutBP(HomeLayout):
     rl.draw_text_ex(font, text, rl.Vector2(int(text_x), int(text_y)), BADGE_FONT_SIZE, 0, rl.WHITE)
 
   def _open_update_view(self) -> None:
+    """The Software card's "Review and install": the update view, with its release notes and reboot button."""
     self._refresh()
     if self.update_available:
       self._set_state(HomeLayoutState.UPDATE)

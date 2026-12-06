@@ -573,9 +573,9 @@ Common questions, known quirks, and their fixes.
 
 #### Settings
 
-**A setting is greyed out / can't be modified.** Most settings can't change while the vehicle is running — turn the vehicle off or use `Settings` ▶️ `Device` ▶️ `Always Offroad` (which itself can't engage until the dash shows cruise fully OFF, not just canceled). Tuning settings also depend on the selected control scheme: angle-mode items are inactive in curvature mode and vice versa (Lanefull Mode is curvature-only).
+**A setting is grayed out / can't be modified.** Most settings can't change while the vehicle is running — turn the vehicle off or use `Settings` ▶️ `Device` ▶️ `Always Offroad` (which itself can't engage until the dash shows cruise fully OFF, not just canceled). Tuning settings also depend on the selected control scheme: angle-mode items are inactive in curvature mode and vice versa (Lanefull Mode is curvature-only).
 
-**Experimental Mode is greyed out.** Experimental Mode requires openpilot longitudinal control instead of stock Ford ACC — enable sunnypilot Longitudinal Control (Alpha). Note most Ford drivers prefer stock ACC and skip Experimental Mode.
+**Experimental Mode is grayed out.** Experimental Mode requires openpilot longitudinal control instead of stock Ford ACC — enable sunnypilot Longitudinal Control (Alpha). Note most Ford drivers prefer stock ACC and skip Experimental Mode.
 
 **MADS doesn't engage with the main cruise button anymore.** Check `Steering` ▶️ `Customize MADS` ▶️ `Toggle with Main Cruise` — updates have been known to flip it off; toggle it off and on if it seems stuck.
 

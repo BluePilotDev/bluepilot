@@ -55,6 +55,7 @@ def active_ssid(nmcli_terse: str) -> str:
 # Update intervals (in frames at 20Hz UI rate)
 METRICS_UPDATE_INTERVAL = 20  # ~1 second
 PARAMS_UPDATE_INTERVAL = 40   # ~2 seconds
+# whether the Big Model shortcut shows: a chestnut, or JetLink on or a host on its port, looked at once a second
 BIG_MODEL_CHECK_S = 1.0
 
 
@@ -139,12 +140,13 @@ class SidebarBP(Widget):
     self._debug_btn.set_on_click(self._handle_debug_click)
     self._debug_btn.set_scale(0.65)
 
-    # Shortcut straight to the BluePilot settings panel (same wheel icon as its settings nav entry)
+    # Shortcut straight to the BluePilot settings panel: the BP lettermark, as on its settings nav entry
     self._bluepilot_btn = IconButton(BP_ICON)
     self._bluepilot_btn.set_on_click(self._handle_bluepilot_click)
     self._bluepilot_btn.set_scale(0.65)
 
-    # Shortcut to the Big Model panel (JetLink, chestnut), above the BluePilot one, with its settings nav icon
+    # Shortcut to the Big Model panel (JetLink, chestnut), above the BluePilot one: a GPU card, as in its settings nav
+    # entry. The card is wide and short, so it is drawn larger than the square icons to match their weight
     self._big_model_btn = IconButton("../../../bluepilot/assets/offroad/icon_big_model.png")
     self._big_model_btn.set_on_click(self._handle_big_model_click)
     self._big_model_btn.set_scale(0.7)
@@ -572,7 +574,7 @@ class SidebarBP(Widget):
       self._bluepilot_btn.render(rl.Rectangle(self._btn_x, bottom_y, btn_size, btn_size))
       bottom_y -= btn_size + btn_spacing
 
-    # Big Model shortcut while a chestnut or a JetLink host is in play
+    # Big Model shortcut, directly above the BluePilot one, while a chestnut or a JetLink host is in play
     if self._on_big_model_click is not None and self._big_model_shown:
       self._big_model_btn.render(rl.Rectangle(self._btn_x, bottom_y, btn_size, btn_size))
       bottom_y -= btn_size + btn_spacing

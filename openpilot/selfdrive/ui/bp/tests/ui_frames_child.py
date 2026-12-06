@@ -22,6 +22,8 @@ import traceback
 from typing import Any
 
 FAMILY = sys.argv[1]
+# a folder to save each onroad case's last frame in, as a PNG, to look at what was drawn (unset: nothing saved)
+PNG_DIR = os.environ.get("BP_UI_FRAMES_PNG")
 if FAMILY == "tici":
   os.environ["BIG"] = "1"
 os.environ["OFFSCREEN"] = "1"
@@ -154,6 +156,9 @@ def onroad_cases(family: str, theme_packs: list[str]) -> list[tuple[str, dict, d
       ("park sensors, something near", {"BPParkSensors": True}, {"park_aid": "near"}, model + hud + ["draw_park_sensors"]),
       ("park sensors, all clear", {"BPParkSensors": True}, {"park_aid": "clear"}, model + hud + ["!draw_park_sensors"]),
       ("park sensors off", {}, {"park_aid": "near"}, model + hud + ["!draw_park_sensors"]),
+      ("park sensors, developer UI", {"BPParkSensors": True, "DevUIInfo": 3}, {"park_aid": "near"}, model + hud + ["draw_park_sensors"]),
+      ("park sensors, reverse, all clear", {"BPParkSensors": True}, {"park_aid": "clear", "reverse": True},
+       model + hud + ["draw_park_sensors"]),
       ("lane change animation, changing right", {"BPLaneChangeAnimation": True}, {"lane_change": ("laneChangeStarting", "right")},
        model + hud + ["ModelRendererBP._draw_lane_change", "LaneChangeOverlay.shapes"]),
       ("lane change animation, waiting left, blind spot", {"BPLaneChangeAnimation": True},
@@ -219,6 +224,9 @@ def onroad_cases(family: str, theme_packs: list[str]) -> list[tuple[str, dict, d
       ("map roads without scenery", {**world, "BPSceneMapRoads": True}, {"map_roads": True},
        scene + ["RenderedWorld._draw_side_roads", "!RenderedWorld._draw_hills"]),
       ("map roads off", world, {"map_roads": True}, scene + ["!RenderedWorld._draw_side_roads"]),
+      # the old scenic road (scene 2), before the migration moves it: still drawn with scenery
+      ("old scenic road setting", {"BPHideCameraView": True, "BPDrivingScene": 2}, {},
+       scene + ["RenderedWorld._draw_hills", "RenderedWorld._draw_tree"]),
       ("rendered world, disengaged", world, {"engaged": False}, ["RenderedWorld.draw"] + hud),
       ("rendered world, camera view on", {"BPDrivingScene": 1}, {}, model + hud + ["!RenderedWorld.draw"]),
       ("rendered world under rad racer", {**world, "BPThemePack": "rad_racer"}, {},
@@ -374,6 +382,9 @@ def build_messages(opts: dict) -> dict:
   cs.cruiseState.enabled = cs.cruiseState.available = True
   cs.cruiseState.speed = 30.0
   cs.leftBlindspot = bool(opts.get("blind_spot"))
+  if opts.get("reverse"):
+    from opendbc.car.structs import car
+    cs.gearShifter = car.CarState.GearShifter.reverse
   cs.rightBlindspot = bool(opts.get("blind_spot") or opts.get("right_blind_spot"))
   cs.brakePressed = bool(opts.get("brakes"))
 
@@ -575,6 +586,13 @@ def main() -> None:
       r, g, b, _ = screen[screen.shape[0] - 1 - int(y * scale), int(x * scale)]
       return int(r), int(g), int(b)
 
+    def save_png(folder: str, name: str) -> None:
+      """The frame being drawn, as <folder>/<family> <name>.png."""
+      from PIL import Image
+      screen = rl.cpu.screen()[::-1, :, :3]  # rows bottom up
+      os.makedirs(folder, exist_ok=True)
+      Image.fromarray(np.ascontiguousarray(screen)).save(os.path.join(folder, f"{FAMILY} {name.replace('/', '-')}.png"))
+
     def put(key: str, value) -> None:
       params.put(key, value, block=True)
 
@@ -696,7 +714,7 @@ def main() -> None:
     from openpilot.selfdrive.ui.bp.onroad.map_roads_bp import MapRoads
     had_chestnut = [False]  # the last case drove with a chestnut
     for name, case_params, opts, required in onroad_cases(FAMILY, packs):
-      def run(case_params=case_params, opts=opts, required=required):
+      def run(case_params=case_params, opts=opts, required=required, name=name):
         for k, v in defaults.items():
           if v is None:
             params.remove(k)
@@ -737,7 +755,12 @@ def main() -> None:
           if opts.get("personality_change") and frame[0] == 4:  # aggressive (one bar) to relaxed (three)
             msgs["selfdriveState"].selfdriveState.personality = "relaxed"
           send_frame()
-        draw(view, FRAMES, before_frame, probe_right_edge if opts.get("red_right_edge") else None)
+        def last_frame():
+          if opts.get("red_right_edge"):
+            probe_right_edge()
+          if PNG_DIR:
+            save_png(PNG_DIR, name)
+        draw(view, FRAMES, before_frame, last_frame)
         view.hide_event()
         for r, g, b in probed:
           calls[f"right edge rgb {r},{g},{b}"] += 1
@@ -880,7 +903,7 @@ def main() -> None:
             raise AssertionError(f"Drive Stats availability: {card._view.has_data}, expected {bool(drive_stats)}")
         attempt(f"home/drive stats, {name}", draw_stats)
 
-      draw_update_view(layout, draw, attempt, lambda name: None)
+      draw_update_view(layout, draw, attempt, lambda name: save_png(PNG_DIR, name) if PNG_DIR else None)
       draw_tici_settings(layout, draw, attempt, calls)
       draw_big_model_panel(layout, draw, attempt)
       draw_big_model_shortcut(layout, draw, attempt)

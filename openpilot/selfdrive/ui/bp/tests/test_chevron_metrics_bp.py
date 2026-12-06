@@ -24,6 +24,7 @@ class TestChevronMetricsBP(unittest.TestCase):
     renderer._readouts = [LeadReadout(), LeadReadout()]
     renderer._font = rl.Font()
     renderer._lead_status_alpha = 1.0
+    renderer.tag_boxes = None
     renderer.ford_overlay_enabled = True
     renderer.overlay_scale = scale
     renderer.lead_is_radar = [is_radar, False]
