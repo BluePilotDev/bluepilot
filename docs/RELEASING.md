@@ -8,7 +8,7 @@ releasing, and a job does the rest. Only repo admins can push `v*` tags.
 | Branch | What it is | Who moves it |
 |---|---|---|
 | `bp-dev` | Where all work lands. Every new version is released from here. | Pull requests |
-| `bp-7.1`, `bp-7.2`, ... | One per version: what that version's users install. Takes only fixes. | The release job creates it; fixes arrive by pull request |
+| `bp-7.1`, `bp-7.2`, ... | One per version: what that version's users install. Takes only patches. | The release job creates it; patches arrive by pull request |
 | `bp-current` | Always the highest version released. | The release job only; it never moves backward |
 
 A version number is `MAJOR.MINOR.PATCH`. `7.2.0` is a **new version**; `7.2.1` is a **patch** to it.
@@ -44,11 +44,23 @@ A version number is `MAJOR.MINOR.PATCH`. `7.2.0` is a **new version**; `7.2.1` i
 
 ## Releasing a patch (7.2.1)
 
-A fix always lands on `bp-dev` first, so the next version has it too.
+**Merging into a version branch ships the change.** Every device installed from `bp-7.2` follows that branch and
+takes the merge at its next update, before any tag exists. The tag only moves `bp-current`. So every pull request
+into a version branch is a complete patch: the change, the new `BPVERSION` and its `BP_CHANGES.json` entry together.
+A pull request without the version and the entry is not ready to merge. To put several changes in one patch, collect
+them on one branch and open one pull request.
 
-1. Merge the fix into `bp-dev`.
-2. Open a pull request into `bp-7.2` that cherry-picks the fix, sets `BPVERSION` to `7.2.1` and adds a `7.2.1` entry
-   to `BP_CHANGES.json`. The version branch requires the same six checks as `bp-dev`.
+A patch carries fixes and small features. A change normally lands on `bp-dev` first, so the next version has it too.
+A change that is not on `bp-dev` (it only applies to the older version, or `bp-dev` no longer has it) may still go
+into a patch: open an issue that says so and what, if anything, the next version needs, and link it from the pull
+request, so the difference between the versions stays tracked.
+
+1. Merge the change into `bp-dev`, or open the tracking issue when it does not go there.
+2. Open a pull request into `bp-7.2` that cherry-picks the change, sets `BPVERSION` to `7.2.1` and adds a `7.2.1`
+   entry to `BP_CHANGES.json`. The version branch requires the same six checks as `bp-dev`. Until
+   [#525](https://github.com/BluePilotDev/bluepilot/issues/525) is done, `process replay` compares the pull request
+   against `bp-dev` and fails on changes the version branch never had: write that reason on the pull request and
+   add the `replay-accepted` label.
 3. A fix to steering or safety is driven before it is tagged.
 4. Merge it, wait for the push checks, and tag the **tip** of `bp-7.2`:
    ```bash
