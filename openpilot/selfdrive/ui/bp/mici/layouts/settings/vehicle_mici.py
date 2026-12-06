@@ -8,6 +8,7 @@ from openpilot.bluepilot.system.car_gps_bp import car_gps_supported
 from openpilot.bluepilot.system.ford_reads import runner as module_read
 from openpilot.bluepilot.system.fw_status import report as fw_status_report
 from openpilot.common.params import Params
+from openpilot.selfdrive.ui.bp.lib.vehicle_support import cluster_display_supported
 from openpilot.selfdrive.ui.bp.mici.widgets.button_bp import BigButtonBP, BigParamControlBP
 from openpilot.selfdrive.ui.bp.mici.widgets.floatbutton import BigParamFloatControl
 from openpilot.selfdrive.ui.mici.widgets.dialog import BigConfirmationDialog, BigDialog, SettingDescriptionDialog
@@ -34,7 +35,9 @@ class VehicleLayoutMici(NavScroller):
 
     self.show_hands_free_ui = BigParamControlBP("Show BlueCruise UI on Cluster", "send_hands_free_cluster_msg")
     self.lane_change_cluster = BigParamControlBP("Show Lane Changes on Cluster", "BPLaneChangeCluster")
-    self.lane_change_cluster.set_enabled(lambda: self.show_hands_free_ui._checked)  # needs the BlueCruise UI
+    self._cluster_supported = True
+    self.show_hands_free_ui.set_enabled(lambda: self._cluster_supported)
+    self.lane_change_cluster.set_enabled(lambda: self._cluster_supported and self.show_hands_free_ui._checked)
     # Init-time param (read once at car init, mirrored into panda safety); takes effect after restart.
     # FORD_EDGE_MK2's pinion sensor only reports a relative angle -- the safety/control
     # layers already no-op this toggle there, so grey it out too (see values_ext.py
@@ -99,6 +102,10 @@ class VehicleLayoutMici(NavScroller):
 
   def _update_toggles(self):
     ui_state.update_params()
+    self._cluster_supported = cluster_display_supported(ui_state.CP)
+    note = "" if self._cluster_supported else tr("not supported on this vehicle")
+    self.show_hands_free_ui.set_value(note)
+    self.lane_change_cluster.set_value(note)
     for key, item in self._refresh_toggles:
       item.set_checked(ui_state.params.get_bool(key))
 
