@@ -112,7 +112,7 @@ class TestUiFrames(unittest.TestCase):
 
   def test_tici_bluepilot_settings_page_drawn_with_sections_open(self):
     calls = self._results("tici")["settings/BLUEPILOT"]["calls"]
-    for drawn in ("sections expanded", "CollapsibleSectionHeader._render", "FloatControlAction._render"):
+    for drawn in ("sections expanded", "CollapsibleSectionHeader._render", "FloatControlAction._render", "settings icons loaded"):
       with self.subTest(drawn=drawn):
         self.assertGreater(calls.get(drawn, 0), 0)
 
