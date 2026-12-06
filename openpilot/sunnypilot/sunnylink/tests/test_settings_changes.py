@@ -237,7 +237,7 @@ class TestBluePilotVehicleVisuals(OpenpilotTestCase):
     from openpilot.selfdrive.ui.bp.lib.model_path_color_bp import PRESET_COLORS
     items = schema["vehicle_settings"]["ford"]["items"]
     keys = [item["key"] for item in items]
-    assert keys.index("BPHideCameraView") < keys.index("CustomModelPathColor") < keys.index("BPRadRacerTheme")
+    assert keys.index("BPHideCameraView") < keys.index("CustomModelPathColor") < keys.index("BPThemePack")
 
     item = _find_item(schema, "CustomModelPathColor")
     assert item is not None
@@ -254,3 +254,21 @@ class TestBluePilotLateralToggle(OpenpilotTestCase):
     assert keys.index("disable_BP_lat_UI") + 1 == keys.index("FordPrefLateralControl")
     assert keys.index("disable_BP_lat_UI") < keys.index("FordLowSpeedFactor_ang")
     assert keys.index("disable_BP_lat_UI") < keys.index("enable_human_turn_detection_curv")
+
+
+class TestBluePilotDeviceOnlySettings(OpenpilotTestCase):
+  """BluePilot: settings that were on the device's pages only (Theme, Auto Seasonal Theme, Use Car GPS)."""
+
+  def test_theme_selector_replaces_the_8_bit_racer_toggle(self, schema):
+    assert _find_item(schema, "BPRadRacerTheme") is None  # nothing reads it since the theme selector
+    item = _find_item(schema, "BPThemePack")
+    assert item is not None
+    assert item["widget"] == "option"
+    values = [o["value"] for o in item["options"]]
+    assert values[:2] == ["", "rad_racer"]
+    assert "visibility" not in item  # both devices
+    assert _find_item(schema, "BPThemeAutoSeasonal") is not None
+
+  def test_car_gps(self, schema):
+    item = _find_item(schema, "BPCarGps")
+    assert item is not None and item["widget"] == "toggle"
