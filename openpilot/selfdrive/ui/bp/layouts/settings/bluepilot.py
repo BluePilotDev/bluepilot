@@ -95,6 +95,7 @@ class BluePilotLayout(Widget):
       ("BPCarGps", self._car_gps),
       ("BPDisableLaneLineStatusColor", self._disable_lane_line_status_color),
       ("BPHideCameraView", self._hide_camera_view),
+      ("BPParkSensors", self._park_sensors),
       ("BPSceneRoadMotion", self._scene_road_motion),
       ("BPSceneDashedLines", self._scene_dashed_lines),
       ("BPSceneLeadVehicle", self._scene_lead_vehicle),
@@ -287,6 +288,14 @@ class BluePilotLayout(Widget):
       lambda: tr("Highlight the lane you are changing into. It pulses red while the blind spot is occupied."),
       initial_state=self._safe_get_bool(self._params, "BPLaneChangeAnimation"),
       callback=lambda state: self._toggle_callback(state, "BPLaneChangeAnimation"),
+      icon="monitoring.png"
+    )
+
+    self._park_sensors = toggle_item(
+      lambda: tr("Park Sensors"),
+      lambda: tr("Show Ford parking sensor zones when an object is nearby or while reversing."),
+      initial_state=self._safe_get_bool(self._params, "BPParkSensors"),
+      callback=lambda state: self._toggle_callback(state, "BPParkSensors"),
       icon="monitoring.png"
     )
 
@@ -965,6 +974,7 @@ class BluePilotLayout(Widget):
       _section(tr("Visuals"), tr("Theme, gauges, overlays"), sp_icons + "icon_visuals.png", [
         self._hide_onroad_border,
         self._disable_lane_line_status_color,
+        self._park_sensors,
         self._theme_pack_btn,
         self._theme_auto_seasonal,
         self._model_path_color,
