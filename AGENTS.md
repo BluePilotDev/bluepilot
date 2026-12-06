@@ -45,8 +45,9 @@ Car code in opendbc never imports openpilot. A setting or value the car code nee
 ## Branches
 
 - `bp-dev`: the source of truth and the default branch. Every PR targets it.
-- `bp-current` and the version branches (`bp-7.1`, ...): written by the release job. A version branch takes only
-  cherry-picks of fixes already on `bp-dev`. How a release is made: [docs/RELEASING.md](docs/RELEASING.md).
+- `bp-current` and the version branches (`bp-7.1`, ...): written by the release job. A merge into a version branch
+  reaches its devices right away, so it takes only complete patch PRs (the change, `BPVERSION` and its
+  `BP_CHANGES.json` entry). How a patch is made: [docs/RELEASING.md](docs/RELEASING.md#releasing-a-patch-721).
 - `bp-sunnypilot`: an automated mirror of ford-op/bp-sunnypilot. It is "upstream" for the hook check below.
 - `bp-7.0` and older: frozen releases.
 
