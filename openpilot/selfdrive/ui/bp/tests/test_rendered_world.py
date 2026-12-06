@@ -76,6 +76,16 @@ class TestLeadBox(unittest.TestCase):
     assert close is not None and far is not None
     self.assertGreater(close.right - close.left, far.right - far.left)
 
+  def test_off_center_box_uses_the_drawn_roof(self):
+    world, rect = RenderedWorld(), rl.Rectangle(0, 0, 2160, 1080)
+    cam = world.camera(rect)
+    for y in (-4.0, 4.0):
+      with self.subTest(y=y):
+        box = world.lead_box(rect, 15.0, y)
+        assert box is not None
+        roof = cam.project(18.0, y, 1.48)
+        self.assertAlmostEqual(box.top, roof[1])
+
 
 class TestRoad(unittest.TestCase):
   def test_bounds_follow_the_road_edges(self):
