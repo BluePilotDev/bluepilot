@@ -79,7 +79,8 @@ class TestUiFrames(unittest.TestCase):
     self._check("mici", "onroad/", 20 + 21 + 11 + 1)
 
   def test_mici_settings(self):
-    self._check("mici", "settings/", 101 + 9 + 1 + UPDATER_STATES + COMMA_UTILITY_STATES)
+    # Firmware Status adds the button press and the confirmation dialog to the settings walk.
+    self._check("mici", "settings/", 101 + 9 + 3 + UPDATER_STATES + COMMA_UTILITY_STATES)
 
   def test_comma_utility_drawn_in_each_download_state(self):
     for family in ("tici", "mici"):
