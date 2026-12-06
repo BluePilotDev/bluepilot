@@ -3,7 +3,7 @@
 BluePilot: draws the Dashboard theme's steering wheel (bluepilot/assets/icons_mici/dashboard_wheel.png).
 
 Ford's cluster wheel, flat: a rim, an airbag hub with the oval badge, wide paddle spokes at 3 and 9 o'clock, and a
-lower spoke framing a slot. White and greys on transparent; the UI tints it (the wheel's grey) and rotates it. The rim
+lower spoke framing a slot. White and grays on transparent; the UI tints it (the wheel's grey) and rotates it. The rim
 runs from RIM_INNER to the image's edge, which dashboard_mici.py's blue rim fill matches.
 
   python bluepilot/assets/icons_mici/make_dashboard_wheel.py [out.png]   (needs Pillow; run on the Mac, commit the PNG)
