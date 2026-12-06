@@ -18,6 +18,7 @@ from openpilot.common.params import Params
 from openpilot.selfdrive.ui.ui_state import ui_state, ChestnutState
 from openpilot.selfdrive.ui.sunnypilot.layouts.sidebar import SidebarSP
 from openpilot.common.hardware import PC
+from openpilot.selfdrive.ui.bp.lib.bp_icon import BP_ICON
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.system.ui.widgets import Widget
 from bluepilot.ui.lib.colors import BPColors
@@ -40,6 +41,17 @@ NETWORK_TYPES = {
   NetworkType.cell5G: "5G",
   NetworkType.ethernet: "Ethernet",
 }
+
+
+def active_ssid(nmcli_terse: str) -> str:
+  """The SSID on the line marked active in `nmcli -t -f active,ssid dev wifi list` output, or "". Terse mode escapes
+  ':' and '\\' in values with a backslash."""
+  for line in nmcli_terse.splitlines():
+    active, sep, ssid = line.partition(":")
+    if sep and active == "yes" and ssid:
+      return ssid.replace("\\:", ":").replace("\\\\", "\\")
+  return ""
+
 
 # Update intervals (in frames at 20Hz UI rate)
 METRICS_UPDATE_INTERVAL = 20  # ~1 second
@@ -127,7 +139,7 @@ class SidebarBP(Widget):
     self._debug_btn.set_scale(0.65)
 
     # Shortcut straight to the BluePilot settings panel (same wheel icon as its settings nav entry)
-    self._bluepilot_btn = IconButton("icons/chffr_wheel.png")
+    self._bluepilot_btn = IconButton(BP_ICON)
     self._bluepilot_btn.set_on_click(self._handle_bluepilot_click)
     self._bluepilot_btn.set_scale(0.55)
 
@@ -287,14 +299,14 @@ class SidebarBP(Widget):
     return self._wifi_ssid_cache
 
   def _fetch_wifi_ssid(self):
-    """Background fetch of connected WiFi SSID via iwgetid"""
+    """Background fetch of the connected WiFi SSID from NetworkManager (AGNOS 20.6 dropped iwgetid)."""
     if PC:
       self._wifi_ssid_fetching = False
       return
     try:
-      result = subprocess.check_output(["iwgetid", "-r"], encoding='utf-8', timeout=3).strip()
-      if result:
-        self._wifi_ssid_cache = result
+      out = subprocess.check_output(["nmcli", "-t", "-f", "active,ssid", "dev", "wifi", "list", "--rescan", "no"],
+                                    encoding='utf-8', timeout=3)
+      self._wifi_ssid_cache = active_ssid(out)
     except Exception:
       pass
     finally:

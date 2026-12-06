@@ -126,7 +126,8 @@ DISPLAY_PARAMS = ("FordPrefShowRadarLeadOverlay", "FordPrefRadarOverlayStyle", "
                   "mici_hide_onroad_fade", "FordPrefHybridBatteryStatus", "FordPrefHybridPowerFlow", "FordPrefGaugeStyle", "RainbowMode",
                   "NavigationEnabled", "NavDestination", "CustomModelPathColor", "BPShowMadsBeam", "TorqueBar",
                   "FordPrefHybridPowerFlowAlternate", "DevUIInfo", "BPEgpuBadge", "BPEgpuBadgeBar", "BPDrivingScene", "BPSceneRoadMotion",
-                  "BPSceneDashedLines", "BPSceneLeadVehicle", "BPSceneScenery", "BPSceneGround", "BPSceneSky", "BPSceneMapRoads", "BPLaneChangeAnimation")
+                  "BPSceneDashedLines", "BPSceneLeadVehicle", "BPSceneScenery", "BPSceneGround", "BPSceneSky",
+                  "BPSceneMapRoads", "BPLaneChangeAnimation")
 
 
 def onroad_cases(family: str, theme_packs: list[str]) -> list[tuple[str, dict, dict, list[str]]]:
@@ -800,9 +801,24 @@ def main() -> None:
     draw(layout, 5)
     draw_driving_models(layout, draw, attempt, calls, wrap, feed)
     if FAMILY == "tici":
+      from bluepilot.ui.widgets.drive_stats import DriveStatsWidget
+
+      stats = {"all": {"routes": 1284, "distance": 23817.6, "minutes": 41220}}
+      for name, drive_stats in (("with stats", stats), ("no stats yet", {})):
+        def draw_stats(drive_stats=drive_stats):
+          card = DriveStatsWidget()
+          card._running = False
+          card._stats = drive_stats
+          card._last_read = 0.0
+          draw(card, 3, rect=rl.Rectangle(0, 0, 845, card.preferred_height()))
+          if card._view.has_data != bool(drive_stats):
+            raise AssertionError(f"Drive Stats availability: {card._view.has_data}, expected {bool(drive_stats)}")
+        attempt(f"home/drive stats, {name}", draw_stats)
+
       draw_tici_settings(layout, draw, attempt, calls)
     else:
       draw_mici_settings(layout, draw, attempt)
+      draw_jetson_stats(draw, attempt)
 
     # #285: the lateral settings with Blendful running (both Lanefull toggles locked off, with the reason), both modes
     def lanefull_locked():
@@ -1060,7 +1076,8 @@ def draw_mici_settings(layout, draw, attempt) -> None:
   from openpilot.selfdrive.ui.sunnypilot.mici.layouts.settings import SettingsLayoutSP
   from openpilot.selfdrive.ui.bp.mici.layouts.settings.bluepilot import BluePilotLayoutMici
   real_push = gui_app.push_widget
-  seen: set[int] = set()
+  # Keep visited pages alive so a newly opened dialog cannot reuse a visited object ID.
+  seen: dict[int, object] = {}
 
   def scroll_items(widget):
     scroller = getattr(widget, "_scroller", None)
@@ -1081,7 +1098,7 @@ def draw_mici_settings(layout, draw, attempt) -> None:
   def visit(widget, path: str, press_all: bool, depth: int = 0) -> None:
     if id(widget) in seen:
       return
-    seen.add(id(widget))
+    seen[id(widget)] = widget
     path = f"{path}/{type(widget).__name__}"
 
     def run():
@@ -1105,6 +1122,35 @@ def draw_mici_settings(layout, draw, attempt) -> None:
     gui_app.pop_widgets_to(layout, instant=True)
 
   visit(SettingsLayoutSP(), "", False)
+
+
+def jetson_stats_states() -> dict:
+  from openpilot.selfdrive.ui.bp.lib.jetson_stats import View
+  host = {'temp_c': 61.4, 'memory_temp_c': 55.2, 'power_w': 11.25, 'power_limit_w': 25.0, 'gpu_load_pct': 87,
+          'gpu_clock_mhz': 1020, 'fan_rpm': 3100, 'supply_mv': 19120, 'supply_ma': 588}
+  server = {'device': 'Orin Nano Super', 'backend': 'trt', 'trt_version': '10.16'}
+  return {
+    "waiting": View(reason='waiting'),
+    "link off": View(source='parked', reason='link_off'),
+    "asleep": View(source='parked', reason='asleep'),
+    "parked reading": View(source='parked', host=host, server=server, engine={'engine_state': 'ready'}, round_trip_ms=1.8),
+    "busy with last reading": View(source='parked', reason='busy', host=host, age_s=12.0),
+    "driving": View(source='drive', host=host, link={'server_gpu_ms': 9.1, 'server_queue_ms': 0.3,
+                                                     'server_total_ms': 9.8, 'held': 2, 'over': 1, 'lost': 0}),
+    "small model driving": View(source='drive', reason='not_driving'),
+    "driving, no recent reading": View(source='drive', reason='stale'),
+    "unknown reason": View(source='parked', reason='something new'),
+  }
+
+
+def draw_jetson_stats(draw, attempt) -> None:
+  from openpilot.selfdrive.ui.bp.mici.layouts.settings.jetlink_mici import JetsonStatsCard
+  card = JetsonStatsCard()
+  for state, view in jetson_stats_states().items():
+    def run(view=view):
+      card._reader.get = lambda: view
+      draw(card, 3, rect=rl.Rectangle(0, 0, 800, card.rect.height or 200))
+    attempt(f"settings/jetson stats, {state}", run)
 
 
 if __name__ == "__main__":
