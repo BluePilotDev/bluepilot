@@ -327,6 +327,29 @@ class TestUpdater(UpdaterTest):
     assert status is not None
     return status
 
+  def test_a_pin_from_another_remote_in_history_does_not_block_an_update(self):
+    dependency = Repos(tempfile.mkdtemp(dir=self.tmp))
+    foreign = Repos(tempfile.mkdtemp(dir=self.tmp))
+    git(self.r.work, "-c", "protocol.file.allow=always", "submodule", "add", dependency.origin, "dep")
+    git(self.r.work, "commit", "-qm", "add submodule")
+    git(self.r.work, "push", "-q", "origin", self.r.branch)
+    git(self.merged, "pull", "--ff-only")
+    git(self.merged, "-c", "protocol.file.allow=always", "submodule", "update", "--init")
+
+    git(self.r.work, "update-index", "--cacheinfo", f"160000,{foreign.push('foreign')},dep")
+    git(self.r.work, "commit", "-qm", "submodule pin from the other remote")
+    target_pin = dependency.push("target")
+    git(self.r.work, "update-index", "--cacheinfo", f"160000,{target_pin},dep")
+    git(self.r.work, "commit", "-qm", "submodule pin available on origin")
+    git(self.r.work, "push", "-q", "origin", self.r.branch)
+
+    with mock.patch.dict(os.environ, {"GIT_ALLOW_PROTOCOL": "file"}):
+      self.attempt()
+
+    self.assertEqual(self.history()[-1], (st.DOWNLOADED, "Ready to install"), self.read_status().error)
+    self.assertTrue(self.params.get_bool("UpdateAvailable"))
+    self.assertEqual(git(Path(up.FINALIZED, "dep"), "rev-parse", "HEAD"), target_pin)
+
   def test_an_update_goes_through_its_phases_and_is_ready(self):
     new = self.r.push("b")
     self.attempt()

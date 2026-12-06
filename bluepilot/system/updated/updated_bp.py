@@ -431,7 +431,8 @@ class Hooks:
     elif sub == "fetch":
       self._phase(st.DOWNLOADING, "Connecting")
       at = cmd.index("fetch") + 1
-      return run_with_progress(cmd[:at] + ["--progress"] + cmd[at:], cwd, self._fetch_progress)
+      # Fetch the branch first. The later submodule update fetches the pins in the selected checkout.
+      return run_with_progress(cmd[:at] + ["--progress", "--no-recurse-submodules"] + cmd[at:], cwd, self._fetch_progress)
     elif sub in ("checkout", "reset", "clean"):
       self._phase(st.APPLYING, "Checking out")
     elif sub == "submodule":
