@@ -63,13 +63,15 @@ class TestUiFrames(unittest.TestCase):
 
   # theme pack cases: one per folder in openpilot/selfdrive/assets/bp_themes (11), plus any user packs in /data/bp_themes
   def test_tici_onroad(self):
-    # onroad_cases: 32 3X-only + 21 shared + 11 theme packs; vision overlay motion, main layout, controls debug panel
-    self._check("tici", "onroad/", 32 + 21 + 11 + 3)
+    # onroad_cases: 35 3X-only + 21 shared + 11 theme packs; vision overlay motion, main layout, controls debug panel
+    self._check("tici", "onroad/", 35 + 21 + 11 + 3)
 
   def test_tici_settings(self):
-    # one per settings panel (15 sunnypilot + BLUEPILOT + BP_PORTAL), radar overlay size, Lanefull locked, the Software panel
-    # in each updater state, its Refresh and its full history
-    self._check("tici", "settings/", 17 + 1 + 1 + UPDATER_STATES + SOFTWARE_HISTORY)
+    # One per settings panel, radar overlay size, Lanefull locked, Big Model states, and the Software panel states and history.
+    self._check("tici", "settings/", 18 + 1 + 1 + 18 + UPDATER_STATES + SOFTWARE_HISTORY)
+
+  def test_tici_big_model_panel_drawn_in_each_state(self):
+    self._check("tici", "settings/big model, ", 18)
 
   def test_mici_onroad(self):
     # onroad_cases: 20 comma four-only + 21 shared + 11 theme packs; main layout

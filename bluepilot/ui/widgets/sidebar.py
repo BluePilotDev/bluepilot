@@ -56,6 +56,7 @@ def active_ssid(nmcli_terse: str) -> str:
 # Update intervals (in frames at 20Hz UI rate)
 METRICS_UPDATE_INTERVAL = 20  # ~1 second
 PARAMS_UPDATE_INTERVAL = 40   # ~2 seconds
+BIG_MODEL_CHECK_S = 1.0
 
 
 class SidebarBP(Widget):
@@ -65,7 +66,7 @@ class SidebarBP(Widget):
   - CPU, GPU, Memory metric cards (compact layout)
   - Vehicle, Connect, SunnyLink metric cards (standard layout)
   - Animated fan icon
-  - Settings, Flag/Home, Info, BluePilot settings shortcut, Debug buttons
+  - Settings, Flag/Home, Info, BluePilot and Big Model settings shortcuts, Debug buttons
   """
 
   def __init__(self):
@@ -105,6 +106,7 @@ class SidebarBP(Widget):
     self._on_info_click: Callable | None = None
     self._on_debug_click: Callable | None = None
     self._on_bluepilot_click: Callable | None = None
+    self._on_big_model_click: Callable | None = None
     self._on_network_click: Callable | None = None
     self._open_settings_callback: Callable | None = None  # For compatibility
 
@@ -143,6 +145,13 @@ class SidebarBP(Widget):
     self._bluepilot_btn.set_on_click(self._handle_bluepilot_click)
     self._bluepilot_btn.set_scale(0.55)
 
+    # Shortcut to the Big Model panel (JetLink, chestnut), above the BluePilot one, with its settings nav icon
+    self._big_model_btn = IconButton("../../../bluepilot/assets/offroad/icon_big_model.png")
+    self._big_model_btn.set_on_click(self._handle_big_model_click)
+    self._big_model_btn.set_scale(0.7)
+    self._big_model_shown = False
+    self._big_model_at = -float('inf')
+
     # Fan widget - rotates continuously based on fan speed
     self._fan_widget = FanWidget()
 
@@ -176,7 +185,7 @@ class SidebarBP(Widget):
   def set_callbacks(self, on_settings: Callable | None = None, on_flag: Callable | None = None,
                     on_info: Callable | None = None, on_debug: Callable | None = None,
                     on_network: Callable | None = None, open_settings: Callable | None = None,
-                    on_bluepilot: Callable | None = None):
+                    on_bluepilot: Callable | None = None, on_big_model: Callable | None = None):
     """Set button callbacks - supports both old and new API"""
     self._on_settings_click = on_settings
     self._on_flag_click = on_flag
@@ -184,6 +193,7 @@ class SidebarBP(Widget):
     self._on_debug_click = on_debug
     self._on_network_click = on_network
     self._on_bluepilot_click = on_bluepilot
+    self._on_big_model_click = on_big_model
     self._open_settings_callback = open_settings
 
   def _handle_settings_click(self):
@@ -220,6 +230,10 @@ class SidebarBP(Widget):
     if self._on_bluepilot_click:
       self._on_bluepilot_click()
 
+  def _handle_big_model_click(self):
+    if self._on_big_model_click:
+      self._on_big_model_click()
+
   def _handle_network_click(self):
     if self._on_network_click:
       self._on_network_click()
@@ -252,8 +266,26 @@ class SidebarBP(Widget):
       self._params_counter = 0
       self._update_sunnylink_status()
 
+    now = time.monotonic()
+    if now - self._big_model_at >= BIG_MODEL_CHECK_S:
+      self._big_model_at = now
+      self._big_model_shown = self._big_model_in_play()
+
     # Update metric cards with current values
     self._update_metric_cards()
+
+  @staticmethod
+  def _big_model_in_play() -> bool:
+    """Is there a big model to show: a chestnut on the port, or JetLink on, a host on its port or JetLink unable to run
+    (jetlink_status.shown)? JetLink's status is a few file reads, so this runs once a second, not per frame."""
+    if ui_state.chestnut_state != ChestnutState.DISCONNECTED:
+      return True
+    try:
+      from openpilot.bluepilot import jetlink_adapter
+      from openpilot.selfdrive.ui.bp.lib import jetlink_status
+      return jetlink_status.shown(jetlink_adapter.status())
+    except Exception:
+      return False
 
   def _update_network_status(self, device_state):
     """Update network type and strength"""
@@ -549,6 +581,11 @@ class SidebarBP(Widget):
     # BluePilot settings shortcut, always visible, directly under the onroad debug button's slot
     if self._on_bluepilot_click is not None:
       self._bluepilot_btn.render(rl.Rectangle(self._btn_x, bottom_y, btn_size, btn_size))
+      bottom_y -= btn_size + btn_spacing
+
+    # Big Model shortcut while a chestnut or a JetLink host is in play
+    if self._on_big_model_click is not None and self._big_model_shown:
+      self._big_model_btn.render(rl.Rectangle(self._btn_x, bottom_y, btn_size, btn_size))
       bottom_y -= btn_size + btn_spacing
 
     # Debug only when onroad

@@ -22,6 +22,7 @@ from openpilot.selfdrive.ui.bp.mici.layouts.settings.audio_mici import AudioLayo
 from openpilot.selfdrive.ui.bp.mici.layouts.settings.visuals_mici import VisualsLayoutMici
 from openpilot.selfdrive.ui.bp.mici.layouts.settings.longitudinal_mici import LongitudinalLayoutMici
 from openpilot.selfdrive.ui.bp.mici.layouts.settings.lateral_mici import LateralLayoutMici
+from openpilot.selfdrive.ui.bp.lib.bp_icon import bp_icon
 from openpilot.selfdrive.ui.bp.mici.layouts.settings.jetlink_mici import JetlinkLayoutMici
 
 
@@ -49,24 +50,24 @@ class BluePilotLayoutMici(NavScroller):
     # System inline items
     self.enable_web_routes = BigParamControlBP("web routes server", "EnableWebRoutesServer")
     self.preferred_network_btn = BigButtonBP(
-      tr("pref. wifi net"), "", "icons_mici/settings/network/wifi_strength_full.png", icon_size=80,
+      tr("pref. wifi net"), "", bp_icon("preferred_wifi"), icon_size=80,
     )
     self.preferred_network_btn.set_click_callback(self._select_preferred_network)
     self.show_web_routes_qr = BigButtonBP(
-      "QR code", "", "icons_mici/settings/network/wifi_strength_full.png", icon_size=80,
+      "QR code", "", bp_icon("qr"), icon_size=80,
     )
     self.show_web_routes_qr.set_click_callback(self._show_qr_dialog)
     self.clear_model_cache = BigButtonBP(
-      "clear crashed model", "", "icons_mici/settings/device/reboot.png", icon_size=80,
+      "clear crashed model", "", bp_icon("clear_model"), icon_size=80,
     )
     self.clear_model_cache.set_click_callback(self._clear_model_cache)
     self.ui_debug_log = BigParamControlBP("ui debug logging", "BPUIDebugLog")
     self.connect_backend_btn = BigButtonBP(
-      tr("connect backend"), "", "icons_mici/settings/device/reboot.png", icon_size=80,
+      tr("connect backend"), "", bp_icon("connect_backend"), icon_size=80,
     )
     self.connect_backend_btn.set_click_callback(self._select_connect_backend)
     self.restore_dongle_btn = BigButtonBP(
-      tr("restore dongle id"), "", "icons_mici/settings/device/reboot.png", icon_size=80,
+      tr("restore dongle id"), "", bp_icon("restore_id"), icon_size=80,
     )
     self.restore_dongle_btn.set_click_callback(self._restore_dongle_id)
     self.restore_dongle_btn.set_enabled(self._has_recoverable_dongle_id)
@@ -79,37 +80,37 @@ class BluePilotLayoutMici(NavScroller):
     # Sub-panels
     vehicle_panel = VehicleLayoutMici()
     vehicle_btn = BluePilotBigButton(
-      tr("vehicle"), "", "icons_mici/settings/device_icon.png", icon_size=80,
+      tr("vehicle"), "", "../../../bluepilot/assets/icons_mici/settings/car_icon.png", icon_size=80,
     )
     vehicle_btn.set_click_callback(lambda: gui_app.push_widget(vehicle_panel))
 
     audio_panel = AudioLayoutMici()
     audio_btn = BluePilotBigButton(
-      tr("audio"), "", "icons_mici/microphone.png", icon_size=80,
+      tr("audio"), "", bp_icon("speaker"), icon_size=80,
     )
     audio_btn.set_click_callback(lambda: gui_app.push_widget(audio_panel))
 
     visuals_panel = VisualsLayoutMici()
     visuals_btn = BluePilotBigButton(
-      tr("visuals"), "", "icons_mici/settings.png", icon_size=80,
+      tr("visuals"), "", "../../sunnypilot/selfdrive/assets/offroad/icon_visuals.png", icon_size=80,
     )
     visuals_btn.set_click_callback(lambda: gui_app.push_widget(visuals_panel))
 
     long_panel = LongitudinalLayoutMici()
     long_btn = BluePilotBigButton(
-      tr("long. tuning"), "", "icons_mici/settings/developer_icon.png", icon_size=80,
+      tr("long. tuning"), "", "icons/speed_limit.png", icon_size=80,
     )
     long_btn.set_click_callback(lambda: gui_app.push_widget(long_panel))
 
     lat_panel = LateralLayoutMici()
     lat_btn = BluePilotBigButton(
-      tr("lat. tuning"), "", "icons_mici/settings/developer_icon.png", icon_size=80,
+      tr("lat. tuning"), "", "icons_mici/wheel.png", icon_size=80,
     )
     lat_btn.set_click_callback(lambda: gui_app.push_widget(lat_panel))
 
     jetlink_panel = JetlinkLayoutMici()
     jetlink_btn = BluePilotBigButton(
-      tr("jetlink"), "", "icons_mici/settings/developer_icon.png", icon_size=80,
+      tr("jetlink"), "", "icons/link.png", icon_size=80,
     )
     jetlink_btn.set_click_callback(lambda: gui_app.push_widget(jetlink_panel))
 
