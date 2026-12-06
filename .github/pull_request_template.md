@@ -1,6 +1,7 @@
 ## What and why
 
 <!-- Explain the change and its purpose. Link the tracking issue with Closes #123 or Refs #123.
+     Search for related PRs and link relevant matches here. Explain the relationship and identify any prerequisite PRs.
      For scheduled public work, assign the release milestone and BluePilot Development project to the issue and PR. -->
 
 ## With the feature off
