@@ -211,7 +211,7 @@ class BluePilotLayout(Widget):
     self._driving_scene_btn = multiple_button_item(
       lambda: tr("Scene"),
       lambda: tr("Plain draws the lane lines and path. Rendered draws a road with distance fog, seen from behind " +
-                 "your vehicle, with the lead as a car."),
+                 "your vehicle, with the lead as a car. Its parts are set below."),
       buttons=[lambda: tr("Plain"), lambda: tr("Rendered")],
       button_width=225,
       callback=self._set_driving_scene,
@@ -260,7 +260,7 @@ class BluePilotLayout(Widget):
     )
     self._scene_lead_vehicle = toggle_item(
       lambda: tr("Lead Vehicle"),
-      lambda: tr("Draw the detected lead vehicle on the rendered road."),
+      lambda: tr("Draw the lead as a car on a blue (radar) or yellow (vision) pad. The radar overlay shows as a tag beside it."),
       initial_state=self._safe_get_bool(self._params, "BPSceneLeadVehicle"),
       callback=lambda state: self._toggle_callback(state, "BPSceneLeadVehicle"),
       icon=list_icon("icons_mici/longitudinal/car.png")
@@ -302,7 +302,7 @@ class BluePilotLayout(Widget):
 
     self._park_sensors = toggle_item(
       lambda: tr("Park Sensors"),
-      lambda: tr("Show Ford parking sensor zones when an object is nearby or while reversing."),
+      lambda: tr("Show the park sensor zones in the lower right while something is near. Ford turns them on below about 11 mph."),
       initial_state=self._safe_get_bool(self._params, "BPParkSensors"),
       callback=lambda state: self._toggle_callback(state, "BPParkSensors"),
       icon=bp_list_icon("park_sensors")
@@ -457,10 +457,11 @@ class BluePilotLayout(Widget):
       icon=bp_list_icon("resize")
     )
 
-    # Radar overlay style in the camera and Minimal Driving View
+    # Radar overlay style in the camera and plain views: the boxes, or the rendered world's tag beside the chevron
     self._radar_overlay_style_btn = multiple_button_item(
       lambda: tr("Radar Overlay Style"),
-      lambda: tr("Boxes: three boxes under a large chevron. Tag: one small tag beside the lead chevron."),
+      lambda: tr("Boxes: three boxes under a large chevron. Tag: one small tag beside the lead chevron, as in the " +
+                 "rendered world. The rendered world always uses the tag."),
       buttons=[lambda: tr("Boxes"), lambda: tr("Tag")],
       button_width=225,
       callback=self._set_overlay_style,

@@ -38,7 +38,10 @@ class ChevronMetricsBP(ChevronMetrics):
     self.ford_overlay_enabled: bool = False
     self.lead_is_radar: list[bool] = [False, False]
     self.overlay_scale: float = 1.0
+    # Set by ModelRendererBP when the overlay is a tag: per lead, the car (rendered world) or chevron (tag style)
+    # it goes beside. None draws the boxed overlay.
     self.tag_boxes: list[LeadBox | None] | None = None
+    # Filtered, held numbers per lead, so the readout does not flicker with every radar or vision update
     self._readouts = [LeadReadout(), LeadReadout()]
 
     # BluePilot: Restore the BP 6.0 source symbols and cache their GPU textures once.
@@ -255,6 +258,7 @@ class ChevronMetricsBP(ChevronMetrics):
 
     v_ego = sm['carState'].vEgo
 
+    # BluePilot: as a tag, the closest lead gets one beside its car or chevron, which shows where it is
     if self.tag_boxes is not None:
       box = self.tag_boxes[0]
       if has_lead_one and box is not None:

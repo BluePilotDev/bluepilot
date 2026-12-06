@@ -113,7 +113,7 @@ class BluePilotLayoutMici(NavScroller):
 
     jetlink_panel = JetlinkLayoutMici()
     jetlink_btn = BluePilotBigButton(
-      tr("jetlink"), "", "icons/link.png", icon_size=80,
+      tr("jetlink"), "", bp_icon("big_model"), icon_size=80,
     )
     jetlink_btn.set_click_callback(lambda: gui_app.push_widget(jetlink_panel))
 

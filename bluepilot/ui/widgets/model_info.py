@@ -6,7 +6,8 @@ chestnut's): each as a tile with its name, its state, and for JetLink the connec
 build's progress. The tile of the model that drives is outlined and tinted in its tone; a line shows the on-device
 model as the big one's fallback. What it shows is
 openpilot/selfdrive/ui/bp/lib/driving_models.py's view; this draws it, in whatever rect the home layout gives.
-Clickable to open the Models settings panel.
+Clickable to open the Models settings panel. Always shown: the on-device model alone until a chestnut or JetLink is
+detected, then the big model beside it.
 """
 
 import re

@@ -342,6 +342,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"ShowBlindspotOverlay", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"send_hands_free_cluster_msg", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"BPLaneChangeCluster", {PERSISTENT | BACKUP, BOOL, "1"}},
+    // the lateral settings' names before the curvature / angle split (params_migration.py seeds the new ones from them)
     {"enable_human_turn_detection", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"lane_change_factor_high", {PERSISTENT | BACKUP, FLOAT, "0.85"}},
     {"pc_blend_ratio_high_C_UI", {PERSISTENT | BACKUP, FLOAT, "0.4"}},
@@ -374,19 +375,19 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"mici_hide_onroad_fade", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"mici_hide_onroad_border", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"BPHideOnroadBorder", {PERSISTENT | BACKUP, BOOL, "0"}},
-    {"BPDrivingScene", {PERSISTENT | BACKUP, INT, "0"}},  // comma 3X Minimal Driving View scene: 0=plain, 1=rendered world
+    {"BPDrivingScene", {PERSISTENT | BACKUP, INT, "0"}},  // comma 3X Minimal Driving View scene: 0=plain, 1=rendered world (2, the old scenic road, reads as 1 with BPSceneScenery)
     {"BPSceneRoadMotion", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"BPSceneDashedLines", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"BPSceneLeadVehicle", {PERSISTENT | BACKUP, BOOL, "1"}},
-    {"BPSceneGround", {PERSISTENT | BACKUP, BOOL, "0"}},
-    {"BPSceneScenery", {PERSISTENT | BACKUP, BOOL, "0"}},
-    {"BPSceneSky", {PERSISTENT | BACKUP, INT, "0"}},
+    {"BPSceneGround", {PERSISTENT | BACKUP, BOOL, "0"}},  // rendered world: grass and a gravel shoulder beside the road
+    {"BPSceneScenery", {PERSISTENT | BACKUP, BOOL, "0"}},  // rendered world: grass, hills, trees and a sky that follows the sun
+    {"BPSceneSky", {PERSISTENT | BACKUP, INT, "0"}},  // rendered world scenery sky: 0=auto (follows the sun), 1=day, 2=dusk, 3=night
     {"BPHideCameraView", {PERSISTENT | BACKUP, BOOL, "0"}},
-    {"BPSceneMapRoads", {PERSISTENT | BACKUP, BOOL, "0"}},  // rendered world: roads from downloaded maps
+    {"BPSceneMapRoads", {PERSISTENT | BACKUP, BOOL, "0"}},  // rendered world: side roads from the downloaded maps (runs bp_map_ahead)
     {"BPParkSensors", {PERSISTENT | BACKUP, BOOL, "0"}},  // comma 3X: the Ford park sensor zones onroad while something is near
     {"BPLaneChangeAnimation", {PERSISTENT | BACKUP, BOOL, "0"}},  // comma 3X: highlight the lane you are changing into
     {"BPRadRacerTheme", {PERSISTENT | BACKUP, BOOL, "0"}},
-    {"BPThemePack", {PERSISTENT | BACKUP, STRING}},
+    {"BPThemePack", {PERSISTENT | BACKUP, STRING}},  // no default: unset reads as None, which every reader takes as "" (off); an empty default fails test_set_params_with_default_value
     {"BPThemeAutoSeasonal", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"BPRainbowLines", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"BPShowConfidenceBall", {PERSISTENT | BACKUP, BOOL, "1"}},

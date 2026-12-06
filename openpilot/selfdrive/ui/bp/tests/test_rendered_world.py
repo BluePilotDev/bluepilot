@@ -5,7 +5,7 @@ import numpy as np
 import raylib_nb as rl
 
 from openpilot.selfdrive.ui.bp.onroad.rendered_world import (
-  PATH_END_STEPS, UNSURE_REACH,
+  PATH_END_STEPS, SURE_STD, UNSURE_REACH, UNSURE_STD, end_fade, road_reach,
   forward_path, path_leaves_road, round_far_end,
   CAM_HEIGHT, FOG_MAX, NEAR_X, XS, ChaseCamera, RenderedWorld, SceneModel, SceneSmoother, dashed_lines,
   edge_bounds, fog_t, lane_center, repeating, road_bounds,
@@ -65,6 +65,15 @@ class TestLeadAnchor(unittest.TestCase):
   def test_a_closer_lead_hangs_lower(self):
     world, rect = RenderedWorld(), rl.Rectangle(0, 0, 2160, 1080)
     self.assertGreater(world.lead_anchor(rect, 15.0, 0.0)[1], world.lead_anchor(rect, 60.0, 0.0)[1])
+
+  def test_the_car_box_holds_the_anchor_and_shrinks_with_distance(self):
+    world, rect = RenderedWorld(), rl.Rectangle(0.0, 0.0, 2160.0, 1080.0)
+    near, far = world.lead_box(rect, 20.0, 0.0), world.lead_box(rect, 80.0, 0.0)
+    assert near is not None and far is not None  # both on the drawn road
+    ax, ay = world.lead_anchor(rect, 20.0, 0.0)
+    self.assertTrue(near.left < ax < near.right and near.top < ay <= near.bottom + 1.0)
+    self.assertGreater(near.right - near.left, far.right - far.left)
+    self.assertGreater(near.bottom - near.top, far.bottom - far.top)
 
 
 class TestLeadBox(unittest.TestCase):
@@ -336,6 +345,43 @@ class TestPath(unittest.TestCase):
     assert drawn is not None
     self.assertAlmostEqual(float(drawn[1][-1]), crossing, places=4)
 
+  def test_a_lead_is_drawn_between_the_near_edge_and_the_road_s_end(self):
+    self.assertEqual([RenderedWorld.lead_drawn(d) for d in (3.0, NEAR_X + 2.0, 60.0, 250.0, 260.0)],
+                     [False, True, True, True, False])
+
+  def test_the_path_ends_where_it_leaves_the_road(self):
+    # the map carries the road round a right bend past 40 m; the model's path runs on straight
+    x = np.linspace(0.0, 192.0, 33, dtype=np.float32)
+    bend = np.where(x > 40.0, (x - 40.0) ** 2 / 200.0, 0.0).astype(np.float32)
+    self.model.road_edges = [np.stack([x, bend - 6.0], -1), np.stack([x, bend + 6.0], -1)]
+    leave = path_leaves_road(self.model.path, self.model)
+    assert leave is not None
+    self.assertGreater(leave, 70.0)   # past 40 + sqrt(6 * 200) = 75 m the straight path is off the road
+    self.assertLess(leave, 85.0)
+    ribbon = RenderedWorld.path_ribbon(self.cam, self.model, 150.0, None, 0.9)
+    assert ribbon is not None
+    self.assertGreaterEqual(float(ribbon[:, 1].min()), float(self.cam.project(leave + 0.9, 0.0)[1]) - 1e-3)
+    self.assertIsNone(path_leaves_road(self.model.path, three_lane_model()))   # on a straight road it stays on
+
+  def test_the_path_is_cut_at_the_crossing_between_samples(self):
+    # the road's right edge steps in from 6 m to 0 between 10 and 16 m: the path at y=0.5 crosses it at 15 m,
+    # though its samples are 5 m apart
+    self.model.path = np.array([[0.0, 0.5, 0.0], [5.0, 0.5, 0.0], [10.0, 0.5, 0.0], [20.0, 0.5, 0.0]], dtype=np.float32)
+    x = np.array([0.0, 10.0, 16.0, 200.0], dtype=np.float32)
+    self.model.road_edges = [np.stack([x, np.full(4, -6.0, np.float32)], -1), np.stack([x, np.array([6.0, 6.0, 0.0, 0.0], np.float32)], -1)]
+    leave = path_leaves_road(self.model.path, self.model)
+    assert leave is not None
+    self.assertAlmostEqual(leave, 15.0, delta=0.6)   # not 20 m, the first sample off the road
+
+  def test_the_crossing_is_on_the_edge_crossed(self):
+    # edges at -3 and +3 m; the path swings from 0.1 m inside the left edge at 16 m to 1 m past the right at 20 m: it
+    # leaves over the right edge at 19.42 m, not where the left edge's distance would put it (16.4 m)
+    self.model.path = np.array([[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [16.0, -2.9, 0.0], [20.0, 4.0, 0.0]], dtype=np.float32)
+    self.model.road_edges = [straight(-3.0, n=2), straight(3.0, n=2)]   # no edge point between the two samples
+    leave = path_leaves_road(self.model.path, self.model)
+    assert leave is not None
+    self.assertAlmostEqual(leave, 16.0 + 4.0 * 5.9 / 6.9, places=2)
+
 
 class TestForwardPath(unittest.TestCase):
   def test_the_path_ends_before_it_turns_back(self):
@@ -425,6 +471,36 @@ class TestMotion(unittest.TestCase):
     world = RenderedWorld()
     world.advance(-3.0, 0.05, motion=True)
     self.assertEqual(world._phase, 0.0)
+
+
+
+class TestRoadReach(unittest.TestCase):
+  def test_reach_follows_edge_confidence(self):
+    self.assertEqual(road_reach(0.0), 150.0)
+    self.assertEqual(road_reach(SURE_STD), 150.0)                       # lane lines seen: typically 0.8 m
+    self.assertEqual(road_reach(UNSURE_STD), UNSURE_REACH)               # unsure: a short stretch in front of you
+    self.assertEqual(road_reach(10.0), UNSURE_REACH)
+    self.assertAlmostEqual(road_reach((SURE_STD + UNSURE_STD) / 2), (150.0 + UNSURE_REACH) / 2)
+    self.assertEqual(road_reach(0.0, max_x=80.0), 80.0)
+
+  def test_end_fade(self):
+    self.assertEqual(end_fade(100.0, None), 1.0)
+    np.testing.assert_allclose(end_fade(np.array([0.0, 20.0, 35.0, 50.0, 60.0]), 50.0), [1.0, 1.0, 0.5, 0.0, 0.0], atol=1e-5)
+
+  def test_smoother_shortens_the_road_and_eases_back(self):
+    sm, m = SceneSmoother(), three_lane_model()
+    m.edge_std = 0.8
+    self.assertEqual(sm.smooth(m, 0.05).max_x, 150.0)
+    m.edge_std = 4.0
+    first = sm.smooth(m, 0.05).max_x
+    self.assertGreater(first, 140.0)                                      # one doubtful frame barely moves it
+    for _ in range(100):                                                  # 5 s of doubt: the road pulls in
+      out = sm.smooth(m, 0.05)
+    self.assertAlmostEqual(out.max_x, UNSURE_REACH, delta=2.0)
+    m.edge_std = 0.8
+    for _ in range(100):
+      out = sm.smooth(m, 0.05)
+    self.assertAlmostEqual(out.max_x, 150.0, delta=2.0)
 
 
 if __name__ == "__main__":

@@ -230,8 +230,9 @@ class TestSetting(unittest.TestCase):
     from openpilot.selfdrive.ui.bp.layouts.settings import bluepilot
     src = inspect.getsource(bluepilot.BluePilotLayout)
     for code in ('buttons=[lambda: tr("Plain"), lambda: tr("Rendered")]', '"BPSceneScenery"', 'migrate_scenic_scene(self._params)',
-                 'self._params.put("BPSceneSky", button_index)',
-                 'self._scene_sky_btn.action_item.set_enabled(rendered and scenery)'):
+                 'self._params.put("BPSceneSky", button_index)', '"BPSceneMapRoads"',
+                 'self._scene_sky_btn.action_item.set_enabled(rendered and scenery)',
+                 'self._scene_map_roads.action_item.set_enabled(rendered)'):
       self.assertTrue(code in src, code)
     self.assertFalse('tr("Scenic")' in src)
 

@@ -10,7 +10,8 @@ that matters (why it cannot run, else the build's progress, else the link) and t
 the model that drives is outlined and tinted in its tone; the standby one is dimmed.
 
 What it shows is driving_models.view (selfdrive/ui/bp/lib/driving_models.py), the same view TICI's card draws, read
-by driving_models_reader.ViewReader. Tapping the page opens the Models settings panel.
+by driving_models_reader.ViewReader. Tapping the page opens the Models settings panel. The page is always there: the
+on-device model alone until a chestnut or JetLink is detected, then the big model beside it.
 """
 from collections.abc import Callable
 
