@@ -133,7 +133,7 @@ DISPLAY_PARAMS = ("FordPrefShowRadarLeadOverlay", "FordPrefRadarOverlayStyle", "
                   "FordPrefHybridPowerFlowAlternate", "DevUIInfo", "BPEgpuBadge", "BPEgpuBadgeBar", "BPDrivingScene", "BPSceneRoadMotion",
                   "BPSceneDashedLines", "BPSceneLeadVehicle", "BPSceneScenery", "BPSceneGround", "BPSceneSky",
                   "BPSceneMapRoads", "BPLaneChangeAnimation", "BPParkSensors",
-                  "BPShowBlendfulReadout")
+                  "BPShowConfidenceBall", "BPShowBlendfulReadout")
 
 
 def onroad_cases(family: str, theme_packs: list[str]) -> list[tuple[str, dict, dict, list[str]]]:
@@ -255,6 +255,9 @@ def onroad_cases(family: str, theme_packs: list[str]) -> list[tuple[str, dict, d
       ("model source icon", {"BPEgpuBadge": 0}, {"chestnut": True}, model + hud + ["model source icon drawn"]),
       ("no fade, no border", {"mici_hide_onroad_fade": True, "BPHideOnroadBorder": True}, {}, model + hud),
     ]
+    # Show Confidence Ball off: no ball and no MADS beam in the side panel (the road view takes the strip)
+    cases.append(("no confidence ball, MADS", {"BPShowConfidenceBall": False}, {"engaged": False, "mads": True},
+                  hud + ["!ConfidenceBallBP.draw_mads_beam"]))
     # Blendful's readout box (top center): drawn by default, not with Show Blendful Readout off; the line stays
     cases += [
       ("blendful readout", {}, {}, model + hud + ["BlendfulRenderer._draw_readout"]),
@@ -264,7 +267,9 @@ def onroad_cases(family: str, theme_packs: list[str]) -> list[tuple[str, dict, d
     for value, method in renders.items():
       cases.append((f"complication {value}", {"mici_complication": value}, {}, model + hud + [f"MiciComplication.{method}"]))
   cases += [
-    ("rad racer", {"BPThemePack": "rad_racer"}, {}, ["RadRacerTheme.render_background", "RadRacerTheme.render_foreground"]),
+    ("rad racer", {"BPThemePack": "rad_racer"}, {},
+     ["RadRacerTheme.render_background", "RadRacerTheme.render_foreground"] +
+     (["!torque bar drawn"] if family == "mici" else [])),
     ("rad racer, openpilot long", {"BPThemePack": "rad_racer"}, {"op_long": True},
      ["RadRacerTheme.render_background", "RadRacerTheme.render_foreground"] +
      (["!ModelRenderer._draw_lead_indicator"] if family == "mici" else [])),
@@ -305,7 +310,9 @@ def onroad_cases(family: str, theme_packs: list[str]) -> list[tuple[str, dict, d
   else:
     cases.append(("egpu badge, lower right display on", {"mici_complication": 2}, {"chestnut": True},
                   model + hud_badge + ["EgpuBadgeBP.draw", "MiciComplication._render_current_speed"]))
-  cases += [(f"theme pack {name}", {"BPThemePack": name}, {}, model + hud) for name in theme_packs]
+  # the comma four's torque bar isn't drawn while a theme is active
+  no_bar = ["!torque bar drawn"] if family == "mici" else []
+  cases += [(f"theme pack {name}", {"BPThemePack": name}, {}, model + hud + no_bar) for name in theme_packs]
   return cases
 
 
@@ -1206,10 +1213,11 @@ def draw_update_view(layout, draw, attempt, snap) -> None:
   from openpilot.common.basedir import BASEDIR
   from openpilot.common.hardware import HARDWARE
   from openpilot.common.markdown import parse_markdown
-  from openpilot.selfdrive.ui.bp.widgets.update_alert_bp import UpdateAlertBP, BLUEPILOT, SP, OP
+  from openpilot.selfdrive.ui.bp.widgets.update_alert_bp import UpdateAlertBP, UpdateChangesPage, BLUEPILOT, SP, OP
   from openpilot.selfdrive.ui.layouts.home import HomeLayoutState
+  from openpilot.selfdrive.ui.layouts.main import MainState
   from openpilot.selfdrive.ui.ui_state import ui_state
-  from openpilot.system.ui.lib.application import MousePos
+  from openpilot.system.ui.lib.application import gui_app, MouseEvent, MousePos
   params = ui_state.params
   keys = ("UpdateAvailable", "UpdaterNewDescription", "UpdaterNewReleaseNotes", "UpdaterCurrentDescription", "GitCommit")
   rect = rl.Rectangle(0, 0, 1620, 895)  # the home's content area beside the BluePilot sidebar
@@ -1287,15 +1295,24 @@ def draw_update_view(layout, draw, attempt, snap) -> None:
         view = setup(root, desc, commit, notes)
         view.load_now()
         view.show_event()
-        view._tab = tab
-        draw(view, 3, rect=rect, last_frame=lambda: snap(f"home/update view, {name}"))
+        pane = view._changes
+        pane.select_tab(tab)
+        with mock.patch.object(pane, "_chip", wraps=pane._chip) as chips:
+          draw(view, 3, rect=rect, last_frame=lambda: snap(f"home/update view, {name}"))
+        chip_labels = {call.args[2] for call in chips.call_args_list}
+        if "unchanged" in chip_labels:
+          raise AssertionError("release notes still show an unchanged badge")
+        if name == "dev build" and any(label.startswith("AGNOS ") or label.endswith(" in this update") for label in chip_labels):
+          raise AssertionError(f"duplicated AGNOS or commit count badge: {chip_labels}")
+        if name == "release, BluePilot" and "AGNOS 21.0" not in chip_labels:
+          raise AssertionError(f"the new release has no AGNOS badge: {chip_labels}")
         n = view._notes
-        if not view._rows:
+        if not pane._rows:
           raise AssertionError(f"no rows drawn: {n}")
-        if view._tab != tab or tab not in view.tabs():
-          raise AssertionError(f"tab {tab} not shown: tabs {view.tabs()}")
-        if tab != BLUEPILOT and not any(kind == "section" for _, _, kind, _ in view._rows):
-          raise AssertionError(f"no notes under the release headers: {view._rows}")
+        if pane.tab != tab or tab not in pane.tabs():
+          raise AssertionError(f"tab {tab} not shown: tabs {pane.tabs()}")
+        if tab != BLUEPILOT and not any(kind == "section" for _, _, kind, _ in pane._rows):
+          raise AssertionError(f"no notes under the release headers: {pane._rows}")
         if name.startswith("release") and (not n.bp or n.bp[0].version != "8.0.1" or n.agnos_to != "21.0"
                                            or n.sp[0].version != "2026.003.000" or not n.op):
           raise AssertionError(f"release notes read as {n}")
@@ -1303,8 +1320,8 @@ def draw_update_view(layout, draw, attempt, snap) -> None:
           raise AssertionError(f"dev build read as {n}")
         if name == "unreadable build" and (n.bp or n.op or not n.sp or n.sp[0].version != "2026.003.000"):
           raise AssertionError(f"unreadable build read as {n}")
-        agnos = [(value, note) for label, value, _, note in view._hero_facts()[2] if label == "AGNOS"]
-        want = {"release": [("20.6 to 21.0", "")], "dev build": [("20.6", ", unchanged")]}  # the word dimmed after it
+        agnos = [value for label, value, _ in view._hero_facts()[2] if label == "AGNOS"]
+        want = {"release": ["20.6 to 21.0"], "dev build": ["20.6"]}
         if (kind := name.split(",")[0]) in want and agnos != want[kind]:
           raise AssertionError(f"AGNOS row {agnos}, want {want[kind]}")
       attempt(f"home/update view, {name}", run)
@@ -1312,7 +1329,7 @@ def draw_update_view(layout, draw, attempt, snap) -> None:
     def loading():
       view = setup(release, "8.0 / bp-current / d41e2a9 / Dec 06")
       draw(view, 2, rect=rect)
-      if view._rows:
+      if view._changes._rows:
         raise AssertionError("rows drawn before the notes were read")
     attempt("home/update view, reading", loading)
 
@@ -1342,6 +1359,128 @@ def draw_update_view(layout, draw, attempt, snap) -> None:
         view._install_btn._handle_mouse_release(MousePos(0, 0))
         reboot.assert_called_once_with()
     attempt("home/update view, install requires parked and ready", install_requires_parked_and_ready)
+
+    def fullscreen_changes():
+      home = layout._home_layout
+      update = home.update_alert
+      pane = update._changes
+      saved = update.new_root, update.agnos_running
+      seen_version = params.get("BPLastSeenVersion")
+
+      def center(r):
+        return MousePos(r.x + r.width / 2, r.y + r.height / 2)
+
+      def touch(widget, *positions):
+        for i, pos in enumerate(positions):
+          released = i == len(positions) - 1
+          gui_app.mouse_events.append(MouseEvent(pos, 0, i == 0, released, not released, time.monotonic()))
+          try:
+            draw(widget, 1)
+          finally:
+            gui_app.mouse_events.clear()
+
+      def tap(widget, rect):
+        touch(widget, center(rect), center(rect))
+
+      try:
+        # The installed release's Recent Changes dialog was already dismissed.
+        params.put("BPLastSeenVersion", home._bp_version, block=True)
+        gui_app.pop_widgets_to(layout, instant=True)
+        setup(dev, "8.0 / bp-8.0-tony-dev / 29e908b / Dec 05", installed)
+        update.new_root = dev
+        update.agnos_running = "20.6"
+        update.load_now()
+        layout._set_current_layout(MainState.HOME)
+        home._open_update_view()
+        draw(layout, 2, last_frame=lambda: snap("home/update view, changes expand control"))
+        tap(layout, dict(pane._tab_rects)[SP])
+        assert gui_app.get_active_widget() is layout and pane.tab == SP, (type(gui_app.get_active_widget()), pane.tab)
+        tap(layout, dict(pane._tab_rects)[BLUEPILOT])
+        start = center(pane._body)
+        touch(layout, start, MousePos(start.x, start.y - 130), start, start)
+        assert gui_app.get_active_widget() is layout, "a drag opened the fullscreen view"
+
+        pane.scroll.set_offset(-80)
+        draw(layout, 1)
+        original_offset = pane.scroll.offset
+        tap(layout, pane._body)
+        page = gui_app.get_active_widget()
+        assert isinstance(page, UpdateChangesPage) and page.covers_screen
+        assert page._changes.tab == BLUEPILOT
+        draw(page, 2, last_frame=lambda: snap("home/update view, fullscreen changes"))
+        assert page.rect.width == gui_app.width and page._changes._rows
+        start = center(page._changes._body)
+        touch(page, start, MousePos(start.x, start.y - 70), MousePos(start.x, start.y - 140),
+              MousePos(start.x, start.y - 140))
+        assert page._changes.scroll.offset < 0, "the fullscreen notes did not scroll"
+        tap(page, dict(page._changes._tab_rects)[SP])
+        assert page._changes.tab == SP and gui_app.get_active_widget() is page
+        tap(page, page._close.rect)
+        assert gui_app.get_active_widget() is layout and home.current_state == HomeLayoutState.UPDATE
+        assert pane.tab == BLUEPILOT and pane.scroll.offset == original_offset
+
+        tap(layout, dict(pane._tab_rects)[SP])
+        tap(layout, pane._expand)
+        page = gui_app.get_active_widget()
+        assert isinstance(page, UpdateChangesPage), "the fullscreen control did not open the view"
+        assert page._changes.tab == SP, "fullscreen changes did not start on the active tab"
+        with mock.patch.object(ui_state, "is_onroad", return_value=True):
+          draw(page, 1)
+        assert gui_app.get_active_widget() is layout, "fullscreen changes stayed open while on-road"
+      finally:
+        gui_app.pop_widgets_to(layout, instant=True)
+        update.new_root, update.agnos_running = saved
+        home._set_state(HomeLayoutState.HOME)
+        if seen_version is None:
+          params.remove("BPLastSeenVersion")
+        else:
+          params.put("BPLastSeenVersion", seen_version, block=True)
+
+    attempt("home/update view, fullscreen changes", fullscreen_changes)
+
+    def installed_release_changes():
+      from bluepilot.ui.widgets import recent_changes
+
+      seen = params.get("BPLastSeenVersion")
+      gui_app.pop_widgets_to(layout, instant=True)
+      params.put("BPLastSeenVersion", "8.0.0", block=True)
+      try:
+        with mock.patch.object(recent_changes, "BASEDIR", release):
+          manager = recent_changes.RecentChangesManager()
+          manager.show_if_needed()
+          page = gui_app.get_active_widget()
+          assert isinstance(page, UpdateChangesPage) and page.covers_screen
+          draw(page, 2, last_frame=lambda: snap("home-update view, installed release changes"))
+          notes = page._changes._notes
+          assert notes is not None and [r.version for r in notes.bp] == ["8.0.1"]
+          assert not notes.commits and not notes.sp and not notes.op and not page._changes._tab_rects
+          assert params.get("BPLastSeenVersion") == "8.0.0"
+
+          rect = page._close.rect
+          pos = MousePos(rect.x + rect.width / 2, rect.y + rect.height / 2)
+          for pressed in (True, False):
+            gui_app.mouse_events.append(MouseEvent(pos, 0, pressed, not pressed, pressed, time.monotonic()))
+            try:
+              draw(page, 1)
+            finally:
+              gui_app.mouse_events.clear()
+          assert gui_app.get_active_widget() is layout and params.get("BPLastSeenVersion") == "8.0.1"
+          recent_changes.RecentChangesManager().show_if_needed()
+          assert gui_app.get_active_widget() is layout, "startup reopened acknowledged release notes"
+
+          layout._sidebar._handle_info_click()
+          manual = gui_app.get_active_widget()
+          assert isinstance(manual, UpdateChangesPage)
+          draw(manual, 1)
+          assert manual._changes._notes == notes
+      finally:
+        gui_app.pop_widgets_to(layout, instant=True)
+        if seen is None:
+          params.remove("BPLastSeenVersion")
+        else:
+          params.put("BPLastSeenVersion", seen, block=True)
+
+    attempt("home/update view, installed release changes", installed_release_changes)
   finally:
     for k in keys:
       params.remove(k)
@@ -1370,6 +1509,7 @@ UPDATER_STATES: dict[str, tuple[dict, dict, bool | None, bool]] = {
                                                  "reason": "Origin refused this device's SSH key"}},
                       {"UpdateFailedCount": 76}, True, True),
   "updater not running": ({}, {}, False, True),
+  "up to date": ({"check": {"result": "up_to_date", "remote": "bc11453aa"}}, {}, True, True),
   "no history": ({"check": {"result": "up_to_date", "remote": "bc11453aa"}},
                  {"LastUpdateTime": datetime.datetime(2026, 12, 5, 12, 0)}, True, False),
 }
@@ -1384,30 +1524,32 @@ def updater_state(name: str):
   view of it (updater_view.panel_view); clears it all after."""
   from unittest import mock
   from openpilot.bluepilot.system.updated import status as st
-  from openpilot.selfdrive.ui.bp.lib import updater_reader as ur
-  from openpilot.selfdrive.ui.layouts.settings.software import time_ago
+  from openpilot.selfdrive.ui.bp.lib import updater_reader as ur, updater_view as uv
   from openpilot.selfdrive.ui.ui_state import ui_state
   params = ui_state.params
   fields, stock, running, history = UPDATER_STATES[name]
   now = st.wall_time()
   status = st.Status(pid=1, started=now - 900, phase_since=now - 40, next_check=now + 600, **fields)
-  events = [st.Event(now - 86400 * 3, st.INSTALLED, "Installed", "bc11453, Dec 02"),
-            st.Event(now - 7200, st.FAILURE, "Check failed", "Could not resolve host"),
+  events = [st.Event(now - 7200, st.FAILURE, "Update failed", "Could not resolve host"),
             st.Event(now - 3600, st.RECOVERED, "Working again"),
-            st.Event(now - 600, st.FOUND, "Update found", "d41e2a9, 4 commits")] if history else []
+            st.Event(now - 600, st.FOUND, "Update found", "bp-8.0-tony-dev bc11453"),
+            st.Event(now - 540, st.DOWNLOADED, "Ready to install", "bp-8.0-tony-dev bc11453"),
+            st.Event(now - 180, st.INSTALLED, "Installed", "bp-8.0-tony-dev bc11453, was d41e2a9")] if history else []
   for k in UPDATER_KEYS:
     params.remove(k)
   try:
     params.put("UpdaterCurrentDescription", "8.0 / bp-8.0-tony-dev / bc11453 / Dec 05", block=True)
+    if name == "up to date":
+      params.put("LastUpdateTime", datetime.datetime.fromtimestamp(now - 185, datetime.UTC).replace(tzinfo=None), block=True)
     for k, v in stock.items():  # block: read back at once below
       params.put_bool(k, v, block=True) if isinstance(v, bool) else params.put(k, v, block=True)
     params.put(st.STATUS_PARAM, status.to_dict(), block=True)
     if events:
       params.put(st.HISTORY_PARAM, [e.__dict__ for e in events], block=True)
-    with mock.patch.object(ur, "updater_running", lambda sm: running):
+    with mock.patch.object(ur, "updater_running", lambda sm: running), mock.patch.object(ur, "os_version", return_value="20.6"):
       reader = ur.UpdaterReader(params)
       reader.read(None)
-      yield reader.view(False, time_ago(reader.params.last_update))
+      yield reader.view(False, uv.last_check(reader.params.last_update, now), now=now)
   finally:
     for k in UPDATER_KEYS:
       params.remove(k)
@@ -1421,6 +1563,9 @@ def draw_tici_software_panel(layout, draw, attempt) -> None:
   from openpilot.selfdrive.ui.bp.lib.comma_utility import DownloadState, comma_utility
   from openpilot.selfdrive.ui.bp.lib import updater_view as uv
   from openpilot.selfdrive.ui.layouts.main import MainState, PanelType
+  from openpilot.system.ui.lib.application import FontWeight, gui_app
+  from openpilot.system.ui.lib.multilang import tr
+  from openpilot.system.ui.lib.text_measure import measure_text_cached
   settings = layout._layouts[MainState.SETTINGS]
   for name in UPDATER_STATES:
     def run(name=name):
@@ -1440,6 +1585,11 @@ def draw_tici_software_panel(layout, draw, attempt) -> None:
         targets = {t[0] for t in panel._targets}
         if want.action_enabled and want.action_text and "main" not in targets:
           raise AssertionError(f"no main button: {targets}")
+        if name == "up to date":
+          button = next(rect for target, rect, _ in panel._targets if target == "main")
+          label = measure_text_cached(gui_app.font(FontWeight.BOLD), tr(v.action_text), sb.BUTTON_SIZE)
+          if label.x > button.width - 2 * sb.BUTTON_PAD_X:
+            raise AssertionError(f"{v.action_text!r} is clipped in the main button")
         if want.notes and sb.NOTES not in targets:
           raise AssertionError(f"no What's New: {targets}")
         if want.error and "error" not in targets:
@@ -1450,6 +1600,17 @@ def draw_tici_software_panel(layout, draw, attempt) -> None:
           raise AssertionError(f"Refresh {'missing' if want.check_enabled else 'drawn'}: {targets}")
         if bool(want.history) != (sb.HISTORY in targets):
           raise AssertionError(f"history {len(want.history)} but its tap {'missing' if want.history else 'there'}")
+        if name == "up to date":
+          with mock.patch.object(sb, "_text", wraps=sb._text) as labels:
+            draw(panel, 1, rect=rl.Rectangle(0, 0, 680, gui_app.height))
+          button = next(rect for target, rect, _ in panel._targets if target == "main")
+          button_lines = [call.args[:4] for call in labels.call_args_list
+                          if rl.check_collision_point_rec(rl.Vector2(*call.args[1:3]), button)]
+          assert len(button_lines) == 2, button_lines
+          assert " ".join(line[0] for line in button_lines) == tr(v.action_text), button_lines
+          for line, x, y, size in button_lines:
+            measured = measure_text_cached(gui_app.font(FontWeight.BOLD), line, size)
+            assert x + measured.x <= button.x + button.width and y + measured.y <= button.y + button.height, button_lines
     attempt(f"settings/software panel, {name}", run)
   draw_tici_software_history(layout, draw, attempt)
 
@@ -1538,15 +1699,15 @@ def draw_tici_software_history(layout, draw, attempt) -> None:
         draw(dialog, 3)
         if len(dialog._entries) != st.HISTORY_LEN or not dialog._error:
           raise AssertionError(f"{len(dialog._entries)} entries, error {dialog._error!r}")
-        if [t.label for t in dialog._tally][:2] != ["Installed", "Downloaded"]:
-          raise AssertionError(f"tally {dialog._tally}")
+        if [event.title for event in dialog._entries[:2]] != ["Installed", "Downloaded"]:
+          raise AssertionError(f"latest events {dialog._entries[:2]}")
         if dialog._content_h <= gui_app.height:
           raise AssertionError(f"40 events fit in {dialog._content_h}: nothing to scroll")
         dialog._scroll.set_offset(-dialog._content_h)
         draw(dialog, 3)
-        tap(dialog, dialog._close_rect)
+        tap(dialog, dialog._close.rect)
         if gui_app._nav_stack[-1] is dialog:
-          raise AssertionError("the X did not close the history")
+          raise AssertionError("Close did not close the history")
       finally:
         if gui_app._nav_stack[-1] is not layout and layout in gui_app._nav_stack:
           gui_app.pop_widgets_to(layout, instant=True)
@@ -1557,7 +1718,7 @@ def draw_tici_software_history(layout, draw, attempt) -> None:
       dialog = UpdaterHistoryDialog()
       dialog.show_event()
       draw(dialog, 3)
-      if dialog._entries or dialog._tally:
+      if dialog._entries:
         raise AssertionError(f"entries {dialog._entries}")
   attempt("settings/software history, empty", empty_history)
 

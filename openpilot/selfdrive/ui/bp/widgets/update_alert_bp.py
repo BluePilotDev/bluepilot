@@ -12,6 +12,7 @@ The notes come from updated's finalized copy of the new build (lib/update_notes.
 never per frame. Reboot and Update does what upstream's does: reboot, and the manager swaps in the new build.
 """
 import threading
+from collections.abc import Callable
 
 import raylib_nb as rl
 
@@ -21,10 +22,14 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.ui.bp.lib import home_cards as hc
 from openpilot.selfdrive.ui.bp.lib import update_notes as un
 from openpilot.selfdrive.ui.bp.lib.driving_models_draw import fit, tint
+from openpilot.selfdrive.ui.bp.lib.updater_draw import draw_badge
 from openpilot.selfdrive.ui.bp.lib.updater_reader import os_version
+from openpilot.selfdrive.ui.bp.widgets.fullscreen_page import FullscreenPage
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.selfdrive.ui.widgets.offroad_alerts import UpdateAlert
-from openpilot.system.ui.lib.application import gui_app, FontWeight, FONT_SCALE, MousePos
+from openpilot.system.ui.lib.application import gui_app, FontWeight, FONT_SCALE, MouseEvent, MousePos
+from openpilot.system.ui.lib.multilang import tr
+from openpilot.system.ui.lib.scroll_panel import DRAG_THRESHOLD, GuiScrollPanel
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.lib.wrap_text import wrap_text
 from openpilot.system.ui.widgets import Widget
@@ -55,7 +60,7 @@ HERO_W = 660
 PAD = 36
 RADIUS = 48
 
-KICKER_SIZE = 38
+READY_BADGE_SIZE, READY_BADGE_H = 38, 56
 TITLE_SIZE = 76
 SUB_SIZE = 44
 LABEL_SIZE = 40
@@ -70,6 +75,7 @@ BUTTON_GAP = 18
 TAB_H = 100
 TAB_SIZE = 44
 TAB_INSET = 8
+EXPAND_GAP = 16
 
 RELEASE_SIZE = 54
 CHIP_SIZE = 34
@@ -94,6 +100,12 @@ def fit_size(font, text: str, size: int, smallest: int, width: float) -> int:
   while size > smallest and measure_text_cached(font, text, size).x > width:
     size -= 2
   return size
+
+
+def _card(rect: rl.Rectangle) -> None:
+  roundness = min(1.0, RADIUS / max(min(rect.width, rect.height), 1))
+  rl.draw_rectangle_rounded(rect, roundness, 10, CARD_BG)
+  rl.draw_rectangle_rounded_lines_ex(rect, roundness, 10, 1, CARD_BORDER)
 
 
 class _Button(Widget):
@@ -132,11 +144,7 @@ class UpdateAlertBP(UpdateAlert):
     self._loading = False
     self._lock = threading.Lock()
 
-    self._tab = BLUEPILOT
-    self._tab_rects: list[tuple[int, rl.Rectangle]] = []
-    self._rows: list[tuple[float, float, str, object]] = []
-    self._rows_key: tuple | None = None
-    self._content_h = 0.0
+    self._changes = self._child(_ChangesPane(self._get_notes, on_expand=self._open_changes))
 
   # -- state ---------------------------------------------------------------------------------------------------------
 
@@ -151,7 +159,8 @@ class UpdateAlertBP(UpdateAlert):
   def show_event(self):
     super().show_event()
     notes = self._notes
-    self._tab = BLUEPILOT if notes is None or notes.has_bp or not notes.sp else SP
+    self._changes.select_tab(BLUEPILOT if notes is None or notes.has_bp or not notes.sp else SP)
+    self._changes.scroll.set_offset(0)
 
   def refresh(self) -> bool:
     """The home's refresh (every 10 s and on show): whether an update is ready; a new one starts reading its notes."""
@@ -186,41 +195,27 @@ class UpdateAlertBP(UpdateAlert):
     cur_commit = self.params.get("GitCommit") or ""
     self._notes = un.load(self.new_root, self.cur_root, cur_commit, self._agnos_running(), self._stock_notes())
     self._loaded_for, self._loading = self._new_description, False
-    self._rows_key = None
 
   def _stock_notes(self) -> str:
     """updated's UpdaterNewReleaseNotes: the notes upstream's update view and Software panel show."""
     raw = self.params.get("UpdaterNewReleaseNotes") or b""
     return raw.decode("utf-8", "replace") if isinstance(raw, bytes) else str(raw)
 
-  def tabs(self) -> list[int]:
-    """The tabs shown: OP only when the new build has openpilot release notes."""
-    n = self._notes
-    return [BLUEPILOT, SP] + ([OP] if n is not None and n.op else [])
-
-  def _releases(self, tab: int) -> tuple[un.Release, ...]:
-    n = self._notes
-    if n is None:
-      return ()
-    return {BLUEPILOT: n.bp, SP: n.sp, OP: n.op}.get(tab, ())
-
   def _agnos_running(self) -> str:
     return os_version() if self.agnos_running is None else self.agnos_running
 
   def get_content_height(self) -> float:
-    return self._content_h
+    return self._changes.content_height
 
   def _render_content(self, content_rect: rl.Rectangle):
     pass  # upstream's single column; _render draws both panels
 
-  # -- input ---------------------------------------------------------------------------------------------------------
+  def _get_notes(self) -> un.UpdateNotes | None:
+    return self._notes
 
-  def _handle_mouse_release(self, mouse_pos: MousePos):
-    super()._handle_mouse_release(mouse_pos)
-    for tab, r in self._tab_rects:
-      if rl.check_collision_point_rec(rl.Vector2(mouse_pos.x, mouse_pos.y), r) and tab != self._tab:
-        self._tab = tab
-        self.scroll_panel.set_offset(0)
+  def _open_changes(self) -> None:
+    if not ui_state.is_onroad():
+      gui_app.push_widget(UpdateChangesPage(self._get_notes, self._changes.tab))
 
   # -- drawing -------------------------------------------------------------------------------------------------------
 
@@ -228,16 +223,10 @@ class UpdateAlertBP(UpdateAlert):
     hero = rl.Rectangle(rect.x, rect.y, HERO_W, rect.height)
     notes = rl.Rectangle(rect.x + HERO_W + GAP, rect.y, rect.width - HERO_W - GAP, rect.height)
     self._draw_hero(hero)
-    self._draw_notes(notes)
+    self._changes.render(notes)
 
-  @staticmethod
-  def _card(rect: rl.Rectangle) -> None:
-    roundness = min(1.0, RADIUS / max(min(rect.width, rect.height), 1))
-    rl.draw_rectangle_rounded(rect, roundness, 10, CARD_BG)
-    rl.draw_rectangle_rounded_lines_ex(rect, roundness, 10, 1, CARD_BORDER)
-
-  def _hero_facts(self) -> tuple[str, str, list[tuple[str, str, rl.Color, str]]]:
-    """The title, the line under it, and the fact rows: label, value, the value's color, and a note after it, dimmed."""
+  def _hero_facts(self) -> tuple[str, str, list[tuple[str, str, rl.Color]]]:
+    """The title, its subtitle, and the label, value and color of each fact."""
     n = self._notes
     # the descriptions' first part is sunnypilot's version, not BluePilot's: BluePilot's comes from each build's BPVERSION
     _, branch, new_sha, new_date = hc.version_parts(self._new_description)
@@ -247,28 +236,26 @@ class UpdateAlertBP(UpdateAlert):
     title = f"BluePilot {bp_to}" if bp_to else "BluePilot update"
     sub = "  /  ".join(p for p in (branch, new_date) if p)
     facts = [
-      ("Installed", "  ".join(p for p in (bp_from, cur_sha) if p) or "-", TEXT, ""),
-      ("New", "  ".join(p for p in (bp_to, new_sha) if p) or "-", GOOD, ""),
+      ("Installed", "  ".join(p for p in (bp_from, cur_sha) if p) or "-", TEXT),
+      ("New", "  ".join(p for p in (bp_to, new_sha) if p) or "-", GOOD),
     ]
     if n is not None and n.commits_total:
-      facts.append(("Commits", f"{n.commits_total} new", TEXT, ""))
+      facts.append(("Commits", f"{n.commits_total} new", TEXT))
     if n is not None and n.agnos_to:
-      facts.append(("AGNOS", f"{n.agnos_from} to {n.agnos_to}", AMBER, ""))
+      facts.append(("AGNOS", f"{n.agnos_from} to {n.agnos_to}", AMBER))
     elif n is not None and n.agnos_from:
-      facts.append(("AGNOS", n.agnos_from, TEXT, ", unchanged"))  # the word dimmed: the version reads first
+      facts.append(("AGNOS", n.agnos_from, TEXT))
     return title, sub, facts
 
   def _draw_hero(self, rect: rl.Rectangle) -> None:
-    self._card(rect)
+    _card(rect)
     bold, semi, medium = gui_app.font(FontWeight.BOLD), gui_app.font(FontWeight.SEMI_BOLD), gui_app.font(FontWeight.MEDIUM)
     x, w = rect.x + PAD, rect.width - 2 * PAD
     y = rect.y + PAD
     title, sub, facts = self._hero_facts()
 
-    # a green dot and "UPDATE READY", the version, the branch and date
-    rl.draw_circle(int(x + 10), int(y + KICKER_SIZE / 2 + 2), 10, GOOD)
-    rl.draw_text_ex(bold, "UPDATE READY", rl.Vector2(x + 34, y), KICKER_SIZE, 2, GOOD)
-    y += KICKER_SIZE + 18
+    draw_badge("Update ready", hc.INFO, rl.Rectangle(x, y, w, READY_BADGE_H), READY_BADGE_SIZE)
+    y += READY_BADGE_H + 10
     size = fit_size(bold, title, TITLE_SIZE, 56, w)
     rl.draw_text_ex(bold, fit(bold, title, size, w), rl.Vector2(x, y + (TITLE_SIZE - size) * 0.8), size, 0, rl.WHITE)
     y += TITLE_SIZE * 1.05
@@ -280,15 +267,12 @@ class UpdateAlertBP(UpdateAlert):
     rl.draw_line_ex(rl.Vector2(x, y), rl.Vector2(x + w, y), 2, DIVIDER)
     y += 14
 
-    label_w = max(measure_text_cached(medium, label, LABEL_SIZE).x for label, _, _, _ in facts) + 30
-    for label, value, color, note in facts:
+    label_w = max(measure_text_cached(medium, label, LABEL_SIZE).x for label, _, _ in facts) + 30
+    for label, value, color in facts:
       ty = y + (ROW_H - VALUE_SIZE) / 2
       rl.draw_text_ex(medium, label, rl.Vector2(x, ty + (VALUE_SIZE - LABEL_SIZE) / 2), LABEL_SIZE, 0, DIM)
       value = fit(semi, value, VALUE_SIZE, w - label_w)
       rl.draw_text_ex(semi, value, rl.Vector2(x + label_w, ty), VALUE_SIZE, 0, color)
-      value_w = measure_text_cached(semi, value, VALUE_SIZE).x
-      if note and label_w + value_w + measure_text_cached(medium, note, VALUE_SIZE).x <= w:  # dropped when it can't fit
-        rl.draw_text_ex(medium, note, rl.Vector2(x + label_w + value_w, ty), VALUE_SIZE, 0, DIM)
       y += ROW_H
 
     # the buttons at the foot, and over them what an AGNOS flash means
@@ -306,36 +290,131 @@ class UpdateAlertBP(UpdateAlert):
     self._install_btn.render(install)
     self._later_btn.render(later)
 
-  # the notes panel
 
-  def _draw_notes(self, rect: rl.Rectangle) -> None:
-    self._card(rect)
+class UpdateChangesPage(FullscreenPage):
+  def __init__(self, get_notes: Callable[[], un.UpdateNotes | None], tab: int = BLUEPILOT, *,
+               title: str | None = None, show_tabs: bool = True, on_close: Callable[[], None] | None = None):
+    super().__init__(title or tr("Update Changes"), on_close)
+    self._changes = self._child(_ChangesPane(get_notes, show_tabs=show_tabs))
+    self._changes.select_tab(tab)
+
+  def _render_body(self, rect: rl.Rectangle) -> None:
+    self._changes.render(rect)
+
+
+class _ChangesPane(Widget):
+  def __init__(self, get_notes: Callable[[], un.UpdateNotes | None], on_expand: Callable[[], None] | None = None, *,
+               show_tabs: bool = True):
+    super().__init__()
+    self._get_notes = get_notes
+    self._on_expand = on_expand
+    self._show_tabs = show_tabs
+    self._notes: un.UpdateNotes | None = None
+    self.tab = BLUEPILOT
+    self.scroll = GuiScrollPanel()
+    self._tab_rects: list[tuple[int, rl.Rectangle]] = []
+    self._body = rl.Rectangle(0, 0, 0, 0)
+    self._expand = rl.Rectangle(0, 0, 0, 0)
+    self._rows: list[tuple[float, float, str, object]] = []
+    self._rows_key: tuple | None = None
+    self.content_height = 0.0
+    self._press: MousePos | None = None
+    self._can_expand = False
+
+  def select_tab(self, tab: int) -> None:
+    if tab != self.tab:
+      self.tab = tab
+      self.scroll.set_offset(0)
+
+  def tabs(self) -> list[int]:
+    if not self._show_tabs:
+      return [BLUEPILOT]
+    n = self._notes
+    return [BLUEPILOT, SP] + ([OP] if n is not None and n.op else [])
+
+  def _releases(self, tab: int) -> tuple[un.Release, ...]:
+    n = self._notes
+    if n is None:
+      return ()
+    return {BLUEPILOT: n.bp, SP: n.sp, OP: n.op}.get(tab, ())
+
+  def _update_state(self) -> None:
+    self._notes = self._get_notes()
+    if self.tab not in self.tabs():
+      self.select_tab(BLUEPILOT)
+
+  @staticmethod
+  def _hit(pos: MousePos, rect: rl.Rectangle) -> bool:
+    return rl.check_collision_point_rec(rl.Vector2(pos.x, pos.y), rect)
+
+  def _handle_mouse_press(self, mouse_pos: MousePos) -> None:
+    self._press = mouse_pos
+    self._can_expand = self._hit(mouse_pos, self._expand) or (
+      self._hit(mouse_pos, self._body) and self.scroll.is_touch_valid())
+
+  def _handle_mouse_event(self, mouse_event: MouseEvent) -> None:
+    if self._press is not None:
+      pos = mouse_event.pos
+      if max(abs(pos.x - self._press.x), abs(pos.y - self._press.y)) > DRAG_THRESHOLD:
+        self._press = None
+
+  def _handle_mouse_release(self, mouse_pos: MousePos) -> None:
+    start, self._press = self._press, None
+    if start is None:
+      return
+    for tab, rect in self._tab_rects:
+      if self._hit(start, rect) and self._hit(mouse_pos, rect):
+        self.select_tab(tab)
+        return
+    if self._on_expand is not None and self._can_expand:
+      for rect in (self._expand, self._body):
+        if self._hit(start, rect) and self._hit(mouse_pos, rect):
+          self._on_expand()
+          return
+
+  def _draw_expand(self, rect: rl.Rectangle) -> None:
+    pressed = self.is_pressed and self._hit(gui_app.last_mouse_event.pos, rect)
+    rl.draw_rectangle_rounded(rect, 0.4, 12, tint(rl.WHITE, 40) if pressed else TILE_BG)
+    cx, cy = rect.x + rect.width / 2, rect.y + rect.height / 2
+    for dx, dy in ((-1, -1), (-1, 1), (1, -1), (1, 1)):
+      corner = rl.Vector2(cx + dx * 19, cy + dy * 19)
+      rl.draw_line_ex(corner, rl.Vector2(cx + dx * 6, corner.y), 4, rl.WHITE)
+      rl.draw_line_ex(corner, rl.Vector2(corner.x, cy + dy * 6), 4, rl.WHITE)
+
+  def _render(self, rect: rl.Rectangle) -> None:
+    _card(rect)
     x, w = rect.x + PAD, rect.width - 2 * PAD
-    tabs = rl.Rectangle(x, rect.y + PAD, w, TAB_H)
-    self._draw_tabs(tabs)
+    y = rect.y + PAD
+    if self._show_tabs:
+      tabs = rl.Rectangle(x, y, w, TAB_H)
+      if self._on_expand is not None:
+        tabs.width -= TAB_H + EXPAND_GAP
+        self._expand = rl.Rectangle(x + tabs.width + EXPAND_GAP, tabs.y, TAB_H, TAB_H)
+        self._draw_expand(self._expand)
+      self._draw_tabs(tabs)
+      y += TAB_H + 20
 
-    body = rl.Rectangle(x, tabs.y + TAB_H + 20, w, rect.y + rect.height - (tabs.y + TAB_H + 20) - 12)
+    body = rl.Rectangle(x, y, w, rect.y + rect.height - y - 12)
+    self._body = body
     n = self._notes
     if n is None:
       self._draw_centered(body, "Reading the new build's notes", DIM)
       return
 
-    if self._tab not in self.tabs():
-      self._tab = BLUEPILOT
-    key = (id(n), self._tab, int(w))
+    key = (id(n), self.tab, int(w))
     if key != self._rows_key:
-      self._rows, self._content_h = self._layout_rows(n, self._tab, w)
+      self._rows, self.content_height = self._layout_rows(n, self.tab, w)
       self._rows_key = key
     if not self._rows:
       if not n.bp_to:
         empty = "The new build's notes can't be read"
       else:
         empty = {BLUEPILOT: "No BluePilot notes in this build", SP: "No sunnypilot notes in this build"}.get(
-          self._tab, "No openpilot notes in this build")
+          self.tab, "No openpilot notes in this build")
       self._draw_centered(body, empty, DIM)
       return
 
-    offset = self.scroll_panel.update(body, rl.Rectangle(0, 0, w, self._content_h))
+    offset = self.scroll.update(body, rl.Rectangle(0, 0, w, self.content_height))
     rl.begin_scissor_mode(int(body.x), int(body.y), int(body.width), int(body.height))
     top = body.y + offset
     for ry, rh, kind, payload in self._rows:
@@ -346,7 +425,7 @@ class UpdateAlertBP(UpdateAlert):
     rl.end_scissor_mode()
 
     # a fade at the foot while there is more below
-    if self._content_h + offset > body.height + 4:
+    if self.content_height + offset > body.height + 4:
       fade = rl.Rectangle(body.x, body.y + body.height - 60, body.width, 60)
       rl.draw_rectangle_gradient_v(int(fade.x), int(fade.y), int(fade.width), int(fade.height), tint(CARD_BG, 0), CARD_BG)
 
@@ -373,7 +452,7 @@ class UpdateAlertBP(UpdateAlert):
       seg = rl.Rectangle(sx, rect.y + TAB_INSET, seg_w, rect.height - 2 * TAB_INSET)
       self._tab_rects.append((tab, rl.Rectangle(sx, rect.y, seg_w, rect.height)))
       sx += seg_w
-      active = tab == self._tab
+      active = tab == self.tab
       if active:
         rl.draw_rectangle_rounded(seg, 0.5, 12, BPColors.ACCENT)
       badge_w = 0.0
@@ -490,9 +569,7 @@ class UpdateAlertBP(UpdateAlert):
       cx = x + 26 + size.x + 20
       cy = y + (RELEASE_SIZE * FONT_SCALE - CHIP_H) / 2
       right = x + w
-      if rel.installed:
-        cx += self._chip(cx, cy, "unchanged", DIM, right=right) + 12
-      if rel.agnos:
+      if rel.agnos and not rel.installed:
         cx += self._chip(cx, cy, f"AGNOS {rel.agnos}", BPColors.CHANGES_AGNOS, right=right) + 12
       if rel.date:
         dsize = measure_text_cached(medium, rel.date, CHIP_SIZE + 2)
@@ -503,7 +580,9 @@ class UpdateAlertBP(UpdateAlert):
       rl.draw_rectangle_rounded(rl.Rectangle(x, y + 6, 8, RELEASE_SIZE * FONT_SCALE - 6), 1.0, 6, DIM)
       size = measure_text_cached(bold, "Commits", RELEASE_SIZE)
       rl.draw_text_ex(bold, "Commits", rl.Vector2(x + 26, y), RELEASE_SIZE, 0, rl.WHITE)
-      self._chip(x + 26 + size.x + 20, y + (RELEASE_SIZE * FONT_SCALE - CHIP_H) / 2, f"{payload} in this update", DIM)
+      if any(not rel.installed for rel in self._releases(self.tab)):
+        # On a release the tab counts releases, so the commit section needs its own count.
+        self._chip(x + 26 + size.x + 20, y + (RELEASE_SIZE * FONT_SCALE - CHIP_H) / 2, f"{payload} in this update", DIM)
     elif kind == "section":
       sec: un.Section = payload
       color = TONES.get(sec.tone, DIM)

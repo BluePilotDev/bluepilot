@@ -314,6 +314,13 @@ def _load_json(path: str) -> dict:
     return {}
 
 
+def read_bp_release(root: str, version: str) -> Release | None:
+  """Read one BluePilot version's release notes from the installed app."""
+  versions = _load_json(os.path.join(root, "BP_CHANGES.json")).get("versions")
+  entry = versions.get(version) if isinstance(versions, dict) else None
+  return bp_release(version, entry) if isinstance(entry, dict) else None
+
+
 def load(new_root: str, cur_root: str, cur_commit: str, agnos_running: str, stock_notes: str = "") -> UpdateNotes:
   """Everything the update view shows. new_root: updated's finalized copy; cur_root: the running install;
   stock_notes: updated's UpdaterNewReleaseNotes (HTML), for when the new build's CHANGELOG.md can't be read."""

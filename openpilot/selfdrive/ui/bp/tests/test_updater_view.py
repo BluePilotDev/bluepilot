@@ -30,8 +30,8 @@ def relation(check: dict) -> str:
   return fact.value
 
 
-def view(p=BASE, s=None, events=(), running=True, waiting=False, onroad=False, notes="") -> uv.PanelView:
-  return uv.panel_view(p, s, list(events), running, waiting, NOW, "5 min ago", notes, "16.1", onroad)
+def view(p=BASE, s=None, events=(), running=True, waiting=False, onroad=False, notes="", os_version="16.1") -> uv.PanelView:
+  return uv.panel_view(p, s, list(events), running, waiting, NOW, "5 min ago", notes, os_version, onroad)
 
 
 def facts(v) -> dict[str, hc.Fact]:
@@ -61,6 +61,12 @@ class TestFormat(unittest.TestCase):
     self.assertEqual(uv.ago(100, NOW), "time unknown")
     self.assertEqual(uv.ago(NOW - 600, 100), "time unknown")
 
+  def test_last_check_uses_the_same_format_and_reads_naive_params_as_utc(self):
+    check = datetime.datetime.fromtimestamp(NOW - 180, datetime.UTC)
+    self.assertEqual(uv.last_check(check, NOW), "3 min ago")
+    self.assertEqual(uv.last_check(check.replace(tzinfo=None), NOW), "3 min ago")
+    self.assertEqual(uv.last_check(None, NOW), "Never")
+
   def test_progress_text_uses_only_font_glyphs(self):
     p = uv.progress(status(phase=st.DOWNLOADING, detail="Receiving objects", percent=45.0, done_bytes=182_000_000,
                            rate=4_200_000))
@@ -79,11 +85,11 @@ class TestFormat(unittest.TestCase):
 
 class TestRelation(unittest.TestCase):
   def test_each_result(self):
-    self.assertEqual(relation({"result": st.UP_TO_DATE, "remote": "bc11453aa"}), "same commit, bc11453")
-    self.assertEqual(relation({"result": st.KEPT_LOCAL, "ahead": 3}), "3 commits behind this build, kept")
-    self.assertEqual(relation({"result": st.DIVERGED, "ahead": 1, "behind": 5}), "5 commits new, replaces 1 commit local")
-    self.assertEqual(relation({"result": st.AVAILABLE, "behind": 1}), "1 new commit")
-    self.assertEqual(relation({"result": st.AVAILABLE, "behind": 4}), "4 new commits")
+    self.assertIsNone(uv.relation({"result": st.UP_TO_DATE, "remote": "bc11453aa"}))
+    self.assertEqual(relation({"result": st.KEPT_LOCAL, "ahead": 3}), "3 commits behind")
+    self.assertEqual(relation({"result": st.DIVERGED, "ahead": 1, "behind": 5}), "5 new / 1 local")
+    self.assertEqual(relation({"result": st.AVAILABLE, "behind": 1}), "1 commit ahead")
+    self.assertEqual(relation({"result": st.AVAILABLE, "behind": 4}), "4 commits ahead")
     self.assertIsNone(uv.relation({}))
     self.assertIsNone(uv.relation({"result": st.FAILED}))
 
@@ -94,10 +100,22 @@ class TestPanelView(unittest.TestCase):
     self.assertEqual(view(params(fetch_available=True)).action, hc.DOWNLOAD)
     self.assertEqual(view(params(last_update=None)).title, "Not checked yet")
 
+  def test_current_build_is_listed_once(self):
+    v = view(s=status(check={"result": st.UP_TO_DATE, "remote": "bc11453"}))
+    self.assertEqual(v.detail, "")
+    self.assertEqual(facts(v)["Installed build"].value, "8.0.0 / bc11453")
+    self.assertEqual(facts(v)["Branch"].value, "bp-8.0-tony-dev")
+    self.assertNotIn("Origin", facts(v))
+
+  def test_device_diagnostics_are_visible(self):
+    self.assertEqual(facts(view())["AGNOS"].value, "16.1")
+    self.assertEqual(facts(view(os_version=""))["AGNOS"].value, "Unavailable")
+    self.assertEqual(facts(view())["Updater"], hc.Fact("Updater", "Running", hc.GOOD))
+
   def test_update_ready_installs(self):
     v = view(params(update_available=True, new_description="8.0 / bp-dev / d41e2a9 / Dec 06"), notes="Fixes")
     self.assertEqual((v.title, v.action, v.action_text, v.action_enabled), ("Update ready", uv.INSTALL, "Install", True))
-    self.assertEqual(v.detail, "Ready: d41e2a9, Dec 06")
+    self.assertEqual(v.detail, "d41e2a9 / Dec 06")
     self.assertEqual(v.notes, "Fixes")
 
   def test_onroad_disables_install(self):
@@ -149,17 +167,18 @@ class TestPanelView(unittest.TestCase):
   def test_not_running(self):
     v = view(running=False)
     self.assertEqual((v.title, v.tone, v.action_enabled), ("Updater not running", hc.BAD, False))
-    self.assertEqual(facts(v)["Updater"].value, "not running")
+    self.assertEqual(v.detail, "Use Restart if it stays down")
+    self.assertEqual(facts(v)["Updater"], hc.Fact("Updater", "Not running", hc.BAD))
 
-  def test_not_running_onroad_is_unknown(self):
+  def test_not_running_onroad_is_paused(self):
     # the updater only works parked: onroad its absence isn't a fault
     v = view(running=False, onroad=True)
     self.assertNotEqual(v.title, "Updater not running")
-    self.assertNotIn("Updater", facts(v))
-    self.assertEqual(v.detail, "Updates download only while the car is off")
+    self.assertEqual(facts(v)["Updater"], hc.Fact("Updater", "Paused on-road"))
+    self.assertEqual(v.detail, "Turn the car off to download updates")
 
-  def test_unknown_running_adds_no_fact(self):
-    self.assertNotIn("Updater", facts(view(running=None)))
+  def test_unknown_manager_status_stays_unknown(self):
+    self.assertEqual(facts(view(running=None))["Updater"], hc.Fact("Updater", "Unknown"))
 
   def test_failure_shows_gits_reason(self):
     s = status(failures=2, error={"text": "Cloning into x\nfatal: unable to access: Could not resolve host\nmore"})
@@ -176,7 +195,7 @@ class TestPanelView(unittest.TestCase):
     self.assertEqual((v.title, v.detail), ("Check failed", "Origin refused this device's SSH key"))
     self.assertTrue("Permission denied" in v.error, v.error)  # the full text, a tap away
     card, _ = uv.card_view(v, "5 min ago")
-    self.assertEqual(card.facts[2], hc.Fact("Reason", "Origin refused this device's SSH key", hc.BAD))
+    self.assertEqual(card.facts[0], hc.Fact("Reason", "Origin refused this device's SSH key", hc.BAD))
 
   def test_a_long_check_says_how_long(self):
     v = view(s=status(phase=st.CHECKING, detail="Asking origin", phase_since=NOW - 75))
@@ -187,8 +206,8 @@ class TestPanelView(unittest.TestCase):
 
   def test_local_build_kept(self):
     v = view(s=status(check={"result": st.KEPT_LOCAL, "ahead": 3}))
-    self.assertEqual((v.title, v.tone), ("Local build", hc.INFO))
-    self.assertEqual(facts(v)["Origin"].value, "3 commits behind this build, kept")
+    self.assertEqual((v.title, v.tone), ("Local build ahead", hc.INFO))
+    self.assertEqual(facts(v)["Origin"].value, "3 commits behind")
 
   def test_diverged_warns_before_download(self):
     v = view(params(fetch_available=True), s=status(check={"result": st.DIVERGED, "ahead": 2, "behind": 5}))
@@ -198,7 +217,7 @@ class TestPanelView(unittest.TestCase):
   def test_disabled_wins(self):
     v = view(params(disabled=True), s=status(failures=3), running=False)
     self.assertEqual(v.title, "Updates off")
-    self.assertNotIn("Updater", facts(v))
+    self.assertEqual(facts(v)["Updater"], hc.Fact("Updater", "Disabled"))
 
   def test_next_check_only_while_idle_and_running(self):
     self.assertEqual(facts(view(s=status(next_check=NOW + 600)))["Next check"].value, "in 10 min")
@@ -240,8 +259,8 @@ class TestHistory(unittest.TestCase):
             st.Event(NOW - 600, "future_kind", "Something new")]
 
   def test_entries_all_of_them_last_kept_first_with_exact_times(self):
-    entries = uv.history_entries(self.EVENTS, NOW)
-    self.assertEqual([e.title for e in entries][:2], ["Something new", "Stopped a leftover updater"])
+    entries = uv.history_rows(self.EVENTS, NOW)
+    self.assertEqual([e.title for e in entries][:2], ["Something new", "Leftover stopped"])
     self.assertEqual(len(entries), len(self.EVENTS))  # all of them, not the card's few
     self.assertEqual(entries[-1].stamp, uv.stamp(NOW - 86400 * 3))
     self.assertTrue(entries[-1].stamp.endswith(" UTC"))
@@ -252,14 +271,17 @@ class TestHistory(unittest.TestCase):
     self.assertEqual(uv.stamp(1_796_500_000.0), "Dec 05 19:46 UTC")
     self.assertEqual(uv.stamp(100), "")
 
-  def test_tally_by_kind_in_order(self):
-    tally = uv.history_tally(self.EVENTS, NOW)
-    self.assertEqual([(t.label, t.count) for t in tally],
-                     [("Installed", 1), ("Failures", 2), ("Recovered", 1), ("Leftover stopped", 1),
-                      ("Future_kind", 1)])
-    failures = tally[1]
-    self.assertEqual((failures.last, failures.tone), ("30 min ago", hc.BAD))  # the latest of the two
-    self.assertEqual(uv.history_tally([], NOW), ())
+  def test_older_events_keep_details_with_commit_first(self):
+    events = [st.Event(NOW, st.FOUND, "Update found, replaces local commits", "bp-dev bc11453"),
+              st.Event(NOW, st.DOWNLOADED, "Ready to install", "bp-dev bc11453"),
+              st.Event(NOW, st.INSTALLED, "Installed", "bp-dev bc11453, was d41e2a9"),
+              st.Event(NOW, st.FOUND, "Update found", "legacy detail")]
+    unknown, installed, downloaded, found = uv.history_rows(events, NOW)
+    self.assertEqual((unknown.commit, unknown.detail), ("", "legacy detail"))
+    self.assertEqual((installed.commit, installed.detail), ("bc11453", "bc11453 / bp-dev, was d41e2a9"))
+    self.assertEqual((downloaded.title, downloaded.detail), ("Downloaded", "bc11453 / bp-dev"))
+    self.assertEqual((found.title, found.detail), ("Update found", "bc11453 / bp-dev\nUpdate found, replaces local commits"))
+    self.assertEqual(uv.history_rows([], NOW), ())
 
 
 class TestCardView(unittest.TestCase):
@@ -267,16 +289,21 @@ class TestCardView(unittest.TestCase):
     card, _ = uv.card_view(v, "5 min ago")
     return {f.label: f for f in card.facts}
 
-  def test_three_rows(self):
+  def test_current_home_card_only_repeats_the_check_time(self):
     card, progress = uv.card_view(view(), "5 min ago")
-    self.assertEqual([f.label for f in card.facts], ["Branch", "Installed", "Checked"])
-    self.assertEqual(card.facts[1].value, "8.0.0, bc11453, Dec 05")
+    self.assertEqual(card.facts, (hc.Fact("Checked", "5 min ago"),))
     self.assertIsNone(progress)
 
   def test_step_while_working(self):
     card, progress = uv.card_view(view(s=status(phase=st.LFS, detail="Large files")), "5 min ago")
-    self.assertEqual(card.facts[2], hc.Fact("Step", "Large files", hc.WORK))
+    self.assertEqual(card.facts, (hc.Fact("Checked", "5 min ago"),))
+    self.assertEqual(card.action_text, "Large files")
+    self.assertFalse(card.action_enabled)
     self.assertIsNotNone(progress)
+
+  def test_step_without_detail_keeps_the_phase_label(self):
+    card, _ = uv.card_view(view(s=status(phase=st.CHECKING)), "5 min ago")
+    self.assertEqual(card.action_text, "Checking...")
 
   def test_reason_when_failed(self):
     self.assertEqual(self.rows(view(s=status(failures=1, error={"text": "fatal: x"})))["Reason"].value, "fatal: x")
@@ -289,10 +316,10 @@ class TestCardView(unittest.TestCase):
     card, _ = uv.card_view(view(params(update_available=True, new_description="8.0 / bp-dev / d41e2a9 / Dec 06")),
                            "5 min ago")
     self.assertEqual((card.action, card.action_text), (hc.REVIEW, "Review and install"))
-    self.assertEqual(card.facts[2], hc.Fact("Ready", "d41e2a9, Dec 06", hc.INFO))
+    self.assertEqual(card.facts[0], hc.Fact("Ready", "d41e2a9 / Dec 06", hc.INFO))
 
-  def test_next_branch_replaces_branch(self):
-    self.assertEqual(self.rows(view(params(target_branch="bp-dev")))["Branch"].value, "bp-dev on next update")
+  def test_home_card_shows_pending_branch(self):
+    self.assertEqual(self.rows(view(params(target_branch="bp-dev")))["Next branch"].value, "bp-dev")
 
 
 class FakeProc:

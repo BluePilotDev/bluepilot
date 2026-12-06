@@ -433,10 +433,9 @@ sections:
     description: Display the speed setpoint in red when the vehicle is braking.
   - key: BPShowConfidenceBall
     widget: toggle
-    title: '[Visuals] Show Confidence Ball (C3X)'
-    description: Display the confidence ball on the left side of the driving view.
-    visibility:
-    - $ref: '#/macros/hide_on_mici'
+    title: '[Visuals] Show Confidence Ball'
+    description: 'Display the confidence ball beside the driving view: on the left on the comma 3X, on the right on the
+      comma four. Off on the comma four: the driving view takes its strip.'
   - key: BPShowMadsBeam
     widget: toggle
     title: '[Visuals] Show MADS Beam'

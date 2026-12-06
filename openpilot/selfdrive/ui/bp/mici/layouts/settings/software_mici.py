@@ -16,8 +16,8 @@ from openpilot.selfdrive.ui.bp.lib import home_cards as hc
 from openpilot.selfdrive.ui.bp.lib import updater_view as uv
 from openpilot.selfdrive.ui.bp.lib.comma_utility import DownloadState, comma_utility
 from openpilot.selfdrive.ui.bp.lib.driving_models_draw import fit
+from openpilot.selfdrive.ui.bp.lib.updater_draw import TONES, draw_badge
 from openpilot.selfdrive.ui.bp.lib.updater_reader import UpdaterReader
-from openpilot.selfdrive.ui.layouts.settings.software import time_ago
 from openpilot.selfdrive.ui.mici.layouts.settings.software import SoftwareLayoutMici
 from openpilot.selfdrive.ui.mici.widgets.button import BigButton
 from openpilot.selfdrive.ui.ui_state import ui_state
@@ -26,22 +26,14 @@ from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.lib.wrap_text import wrap_text
 from openpilot.system.ui.widgets import Widget
 from openpilot.system.ui.widgets.scroller import NavScroller
-from bluepilot.ui.lib.colors import BPColors
 
 CARD_W, CARD_H = 402, 180
 CARD_BG = rl.Color(255, 255, 255, 20)
 CARD_PRESSED = rl.Color(255, 255, 255, 40)
 TRACK = rl.Color(255, 255, 255, 30)
 MUTED = rl.Color(255, 255, 255, 150)
-TONES = {
-  hc.GOOD: rl.Color(80, 211, 50, 255),
-  hc.INFO: BPColors.ACCENT,
-  hc.WORK: rl.Color(255, 176, 32, 255),
-  hc.BAD: rl.Color(234, 70, 70, 255),
-  hc.IDLE: rl.Color(170, 170, 170, 255),
-}
 PAD = 22
-TITLE_SIZE = 44
+BADGE_SIZE, BADGE_H = 32, 50
 TEXT_SIZE = 32
 BAR_H = 10
 SWEEP_S = 1.6
@@ -56,7 +48,7 @@ class UpdaterStatusMici(Widget):
     self.set_rect(rl.Rectangle(0, 0, CARD_W, CARD_H))
     self._reader = UpdaterReader(ui_state.params)
     self._view = uv.panel_view(hc.UpdaterParams(), None, [], None, False, st.wall_time(), "never")
-    self._title, self._detail = self._words(self._view, "never")
+    self._title, self._detail = self._words(self._view, "Never")
     self.set_click_callback(on_open)
 
   @property
@@ -74,7 +66,7 @@ class UpdaterStatusMici(Widget):
     title = v.title
     detail = v.progress.text if v.progress is not None and v.progress.text else v.detail
     if not detail:
-      detail = next((f.value for f in v.facts if f.label == "Origin"), "") or f"checked {checked}"
+      detail = next((f.value for f in v.facts if f.label == "Origin"), "") or f"Last check: {checked}"
     return title, detail
 
   @property
@@ -89,8 +81,9 @@ class UpdaterStatusMici(Widget):
     if not self._reader.due():
       return
     self._reader.read(ui_state.sm)
-    checked = time_ago(self._reader.params.last_update)
-    self._view = self._reader.view(False, checked, onroad=ui_state.started)
+    now = st.wall_time()
+    checked = uv.last_check(self._reader.params.last_update, now)
+    self._view = self._reader.view(False, checked, onroad=ui_state.started, now=now)
     self._title, self._detail = self._words(self._view, checked)
 
   def _render(self, rect: rl.Rectangle):
@@ -98,17 +91,14 @@ class UpdaterStatusMici(Widget):
     rl.draw_rectangle_rounded(rect, 0.25, 12, CARD_PRESSED if self.is_pressed else CARD_BG)
     tone = TONES[v.tone]
     x, w = rect.x + PAD, rect.width - 2 * PAD
-    bold = gui_app.font(FontWeight.BOLD)
     medium = gui_app.font(FontWeight.MEDIUM)
-    rl.draw_circle(int(x + 10), int(rect.y + PAD + TITLE_SIZE / 2), 10, tone)
-    rl.draw_text_ex(bold, fit(bold, self._title, TITLE_SIZE, w - 32), rl.Vector2(x + 32, rect.y + PAD), TITLE_SIZE, 0,
-                    rl.WHITE)
+    draw_badge(tr(self._title), v.tone, rl.Rectangle(x, rect.y + PAD, w, BADGE_H), BADGE_SIZE)
     lines = wrap_text(medium, self._detail, TEXT_SIZE, int(w))[:2]
     for i, line in enumerate(lines):
-      rl.draw_text_ex(medium, fit(medium, line, TEXT_SIZE, w), rl.Vector2(x, rect.y + PAD + TITLE_SIZE + 10 + i * 38),
+      rl.draw_text_ex(medium, fit(medium, line, TEXT_SIZE, w), rl.Vector2(x, rect.y + PAD + BADGE_H + 8 + i * 38),
                       TEXT_SIZE, 0, TONES[hc.BAD] if v.tone == hc.BAD else MUTED)
     if v.progress is not None:
-      bar = rl.Rectangle(x, rect.y + rect.height - PAD - BAR_H, w, BAR_H)
+      bar = rl.Rectangle(x, rect.y + rect.height - 10 - BAR_H, w, BAR_H)
       rl.draw_rectangle_rounded(bar, 1.0, 8, TRACK)
       f = v.progress.fraction
       if f is None:
@@ -125,9 +115,9 @@ class UpdaterHistoryMici(NavScroller):
   def __init__(self, rows: tuple[uv.HistoryRow, ...]):
     super().__init__()
     if not rows:
-      self._scroller.add_widgets([BigButton("no history yet", "updates found, downloaded and installed show here")])
+      self._scroller.add_widgets([BigButton(tr(uv.HISTORY_EMPTY), "")])
       return
-    self._scroller.add_widgets([BigButton(r.title.lower(), f"{r.when}, {r.detail}" if r.detail else r.when, scroll=True)
+    self._scroller.add_widgets([BigButton(tr(r.title), uv.DETAIL_SEPARATOR.join((r.when, *r.detail.splitlines())), scroll=True)
                                 for r in rows])
 
 
