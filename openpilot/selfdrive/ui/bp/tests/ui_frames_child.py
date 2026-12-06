@@ -255,7 +255,7 @@ def onroad_cases(family: str, theme_packs: list[str]) -> list[tuple[str, dict, d
       ("model source icon", {"BPEgpuBadge": 0}, {"chestnut": True}, model + hud + ["model source icon drawn"]),
       ("no fade, no border", {"mici_hide_onroad_fade": True, "BPHideOnroadBorder": True}, {}, model + hud),
     ]
-    # Blendful's readout box (top centre): drawn by default, not with Show Blendful Readout off; the line stays
+    # Blendful's readout box (top center): drawn by default, not with Show Blendful Readout off; the line stays
     cases += [
       ("blendful readout", {}, {}, model + hud + ["BlendfulRenderer._draw_readout"]),
       ("blendful readout off", {"BPShowBlendfulReadout": False}, {}, model + hud + ["!BlendfulRenderer._draw_readout"]),
