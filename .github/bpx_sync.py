@@ -183,6 +183,7 @@ def pr_body(s: Summary) -> str:
     f"❌ **Merge commit only: never squash or rebase.** A squash or rebase leaves bp-sunnypilot's commits out of `{s.target}`.",
     "",
     "Refs #225",
+    "Device impact: Both",
     "",
     f"Automated sync of bp-sunnypilot {commit_link(REPO, s.t)} into `{s.target}`, {s.total} commits, with `opendbc_repo` resolved by the job.",
     "The job merges this with a merge commit once the required checks pass: the rows below inform, they don't block.",
