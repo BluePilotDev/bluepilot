@@ -1093,6 +1093,13 @@ def draw_home_software(layout, draw, attempt) -> None:
         paired = prime != PrimeType.UNPAIRED
         if not drawn["software"] == (3 if paired else 0) or not drawn["models"]:
           raise AssertionError(f"drawn {drawn} paired {paired}")
+        left = home.left_column_rect
+        stats = home._drive_stats.rect
+        below = home._software.rect if paired else home._model_info.rect
+        if stats.height != min(home._drive_stats.preferred_height(), left.height):
+          raise AssertionError(f"Drive Stats height {stats.height} does not match the compact card")
+        if abs(below.y + below.height - left.y - left.height) > 1:
+          raise AssertionError(f"the lower card does not fill the rest of the column: {below}")
       finally:
         ui_state.prime_state.prime_type = real
         home._software.__dict__.pop("_render", None)
