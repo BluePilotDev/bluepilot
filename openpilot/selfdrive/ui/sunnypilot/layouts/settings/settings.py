@@ -148,6 +148,15 @@ class SettingsLayoutSP(OP.SettingsLayout):
            PanelType.BLUEPILOT: PanelInfo(tr_noop("BluePilot"), BluePilotLayout(), icon=BP_ICON),
            PanelType.BP_PORTAL: PanelInfo(tr_noop("BP Portal"), BPWebPanel(), icon="icons/network.png")}) if is_bluepilot() else {}),
     }
+    # BluePilot: the sidebar order is this dict's. Big Model sits below Models, BluePilot above Visuals, BP Portal above
+    # Firehose. A panel not listed keeps its place, after the listed ones.
+    if is_bluepilot():
+      order = [PanelType.DEVICE, PanelType.NETWORK, PanelType.SUNNYLINK, PanelType.TOGGLES, PanelType.SOFTWARE,
+               PanelType.MODELS, PanelType.BIG_MODEL, PanelType.STEERING, PanelType.CRUISE, PanelType.BLUEPILOT,
+               PanelType.VISUALS, PanelType.DISPLAY, PanelType.OSM, PanelType.TRIPS, PanelType.VEHICLE,
+               PanelType.BP_PORTAL, PanelType.FIREHOSE, PanelType.DEVELOPER]
+      rank = {panel: i for i, panel in enumerate(order)}
+      self._panels = dict(sorted(self._panels.items(), key=lambda item: rank.get(item[0], len(order))))
     # BluePilot: the Big Model panel's SELECT opens the Models panel's big-model picker
     if is_bluepilot():
       big_model, models = self._panels[PanelType.BIG_MODEL].instance, self._panels[PanelType.MODELS].instance

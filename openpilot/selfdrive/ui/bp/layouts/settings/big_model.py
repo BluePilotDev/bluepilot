@@ -32,6 +32,7 @@ from openpilot.selfdrive.ui.bp.lib import big_model_panel as bmp
 from openpilot.selfdrive.ui.bp.lib import driving_models as dm
 from openpilot.selfdrive.ui.bp.lib import egpu_badge, jetlink_settings
 from openpilot.selfdrive.ui.bp.lib.big_model_panel_reader import TREND_LEN, PanelReader
+from openpilot.selfdrive.ui.bp.layouts.settings.big_model_log import BigModelLogLayout
 from openpilot.selfdrive.ui.bp.lib.driving_models_draw import TONE_COLORS, fit, tint
 from openpilot.selfdrive.ui.bp.onroad.egpu_badge_bp import EgpuBadgeBP
 from openpilot.selfdrive.ui.ui_state import ui_state
@@ -115,7 +116,9 @@ HELP = {
 LINK_CAPTIONS = {0: "Port free for ADB", 1: "Jetson, Mac or PC", 2: "iPhone or iPad"}
 JETSON_CAPTIONS = {bmp.AWAKE: "Kept awake here", bmp.ASLEEP: "Tap to wake it", bmp.WAKING: "About 10 seconds"}
 PARKED_ONLY = "Parked only"
-ACTION_LABELS = {bmp.WAKE: "Wake"}
+ACTION_LABELS = {bmp.WAKE: "Wake", bmp.LOG: "View log"}
+# a notice's button on a strip under a reading: the strip keeps its text beside it
+STRIP_ACTION_W, STRIP_ACTION_H = 260, 72
 IOS_LINK = next(i for i, label in jetlink_settings.LINK_LABELS.items() if label == "iOS")
 NOTICE_MARKS = {dm.ERROR: "!", dm.WORK: "!"}
 # a model with no engine line under its name says where it runs, and so does the Big Model card
@@ -431,6 +434,8 @@ class BigModelLayout(Widget):
     if action == bmp.WAKE and self._parked():
       self._reader.wake()
       self._view = self._reader.update()
+    elif action == bmp.LOG:
+      gui_app.push_widget(BigModelLogLayout())
 
   @staticmethod
   def _help_text(key: str) -> str:
@@ -600,19 +605,30 @@ class BigModelLayout(Widget):
 
   @staticmethod
   def _notice_height(notice: bmp.Notice, width: float) -> float:
-    lines = _lines(tr(notice.text), TEXT_SIZE, width - 24 - 68 - 24 - 24, 2)
+    button = STRIP_ACTION_W + 24 if notice.action is not None else 0
+    lines = _lines(tr(notice.text), TEXT_SIZE, width - 24 - 68 - 24 - 24 - button, 2)
     return 12 + 52 + 44 * len(lines) + 14
 
   def _draw_notice_strip(self, notice: bmp.Notice, rect: rl.Rectangle) -> None:
-    """A notice under a reading: a tinted strip, its mark, title and a line or two."""
+    """A notice under a reading: a tinted strip, its mark, title and a line or two, and its button at the right."""
     tone = notice.tone
     _card(rect, tint(TONE_COLORS[tone], 40) if tone != dm.IDLE else SUB, 20)
     self._mark(tone, rect.x + 24 + 34, rect.y + rect.height / 2, 34)
     x = rect.x + 24 + 68 + 24
-    w = rect.x + rect.width - 24 - x
+    button = None
+    if notice.action is not None:
+      button = rl.Rectangle(rect.x + rect.width - 24 - STRIP_ACTION_W, rect.y + (rect.height - STRIP_ACTION_H) / 2,
+                            STRIP_ACTION_W, STRIP_ACTION_H)
+    w = rect.x + rect.width - 24 - x - (STRIP_ACTION_W + 24 if button is not None else 0)
     _text(fit(_font(FontWeight.BOLD), tr(notice.title), NAME_SIZE, w), x, rect.y + 12, NAME_SIZE, rl.WHITE, FontWeight.BOLD)
     for i, line in enumerate(_lines(tr(notice.text), TEXT_SIZE, w, 2)):
       _text(line, x, rect.y + 64 + i * 44, TEXT_SIZE, MUTED)
+    action = notice.action
+    if action is not None and button is not None:
+      rl.draw_rectangle_rounded(button, 0.45, 10, SELECTED)
+      _centered(tr(ACTION_LABELS[action]), button.x + STRIP_ACTION_W / 2, button.y + (STRIP_ACTION_H - 44) / 2,
+                NAME_SIZE, rl.WHITE, FontWeight.BOLD)
+      self._targets.append((action, button, lambda target=action: self._act(target)))
 
   def _draw_state(self, notice: bmp.Notice, rect: rl.Rectangle) -> None:
     """No reading: why, in the whole main card, with its button or a sweeping bar."""

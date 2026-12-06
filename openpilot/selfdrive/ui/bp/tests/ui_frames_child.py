@@ -709,6 +709,7 @@ def main() -> None:
       draw_update_view(layout, draw, attempt, lambda name: save_png(PNG_DIR, name) if PNG_DIR else None)
       draw_tici_settings(layout, draw, attempt, calls)
       draw_big_model_panel(layout, draw, attempt)
+      draw_big_model_log(layout, draw, attempt)
       draw_big_model_shortcut(layout, draw, attempt)
       draw_steering_database(layout, draw, attempt)
     else:
@@ -1967,6 +1968,33 @@ def big_model_panel_view(inputs):
     return view
   return bmp.with_trends(view, {r.label: tuple((r.num or 0.0) * (0.95 + 0.05 * math.sin(i / 5)) for i in range(TREND_LEN))
                                 for r in view.stats.rings})
+
+
+def draw_big_model_log(layout, draw, attempt) -> None:
+  """The JetLink log view a failed Big Model panel opens (layouts/settings/big_model_log.py), with lines (a traceback and
+  a long line that wraps) and with none. The reader is stubbed, so nothing here reads the device's swaglog."""
+  import raylib_nb as rl
+  from openpilot.selfdrive.ui.bp.layouts.settings import big_model_log as bml
+  from openpilot.selfdrive.ui.bp.lib import jetlink_log
+
+  traceback = ("12:00:05 ERROR jetlink: provisioning failed\nTraceback (most recent call last):\n"
+               + '  File "provision.py", line 301, in run\n    self.provision()\n'
+               + "RuntimeError: a long message that has to wrap across the card")
+  sample = ["12:00:01 WARNING jetlink: starting a provisioning run: the link dropped", traceback]
+  from unittest import mock
+  rect = rl.Rectangle(0, 0, 2160, 1080)
+
+  def shown(lines, note):
+    def run():
+      # the stub stays until the frame is drawn: the layout's reader thread calls it, not this function
+      with mock.patch.object(jetlink_log, 'read_lines', lambda *a, **k: (lines, note)):
+        widget = bml.BigModelLogLayout()
+        widget._note, widget._entries = note, lines
+        draw(widget, 3, rect=rect)
+    return run
+
+  attempt("settings/big model log, lines", shown(sample, ""))
+  attempt("settings/big model log, no lines", shown([], jetlink_log.EMPTY))
 
 
 def draw_big_model_panel(layout, draw, attempt) -> None:
