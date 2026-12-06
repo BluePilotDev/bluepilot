@@ -1,7 +1,9 @@
 """The portal's settings page reads flags and categories from params_keys.h; backup → restore is lossless (#288)."""
 import datetime
+import importlib.util
 import json
 import os
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -55,6 +57,34 @@ class ParamsTestCase(unittest.TestCase):
     self.addCleanup(patcher.stop)
     self.params = Params()
     self.assertTrue(self.params.get_param_path().startswith(tmp.name))
+
+
+class TestFileFallbackBackup(unittest.TestCase):
+  def test_round_trip_when_native_params_is_unavailable(self):
+    spec = importlib.util.spec_from_file_location("portal_params_file_fallback", params_manager.__file__)
+    assert spec is not None and spec.loader is not None
+    fallback = importlib.util.module_from_spec(spec)
+    with mock.patch.dict(sys.modules, {"openpilot.common.params": None}):
+      spec.loader.exec_module(fallback)
+
+    with tempfile.TemporaryDirectory() as source, tempfile.TemporaryDirectory() as destination:
+      original, restored = fallback.Params(source), fallback.Params(destination)
+      by_type = {}
+      for key in fallback.backup_param_keys():
+        by_type.setdefault(original.get_type(key), key)
+      values = {
+        "bool": True, "int": 17, "float": 12.3, "string": "trip setting",
+        "json": {"items": [1, True]}, "time": datetime.datetime(2026, 12, 5), "bytes": b"\x00\x01",
+      }
+      expected = {key: values[param_type] for param_type, key in by_type.items() if param_type in values}
+      self.assertGreater(len(expected), 4)
+      for key, value in expected.items():
+        self.assertEqual(original.put(key, value, block=True), 0)
+      exported = json.loads(json.dumps(fallback.export_backup_params(original)))
+      self.assertEqual(exported.keys(), expected.keys())
+      result = fallback.restore_backup_params(exported, restored, onroad=False)
+      self.assertTrue(result["success"], result["failed"])
+      self.assertEqual({key: restored.get(key) for key in expected}, expected)
 
 
 class TestAttributesFromHeader(unittest.TestCase):
