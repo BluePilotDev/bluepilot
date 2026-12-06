@@ -1,0 +1,18 @@
+{
+  "channel": "bp-dev-build",
+  "openpilot": {
+    "version": "2026.003.000",
+    "git_commit": "f4b86fba32a144809e35a6d21ebc98113f5fe7c3",
+    "git_origin": "https://github.com/BluePilotDev/bluepilot",
+    "git_commit_date": "1796536454 2026-12-06 00:54:14 -0500",
+    "build_style": "prebuilt"
+  },
+  "bluepilot_version": "8.0.0",
+  "agnos_version": "20.6",
+  "architecture": "arm64",
+  "devices": [
+    "comma 3X",
+    "comma four"
+  ],
+  "panda_firmware": "development"
+}
