@@ -19,6 +19,7 @@ NO_WINDOW = 77
 UPDATER_STATES = 11
 SOFTWARE_HISTORY = 3  # the 3X Software panel's Refresh, and its full history full and empty (draw_tici_software_history)
 COMMA_UTILITY_STATES = 4
+STEERING_DATABASE_STATES = 12  # the comma 3X Steering Database card's states (ui_frames_child.steering_database_states())
 
 
 def run_family(family: str) -> tuple[int, str]:
@@ -68,8 +69,10 @@ class TestUiFrames(unittest.TestCase):
     self._check("tici", "onroad/", 39 + 21 + 11 + 3)
 
   def test_tici_settings(self):
-    # One per settings panel, radar overlay size, Lanefull locked, Big Model states, and the Software panel states and history.
-    self._check("tici", "settings/", 18 + 1 + 1 + 18 + UPDATER_STATES + SOFTWARE_HISTORY + COMMA_UTILITY_STATES)
+    # One per settings panel, radar overlay size, Lanefull locked, Big Model states, the Software panel states and history,
+    # and the Steering Database card's states and with the setting off.
+    self._check("tici", "settings/", 18 + 1 + 1 + 18 + UPDATER_STATES + SOFTWARE_HISTORY + COMMA_UTILITY_STATES +
+                STEERING_DATABASE_STATES + 1)
 
   def test_tici_big_model_panel_drawn_in_each_state(self):
     self._check("tici", "settings/big model, ", 18)
@@ -79,8 +82,10 @@ class TestUiFrames(unittest.TestCase):
     self._check("mici", "onroad/", 31 + 21 + 11 + 1)
 
   def test_mici_settings(self):
-    # the Lateral page's three sunnypilot lane change rows add a press each
-    self._check("mici", "settings/", 103 + 3 + 9 + 1 + UPDATER_STATES + COMMA_UTILITY_STATES)
+    # the Lateral page's three sunnypilot lane change rows add a press each; the Ford lateral adds five: presses on
+    # Steering Support, Database Tuning and Hold Blinker Through Lane Change, and the restart notice on the Lateral and
+    # Vehicle pages
+    self._check("mici", "settings/", 103 + 3 + 5 + 9 + 1 + UPDATER_STATES + COMMA_UTILITY_STATES)
 
   def test_comma_utility_drawn_in_each_download_state(self):
     for family in ("tici", "mici"):
@@ -131,6 +136,10 @@ class TestUiFrames(unittest.TestCase):
     drawn = [name for name in results if name.endswith("/JetlinkLayoutMici/JetlinkLinkSelect")]
     self.assertEqual(len(drawn), 1, "the link list was never opened")
     self.assertIsNone(results[drawn[0]]["error"], results[drawn[0]]["error"])
+
+  def test_tici_steering_database_drawn_in_each_state(self):
+    # each state drawn whole on the 3X's screen at the bottom of the BluePilot panel, and gone with the setting off
+    self._check("tici", "settings/steering database, ", STEERING_DATABASE_STATES + 1)
 
   def test_tici_controls_debug_panel_drawn(self):
     self.assertGreater(self._results("tici")["onroad/controls debug panel"]["calls"].get("DebugDataCard._render", 0), 0)

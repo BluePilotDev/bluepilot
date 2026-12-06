@@ -146,6 +146,14 @@ class SelfdriveD:
     # BluePilot: debounce counter for the generic commIssue catch-all, see update_events
     self.comm_issue_counter = 0
     # End BluePilot
+    # BluePilot: on a Ford with Database Tuning on (read at start, like the car), the steering module's own word that
+    # it is at its torque limit, for steerSaturated. Off: openpilot's own check alone, as before
+    self.steer_limit_bp = None
+    from openpilot.common.bluepilot import is_bluepilot
+    if is_bluepilot() and self.CP.brand == 'ford' and self.params.get_bool("FordPrefFirmwareLateral"):
+      from openpilot.bluepilot.selfdrive.selfdrived.steer_limit_bp import SteerLimitBP
+      self.steer_limit_bp = SteerLimitBP()
+    # End BluePilot
     self.last_steering_pressed_frame = 0
     self.distance_traveled = 0
     self.last_functional_fan_frame = 0
@@ -550,6 +558,10 @@ class SelfdriveD:
       # TODO: lac.saturated includes speed and other checks, should be pulled out
       if undershooting and turning and lac.saturated:
         self.events.add(EventName.steerSaturated)
+      # BluePilot: or the Ford steering module reports its torque limit, where openpilot's undershoot test can miss it
+      elif self.steer_limit_bp is not None and self.steer_limit_bp.saturated(turning):
+        self.events.add(EventName.steerSaturated)
+      # End BluePilot
 
     # Check for FCW
     stock_long_is_braking = self.enabled and not self.CP.openpilotLongitudinalControl and CS.aEgo < -1.25

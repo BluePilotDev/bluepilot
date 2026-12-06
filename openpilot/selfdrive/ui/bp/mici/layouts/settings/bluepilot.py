@@ -12,6 +12,7 @@ from openpilot.selfdrive.ui.bp.mici.widgets.preferred_network_select import Pref
 from openpilot.selfdrive.ui.bp.mici.widgets.connect_backend_select import ConnectBackendSelectMici
 from bluepilot.backend_switch import BACKEND_LABELS, BACKENDS
 from openpilot.selfdrive.ui.ui_state import ui_state
+from openpilot.bluepilot.selfdrive.car.ford_lateral_support import tuning_grayed
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.lib.wifi_manager import WifiManager, Network
@@ -76,6 +77,8 @@ class BluePilotLayoutMici(NavScroller):
     self.primary_lateral_control = BigMultiParamToggleBP(
       "Primary Control Variable", "FordPrefLateralControl", ["curvature", "angle"],
     )
+    # grayed out while firmware control steers the car (its tuning isn't used then)
+    self.primary_lateral_control.set_enabled(lambda: not tuning_grayed(ui_state.params))
 
     # Sub-panels
     vehicle_panel = VehicleLayoutMici()

@@ -1,3 +1,5 @@
+import time
+
 import raylib_nb as rl
 from openpilot.common.params import Params
 from openpilot.cereal import custom
@@ -7,7 +9,7 @@ from openpilot.selfdrive.ui.bp.onroad.steering_wheel_bp import SteeringWheelBP
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.selfdrive.ui.bp.lib.ui_debug_logger import bp_ui_log
-from openpilot.selfdrive.ui.bp.lib.lateral_mode_badge import draw_lateral_mode_badge
+from openpilot.selfdrive.ui.bp.lib.lateral_mode_badge import LateralBadge, draw_lateral_mode_badge
 
 LateralMode = custom.ControllerStateBP.LateralMode
 
@@ -45,8 +47,8 @@ class HudRendererBP(HudRendererSP):
     self._show_brake_status = self._bp_params.get_bool("ShowBrakeStatus")
     self._hide_v_ego_ui = self._bp_params.get_bool("HideVEgoUI")
     self._show_lateral_control = self._bp_params.get_bool("BpShowLateralControl")
-    # BluePilot: actual mode from controllerStateBP (None = not published, e.g. non-Ford)
-    self._lateral_mode = None
+    # BluePilot: the mode and path angle from controllerStateBP (mode None: not published, e.g. non-Ford)
+    self._lateral_mode = LateralBadge()
 
   def set_gradient_rect(self, rect: rl.Rectangle):
     """Set full-width rect for header gradient (when HUD renders offset for confidence ball)."""
@@ -68,7 +70,7 @@ class HudRendererBP(HudRendererSP):
 
     if self._show_lateral_control:
       sm = ui_state.sm
-      self._lateral_mode = sm['controllerStateBP'].activeLateralMode if sm.alive['controllerStateBP'] else None
+      self._lateral_mode.update(sm, time.monotonic())
 
     # Check brake status if enabled
     if self._show_brake_status:
@@ -121,7 +123,7 @@ class HudRendererBP(HudRendererSP):
 
   def _draw_lateral_control_overlay(self, center_x: float, center_y: float, wheel_size: int) -> None:
     """The current lateral control mode as a level badge at the wheel button's lower right (the wheel turns)."""
-    if not self._show_lateral_control or self._lateral_mode is None:
+    if not self._show_lateral_control or self._lateral_mode.mode is None:
       return
     half = wheel_size / 2
     draw_lateral_mode_badge(self._font_bold, self._lateral_mode, center_x + half + LATERAL_BADGE_OVERHANG,

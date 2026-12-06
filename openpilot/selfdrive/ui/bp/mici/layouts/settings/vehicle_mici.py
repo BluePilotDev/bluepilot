@@ -9,6 +9,8 @@ from openpilot.selfdrive.ui.bp.mici.widgets.button_bp import BigParamControlBP
 from openpilot.selfdrive.ui.bp.mici.widgets.floatbutton import BigParamFloatControl
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.lib.multilang import tr
+from openpilot.bluepilot.selfdrive.car.ford_lateral_support import tuning_grayed
+from openpilot.selfdrive.ui.bp.mici.layouts.settings.lateral_mici import show_restart_notice
 from openpilot.system.ui.widgets.scroller import NavScroller
 
 
@@ -28,8 +30,10 @@ class VehicleLayoutMici(NavScroller):
     # FORD_EDGE_MK2's pinion sensor only reports a relative angle -- the safety/control
     # layers already no-op this toggle there, so grey it out too (see values_ext.py
     # FORD_PINION_GEOMETRY_INDEX).
-    self.steer_angle_curvature = BigParamControlBP("Use Pinion Yaw Sensor", "FordPrefSteerAngleCurvature")
-    self.steer_angle_curvature.set_enabled(self._pinion_yaw_sensor_supported)
+    self.steer_angle_curvature = BigParamControlBP("Use Pinion Yaw Sensor", "FordPrefSteerAngleCurvature",
+                                                   toggle_callback=lambda _: show_restart_notice("FordPrefSteerAngleCurvature"))
+    # grayed out while Database Tuning (firmware control) steers the car too: it measures on the brake module's yaw rate
+    self.steer_angle_curvature.set_enabled(lambda: self._pinion_yaw_sensor_supported() and not tuning_grayed(ui_state.params))
     # Read every few seconds by ubloxd/qcomgpsd, so it applies without a restart
     self.car_gps = BigParamControlBP("Use Car GPS", "BPCarGps")
     self.car_gps.set_enabled(lambda: car_gps_supported(ui_state.CP))

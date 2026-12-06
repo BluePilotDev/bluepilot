@@ -6,7 +6,7 @@ from openpilot.common.params import UnknownKeyName
 from openpilot.common.swaglog import cloudlog
 from openpilot.system.ui.widgets import Widget, DialogResult
 from openpilot.system.ui.widgets.confirm_dialog import ConfirmDialog
-from openpilot.system.ui.widgets.list_view import toggle_item, multiple_button_item, button_item, ButtonAction, ListItem
+from openpilot.system.ui.widgets.list_view import toggle_item, multiple_button_item, button_item, text_item, ButtonAction, ListItem
 from openpilot.system.ui.widgets.option_dialog import MultiOptionDialog
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.system.ui.lib.multilang import tr
@@ -14,6 +14,8 @@ from openpilot.system.ui.lib.wifi_manager import WifiManager, Network
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.selfdrive.ui.bp.widgets.float_control_item import float_control_item, int_control_item
 from openpilot.selfdrive.ui.bp.widgets.section_header import CollapsibleSectionHeader, SectionScroller
+from openpilot.selfdrive.ui.bp.widgets.steering_database_card import SteeringDatabaseCard
+from openpilot.selfdrive.ui.bp.lib import steering_database
 from openpilot.selfdrive.ui.bp.lib.steering_wheel_style import (
   ensure_steering_wheel_icon_style_initialized,
   get_steering_wheel_icon_style,
@@ -27,11 +29,12 @@ from openpilot.selfdrive.ui.bp.lib.dm_icon_style import (
   get_dm_icon_style,
 )
 from openpilot.selfdrive.ui.bp.lib.custom_sound import get_custom_sound_selection
+from opendbc.bluepilot_lateral.classic.lateral_curv_ext import PrimaryLateralControl
+from openpilot.bluepilot.selfdrive.car.ford_lateral_support import SUPPORT_PARAM, restart_notice, support_row, tuning_grayed
 from openpilot.selfdrive.ui.bp.lib.model_path_color_bp import PARAM_KEY as MODEL_PATH_COLOR_PARAM, model_path_color_label
 from openpilot.selfdrive.ui.bp.widgets.model_path_color_dialog_bp import ModelPathColorDialogBP
 from openpilot.selfdrive.ui.bp.lib.blendful import blendful_running
 from openpilot.selfdrive.ui.bp.lib.vehicle_support import battery_supported, cluster_display_supported, power_flow_supported
-from opendbc.bluepilot_lateral.core.lateral_curv_ext import PrimaryLateralControl
 from openpilot.selfdrive.ui.bp.onroad.augmented_road_view_bp import GaugeStyle
 from openpilot.selfdrive.ui.bp.onroad.rendered_world import DRIVING_SCENE_RENDERED, DRIVING_SCENES_DRAWN, migrate_scenic_scene
 from openpilot.bluepilot.system.car_gps_bp import car_gps_supported
@@ -85,6 +88,10 @@ class BluePilotLayout(Widget):
     self._section_headers: list[CollapsibleSectionHeader] = []
     self._unsupported: set[str] = set()
     items = self._initialize_items()
+    # Steering Database: always open, under the last section, while "Database Tuning" is on (_update_toggles)
+    self._steering_db_card = SteeringDatabaseCard()
+    self._steering_db_card.set_visible(False)
+    items.append(self._steering_db_card)
     # Section cards: an open section's items grouped in one card, the whole header row tappable
     self._scroller = SectionScroller(items, line_separator=True)
 
@@ -122,6 +129,7 @@ class BluePilotLayout(Widget):
       ("custom_profile_curv", self._custom_profile),
       ("enable_lane_positioning_ang", self._enable_lane_positioning_ang),
       ("enable_lane_full_mode_ang", self._enable_lane_full_mode_ang),
+      ("FordPrefFirmwareLateral", self._firmware_lateral),
       ("disable_BP_lat_UI", self._disable_BP_lat),
       ("disable_BP_long_UI", self._disable_BP_long),
       ("disable_downhill_comp_UI", self._disable_dowhill_comp),
@@ -767,10 +775,30 @@ class BluePilotLayout(Widget):
       icon=bp_list_icon("lane_strength")
     )
 
+    # How this Ford is steered: level, why, the steering module's part numbers, how the car was matched
+    self._lateral_support = support_row(None)
+    self._lateral_support_item = text_item(
+      lambda: tr("Steering Support"),
+      lambda: self._lateral_support[0],
+      lambda: self._lateral_support[1],
+    )
+    self._lateral_support_item.set_icon(bp_list_icon("steering_support"))
+
+    # BluePilot: Database Tuning, firmware control in the code (bluepilot_lateral params/manifest.py FordPrefFirmwareLateral),
+    # off by default. Read at car start; with it on and the module in the database, BluePilot's lateral tuning below is not
+    # used (grayed out)
+    self._firmware_lateral = toggle_item(
+      lambda: tr("Database Tuning"),
+      lambda: self._firmware_lateral_description(),
+      initial_state=self._safe_get_bool(self._params, "FordPrefFirmwareLateral"),
+      callback=lambda state: self._toggle_callback(state, "FordPrefFirmwareLateral"),
+      icon=bp_list_icon("database")
+    )
+
     # Disable BP lateral control toggle
     self._disable_BP_lat = toggle_item(
       lambda: tr("Disable BP Lateral Control"),
-      lambda: tr("Disable BluePilot lateral control."),
+      lambda: tr("Steer with openpilot's stock Ford command instead of BluePilot's. Applies the next time the car starts."),
       initial_state=self._safe_get_bool(self._params, "disable_BP_lat_UI"),
       callback=lambda state: self._toggle_callback(state, "disable_BP_lat_UI"),
       icon=bp_list_icon("wheel_off")
@@ -887,13 +915,15 @@ class BluePilotLayout(Widget):
     # Lateral Tuning: outer section. Disable toggle and mode selector up top, then mode-agnostic
     # lane-change items, then the two nested sub-sections (always visible, grayed by mode above).
     lateral_items = [
+      self._lateral_support_item,
+      self._firmware_lateral,
       self._disable_BP_lat,
       self._primary_lateral_control_btn,
       self._disable_lane_change_under_speed,
       self._blinker_min_speed,
       self._show_lateral_control,
     ]
-    lateral_header = CollapsibleSectionHeader(tr("Lateral Tuning"), subtitle=tr("Steering mode, angle and curvature tuning"),
+    lateral_header = CollapsibleSectionHeader(tr("Lateral Tuning"), subtitle=tr("Steering support, Database Tuning, lane changes"),
                                               icon=sp_icons + "icon_lateral.png")
     lateral_header.set_items(lateral_items + [angle_header, curv_header])
     lateral_header.set_nested_headers([angle_header, curv_header])
@@ -1000,6 +1030,12 @@ class BluePilotLayout(Widget):
     except UnknownKeyName:
       pass  # Param not available in dev environment
     self._update_toggles(just_toggled={param: state})
+    # BluePilot: a setting read only at car start (who steers, the pinion source) applies at the next start: say so
+    notice = restart_notice(param, ui_state.started)
+    if notice is not None:
+      gui_app.push_widget(ConfirmDialog(f"<h1>{tr(notice[0])}</h1><br><p>{tr(notice[1])}</p>", tr("OK"), cancel_text="",
+                                        rich=True))
+    # End BluePilot
 
   def _get_connect_backend_display(self) -> str:
     try:
@@ -1156,8 +1192,18 @@ class BluePilotLayout(Widget):
     lane_pos_ang = (fresh["enable_lane_positioning_ang"] if "enable_lane_positioning_ang" in fresh
                     else self._safe_get_bool(ui_state.params, "enable_lane_positioning_ang"))
     pause_lc = fresh["BlinkerPauseLaneChange"] if "BlinkerPauseLaneChange" in fresh else self._safe_get_bool(ui_state.params, "BlinkerPauseLaneChange")
-    is_angle = (plat_idx == PrimaryLateralControl.angle)
-    is_curv = not is_angle
+    # BluePilot: firmware control steered this car at its last start: none of BluePilot's lateral tuning is used
+    tuning = not self._tuning_grayed(fresh)
+    is_angle = tuning and (plat_idx == PrimaryLateralControl.angle)
+    is_curv = tuning and not is_angle
+    self._primary_lateral_control_btn.action_item.set_enabled(tuning)
+    self._steer_angle_curvature.action_item.set_enabled(tuning and self._pinion_yaw_sensor_supported())
+    support = self._safe_get(ui_state.params, SUPPORT_PARAM)
+    self._lateral_support = support_row(support)
+    database_tuning = fresh.get("FordPrefFirmwareLateral", self._safe_get_bool(ui_state.params, "FordPrefFirmwareLateral"))
+    self._steering_db_card.set_visible(database_tuning)
+    if database_tuning:
+      self._steering_db_card.set_view(steering_database.view(support, True), ui_state.is_metric)
     # Lane changes on the cluster need the BlueCruise UI
     hands_free = fresh.get("send_hands_free_cluster_msg", self._safe_get_bool(ui_state.params, "send_hands_free_cluster_msg"))
     self._lane_change_cluster.action_item.set_enabled(hands_free and "cluster" not in self._unsupported)
@@ -1303,6 +1349,25 @@ class BluePilotLayout(Widget):
       callback=handle_selection
     )
     gui_app.push_widget(self._preferred_network_dialog)
+
+  def _tuning_grayed(self, fresh: dict[str, bool]) -> bool:
+    """BluePilot's lateral tuning is grayed out: "Database Tuning" on and firmware control steered this car at
+    its last start (ford_lateral_support.tuning_grayed); fresh: a value just written, ahead of the params."""
+    if "FordPrefFirmwareLateral" in fresh:
+      return bool(fresh["FordPrefFirmwareLateral"]) and self._safe_get_bool(ui_state.params, "FordLateralFirmwareActive")
+    return tuning_grayed(ui_state.params)
+
+  def _firmware_lateral_description(self) -> str:
+    text = tr("Experimental. At each start, read the steering module's software and, when it is in BluePilot's database, " +
+              "steer with the tuning the database holds for that module. BluePilot's lateral tuning is then not used. " +
+              "Off, or when the module doesn't answer or isn't in the database: BluePilot's lateral with its tuning. " +
+              "Applies the next time the car starts.")
+    if tuning_grayed(ui_state.params):
+      return f"<b>{tr('Database Tuning steered this car at its last start: the lateral tuning is not used.')}</b><br><br>{text}"
+    if self._safe_get_bool(ui_state.params, "FordPrefFirmwareLateral"):
+      note = tr("At the last start the module wasn't in the database: BluePilot lateral and its tuning steered.")
+      return f"<b>{note}</b><br><br>{text}"
+    return text
 
   def _clear_model_cache(self):
     """Clear ModelRunnerTypeCache and ModelManager_ActiveBundle, then reboot."""

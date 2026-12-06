@@ -5,7 +5,7 @@ Shown alongside the lateral debug graph, only while Primary Control Variable is 
 A tap on Up/Down nudges FordLowSpeedFactor_ang / FordHighSpeedFactor_ang together, split
 between the two in proportion to how much each contributes at the current speed -- the same
 30/60 mph speed-blend LateralAngleExt.update_angle_strategy uses for low_gain_calc/high_gain_calc
-(opendbc/sunnypilot/car/ford/lateral_angle_ext.py).
+(opendbc/bluepilot_lateral/classic/lateral_angle_ext.py).
 """
 import raylib_nb as rl
 
@@ -15,8 +15,9 @@ from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.widgets import Widget
 from openpilot.system.ui.widgets.button import Button, ButtonStyle
 from openpilot.selfdrive.ui.ui_state import ui_state
-from opendbc.bluepilot_lateral.core.lateral_curv_ext import PrimaryLateralControl
+from opendbc.bluepilot_lateral.classic.lateral_curv_ext import PrimaryLateralControl
 from bluepilot.ui.widgets.debug.debug_colors import DebugColors
+from openpilot.bluepilot.selfdrive.car.ford_lateral_support import tuning_grayed
 
 LOW_KEY = "FordLowSpeedFactor_ang"
 HIGH_KEY = "FordHighSpeedFactor_ang"
@@ -74,6 +75,9 @@ class AngleFactorAdjuster(Widget):
     self.set_visible(self._is_angle_mode)
 
   def _is_angle_mode(self) -> bool:
+    # BluePilot: not while firmware control steers the car (its tuning isn't used then)
+    if tuning_grayed(self.params):
+      return False
     try:
       raw = self.params.get("FordPrefLateralControl", return_default=True) or 0
       return PrimaryLateralControl(int(raw)) == PrimaryLateralControl.angle
