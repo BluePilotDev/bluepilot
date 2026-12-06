@@ -320,6 +320,10 @@ def reset_theme_caches() -> None:
 def main() -> None:
   results: dict = {}
   calls: collections.Counter = collections.Counter()
+  # Every frame is drawn as a public build, whichever repository this runs from; draw_steering_database draws its
+  # private one (common/bluepilot.py is_private_build)
+  from openpilot.common import bluepilot
+  bluepilot._private_checkout = lambda: False
 
   with OpenpilotPrefix():
     from openpilot.selfdrive.ui.tests.diff.replay import setup_state
@@ -1678,13 +1682,13 @@ def steering_database_states() -> dict:
 def draw_steering_database(layout, draw, attempt) -> None:
   """The comma 3X's Steering Database card in each state, at the bottom of the BluePilot panel, scrolled to: it is
   drawn, it fits on the screen whole, and it is gone with "Database Tuning" off, and off a private build."""
-  from openpilot.common.bluepilot import PRIVATE_BUILD_ENV
+  from openpilot.common import bluepilot
   from openpilot.common.params import Params
   from openpilot.selfdrive.ui.layouts.main import MainState, PanelType
 
   params = Params()
-  saved_env = os.environ.get(PRIVATE_BUILD_ENV)
-  os.environ[PRIVATE_BUILD_ENV] = "1"  # Database Tuning runs only on a private build (common/bluepilot.py)
+  public_checkout = bluepilot._private_checkout  # main() runs every frame as a public build
+  bluepilot._private_checkout = lambda: True  # Database Tuning runs only on a private build (common/bluepilot.py)
   saved = {k: params.get(k) for k in ("FordPrefFirmwareLateral", "FordLateralSupport")}
   page = layout._layouts[MainState.SETTINGS]._panels[PanelType["BLUEPILOT"]].instance
   card = page._steering_db_card
@@ -1729,7 +1733,7 @@ def draw_steering_database(layout, draw, attempt) -> None:
     attempt("settings/steering database, off", off)
 
     def public():
-      os.environ.pop(PRIVATE_BUILD_ENV, None)
+      bluepilot._private_checkout = public_checkout
       params.put_bool("FordPrefFirmwareLateral", True, block=True)
       layout.open_settings(PanelType["BLUEPILOT"])
       page._update_toggles()
@@ -1738,10 +1742,7 @@ def draw_steering_database(layout, draw, attempt) -> None:
       assert not card.is_visible and not drawn, "the card is shown off a private build"
     attempt("settings/steering database, public build", public)
   finally:
-    if saved_env is None:
-      os.environ.pop(PRIVATE_BUILD_ENV, None)
-    else:
-      os.environ[PRIVATE_BUILD_ENV] = saved_env
+    bluepilot._private_checkout = public_checkout
     card._render = real_render
     for k, v in saved.items():
       if v is None:

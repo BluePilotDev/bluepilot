@@ -18,17 +18,21 @@ from opendbc.sunnypilot.car.interfaces import setup_interfaces
 from openpilot.bluepilot.selfdrive.car import ford_lateral_support as support
 from openpilot.sunnypilot.selfdrive.car.interfaces import initialize_params
 
-# Database Tuning runs only on a private build (common/bluepilot.py is_private_build). These tests run as one, except
-# TestPublicBuild, which clears the variable again.
-_private_build = mock.patch.dict(os.environ, {PRIVATE_BUILD_ENV: "1"})
+# Database Tuning runs only on a private build (common/bluepilot.py is_private_build). These tests run as one, whatever
+# repository they run from, except TestPublicBuild, which runs as a public one.
+_env = mock.patch.dict(os.environ)
+_checkout = mock.patch("openpilot.common.bluepilot._private_checkout", return_value=True)
 
 
 def setUpModule():
-  _private_build.start()
+  _env.start()
+  os.environ.pop(PRIVATE_BUILD_ENV, None)
+  _checkout.start()
 
 
 def tearDownModule():
-  _private_build.stop()
+  _checkout.stop()
+  _env.stop()
 
 F150 = ("ML3V-14D003-BD", "ML34-14D007-EDL")
 UNKNOWN = ("ZZ9V-14D003-AA", "ZZ94-14D007-AAA")
@@ -129,10 +133,9 @@ class TestPublicBuild(OpenpilotTestCase):
   the record says it is off, and the tuning is never grayed out."""
 
   def setup_method(self):
-    env = mock.patch.dict(os.environ)
-    env.start()
-    self.addCleanup(env.stop)
-    os.environ.pop(PRIVATE_BUILD_ENV, None)
+    checkout = mock.patch("openpilot.common.bluepilot._private_checkout", return_value=False)
+    self.checkout = checkout.start()
+    self.addCleanup(checkout.stop)
     self.params = Params()
     self.params.remove(support.SUPPORT_PARAM)
     self.params.remove(support.NOTICE_ALERT)
@@ -140,7 +143,7 @@ class TestPublicBuild(OpenpilotTestCase):
 
   def test_the_car_code_is_not_given_the_setting(self):
     self.assertNotIn(support.FIRMWARE_SETTING, {k for d in initialize_params(self.params) for k in d})
-    os.environ[PRIVATE_BUILD_ENV] = "1"
+    self.checkout.return_value = True
     self.assertIn({support.FIRMWARE_SETTING: True}, initialize_params(self.params))
 
   def test_a_row_is_steered_by_bluepilots_own_lateral(self):
@@ -152,12 +155,12 @@ class TestPublicBuild(OpenpilotTestCase):
     self.assertFalse(self.params.get_bool(support.FIRMWARE_ACTIVE_PARAM))
     self.assertFalse(support.tuning_grayed(self.params))
 
-  def test_only_the_value_1_is_a_private_build(self):
-    for value in ("0", "", "true", "yes"):
-      os.environ[PRIVATE_BUILD_ENV] = value
-      self.assertFalse(support.database_tuning_on(self.params), value)
-    os.environ[PRIVATE_BUILD_ENV] = "1"
+  def test_a_private_checkout_runs_as_a_public_one_with_the_variable_at_0(self):
+    self.checkout.return_value = True
     self.assertTrue(support.database_tuning_on(self.params))
+    with mock.patch.dict(os.environ, {PRIVATE_BUILD_ENV: "0"}):
+      self.assertFalse(support.database_tuning_on(self.params))
+      self.assertNotIn(support.FIRMWARE_SETTING, {k for d in initialize_params(self.params) for k in d})
 
 
 class TestStartRecord(OpenpilotTestCase):

@@ -12,7 +12,7 @@ docs/AI_POLICY.md                                                               
 docs/CONTRIBUTING.md                                                                   # BluePilot's contributing guide
 docs/SAFETY.md                                                                         # BluePilot driving change validation
 launch_chffrplus.sh                                                                    # boot logo
-launch_env.sh                                                                          # connect backend (comma / Konik / offline); the private-build flag
+launch_env.sh                                                                          # connect backend (comma / Konik / offline)
 opendbc_repo                                                                           # points at ford-op/opendbc bp-full (BluePilot's Ford car code), not bp-opendbc
 openpilot/cereal/custom.capnp                                                          # controllerStateBP, carStateBP, mapAheadBP and BluePilot's other structs
 openpilot/cereal/log.capnp                                                             # controllerStateBP, carStateBP in customReserved13/14

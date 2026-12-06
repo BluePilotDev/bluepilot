@@ -226,8 +226,9 @@ class TestSteeringLimitSetsTheCurveSpeed(OpenpilotTestCase):
     env.start()
     self.addCleanup(env.stop)
     os.environ.pop(PRIVATE_BUILD_ENV, None)
-    if private_build:
-      os.environ[PRIVATE_BUILD_ENV] = "1"
+    checkout = mock.patch("openpilot.common.bluepilot._private_checkout", return_value=private_build)
+    checkout.start()
+    self.addCleanup(checkout.stop)
     sm = {'modelV2': generate_modelV2().modelV2, 'carState': generate_carState().carState,
           'controlsState': generate_controlsState().controlsState}
     if subscribed:
