@@ -47,6 +47,13 @@ def _build_torque_options(versions: dict) -> list[dict]:
 
 
 def _inject_dynamic_options(schema: dict) -> None:
+  # BluePilot: the theme list only the device knows (bluepilot/system/sunnylink_settings_bp.py)
+  try:
+    from openpilot.bluepilot.system.sunnylink_settings_bp import inject
+    inject(_walk_all_items, schema)
+  except Exception:
+    pass  # no BluePilot module or no params: settings_ui.json as built
+  # End BluePilot
   versions = _load_torque_versions()
   if not versions:
     return

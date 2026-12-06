@@ -334,6 +334,12 @@ sections:
     - type: param
       key: send_hands_free_cluster_msg
       equals: true
+  # BluePilot: the device's Use Car GPS setting (bluepilot/system/car_gps_bp.py)
+  - key: BPCarGps
+    widget: toggle
+    title: '[Vehicle] Use Car GPS'
+    description: Use the car's built-in GPS when the device has no GPS fix or only a weak one, for example behind a
+      windshield film that blocks GPS. CAN FD Fords only.
   - key: vbatt_pause_charging
     widget: option
     title: '[Vehicle] 12V Battery Limit'
@@ -412,13 +418,34 @@ sections:
     - value: Yellow
       label: Yellow
   # End BluePilot
-  - key: BPRadRacerTheme
+  # BluePilot: one theme selector, as on both devices' Visuals pages (theme_pack.selector_entries). The options here are
+  # the bundled ones; the device sends its own list, with packs copied to /data/bp_themes, each time sunnylink asks
+  # (bluepilot/system/sunnylink_settings_bp.py). It replaces the 8-Bit Racer toggle: nothing reads BPRadRacerTheme.
+  - key: BPThemePack
+    widget: option
+    title: '[Visuals] Theme'
+    description: "8-Bit Racer: a retro racing-game onroad view. The seasonal packs change the path, lane line and lead
+      colors, the steering wheel icon and the alert sounds."
+    options:
+    - value: ''
+      label: 'Off'
+    - value: rad_racer
+      label: 8-Bit Racer
+    - {value: new_years, label: new_years}
+    - {value: valentines_day, label: valentines_day}
+    - {value: st_patricks_day, label: st_patricks_day}
+    - {value: april_fools, label: april_fools}
+    - {value: easter_week, label: easter_week}
+    - {value: cinco_de_mayo, label: cinco_de_mayo}
+    - {value: fourth_of_july, label: fourth_of_july}
+    - {value: halloween_week, label: halloween_week}
+    - {value: veterans_day, label: veterans_day}
+    - {value: thanksgiving_week, label: thanksgiving_week}
+    - {value: christmas_week, label: christmas_week}
+  - key: BPThemeAutoSeasonal
     widget: toggle
-    title: '[Visuals] 8-Bit Racer Theme (C3X)'
-    description: 'Retro 8-bit racing game onroad view: hides the camera feed, draws the road as green game lines, and moves
-      all metrics into a gauge cluster at the bottom of the screen.'
-    visibility:
-    - $ref: '#/macros/hide_on_mici'
+    title: '[Visuals] Auto Seasonal Theme'
+    description: During a holiday's week, use that holiday's theme pack. Outside those weeks, the Theme above applies.
   - key: BPRainbowLines
     widget: toggle
     title: '[Visuals] Rainbow Lane Lines'
