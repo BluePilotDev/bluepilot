@@ -21,6 +21,7 @@ import raylib_nb as rl
 from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.ui.bp.onroad.scenic_sky import Palette
 from openpilot.selfdrive.ui.bp.onroad.lane_change_bp import LaneChangeOverlay, draw_ribbons
+from openpilot.selfdrive.ui.bp.onroad.lead_tag_bp import LeadBox
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.system.ui.lib.polygon import draw_polygon, Gradient
 
@@ -113,8 +114,6 @@ CAR = (128, 136, 148)
 GLASS = (22, 26, 32)
 TIRE = (12, 12, 14)
 TAIL = (215, 34, 42)
-LEAD_PAD_RADAR = (0, 134, 233)
-LEAD_PAD_VISION = (218, 202, 37)
 
 
 GRASS = (30, 52, 30)      # muted, so the road, lines and path keep their contrast
@@ -814,6 +813,15 @@ class RenderedWorld:
     p = self.camera(rect).project(d_rel, y_right, 0.0)
     return float(p[0]), float(p[1])
 
+  def lead_box(self, rect: rl.Rectangle, d_rel: float, y_right: float) -> LeadBox | None:
+    if not self.lead_drawn(d_rel):
+      return None
+    d, y = d_rel, y_right
+    points = self.camera(rect).project([d - 0.1, d - 0.1, d + 4.6, d + 4.6, d + 1.0, d + 3.0],
+                                       [y - 1.0, y + 1.0, y - 1.0, y + 1.0, y - 0.8, y + 0.8],
+                                       [0.0, 0.0, 0.0, 0.0, 1.48, 1.48])
+    return LeadBox(float(points[:, 0].min()), float(points[:, 1].min()), float(points[:, 0].max()), float(points[:, 1].max()))
+
   def draw(self, rect: rl.Rectangle, model: SceneModel, leads: list[SceneLead], opts: SceneOptions,
            paint_path: PathPainter | None = None, path_half_w: float = PATH_HALF_W,
            lane_change: LaneChangeOverlay | None = None) -> None:
@@ -1117,17 +1125,19 @@ class RenderedWorld:
 
   # --- lead car ------------------------------------------------------------------------------------------------
 
+  @staticmethod
+  def lead_drawn(d_rel: float) -> bool:
+    return NEAR_X + 2.0 <= d_rel <= 250.0
+
   def draw_lead_vehicle(self, cam: ChaseCamera, lead: SceneLead, pal: Palette = RENDERED) -> None:
     d, y = float(lead.d_rel), float(lead.y_right)
-    if d < NEAR_X + 2.0 or d > 250.0:
+    if not self.lead_drawn(d):
       return
     body, light = fogged(pal.car, d, pal=pal), fogged(mix(pal.car, (255, 255, 255), 0.2), d, pal=pal)
     dark, glass = fogged(mix(pal.car, (0, 0, 0), 0.5), d, pal=pal), fogged(pal.glass, d, pal=pal)
     tail = fogged(TAIL, d, pal=pal)
     if pal.night > 0.0:  # tail lights are lit: they shine through the dark
       tail = rl.Color(*mix((tail.r, tail.g, tail.b), TAIL_GLOW, pal.night), 255)
-    pad = LEAD_PAD_RADAR if lead.is_radar else LEAD_PAD_VISION
-    self._top(cam, d - 0.4, d + 4.9, y - 1.25, y + 1.25, 0.0, rl.Color(*pad, 128))
     self._top(cam, d - 0.1, d + 4.6, y - 1.0, y + 1.0, 0.0, rl.Color(0, 0, 0, 115))
     self._top(cam, d + 1.0, d + 3.0, y - 0.8, y + 0.8, 1.48, light)
     self._poly4(cam.project([d, d, d + 0.5, d + 0.5], [y - 0.92, y + 0.92, y + 0.9, y - 0.9], [1.05, 1.05, 1.08, 1.08]), light)
