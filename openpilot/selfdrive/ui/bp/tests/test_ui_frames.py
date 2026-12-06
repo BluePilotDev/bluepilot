@@ -66,7 +66,10 @@ class TestUiFrames(unittest.TestCase):
 
   def test_tici_settings(self):
     # one per settings panel (15 sunnypilot + BLUEPILOT + BP_PORTAL), radar overlay size, Lanefull locked
-    self._check("tici", "settings/", 17 + 1 + 1)
+    self._check("tici", "settings/", 18 + 1 + 1 + 18)
+
+  def test_tici_big_model_panel_drawn_in_each_state(self):
+    self._check("tici", "settings/big model, ", 18)
 
   def test_mici_onroad(self):
     # onroad_cases: 20 comma four-only + 21 shared + 11 theme packs; main layout
