@@ -52,6 +52,7 @@ COUNTED = {
     ("openpilot.selfdrive.ui.bp.onroad.model_renderer_bp", "ModelRendererBP", "_update_leads"),
     ("openpilot.selfdrive.ui.bp.onroad.model_renderer_bp", "ModelRendererBP", "_draw_lead_indicator"),
     ("openpilot.selfdrive.ui.bp.onroad.chevron_metrics_bp", "ChevronMetricsBP", "draw_lead_status"),
+    ("openpilot.selfdrive.ui.bp.onroad.chevron_metrics_bp", "ChevronMetricsBP", "_draw_tag"),
     ("openpilot.selfdrive.ui.sunnypilot.onroad.blendful", "BlendfulRenderer", "draw"),
     ("openpilot.system.ui.lib.polygon", None, "draw_polygon"),
     ("openpilot.selfdrive.ui.bp.onroad.hud_renderer_bp", "HudRendererBP", "_render"),
@@ -113,7 +114,7 @@ TORQUE_BAR_DRAWS = {
 }
 
 # The display params the cases touch; reset to their defaults before every case.
-DISPLAY_PARAMS = ("FordPrefShowRadarLeadOverlay", "BPThemePack", "BPThemeAutoSeasonal", "mici_complication",
+DISPLAY_PARAMS = ("FordPrefShowRadarLeadOverlay", "FordPrefRadarOverlayStyle", "BPThemePack", "BPThemeAutoSeasonal", "mici_complication",
                   "BPSteeringWheelIconStyle", "BPAnimateSteeringWheel", "BpShowLateralControl", "BlindSpot",
                   "ShowBlindspotOverlay", "ShowBrakeStatus", "BPRainbowLines", "BPHideCameraView", "BPHideOnroadBorder",
                   "mici_hide_onroad_fade", "FordPrefHybridBatteryStatus", "FordPrefHybridPowerFlow", "FordPrefGaugeStyle", "RainbowMode",
@@ -142,6 +143,11 @@ def onroad_cases(family: str, theme_packs: list[str]) -> list[tuple[str, dict, d
       ("lead overlay off, openpilot long", {"FordPrefShowRadarLeadOverlay": False}, {"op_long": True},
        model + hud + ["ModelRendererBP._update_leads", "ModelRendererBP._draw_lead_indicator", "ChevronMetricsBP.draw_lead_status"]),
       ("lead overlay on, openpilot long", {}, {"op_long": True}, model + hud + lead),
+      ("lead tag, camera", {"FordPrefRadarOverlayStyle": 1}, {}, model + hud + lead + ["ChevronMetricsBP._draw_tag"]),
+      ("lead tag, minimal view", {"FordPrefRadarOverlayStyle": 1, "BPHideCameraView": True}, {},
+       model + hud + lead + ["ChevronMetricsBP._draw_tag"]),
+      ("lead tag, overlay off", {"FordPrefRadarOverlayStyle": 1, "FordPrefShowRadarLeadOverlay": False}, {"op_long": True},
+       model + hud + ["ModelRendererBP._draw_lead_indicator", "!ChevronMetricsBP._draw_tag"]),
       ("hybrid gauges flat", {"FordPrefHybridBatteryStatus": True, "FordPrefHybridPowerFlow": True}, {"hybrid": True}, model + hud),
       ("hybrid gauges arched", {"FordPrefHybridBatteryStatus": True, "FordPrefHybridPowerFlow": True, "FordPrefGaugeStyle": 1},
        {"hybrid": True}, model + hud),
