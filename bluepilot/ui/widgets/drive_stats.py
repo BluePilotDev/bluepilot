@@ -1,7 +1,8 @@
 """
-BluePilot Drive Stats Widget
-Displays all-time and past-week driving statistics (routes, distance, hours)
-on the offroad home screen. Ported from the Qt DriveStats widget.
+BluePilot Drive Stats card, on the comma 3X offroad home: comma connect's all-time and this-week drives, distance and
+hours as a compact two-row table, styled as the Driving Models card beside it. What it shows is
+openpilot/selfdrive/ui/bp/lib/drive_stats.py; the stats come from comma's API every 30 s while offroad
+and are read back from the ApiCache_DriveStats param.
 """
 
 import requests
@@ -10,25 +11,53 @@ import time
 import raylib_nb as rl
 
 from openpilot.common.api import api_get
-from openpilot.common.constants import CV
 from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.ui.lib.api_helpers import get_token
 from openpilot.selfdrive.ui.ui_state import ui_state, device
 from openpilot.system.athena.registration import UNREGISTERED_DONGLE_ID
+from openpilot.selfdrive.ui.bp.lib.driving_models_draw import fit
+from openpilot.selfdrive.ui.bp.lib.drive_stats import drive_stats_view
 from openpilot.system.ui.lib.application import gui_app, FontWeight
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.widgets import Widget
 from bluepilot.ui.lib.colors import BPColors
 
 
-# Card styling colors (matching Qt gradient: #2c2c2c -> #1a1a1a)
+# the Driving Models card's look (bluepilot/ui/widgets/model_info.py). Text is 40 or larger: the 3X's 5" screen.
 CARD_BG = rl.Color(38, 38, 38, 255)
 CARD_BORDER = rl.Color(255, 255, 255, 26)
-STATS_CONTAINER_BG = rl.Color(255, 255, 255, 13)
-STATS_CONTAINER_BORDER = rl.Color(255, 255, 255, 26)
-UNIT_COLOR = rl.Color(176, 176, 176, 255)
-NUMBER_COLOR = BPColors.ACCENT  # #18b4ff - matching Qt
+TILE_BG = rl.Color(255, 255, 255, 13)
+TILE_BORDER = rl.Color(255, 255, 255, 26)
+DIM_COLOR = rl.Color(150, 150, 150, 255)
+WEEK_COLOR = BPColors.ACCENT
+
+PAD = 32
+TITLE_SIZE = 56
+TITLE_GAP = 16
+HEAD_SIZE = 40
+HEAD_H = 52
+LABEL_SIZE = 42
+VALUE_SIZE = 46
+MIN_VALUE_SIZE = 40
+ROW_H = 76
+ROW_GAP = 12
+TILE_PAD = 26
+COL_GAP = 24
+VALUE_GAP = 44  # at least this between two value columns
+TITLE = "Drive Stats"
+
+
+def column_layout(bold, medium, view, inner: float) -> tuple[int, list[float]]:
+  """(the values' size, each column's width with its gap) for the three value columns in `inner`: the largest size
+  from VALUE_SIZE down to MIN_VALUE_SIZE at which every column's widest text, header or value, fits."""
+  def widths(size: int) -> list[float]:
+    return [VALUE_GAP + max(measure_text_cached(medium, view.columns[c], HEAD_SIZE).x,
+                          max(measure_text_cached(bold, row.values[c], size).x for row in view.rows)) for c in range(3)]
+  size = VALUE_SIZE
+  while size > MIN_VALUE_SIZE and sum(widths(size)) > inner:
+    size -= 2
+  return size, widths(size)
 
 
 class DriveStatsWidget(Widget):
@@ -40,6 +69,9 @@ class DriveStatsWidget(Widget):
     self._params = Params()
     self._session = requests.Session()
     self._stats = self._get_stats()
+    self._metric = self._params.get_bool("IsMetric")
+    self._view = drive_stats_view(self._stats, self._metric)
+    self._last_read = 0.0
 
     self._running = True
     self._update_thread = threading.Thread(target=self._update_loop, daemon=True)
@@ -83,81 +115,56 @@ class DriveStatsWidget(Widget):
         self._fetch_drive_stats()
       time.sleep(self.UPDATE_INTERVAL)
 
+  @staticmethod
+  def preferred_height() -> float:
+    """The card's height with both rows: the home gives the rest of its column to the card below."""
+    return PAD + TITLE_SIZE + TITLE_GAP + HEAD_H + 2 * ROW_H + ROW_GAP + PAD
+
+  def _update_state(self):
+    # the fetch thread writes self._stats; units and the view are refreshed once a second, not per frame
+    now = time.monotonic()
+    if now - self._last_read >= 1.0:
+      self._last_read = now
+      self._metric = self._params.get_bool("IsMetric")
+      self._view = drive_stats_view(self._stats, self._metric)
+
   def _render(self, rect: rl.Rectangle):
-    is_metric = self._params.get_bool("IsMetric")
+    view = self._view
+    rl.draw_rectangle_rounded(rect, min(1.0, 48 / max(min(rect.width, rect.height), 1)), 10, CARD_BG)
+    rl.draw_rectangle_rounded_lines_ex(rect, min(1.0, 48 / max(min(rect.width, rect.height), 1)), 10, 1, CARD_BORDER)
 
-    all_time = self._stats.get("all", {})
-    week = self._stats.get("week", {})
+    bold = gui_app.font(FontWeight.BOLD)
+    semi = gui_app.font(FontWeight.SEMI_BOLD)
+    medium = gui_app.font(FontWeight.MEDIUM)
+    x, w = rect.x + PAD, rect.width - 2 * PAD
+    y = rect.y + PAD
+    rl.draw_text_ex(bold, TITLE, rl.Vector2(x, y), TITLE_SIZE, 0, rl.WHITE)
+    y += TITLE_SIZE + TITLE_GAP
 
-    # Calculate section heights
-    spacing = 10
-    section_height = (rect.height - spacing) / 2
+    # columns: the row label, then drives, distance and hours, each right-aligned to its column's edge and as wide as
+    # its widest text, the spare room shared out; values take one size, the largest at which they all fit (six-digit
+    # mileage included)
+    label_w = max(measure_text_cached(semi, r.label, LABEL_SIZE).x for r in view.rows) + COL_GAP
+    vs, widths = column_layout(bold, medium, view, w - 2 * TILE_PAD - label_w)
+    cols = [w_ + (w - 2 * TILE_PAD - label_w - sum(widths)) / 3 for w_ in widths]  # each with its share of the spare
+    rights = [x + TILE_PAD + label_w + sum(cols[:i + 1]) for i in range(3)]
 
-    # Draw card background
-    rl.draw_rectangle_rounded(rect, 0.03, 10, CARD_BG)
-    rl.draw_rectangle_rounded_lines_ex(rect, 0.03, 10, 1, CARD_BORDER)
+    for name, right, col in zip(view.columns, rights, cols, strict=True):
+      text = fit(medium, name, HEAD_SIZE, col)
+      tw = measure_text_cached(medium, text, HEAD_SIZE).x
+      rl.draw_text_ex(medium, text, rl.Vector2(right - tw, y + (HEAD_H - HEAD_SIZE) / 2 - 4), HEAD_SIZE, 0, DIM_COLOR)
+    y += HEAD_H
 
-    # Render both stat sections
-    top_rect = rl.Rectangle(rect.x, rect.y, rect.width, section_height)
-    self._render_stat_section(top_rect, "ALL TIME", all_time, is_metric)
-
-    bottom_rect = rl.Rectangle(rect.x, rect.y + section_height + spacing, rect.width, section_height)
-    self._render_stat_section(bottom_rect, "PAST WEEK", week, is_metric)
-
-  def _render_stat_section(self, rect, title, data, is_metric):
-    # Calculate scale based on available height (base height: 275px per section)
-    scale = min(1.0, max(0.35, rect.height / 275.0))
-
-    padding_x = int(20 * scale)
-    padding_top = int(15 * scale)
-
-    title_size = int(max(34, min(50, 50 * scale)))
-    number_size = int(max(42, min(66, 66 * scale)))
-    unit_size = int(max(28, min(44, 44 * scale)))
-
-    # Title
-    title_font = gui_app.font(FontWeight.BOLD)
-    title_pos = rl.Vector2(rect.x + padding_x, rect.y + padding_top)
-    rl.draw_text_ex(title_font, title, title_pos, title_size, 0, rl.WHITE)
-
-    # Stats container
-    container_margin = int(10 * scale)
-    container_top = rect.y + padding_top + title_size + int(8 * scale)
-    container_height = rect.y + rect.height - container_top - container_margin
-    container_rect = rl.Rectangle(
-      rect.x + container_margin, container_top,
-      rect.width - 2 * container_margin, container_height
-    )
-    rl.draw_rectangle_rounded(container_rect, 0.08, 10, STATS_CONTAINER_BG)
-    rl.draw_rectangle_rounded_lines_ex(container_rect, 0.08, 10, 1, STATS_CONTAINER_BORDER)
-
-    # Values
-    routes = int(data.get("routes", 0))
-    distance = data.get("distance", 0)
-    distance_str = str(int(distance * CV.MPH_TO_KPH)) if is_metric else str(int(distance))
-    hours = int(data.get("minutes", 0) / 60)
-    dist_unit = "KM" if is_metric else "Miles"
-
-    number_font = gui_app.font(FontWeight.BOLD)
-    unit_font = gui_app.font(FontWeight.DISPLAY_REGULAR)
-
-    col_width = container_rect.width / 3
-
-    def draw_column(col_idx, value, unit):
-      col_x = container_rect.x + col_width * col_idx
-      center_x = col_x + col_width / 2
-
-      # Value (centered)
-      val_text = str(value)
-      val_size = measure_text_cached(number_font, val_text, number_size)
-      val_pos = rl.Vector2(center_x - val_size.x / 2, container_rect.y + container_rect.height * 0.2)
-      rl.draw_text_ex(number_font, val_text, val_pos, number_size, 0, NUMBER_COLOR)
-
-      # Unit (centered below value)
-      unit_text_size = measure_text_cached(unit_font, unit, unit_size)
-      unit_pos = rl.Vector2(center_x - unit_text_size.x / 2, container_rect.y + container_rect.height * 0.6)
-      rl.draw_text_ex(unit_font, unit, unit_pos, unit_size, 0, UNIT_COLOR)
-
-    draw_column(0, routes, "Drives")
-    draw_column(1, distance_str, dist_unit)
-    draw_column(2, hours, "Hours")
+    for i, row in enumerate(view.rows):
+      tile = rl.Rectangle(x, y, w, ROW_H)
+      rl.draw_rectangle_rounded(tile, 0.3, 10, TILE_BG)
+      rl.draw_rectangle_rounded_lines_ex(tile, 0.3, 10, 2, TILE_BORDER)
+      lh = measure_text_cached(semi, row.label, LABEL_SIZE).y
+      rl.draw_text_ex(semi, row.label, rl.Vector2(x + TILE_PAD, y + (ROW_H - lh) / 2), LABEL_SIZE, 0,
+                      rl.WHITE if i == 0 else DIM_COLOR)
+      color = DIM_COLOR if not view.has_data else (rl.WHITE if i == 0 else WEEK_COLOR)
+      for value, right, col in zip(row.values, rights, cols, strict=True):
+        text = fit(bold, value, vs, col)
+        size = measure_text_cached(bold, text, vs)
+        rl.draw_text_ex(bold, text, rl.Vector2(right - size.x, y + (ROW_H - size.y) / 2), vs, 0, color)
+      y += ROW_H + ROW_GAP
