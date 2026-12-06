@@ -53,7 +53,7 @@ class VisualsLayoutMici(NavScroller):
     self._model_path_color.set_click_callback(self._show_model_path_color_dialog)
     # BluePilot: one theme selector for everything (8-Bit Racer + seasonal packs),
     # same entries and param as the C3X page — see theme_pack.selector_entries().
-    _theme_entries = theme_pack.selector_entries()
+    _theme_entries = theme_pack.selector_entries(include_dashboard=True)  # Dashboard: comma four only so far
     self.theme_pack_sel = BigMultiParamToggleStrBP(
       "Theme", theme_pack.PARAM_KEY,
       [label for label, _ in _theme_entries], values=[value for _, value in _theme_entries],

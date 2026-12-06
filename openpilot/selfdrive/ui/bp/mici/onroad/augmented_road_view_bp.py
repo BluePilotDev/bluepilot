@@ -22,6 +22,7 @@ from openpilot.selfdrive.ui.bp.lib.ui_debug_logger import bp_ui_log
 # BluePilot: swipe-down shortcut to lateral debug screen
 from openpilot.selfdrive.ui.bp.mici.onroad.lateral_debug_mici import LateralDebugMici
 from openpilot.selfdrive.ui.bp.mici.onroad.rad_racer_mici import RadRacerThemeMici
+from openpilot.selfdrive.ui.bp.mici.onroad.dashboard_mici import DashboardMici
 from openpilot.system.ui.widgets import Widget
 # BluePilot: unified theme selector (BPThemePack param)
 from openpilot.selfdrive.ui.bp.lib import theme_scene
@@ -127,6 +128,8 @@ class MiciAugmentedRoadViewBP(MiciCameraViewBP, AugmentedRoadView, BlindspotRend
 
     # BluePilot: Rad Racer 8-bit theme (MICI-scaled; no gauge cluster on the small screen)
     self._rad_racer_theme = RadRacerThemeMici()
+    # BluePilot: Dashboard theme, an instrument panel in place of the road view
+    self._dashboard = DashboardMici()
 
   def _on_swipe_down(self):
     if not ui_state.is_onroad():
@@ -163,6 +166,21 @@ class MiciAugmentedRoadViewBP(MiciCameraViewBP, AugmentedRoadView, BlindspotRend
       return
     self._egpu_badge.draw(*egpu_badge_corner(self._content_rect, self._complication._render_type != ComplicationType.off))
 
+  def _render_dashboard(self) -> None:
+    """The Dashboard theme across the whole screen (no side panel), under alerts, the blind-spot edges, the border
+    and the bookmark."""
+    self._content_rect = rl.Rectangle(self.rect.x, self.rect.y, self.rect.width, self.rect.height)
+    rl.begin_scissor_mode(int(self.rect.x), int(self.rect.y), int(self.rect.width), int(self.rect.height))
+    MiciCameraViewBP._render(self, self._content_rect)  # keeps the stream fed; the camera itself is hidden
+    self._dashboard.render(self._content_rect)
+    self._alert_renderer.render(self._content_rect)
+    rl.end_scissor_mode()
+    if not self._hide_onroad_border:
+      rl.draw_rectangle_rounded_lines_ex(self._content_rect, 0.2 * 1.02, 10, 50, rl.BLACK)
+    self._draw_blindspot_screen_edges(self.rect, self.BLIND_SPOT_WIDTH)
+    self._bookmark_icon.render(self.rect)
+    self._swipe_detector.render(self.rect)
+
   def _read_show_confidence_ball(self) -> bool:
     # get_bool reads False for an unset key; the ball defaults on
     return bool(self._bp_params.get("BPShowConfidenceBall", return_default=True))
@@ -194,6 +212,10 @@ class MiciAugmentedRoadViewBP(MiciCameraViewBP, AugmentedRoadView, BlindspotRend
     self._update_calibration()
 
     alert_to_render, not_animating_out = self._alert_renderer.will_render()
+    # BluePilot: the Dashboard theme takes the whole screen
+    if self._bp_dashboard_theme:
+      self._render_dashboard()
+      return
     show_navigation = ui_state.navigation_enabled and ui_state.nav_destination_set and alert_to_render is None  # upstream
 
     # Create inner content area (camera view, excluding side panel or navigation panel). BluePilot: with the

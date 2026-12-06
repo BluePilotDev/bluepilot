@@ -75,8 +75,8 @@ class TestUiFrames(unittest.TestCase):
     self._check("tici", "settings/big model, ", 18)
 
   def test_mici_onroad(self):
-    # onroad_cases: 23 comma four-only + 21 shared + 11 theme packs; main layout
-    self._check("mici", "onroad/", 23 + 21 + 11 + 1)
+    # onroad_cases: 31 comma four-only (8 of them the Dashboard theme) + 21 shared + 11 theme packs; main layout
+    self._check("mici", "onroad/", 31 + 21 + 11 + 1)
 
   def test_mici_settings(self):
     # Firmware Status adds the button press and the confirmation dialog to the settings walk.
