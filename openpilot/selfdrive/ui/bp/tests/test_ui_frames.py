@@ -75,13 +75,13 @@ class TestUiFrames(unittest.TestCase):
     self._check("tici", "settings/big model, ", 18)
 
   def test_mici_onroad(self):
-    # onroad_cases: 20 comma four-only + 21 shared + 11 theme packs; main layout
-    self._check("mici", "onroad/", 20 + 21 + 11 + 1)
+    # onroad_cases: 21 comma four-only + 21 shared + 11 theme packs; main layout
+    self._check("mici", "onroad/", 21 + 21 + 11 + 1)
 
   def test_mici_settings(self):
     # Firmware Status adds the button press and the confirmation dialog to the settings walk.
     # Read Vehicle Modules adds the button press and three cases for the parked-state notice.
-    self._check("mici", "settings/", 101 + 9 + 3 + 4 + UPDATER_STATES + COMMA_UTILITY_STATES)
+    self._check("mici", "settings/", 102 + 9 + 3 + 4 + UPDATER_STATES + COMMA_UTILITY_STATES)
 
   def test_comma_utility_drawn_in_each_download_state(self):
     for family in ("tici", "mici"):

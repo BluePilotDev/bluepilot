@@ -131,7 +131,8 @@ DISPLAY_PARAMS = ("FordPrefShowRadarLeadOverlay", "FordPrefRadarOverlayStyle", "
                   "NavigationEnabled", "NavDestination", "CustomModelPathColor", "BPShowMadsBeam", "TorqueBar",
                   "FordPrefHybridPowerFlowAlternate", "DevUIInfo", "BPEgpuBadge", "BPEgpuBadgeBar", "BPDrivingScene", "BPSceneRoadMotion",
                   "BPSceneDashedLines", "BPSceneLeadVehicle", "BPSceneScenery", "BPSceneGround", "BPSceneSky",
-                  "BPSceneMapRoads", "BPLaneChangeAnimation", "BPParkSensors")
+                  "BPSceneMapRoads", "BPLaneChangeAnimation", "BPParkSensors",
+                  "BPShowConfidenceBall")
 
 
 def onroad_cases(family: str, theme_packs: list[str]) -> list[tuple[str, dict, dict, list[str]]]:
@@ -253,6 +254,9 @@ def onroad_cases(family: str, theme_packs: list[str]) -> list[tuple[str, dict, d
       ("model source icon", {"BPEgpuBadge": 0}, {"chestnut": True}, model + hud + ["model source icon drawn"]),
       ("no fade, no border", {"mici_hide_onroad_fade": True, "BPHideOnroadBorder": True}, {}, model + hud),
     ]
+    # Show Confidence Ball off: no ball and no MADS beam in the side panel (the road view takes the strip)
+    cases.append(("no confidence ball, MADS", {"BPShowConfidenceBall": False}, {"engaged": False, "mads": True},
+                  hud + ["!ConfidenceBallBP.draw_mads_beam"]))
     renders = {1: "_render_lead_speed", 2: "_render_current_speed", 3: "_render_lead_dist", 4: "_render_lead_time"}
     for value, method in renders.items():
       cases.append((f"complication {value}", {"mici_complication": value}, {}, model + hud + [f"MiciComplication.{method}"]))

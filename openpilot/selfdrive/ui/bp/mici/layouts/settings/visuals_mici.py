@@ -62,7 +62,10 @@ class VisualsLayoutMici(NavScroller):
     self.theme_auto_seasonal = BigParamControlBP("Auto Seasonal Theme", theme_pack.AUTO_PARAM_KEY)
     self.hide_fade = BigParamControlBP("Hide Onroad Fade", "mici_hide_onroad_fade")
     self.hide_border = BigParamControlBP("Hide Onroad Border", "BPHideOnroadBorder")
+    self.show_confidence_ball = BigParamControlBP("Show Confidence Ball", "BPShowConfidenceBall")
     self.show_mads_beam = BigParamControlBP("Show MADS Beam", "BPShowMadsBeam")
+    # the beam is drawn in the ball's strip: nothing to show with the ball hidden
+    self.show_mads_beam.set_enabled(lambda: self.show_confidence_ball._checked)
     self.hide_camera_view = BigParamControlBP("Minimal Driving View", "BPHideCameraView")
     self.rainbow_lane_lines = BigParamControlBP("Rainbow Lane Lines", "BPRainbowLines")
     self.show_blindspot_ui = BigParamControlBP("Show Blindspot Overlay", "ShowBlindspotOverlay")
@@ -95,6 +98,7 @@ class VisualsLayoutMici(NavScroller):
       self.theme_auto_seasonal,
       self.hide_fade,
       self.hide_border,
+      self.show_confidence_ball,
       self.show_mads_beam,
       self.hide_camera_view,
       self.rainbow_lane_lines,
@@ -113,6 +117,7 @@ class VisualsLayoutMici(NavScroller):
       ("RainbowMode", self.rainbow_mode),
       ("mici_hide_onroad_fade", self.hide_fade),
       ("BPHideOnroadBorder", self.hide_border),
+      ("BPShowConfidenceBall", self.show_confidence_ball),
       ("BPShowMadsBeam", self.show_mads_beam),
       ("BPHideCameraView", self.hide_camera_view),
       ("BPThemeAutoSeasonal", self.theme_auto_seasonal),
