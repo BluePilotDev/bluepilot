@@ -47,9 +47,12 @@ COUNTED = {
   "tici": [
     ("openpilot.selfdrive.ui.bp.onroad.model_renderer_bp", "ModelRendererBP", "_draw_lane_lines"),
     ("openpilot.selfdrive.ui.bp.onroad.model_renderer_bp", "ModelRendererBP", "_draw_path"),
+    ("openpilot.selfdrive.ui.bp.onroad.model_renderer_bp", "ModelRendererBP", "_draw_lane_change"),
+    ("openpilot.selfdrive.ui.bp.onroad.lane_change_bp", "LaneChangeOverlay", "shapes"),
     ("openpilot.selfdrive.ui.bp.onroad.model_renderer_bp", "ModelRendererBP", "_update_leads"),
     ("openpilot.selfdrive.ui.bp.onroad.model_renderer_bp", "ModelRendererBP", "_draw_lead_indicator"),
     ("openpilot.selfdrive.ui.bp.onroad.chevron_metrics_bp", "ChevronMetricsBP", "draw_lead_status"),
+    ("openpilot.selfdrive.ui.bp.onroad.chevron_metrics_bp", "ChevronMetricsBP", "_draw_tag"),
     ("openpilot.selfdrive.ui.sunnypilot.onroad.blendful", "BlendfulRenderer", "draw"),
     ("openpilot.system.ui.lib.polygon", None, "draw_polygon"),
     ("openpilot.selfdrive.ui.bp.onroad.hud_renderer_bp", "HudRendererBP", "_render"),
@@ -60,7 +63,13 @@ COUNTED = {
     ("openpilot.selfdrive.ui.bp.onroad.rendered_world", "RenderedWorld", "draw"),
     ("openpilot.selfdrive.ui.bp.onroad.rendered_world", "RenderedWorld", "_draw_road"),
     ("openpilot.selfdrive.ui.bp.onroad.rendered_world", "RenderedWorld", "_draw_lane_lines"),
-    ("openpilot.selfdrive.ui.bp.onroad.rendered_world", "RenderedWorld", "_draw_posts"),
+    ("openpilot.selfdrive.ui.bp.onroad.rendered_world", "RenderedWorld", "_draw_roadside"),
+    ("openpilot.selfdrive.ui.bp.onroad.rendered_world", "RenderedWorld", "_draw_side_roads"),
+    ("openpilot.selfdrive.ui.bp.onroad.rendered_world", "RenderedWorld", "_draw_hills"),
+    ("openpilot.selfdrive.ui.bp.onroad.rendered_world", "RenderedWorld", "_draw_tree"),
+    ("openpilot.selfdrive.ui.bp.onroad.rendered_world", "RenderedWorld", "_draw_stars"),
+    ("openpilot.selfdrive.ui.bp.onroad.rendered_world", "RenderedWorld", "_draw_headlights"),
+    ("openpilot.selfdrive.ui.bp.onroad.rendered_world", "RenderedWorld", "_draw_grass"),
     ("openpilot.selfdrive.ui.bp.onroad.rendered_world", "RenderedWorld", "draw_lead_vehicle"),
     ("openpilot.selfdrive.ui.bp.widgets.section_header", "CollapsibleSectionHeader", "_render"),
     ("openpilot.selfdrive.ui.bp.widgets.float_control_item", "FloatControlAction", "_render"),
@@ -111,13 +120,14 @@ TORQUE_BAR_DRAWS = {
 }
 
 # The display params the cases touch; reset to their defaults before every case.
-DISPLAY_PARAMS = ("FordPrefShowRadarLeadOverlay", "BPThemePack", "BPThemeAutoSeasonal", "mici_complication",
+DISPLAY_PARAMS = ("FordPrefShowRadarLeadOverlay", "FordPrefRadarOverlayStyle", "BPThemePack", "BPThemeAutoSeasonal", "mici_complication",
                   "BPSteeringWheelIconStyle", "BPAnimateSteeringWheel", "BpShowLateralControl", "BlindSpot",
                   "ShowBlindspotOverlay", "ShowBrakeStatus", "BPRainbowLines", "BPHideCameraView", "BPHideOnroadBorder",
                   "mici_hide_onroad_fade", "FordPrefHybridBatteryStatus", "FordPrefHybridPowerFlow", "FordPrefGaugeStyle", "RainbowMode",
                   "NavigationEnabled", "NavDestination", "CustomModelPathColor", "BPShowMadsBeam", "TorqueBar",
                   "FordPrefHybridPowerFlowAlternate", "DevUIInfo", "BPEgpuBadge", "BPEgpuBadgeBar", "BPDrivingScene", "BPSceneRoadMotion",
-                  "BPSceneDashedLines", "BPSceneLeadVehicle")
+                  "BPSceneDashedLines", "BPSceneLeadVehicle", "BPSceneScenery", "BPSceneGround", "BPSceneSky",
+                  "BPSceneMapRoads", "BPLaneChangeAnimation")
 
 
 def onroad_cases(family: str, theme_packs: list[str]) -> list[tuple[str, dict, dict, list[str]]]:
@@ -129,9 +139,22 @@ def onroad_cases(family: str, theme_packs: list[str]) -> list[tuple[str, dict, d
     hybrid = {"FordPrefHybridBatteryStatus": True, "FordPrefHybridPowerFlow": True}
     cases = [
       ("defaults", {}, {}, model + hud + lead + ["!torque bar arc drawn"]),
+      ("lane change animation, changing right", {"BPLaneChangeAnimation": True}, {"lane_change": ("laneChangeStarting", "right")},
+       model + hud + ["ModelRendererBP._draw_lane_change", "LaneChangeOverlay.shapes"]),
+      ("lane change animation, waiting left, blind spot", {"BPLaneChangeAnimation": True},
+       {"lane_change": ("preLaneChange", "left"), "blind_spot": True}, model + hud + ["ModelRendererBP._draw_lane_change"]),
+      ("lane change animation, minimal view", {"BPLaneChangeAnimation": True, "BPHideCameraView": True},
+       {"lane_change": ("laneChangeStarting", "left")}, model + hud + ["ModelRendererBP._draw_lane_change"]),
+      ("lane change animation off", {}, {"lane_change": ("laneChangeStarting", "right")},
+       model + hud + ["!LaneChangeOverlay.shapes"]),
       ("lead overlay off, openpilot long", {"FordPrefShowRadarLeadOverlay": False}, {"op_long": True},
        model + hud + ["ModelRendererBP._update_leads", "ModelRendererBP._draw_lead_indicator", "ChevronMetricsBP.draw_lead_status"]),
       ("lead overlay on, openpilot long", {}, {"op_long": True}, model + hud + lead),
+      ("lead tag, camera", {"FordPrefRadarOverlayStyle": 1}, {}, model + hud + lead + ["ChevronMetricsBP._draw_tag"]),
+      ("lead tag, minimal view", {"FordPrefRadarOverlayStyle": 1, "BPHideCameraView": True}, {},
+       model + hud + lead + ["ChevronMetricsBP._draw_tag"]),
+      ("lead tag, overlay off", {"FordPrefRadarOverlayStyle": 1, "FordPrefShowRadarLeadOverlay": False}, {"op_long": True},
+       model + hud + ["ModelRendererBP._draw_lead_indicator", "!ChevronMetricsBP._draw_tag"]),
       ("hybrid gauges flat", {"FordPrefHybridBatteryStatus": True, "FordPrefHybridPowerFlow": True}, {"hybrid": True}, model + hud),
       ("hybrid gauges arched", {"FordPrefHybridBatteryStatus": True, "FordPrefHybridPowerFlow": True, "FordPrefGaugeStyle": 1},
        {"hybrid": True}, model + hud),
@@ -145,10 +168,15 @@ def onroad_cases(family: str, theme_packs: list[str]) -> list[tuple[str, dict, d
     # The rendered world replaces the minimal view's lines and chevron with its own scene; its path is drawn by the
     # camera view's path code (_draw_path), so the colors match
     world = {"BPHideCameraView": True, "BPDrivingScene": 1}
-    scene = ["RenderedWorld.draw", "RenderedWorld._draw_road", "RenderedWorld._draw_lane_lines", "RenderedWorld._draw_posts",
+    scene = ["RenderedWorld.draw", "RenderedWorld._draw_road", "RenderedWorld._draw_lane_lines", "RenderedWorld._draw_roadside",
              "!ModelRendererBP._draw_lane_lines", "!BlendfulRenderer.draw"]
     cases += [
       ("rendered world", world, {}, scene + hud + lead + ["RenderedWorld.draw_lead_vehicle"]),
+      ("rendered world, lane change", {**world, "BPLaneChangeAnimation": True},
+       {"lane_change": ("laneChangeStarting", "right")},
+       scene + hud + ["LaneChangeOverlay.shapes", "!ModelRendererBP._draw_lane_change"]),
+      ("rendered world, lane change off", world, {"lane_change": ("laneChangeStarting", "right")},
+       scene + hud + ["!LaneChangeOverlay.shapes"]),
       ("rendered world, openpilot long, overlay off", {**world, "FordPrefShowRadarLeadOverlay": False}, {"op_long": True},
        scene + hud + lead + ["RenderedWorld.draw_lead_vehicle", "!ModelRendererBP._draw_lead_indicator"]),
       ("rendered world, lead car without the overlay", {**world, "FordPrefShowRadarLeadOverlay": False}, {},
@@ -156,6 +184,19 @@ def onroad_cases(family: str, theme_packs: list[str]) -> list[tuple[str, dict, d
       ("rendered world, dashed lines, parts off",
        {**world, "BPSceneDashedLines": True, "BPSceneRoadMotion": False, "BPSceneLeadVehicle": False},
        {}, scene + hud + ["!RenderedWorld.draw_lead_vehicle"]),
+      ("rendered scenery day", {**world, "BPSceneScenery": True, "BPSceneSky": 1}, {},
+       scene + ["RenderedWorld._draw_hills", "RenderedWorld._draw_tree", "!RenderedWorld._draw_stars"]),
+      ("rendered scenery dusk", {**world, "BPSceneScenery": True, "BPSceneSky": 2}, {},
+       scene + ["RenderedWorld._draw_stars", "RenderedWorld._draw_headlights"]),
+      ("rendered scenery night", {**world, "BPSceneScenery": True, "BPSceneSky": 3}, {},
+       scene + ["RenderedWorld._draw_stars", "RenderedWorld._draw_headlights"]),
+      ("rendered grass only", {**world, "BPSceneGround": True}, {},
+       scene + ["RenderedWorld._draw_grass", "!RenderedWorld._draw_hills"]),
+      ("scenery with map roads", {**world, "BPSceneScenery": True, "BPSceneMapRoads": True}, {"map_roads": True},
+       scene + ["RenderedWorld._draw_side_roads", "RenderedWorld._draw_hills"]),
+      ("map roads without scenery", {**world, "BPSceneMapRoads": True}, {"map_roads": True},
+       scene + ["RenderedWorld._draw_side_roads", "!RenderedWorld._draw_hills"]),
+      ("map roads off", world, {"map_roads": True}, scene + ["!RenderedWorld._draw_side_roads"]),
       ("rendered world, disengaged", world, {"engaged": False}, ["RenderedWorld.draw"] + hud),
       ("rendered world, camera view on", {"BPDrivingScene": 1}, {}, model + hud + ["!RenderedWorld.draw"]),
       ("rendered world under rad racer", {**world, "BPThemePack": "rad_racer"}, {},
@@ -309,6 +350,8 @@ def build_messages(opts: dict) -> dict:
   for lane, offset in zip(lanes, (-5.4, -1.8, 1.8, 5.4), strict=True):
     lane.x, lane.y, lane.z = x.tolist(), (offset + 0.0005 * x ** 2).tolist(), [0.0] * n
   md.laneLineProbs = [0.9, 0.95, 0.95, 0.9]
+  if lane_change := opts.get("lane_change"):
+    md.meta.laneChangeState, md.meta.laneChangeDirection = lane_change
   md.laneLineStds = [0.2, 0.1, 0.1, 0.2]
   edges = md.init("roadEdges", 2)
   for edge, offset in zip(edges, (-7.0, 7.0), strict=True):
@@ -356,6 +399,20 @@ def build_messages(opts: dict) -> dict:
     hd.dataAvailable = True
     hd.throttleDemandPercent, hd.throttleThresholdPercent = 30.0, 60.0
   return msgs
+
+
+def map_ahead_message():
+  """What bp_map_ahead sends with three roads ahead (the UI's own socket is not read in this test)."""
+  from openpilot.cereal import messaging
+  m = messaging.new_message('mapAheadBP')
+  m.mapAheadBP.status = "matched"
+  roads = m.mapAheadBP.init('sideRoads', 4)
+  for r, (d, angle, lanes, one_way, i) in zip(roads, ((25.0, -90.0, 2, False, 1), (25.0, 90.0, 2, False, 1),
+                                                    (45.0, 22.0, 1, True, 2), (70.0, -60.0, 0, False, 3)), strict=True):
+    r.distance, r.angleDeg, r.lanes, r.oneWay, r.id = d, angle, lanes, one_way, i
+  m.mapAheadBP.sideRoads[2].shapeAlong = [0.0, 30.0, 60.0, 90.0]  # the ramp curves away; the rest are straight
+  m.mapAheadBP.sideRoads[2].shapeRight = [0.0, 8.0, 24.0, 48.0]
+  return m
 
 
 def feed(msgs: dict) -> None:
@@ -573,6 +630,7 @@ def main() -> None:
     packs = sorted(theme_pack.list_packs())
     defaults = {k: params.get(k) for k in DISPLAY_PARAMS}
     from opendbc.car.structs import car
+    from openpilot.selfdrive.ui.bp.onroad.map_roads_bp import MapRoads
     had_chestnut = [False]  # the last case drove with a chestnut
     for name, case_params, opts, required in onroad_cases(FAMILY, packs):
       def run(case_params=case_params, opts=opts, required=required):
@@ -587,6 +645,8 @@ def main() -> None:
         put("CarParams", cp.to_bytes())
         put("CarParamsPersistent", cp.to_bytes())
         reset_theme_caches()
+        map_ahead = map_ahead_message() if opts.get("map_roads") else None
+        MapRoads.poll = lambda self: map_ahead.mapAheadBP if map_ahead is not None else None
         # ui_state picks up the chestnut (or its absence) only offroad: pass through offroad first when a case adds a
         # chestnut or the last one left one behind (other cases stay onroad: the long indicator counts from the start)
         if opts.get("chestnut") or had_chestnut[0]:
@@ -741,9 +801,24 @@ def main() -> None:
     draw(layout, 5)
     draw_driving_models(layout, draw, attempt, calls, wrap, feed)
     if FAMILY == "tici":
+      from bluepilot.ui.widgets.drive_stats import DriveStatsWidget
+
+      stats = {"all": {"routes": 1284, "distance": 23817.6, "minutes": 41220}}
+      for name, drive_stats in (("with stats", stats), ("no stats yet", {})):
+        def draw_stats(drive_stats=drive_stats):
+          card = DriveStatsWidget()
+          card._running = False
+          card._stats = drive_stats
+          card._last_read = 0.0
+          draw(card, 3, rect=rl.Rectangle(0, 0, 845, card.preferred_height()))
+          if card._view.has_data != bool(drive_stats):
+            raise AssertionError(f"Drive Stats availability: {card._view.has_data}, expected {bool(drive_stats)}")
+        attempt(f"home/drive stats, {name}", draw_stats)
+
       draw_tici_settings(layout, draw, attempt, calls)
     else:
       draw_mici_settings(layout, draw, attempt)
+      draw_jetson_stats(draw, attempt)
 
     # #285: the lateral settings with Blendful running (both Lanefull toggles locked off, with the reason), both modes
     def lanefull_locked():
@@ -1001,7 +1076,8 @@ def draw_mici_settings(layout, draw, attempt) -> None:
   from openpilot.selfdrive.ui.sunnypilot.mici.layouts.settings import SettingsLayoutSP
   from openpilot.selfdrive.ui.bp.mici.layouts.settings.bluepilot import BluePilotLayoutMici
   real_push = gui_app.push_widget
-  seen: set[int] = set()
+  # Keep visited pages alive so a newly opened dialog cannot reuse a visited object ID.
+  seen: dict[int, object] = {}
 
   def scroll_items(widget):
     scroller = getattr(widget, "_scroller", None)
@@ -1022,7 +1098,7 @@ def draw_mici_settings(layout, draw, attempt) -> None:
   def visit(widget, path: str, press_all: bool, depth: int = 0) -> None:
     if id(widget) in seen:
       return
-    seen.add(id(widget))
+    seen[id(widget)] = widget
     path = f"{path}/{type(widget).__name__}"
 
     def run():
@@ -1046,6 +1122,35 @@ def draw_mici_settings(layout, draw, attempt) -> None:
     gui_app.pop_widgets_to(layout, instant=True)
 
   visit(SettingsLayoutSP(), "", False)
+
+
+def jetson_stats_states() -> dict:
+  from openpilot.selfdrive.ui.bp.lib.jetson_stats import View
+  host = {'temp_c': 61.4, 'memory_temp_c': 55.2, 'power_w': 11.25, 'power_limit_w': 25.0, 'gpu_load_pct': 87,
+          'gpu_clock_mhz': 1020, 'fan_rpm': 3100, 'supply_mv': 19120, 'supply_ma': 588}
+  server = {'device': 'Orin Nano Super', 'backend': 'trt', 'trt_version': '10.16'}
+  return {
+    "waiting": View(reason='waiting'),
+    "link off": View(source='parked', reason='link_off'),
+    "asleep": View(source='parked', reason='asleep'),
+    "parked reading": View(source='parked', host=host, server=server, engine={'engine_state': 'ready'}, round_trip_ms=1.8),
+    "busy with last reading": View(source='parked', reason='busy', host=host, age_s=12.0),
+    "driving": View(source='drive', host=host, link={'server_gpu_ms': 9.1, 'server_queue_ms': 0.3,
+                                                     'server_total_ms': 9.8, 'held': 2, 'over': 1, 'lost': 0}),
+    "small model driving": View(source='drive', reason='not_driving'),
+    "driving, no recent reading": View(source='drive', reason='stale'),
+    "unknown reason": View(source='parked', reason='something new'),
+  }
+
+
+def draw_jetson_stats(draw, attempt) -> None:
+  from openpilot.selfdrive.ui.bp.mici.layouts.settings.jetlink_mici import JetsonStatsCard
+  card = JetsonStatsCard()
+  for state, view in jetson_stats_states().items():
+    def run(view=view):
+      card._reader.get = lambda: view
+      draw(card, 3, rect=rl.Rectangle(0, 0, 800, card.rect.height or 200))
+    attempt(f"settings/jetson stats, {state}", run)
 
 
 if __name__ == "__main__":
