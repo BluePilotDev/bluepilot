@@ -1,13 +1,38 @@
-"""BluePilot MICI: Lateral tuning panel — control variable, factors, lane change, offset, mode display."""
+"""BluePilot MICI: Lateral tuning panel — control variable, factors, lane change, offset, mode display, and sunnypilot's
+lane change settings (the comma 3X has them under sunnypilot's Steering settings)."""
 
 from collections.abc import Callable
 
+from opendbc.sunnypilot.car.interfaces import has_bsm
 from openpilot.selfdrive.ui.bp.lib.blendful import blendful_running
 from openpilot.selfdrive.ui.bp.mici.widgets.button_bp import BigParamControlBP
 from openpilot.selfdrive.ui.bp.mici.widgets.floatbutton import BigParamFloatControl, BigParamIntControl
 from openpilot.selfdrive.ui.ui_state import ui_state
+from openpilot.sunnypilot.selfdrive.controls.lib.auto_lane_change import AutoLaneChangeMode
 from openpilot.system.ui.widgets.scroller import NavScroller
 from opendbc.bluepilot_lateral.core.lateral_curv_ext import PrimaryLateralControl
+
+# sunnypilot's AutoLaneChangeTimer values, named as its comma 3X lane change settings name them
+AUTO_LANE_CHANGE_LABELS = {
+  AutoLaneChangeMode.OFF: "off",
+  AutoLaneChangeMode.NUDGE: "nudge",
+  AutoLaneChangeMode.NUDGELESS: "nudgeless",
+  AutoLaneChangeMode.HALF_SECOND: "0.5 s",
+  AutoLaneChangeMode.ONE_SECOND: "1 s",
+  AutoLaneChangeMode.TWO_SECONDS: "2 s",
+  AutoLaneChangeMode.THREE_SECONDS: "3 s",
+}
+
+
+class AutoLaneChangeControl(BigParamIntControl):
+  """AutoLaneChangeTimer: off, nudge (the driver pushes the wheel), or a change on its own after the blinker, at once
+  (nudgeless) or after a delay."""
+  def __init__(self):
+    super().__init__("Auto Lane Change by Blinker", "AutoLaneChangeTimer",
+                     min=AutoLaneChangeMode.OFF, max=AutoLaneChangeMode.THREE_SECONDS)
+
+  def _format_value(self, value: int) -> str:
+    return AUTO_LANE_CHANGE_LABELS.get(value, str(value))
 
 
 class LateralLayoutMici(NavScroller):
@@ -54,6 +79,11 @@ class LateralLayoutMici(NavScroller):
       "Minimum Speed to Pause Lane Change", "BlinkerMinLateralControlSpeed", min=5, max=50, step=5,
     )
     self.show_lateral_control = BigParamControlBP("Show Lateral Control Mode", "BpShowLateralControl")
+    # sunnypilot's lane change settings (lane_change_settings.py on the comma 3X): the same params, so either device
+    # sets them
+    self.auto_lane_change = AutoLaneChangeControl()
+    self.lane_change_bsm_delay = BigParamControlBP("Auto Lane Change: Delay with Blind Spot", "AutoLaneChangeBsmDelay")
+    self.lane_change_road_edge = BigParamControlBP("Block Lane Change: Road Edge Detection", "RoadEdgeLaneChangeEnabled")
 
     # --- Curvature-mode-only items ---
     self.lane_change_factor_high_curv = BigParamFloatControl(
@@ -95,6 +125,9 @@ class LateralLayoutMici(NavScroller):
       self.lane_centering_strength_ang,
       self.disable_lane_change_under_speed,
       self.blinker_min_speed,
+      self.auto_lane_change,
+      self.lane_change_bsm_delay,
+      self.lane_change_road_edge,
       self.lane_change_factor_high_curv,
       self.enable_human_turn_detection,
       self.custom_path_offset,
@@ -118,6 +151,8 @@ class LateralLayoutMici(NavScroller):
       ("enable_lane_positioning_ang", self.enable_lane_positioning_ang),
       ("enable_lane_full_mode_ang", self.enable_lane_full_mode_ang),
       ("BpShowLateralControl", self.show_lateral_control),
+      ("AutoLaneChangeBsmDelay", self.lane_change_bsm_delay),
+      ("RoadEdgeLaneChangeEnabled", self.lane_change_road_edge),
     )
 
     ui_state.add_offroad_transition_callback(self._update_toggles)
@@ -153,6 +188,10 @@ class LateralLayoutMici(NavScroller):
     self.lane_centering_strength_ang.set_visible(is_angle)
     self.lane_centering_strength_ang.set_enabled(lane_pos_ang)
     self.blinker_min_speed.set_enabled(ui_state.params.get_bool("BlinkerPauseLaneChange"))
+    # as on the comma 3X: the blind spot delay needs a car with blind spot monitoring and a timed or nudgeless change
+    # (sunnypilot's ui_state clears the param for a car without it)
+    bsm = ui_state.CP is not None and has_bsm(ui_state.CP, ui_state.CP_SP)
+    self.lane_change_bsm_delay.set_enabled(lambda: bsm and self.auto_lane_change.get_param() > AutoLaneChangeMode.NUDGE)
     for item in (
       self.lane_change_factor_high_curv,
       self.enable_human_turn_detection,

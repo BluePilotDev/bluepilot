@@ -79,7 +79,8 @@ class TestUiFrames(unittest.TestCase):
     self._check("mici", "onroad/", 31 + 21 + 11 + 1)
 
   def test_mici_settings(self):
-    self._check("mici", "settings/", 103 + 9 + 1 + UPDATER_STATES + COMMA_UTILITY_STATES)
+    # the Lateral page's three sunnypilot lane change rows add a press each
+    self._check("mici", "settings/", 103 + 3 + 9 + 1 + UPDATER_STATES + COMMA_UTILITY_STATES)
 
   def test_comma_utility_drawn_in_each_download_state(self):
     for family in ("tici", "mici"):
