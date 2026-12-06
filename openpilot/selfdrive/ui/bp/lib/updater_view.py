@@ -7,7 +7,8 @@ result against origin (a local build kept, origin ahead or diverged), the last f
 runs at all (managerState), and the history.
 """
 import datetime
-from dataclasses import dataclass, replace
+import re
+from dataclasses import dataclass
 
 from openpilot.bluepilot.system.updated import status as st
 from openpilot.selfdrive.ui.bp.lib import home_cards as hc
@@ -15,6 +16,7 @@ from openpilot.selfdrive.ui.bp.lib.home_cards import BAD, GOOD, IDLE, INFO, WORK
 
 INSTALL = "install"   # reboot to swap the downloaded update in
 NO_ACTION = hc.NO_ACTION
+DETAIL_SEPARATOR = " / "
 
 PHASE_LABELS = {
   st.PREPARING: "Preparing",
@@ -35,18 +37,9 @@ EVENT_TONES = {
   st.ORPHAN: WORK,
   st.AGNOS_EVENT: INFO,
 }
-HISTORY_EMPTY = "Nothing yet. Updates found, downloaded and installed show here, and any failure."
-# what the full history counts, in this order (the kinds that happened; any other kind is listed after)
-KIND_LABELS = {
-  st.INSTALLED: "Installed",
-  st.DOWNLOADED: "Downloaded",
-  st.FOUND: "Updates found",
-  st.AGNOS_EVENT: "AGNOS written",
-  st.FAILURE: "Failures",
-  st.RECOVERED: "Recovered",
-  st.LOCAL: "Local build kept",
-  st.ORPHAN: "Leftover stopped",
-}
+HISTORY_EMPTY = "No update events yet."
+BUILD_EVENTS = {st.FOUND, st.DOWNLOADED, st.INSTALLED}
+BUILD_DETAIL = re.compile(r"(\S+) ([0-9a-f]{7,40})(,.*)?")
 CHECK_TEXT = "Refresh"  # beside Download and Install: check origin again without taking the update
 
 
@@ -62,25 +55,8 @@ class HistoryRow:
   detail: str
   when: str
   tone: str
-
-
-@dataclass(frozen=True)
-class HistoryEntry:
-  """One event in the full history: what happened, how long ago, its exact time, and the detail in full."""
-  title: str
-  detail: str
-  when: str     # "2 h ago"
-  stamp: str    # "Dec 05 14:32 UTC" ("" when the clock wasn't set)
-  tone: str
-
-
-@dataclass(frozen=True)
-class HistoryTally:
-  """How many of one kind of event the history holds, and when the last was."""
-  label: str
-  count: int
-  last: str
-  tone: str
+  stamp: str
+  commit: str = ""
 
 
 @dataclass(frozen=True)
@@ -135,6 +111,14 @@ def ago(t: float, now: float) -> str:
   return datetime.datetime.fromtimestamp(t).strftime("%b %d")
 
 
+def last_check(date: datetime.datetime | None, now: float) -> str:
+  if date is None:
+    return "Never"
+  if date.tzinfo is None:
+    date = date.replace(tzinfo=datetime.UTC)
+  return ago(date.timestamp(), now)
+
+
 def commits(n: int) -> str:
   return f"{n} commit{'' if n == 1 else 's'}"
 
@@ -156,23 +140,39 @@ def relation(check: dict) -> Fact | None:
   result = check.get("result")
   ahead, behind = check.get("ahead"), check.get("behind")
   remote = (check.get("remote") or "")[:7]
-  if result == st.UP_TO_DATE:
-    return Fact("Origin", f"same commit, {remote}", GOOD)
   if result == st.KEPT_LOCAL:
-    return Fact("Origin", f"{commits(ahead)} behind this build, kept" if isinstance(ahead, int) else
-                f"{remote}, older than this build, kept", INFO)
+    return Fact("Origin", f"{commits(ahead)} behind" if isinstance(ahead, int) else "Behind this build", INFO)
   if result == st.DIVERGED:
-    return Fact("Origin", f"{commits(behind or 0)} new, replaces {commits(ahead or 0)} local", WORK)
+    return Fact("Origin", f"{behind or 0} new / {ahead or 0} local", WORK)
   if result == st.AVAILABLE:
-    return Fact("Origin", f"{behind} new commit{'' if behind == 1 else 's'}" if behind else f"new commits, {remote}", INFO)
-  if result == st.SWITCH:
-    return Fact("Origin", f"{check.get('branch', '')} {remote}", INFO)
+    distance = f"{commits(behind)} ahead" if behind else "Ahead"
+    if not behind and remote:
+      distance += f"{DETAIL_SEPARATOR}{remote}"
+    return Fact("Origin", distance, INFO)
+  if result == st.SWITCH and remote:
+    return Fact("Target commit", remote, INFO)
   return None
 
 
-def history_rows(events: list[st.Event], now: float, most: int = st.HISTORY_LEN) -> tuple[HistoryRow, ...]:
-  return tuple(HistoryRow(e.title, e.detail, ago(e.t, now), EVENT_TONES.get(e.kind, IDLE))
-               for e in reversed(events[-most:]))
+def history_row(event: st.Event, now: float) -> HistoryRow:
+  title, detail = event.title, event.detail
+  commit = ""
+  if event.kind in BUILD_EVENTS:
+    if match := BUILD_DETAIL.fullmatch(detail):
+      branch, commit, suffix = match.groups()
+      detail = f"{commit}{DETAIL_SEPARATOR}{branch}{suffix or ''}"
+    if event.kind == st.DOWNLOADED:
+      title = "Downloaded"
+    elif event.kind == st.FOUND and title != "Update found":
+      detail = f"{detail}\n{title}" if detail else title
+      title = "Update found"
+  elif event.kind == st.ORPHAN:
+    title = "Leftover stopped"
+  return HistoryRow(title, detail, ago(event.t, now), EVENT_TONES.get(event.kind, IDLE), stamp(event.t), commit)
+
+
+def history_rows(events: list[st.Event], now: float) -> tuple[HistoryRow, ...]:
+  return tuple(history_row(e, now) for e in reversed(events))
 
 
 def stamp(t: float) -> str:
@@ -180,25 +180,6 @@ def stamp(t: float) -> str:
   if t < st.VALID_TIME:
     return ""
   return datetime.datetime.fromtimestamp(t, datetime.UTC).strftime("%b %d %H:%M UTC")
-
-
-def history_entries(events: list[st.Event], now: float) -> tuple[HistoryEntry, ...]:
-  """Every event the updater kept, newest first."""
-  return tuple(HistoryEntry(e.title, e.detail, ago(e.t, now), stamp(e.t), EVENT_TONES.get(e.kind, IDLE))
-               for e in reversed(events))
-
-
-def history_tally(events: list[st.Event], now: float) -> tuple[HistoryTally, ...]:
-  """Each kind of event that happened: how many, and when the last one was."""
-  kinds = [k for k in KIND_LABELS if any(e.kind == k for e in events)]
-  kinds += sorted({e.kind for e in events} - set(KIND_LABELS))
-  tally = []
-  for kind in kinds:
-    of_kind = [e for e in events if e.kind == kind]
-    last = max(of_kind, key=lambda e: e.t)
-    tally.append(HistoryTally(KIND_LABELS.get(kind, kind.capitalize()), len(of_kind), ago(last.t, now),
-                              EVENT_TONES.get(kind, IDLE)))
-  return tuple(tally)
 
 
 def _first_line(text: str) -> str:
@@ -217,27 +198,34 @@ def panel_view(p: hc.UpdaterParams, s: st.Status | None, events: list[st.Event],
   base = hc.software_view(p, checked, waiting)
   if onroad:
     running = None
-  version, branch, commit, date = hc.installed_parts(p)
+  version, branch, commit, _ = hc.installed_parts(p)
   branch = branch or p.git_branch
   check = s.check if s is not None else {}
   failures = max(p.failed_count, s.failures if s is not None else 0)
   error = (s.error.get("text", "") if s is not None and s.error else "") or ""
 
-  facts = [Fact("Version", version or "unknown"), Fact("Branch", branch or "unknown")]
-  if p.target_branch and branch and p.target_branch != branch:
-    facts.append(Fact("Next branch", p.target_branch, INFO))
-  facts.append(Fact("Commit", ", ".join(x for x in (commit, date) if x) or "unknown"))
-  if rel := relation(check):
-    facts.append(rel)
-  facts.append(Fact("Last check", checked))
+  if p.disabled:
+    updater = Fact("Updater", "Disabled")
+  elif onroad:
+    updater = Fact("Updater", "Paused on-road")
+  elif running is None:
+    updater = Fact("Updater", "Unknown")
+  elif running:
+    updater = Fact("Updater", "Running", GOOD)
+  else:
+    updater = Fact("Updater", "Not running", BAD)
+
+  facts = [Fact("Installed build", DETAIL_SEPARATOR.join(x for x in (version, commit) if x) or "Unknown"),
+           Fact("Branch", branch or "Unknown"), Fact("AGNOS", os_version or "Unavailable"), updater,
+           Fact("Last check", checked)]
   if s is not None and s.next_check and s.phase == st.IDLE and running:
     facts.append(Fact("Next check", "in " + fmt_duration(s.next_check - now) if s.next_check > now else "soon"))
+  if p.target_branch and branch and p.target_branch != branch:
+    facts.append(Fact("Next branch", p.target_branch, INFO))
+  if rel := relation(check):
+    facts.append(rel)
   if failures:
     facts.append(Fact("Failures", f"{failures} in a row", BAD))
-  if os_version:
-    facts.append(Fact("AGNOS", os_version))
-  if running is not None and not p.disabled:
-    facts.append(Fact("Updater", "running" if running else "not running", GOOD if running else BAD))
 
   title, tone, detail = base.status, base.tone, ""
   action, text, enabled = base.action, base.action_text, base.action_enabled
@@ -245,15 +233,15 @@ def panel_view(p: hc.UpdaterParams, s: st.Status | None, events: list[st.Event],
   if base.action == hc.REVIEW:
     action, text = INSTALL, "Install"
     _, _, new_commit, new_date = hc.version_parts(p.new_description)
-    detail = "Ready: " + (", ".join(x for x in (new_commit, new_date) if x) or p.new_description or "a new version")
+    detail = DETAIL_SEPARATOR.join(x for x in (new_commit, new_date) if x) or p.new_description or "New version"
 
   if p.disabled:
-    detail = "Automatic updates are off (Disable Updates)"
+    detail = ""
   elif onroad and not (s is not None and s.phase in st.WORK_PHASES):
-    detail = "Updates download only while the car is off"
+    detail = "Turn the car off to download updates"
   elif running is False:
     title, tone, action, text, enabled = "Updater not running", BAD, NO_ACTION, "", False
-    detail = "The manager starts it again; Restart Updater if it stays down"
+    detail = "Use Restart if it stays down"
   elif s is not None and s.phase in st.WORK_PHASES and running is not False:
     prog = progress(s)
     title, tone = PHASE_LABELS.get(s.phase, s.phase.capitalize()), WORK
@@ -269,12 +257,10 @@ def panel_view(p: hc.UpdaterParams, s: st.Status | None, events: list[st.Event],
     detail = (s.error.get("reason") if s is not None and s.error else "") or _first_line(error) or "The last attempt failed"
     action, text, enabled = hc.CHECK, "Waiting..." if waiting else "Check again", not waiting
   elif check.get("result") == st.KEPT_LOCAL and not p.fetch_available:
-    title, tone = "Local build", INFO
-    detail = "Newer than origin: the updater keeps it"
+    title, tone = "Local build ahead", INFO
+    detail = "Keeping this build"
   elif check.get("result") == st.DIVERGED and p.fetch_available:
     detail = "Installing it replaces this build's local commits"
-  elif base.status == "Up to date":
-    detail = f"{branch} {commit}".strip()
 
   # with an update to download or install, origin can still be checked again (updated takes SIGUSR1 at any time; a
   # check never fetches). Onroad the updater doesn't run, so nothing would answer.
@@ -285,24 +271,20 @@ def panel_view(p: hc.UpdaterParams, s: st.Status | None, events: list[st.Event],
 
 
 def card_view(v: PanelView, checked: str) -> tuple[hc.SoftwareView, Progress | None]:
-  """The home card's three rows and its button, from the panel's view: Branch and Installed, then the step's progress,
-  the failure's reason, how this build stands against origin, or when it last checked."""
+  """The home card's status and action, with the check time and any pertinent update detail."""
   facts = {f.label: f for f in v.facts}
-  installed = ", ".join(x.value for x in (facts.get("Version"), facts.get("Commit")) if x and x.value != "unknown")
-  branch = facts["Branch"]
+  rows = []
   if nxt := facts.get("Next branch"):
-    branch = Fact("Branch", f"{nxt.value} on next update", INFO)
-  rows = [branch, Fact("Installed", installed or "unknown")]
-  if v.progress is not None:
-    rows.append(Fact("Step", v.progress.text or v.title, WORK))
-  elif v.tone == BAD and v.detail:
+    rows.append(nxt)
+  if v.tone == BAD and v.detail:
     rows.append(Fact("Reason", v.detail, BAD))
-  elif v.title == "Local build" and (origin := facts.get("Origin")):
-    rows.append(replace(origin, label="Origin"))
+  elif v.title == "Local build ahead" and (origin := facts.get("Origin")):
+    rows.append(origin)
   elif v.action == INSTALL:
-    rows.append(Fact("Ready", v.detail.removeprefix("Ready: "), INFO))
-  else:
-    rows.append(Fact("Checked", checked))
+    rows.append(Fact("Ready", v.detail, INFO))
+  rows.append(Fact("Checked", checked))
   action = hc.REVIEW if v.action == INSTALL else v.action
   text = "Review and install" if v.action == INSTALL else v.action_text
+  if v.progress is not None and v.progress.text:
+    text = v.progress.text
   return hc.SoftwareView(v.title, v.tone, tuple(rows), action, text, v.action_enabled), v.progress

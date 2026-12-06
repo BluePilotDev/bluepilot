@@ -1,9 +1,7 @@
 """
 BluePilot Software card, on the comma 3X offroad home under Drive Stats (on a paired device; an unpaired one gives that
-room to the Driving Models card). It shows the updater's state as a pill, the branch, the installed version, then the
-step the updater is on (its button fills with the step's progress), the last failure's reason, how this build stands
-against origin, or when it last checked; and one button for what fits: check, download, or review an update that is
-ready. A tap anywhere else opens the Software panel, with the details and the history.
+room to the Driving Models card). It shows a status badge, the last check, and details relevant to the current update
+state. The button checks, downloads, or opens the ready update for review. A tap elsewhere opens Software settings.
 
 What it shows is openpilot/selfdrive/ui/bp/lib/updater_view.card_view, read once a second by UpdaterReader, not per
 frame. The button does what upstream's Software panel does: SIGUSR1 to updated to check, SIGHUP to download. An update
@@ -20,11 +18,12 @@ from openpilot.bluepilot.system.updated import status as st
 from openpilot.selfdrive.ui.bp.lib import home_cards as hc
 from openpilot.selfdrive.ui.bp.lib import updater_view as uv
 from openpilot.selfdrive.ui.bp.lib.driving_models_draw import fit, tint
+from openpilot.selfdrive.ui.bp.lib.updater_draw import TONES, draw_badge
 from openpilot.selfdrive.ui.bp.lib.updater_reader import UpdaterReader, read_updater_params  # noqa: F401  (frame tests)
-from openpilot.selfdrive.ui.layouts.settings.software import time_ago
 from openpilot.selfdrive.ui.ui_state import ui_state
-from openpilot.system.ui.lib.application import gui_app, FontWeight, MousePos
+from openpilot.system.ui.lib.application import FONT_SCALE, FontWeight, MousePos, gui_app
 from openpilot.system.ui.lib.text_measure import measure_text_cached
+from openpilot.system.ui.lib.wrap_text import wrap_text
 from openpilot.system.ui.widgets import Widget
 from bluepilot.ui.lib.colors import BPColors
 
@@ -35,26 +34,18 @@ TILE_BG = rl.Color(255, 255, 255, 13)
 TILE_BORDER = rl.Color(255, 255, 255, 40)
 DIM_COLOR = rl.Color(150, 150, 150, 255)
 DISABLED_BG = rl.Color(255, 255, 255, 20)
-TONES = {
-  hc.GOOD: rl.Color(80, 211, 50, 255),
-  hc.INFO: BPColors.ACCENT,
-  hc.WORK: rl.Color(255, 176, 32, 255),
-  hc.BAD: rl.Color(234, 70, 70, 255),
-  hc.IDLE: rl.Color(170, 170, 170, 255),
-}
-
 PAD = 32
 TITLE_SIZE = 56
 TITLE_GAP = 18
 PILL_SIZE = 40
 PILL_H = 60
-PILL_PAD_X = 24
 LABEL_SIZE = 40
 VALUE_SIZE = 44
 ROW_H = 56
 ROW_GAP = 8
 BUTTON_H = 104
 BUTTON_SIZE = 46
+PROGRESS_SIZE = 36
 BUTTON_GAP = 24
 UPDATED_TIMEOUT = 10.0  # as upstream's Software panel: how long a press waits for updated to answer
 TITLE = "Software"
@@ -100,8 +91,9 @@ class SoftwareCard(Widget):
       return
     self._reader.read(ui_state.sm)
     p = self._reader.params
-    checked = time_ago(p.last_update)
-    self._view, self._progress = uv.card_view(self._reader.view(self._waiting(p), checked), checked)
+    now = st.wall_time()
+    checked = uv.last_check(p.last_update, now)
+    self._view, self._progress = uv.card_view(self._reader.view(self._waiting(p), checked, now=now), checked)
 
   def _handle_mouse_release(self, mouse_pos: MousePos):
     super()._handle_mouse_release(mouse_pos)
@@ -134,15 +126,9 @@ class SoftwareCard(Widget):
     x, w = rect.x + PAD, rect.width - 2 * PAD
     y = rect.y + PAD
 
-    # the title, and the state as a pill on the right
     rl.draw_text_ex(bold, TITLE, rl.Vector2(x, y), TITLE_SIZE, 0, rl.WHITE)
-    tone = TONES[v.tone]
-    pill_text = measure_text_cached(bold, v.status, PILL_SIZE)
-    pill = rl.Rectangle(x + w - pill_text.x - 2 * PILL_PAD_X, y + (TITLE_SIZE - PILL_H) / 2 + 4,
-                        pill_text.x + 2 * PILL_PAD_X, PILL_H)
-    rl.draw_rectangle_rounded(pill, 1.0, 12, tint(tone, 45))
-    rl.draw_text_ex(bold, v.status, rl.Vector2(pill.x + PILL_PAD_X, pill.y + (PILL_H - pill_text.y) / 2), PILL_SIZE, 0,
-                    tone)
+    title_w = measure_text_cached(bold, TITLE, TITLE_SIZE).x + TITLE_GAP
+    draw_badge(v.status, v.tone, rl.Rectangle(x + title_w, y + 4, w - title_w, PILL_H), PILL_SIZE, align_right=True)
     y += TITLE_SIZE + TITLE_GAP
 
     label_w = max((measure_text_cached(medium, f.label, LABEL_SIZE).x for f in v.facts), default=0) + 28
@@ -169,9 +155,28 @@ class SoftwareCard(Widget):
       else:
         rl.draw_rectangle_rounded(b, 0.4, 12, tint(rl.WHITE, 40) if pressed else TILE_BG)
         rl.draw_rectangle_rounded_lines_ex(b, 0.4, 12, 2, TILE_BORDER)
-      size = measure_text_cached(bold, v.action_text, BUTTON_SIZE)
-      rl.draw_text_ex(bold, v.action_text, rl.Vector2(b.x + (b.width - size.x) / 2, b.y + (b.height - size.y) / 2),
-                      BUTTON_SIZE, 0, rl.WHITE if v.action_enabled else DIM_COLOR)
+      text_w = b.width - 40
+      if self._progress is not None:
+        text_size = PROGRESS_SIZE
+        step, separator, metrics = v.action_text.partition(", ")
+        if (separator and measure_text_cached(bold, v.action_text, text_size).x > text_w
+            and measure_text_cached(bold, step, text_size).x <= text_w
+            and measure_text_cached(bold, metrics, text_size).x <= text_w):
+          lines = [step, metrics]
+        else:
+          lines = wrap_text(bold, v.action_text, text_size, text_w)
+          if len(lines) > 2:
+            lines = [lines[0], fit(bold, " ".join(lines[1:]), text_size, text_w)]
+      else:
+        text_size = BUTTON_SIZE
+        lines = [fit(bold, v.action_text, text_size, text_w)]
+      color = rl.WHITE if v.action_enabled or self._progress is not None else DIM_COLOR
+      line_h = text_size * FONT_SCALE
+      center_y = b.y + (b.height - (len(lines) - 1) * line_h) / 2
+      for i, line in enumerate(lines):
+        size = measure_text_cached(bold, line, text_size)
+        rl.draw_text_ex(bold, line, rl.Vector2(b.x + (b.width - size.x) / 2, center_y + i * line_h - size.y / 2),
+                        text_size, 0, color)
       self._button_rect = b
 
   @staticmethod
