@@ -162,6 +162,19 @@ A pull request that gets merged has:
 Keep formatting changes with the code they affect. Keep BluePilot additions in BluePilot files where possible.
 Keep existing tests and lint rules in place. Review the validation cost of risky changes before expanding scope.
 
+### Related pull requests
+
+Search for related PRs before starting a change and check again before opening or reviewing a PR. Look at open
+PRs, including drafts, and recently merged or closed PRs. Search by issue, behavior, and changed paths in the
+owning repository and any component or upstream repository involved. Read the diffs to confirm the overlap.
+If an open PR already addresses the same problem, coordinate there before opening another.
+
+Link each materially related PR in the description and explain how it relates, such as `Related to #123`
+for overlapping work, `Follow-up to #123` for an extension, or `Supersedes #123` for a replacement. Use
+`Depends on #123` for a prerequisite and say what it supplies and what must land first. Use
+`owner/repo#123` for public cross-repository references. Keep private references in private repositories.
+Include the tracking issue link as well.
+
 ### Issue and PR titles
 
 - For release integration issues and PRs, use `[BP <major>.<minor>] [<area>] <description>`, for example
