@@ -172,6 +172,11 @@ def onroad_cases(family: str, theme_packs: list[str]) -> list[tuple[str, dict, d
              "!ModelRendererBP._draw_lane_lines", "!BlendfulRenderer.draw"]
     cases += [
       ("rendered world", world, {}, scene + hud + lead + ["RenderedWorld.draw_lead_vehicle"]),
+      ("rendered world, lane change", {**world, "BPLaneChangeAnimation": True},
+       {"lane_change": ("laneChangeStarting", "right")},
+       scene + hud + ["LaneChangeOverlay.shapes", "!ModelRendererBP._draw_lane_change"]),
+      ("rendered world, lane change off", world, {"lane_change": ("laneChangeStarting", "right")},
+       scene + hud + ["!LaneChangeOverlay.shapes"]),
       ("rendered world, openpilot long, overlay off", {**world, "FordPrefShowRadarLeadOverlay": False}, {"op_long": True},
        scene + hud + lead + ["RenderedWorld.draw_lead_vehicle", "!ModelRendererBP._draw_lead_indicator"]),
       ("rendered world, lead car without the overlay", {**world, "FordPrefShowRadarLeadOverlay": False}, {},

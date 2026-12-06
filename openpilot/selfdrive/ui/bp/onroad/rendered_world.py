@@ -20,6 +20,7 @@ import raylib_nb as rl
 
 from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.ui.bp.onroad.scenic_sky import Palette
+from openpilot.selfdrive.ui.bp.onroad.lane_change_bp import LaneChangeOverlay, draw_ribbons
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.system.ui.lib.polygon import draw_polygon, Gradient
 
@@ -815,7 +816,8 @@ class RenderedWorld:
     return float(p[0]), float(p[1])
 
   def draw(self, rect: rl.Rectangle, model: SceneModel, leads: list[SceneLead], opts: SceneOptions,
-           paint_path: PathPainter | None = None, path_half_w: float = PATH_HALF_W) -> None:
+           paint_path: PathPainter | None = None, path_half_w: float = PATH_HALF_W,
+           lane_change: LaneChangeOverlay | None = None) -> None:
     """paint_path draws the path polygon (screen points, left edge near to far, then right edge far to near), so
     the path can look as it does in the camera view; without it the path is a plain translucent ribbon."""
     cam = self.camera(rect)
@@ -841,6 +843,9 @@ class RenderedWorld:
       self._draw_seams(cam, model, pal)
     if opts.scenery and pal.night > 0.0:
       self._draw_headlights(rect, cam, model, max_x, pal)
+    if lane_change is not None:
+      draw_ribbons(rect, lane_change.shapes(near_x=NEAR_X, far_x=max_x),
+                   lambda points: cam.project(points[:, 0], points[:, 1]).astype(np.float32))
     lead_d = min((ld.d_rel for ld in leads), default=None) if opts.lead_vehicle else None
     drawn_path = self.path_ribbon_at(cam, model, max_x, lead_d, path_half_w)
     if drawn_path is not None:
