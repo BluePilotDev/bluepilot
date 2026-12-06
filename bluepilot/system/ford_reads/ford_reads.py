@@ -1,6 +1,9 @@
-"""Collect the parked Ford module report through the allowlisted diagnostic client."""
+"""Collect a parked Ford module report, or summarize previously saved reports."""
+import argparse
+import json
 import subprocess
 import time
+from pathlib import Path
 
 OUT_DIR = "/data/ford-reads"
 
@@ -95,3 +98,94 @@ def read_all(panda) -> dict:
   del out["bus"]
   out["tool"] = "ford_reads 1"
   return out
+
+
+def _identifier_text(hex_value: str) -> str:
+  raw = bytes.fromhex(hex_value).rstrip(b"\x00")
+  return raw.decode("ascii") if raw and all(32 <= byte < 127 for byte in raw) else hex_value.upper()
+
+
+def _fault_codes(module: dict) -> dict[str, str] | None:
+  """Decode the saved status mask and four-byte DTC records. None means the reading is unavailable."""
+  try:
+    data = bytes.fromhex(module.get("dtc_raw", ""))
+  except (TypeError, ValueError):
+    return None
+  if not data or (len(data) - 1) % 4:
+    return None
+
+  codes = {}
+  for i in range(1, len(data), 4):
+    prefix, low, subtype, status = data[i:i + 4]
+    code = f"{'PCBU'[prefix >> 6]}{(prefix >> 4) & 3}{prefix & 0xF:X}{low:02X}:{subtype:02X}"
+    codes[code] = f"{status:02X}"
+  return codes
+
+
+def _print_summary(report: dict, label: str, baseline: dict | None = None, baseline_label: str = "") -> None:
+  print(f"\nread {report['time']} ({label})")
+  new_codes = []
+  for name, module in report["modules"].items():
+    if no_answer(module):
+      print(f"\n{name} {module['addr']}: NO ANSWER")
+      continue
+
+    print(f"\n{name} {module['addr']} (bus {module.get('bus', '?')})")
+    for did, value in module["dids"].items():
+      if not did.startswith("DE"):
+        print(f"  {did} {_identifier_text(value)}")
+    for did, value in module["dids"].items():
+      if did.startswith("DE"):
+        print(f"  As-Built {did} {value.upper()}")
+
+    found = _fault_codes(module)
+    if found is None:
+      print(f"  codes: not read ({module['errors'].get('dtc', 'unavailable')})")
+      continue
+
+    old_codes = _fault_codes(baseline["modules"].get(name, {})) if baseline is not None else None
+    suffix = "" if found else " (none)"
+    if baseline is not None and old_codes is None:
+      suffix += f" (not read in {baseline_label})"
+    print(f"  codes: {len(found)}{suffix}")
+    for code, status in found.items():
+      is_new = old_codes is not None and code not in old_codes
+      print(f"    {code} status {status}" + ("  NEW" if is_new else ""))
+      if is_new:
+        new_codes.append(f"{name} {code}")
+
+  if baseline is not None:
+    print(f"\nnew codes since {baseline_label}: {len(new_codes)}")
+    for code in new_codes:
+      print(f"  {code}")
+
+
+def _load_report(report_name: str, directory: Path) -> tuple[dict, str]:
+  path = Path(report_name) if "/" in report_name or report_name.endswith(".json") else directory / f"{report_name}.json"
+  report = json.loads(path.read_text(encoding="utf-8"))
+  if not isinstance(report, dict) or not isinstance(report.get("time"), str) or not isinstance(report.get("modules"), dict):
+    raise ValueError(f"{path}: expected a saved Ford module report")
+  for name, module in report["modules"].items():
+    if (not isinstance(module, dict) or not isinstance(module.get("addr"), str)
+        or not isinstance(module.get("dids"), dict) or not isinstance(module.get("errors"), dict)):
+      raise ValueError(f"{path}: invalid report entry for {name}")
+  return report, path.name
+
+
+def main(argv: list[str] | None = None) -> int:
+  parser = argparse.ArgumentParser(description="Read and compare saved Ford module reports.")
+  parser.add_argument("--summary", metavar="REPORT", required=True, help="saved report path or name without .json")
+  parser.add_argument("--compare", metavar="BASELINE", help="earlier saved report path or name without .json")
+  parser.add_argument("--out", metavar="DIR", type=Path, default=Path(OUT_DIR), help=f"directory for report names (default {OUT_DIR})")
+  args = parser.parse_args(argv)
+  try:
+    report, label = _load_report(args.summary, args.out)
+    baseline, baseline_label = _load_report(args.compare, args.out) if args.compare else (None, "")
+    _print_summary(report, label, baseline, baseline_label)
+  except (OSError, ValueError) as exc:
+    parser.error(str(exc))
+  return 0
+
+
+if __name__ == "__main__":
+  raise SystemExit(main())
