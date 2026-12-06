@@ -54,7 +54,13 @@ class SettingsLayoutSP(OP.SettingsLayout):
     sunnylink_btn = SunnylinkBigButton(tr("sunnylink"), "", gui_app.texture("../../sunnypilot/selfdrive/assets/icons_mici/sunnylink.png", 76, 44))
     sunnylink_btn.set_click_callback(lambda: gui_app.push_widget(sunnylink_panel))
 
-    models_panel = ModelsLayoutMici()
+    # BluePilot: the Models page with Camera Offset added (bp/mici/layouts/models_bp.py)
+    if is_bluepilot():
+      from openpilot.selfdrive.ui.bp.mici.layouts.models_bp import ModelsLayoutMiciBP
+      models_panel = ModelsLayoutMiciBP()
+    else:
+      models_panel = ModelsLayoutMici()
+    # End BluePilot
     models_btn = SettingsBigButton(tr("models"), "", gui_app.texture("../../sunnypilot/selfdrive/assets/offroad/icon_models.png", ICON_SIZE, ICON_SIZE))
     models_btn.set_click_callback(lambda: gui_app.push_widget(models_panel))
     # BluePilot: the home's Driving Models page opens this same panel
