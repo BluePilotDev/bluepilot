@@ -18,6 +18,7 @@ CHILD = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ui_frames_chil
 NO_WINDOW = 77
 UPDATER_STATES = 10
 SOFTWARE_HISTORY = 3  # the 3X Software panel's Refresh, and its full history full and empty (draw_tici_software_history)
+COMMA_UTILITY_STATES = 4
 
 
 def run_family(family: str) -> tuple[int, str]:
@@ -68,7 +69,7 @@ class TestUiFrames(unittest.TestCase):
 
   def test_tici_settings(self):
     # One per settings panel, radar overlay size, Lanefull locked, Big Model states, and the Software panel states and history.
-    self._check("tici", "settings/", 18 + 1 + 1 + 18 + UPDATER_STATES + SOFTWARE_HISTORY)
+    self._check("tici", "settings/", 18 + 1 + 1 + 18 + UPDATER_STATES + SOFTWARE_HISTORY + COMMA_UTILITY_STATES)
 
   def test_tici_big_model_panel_drawn_in_each_state(self):
     self._check("tici", "settings/big model, ", 18)
@@ -78,7 +79,11 @@ class TestUiFrames(unittest.TestCase):
     self._check("mici", "onroad/", 20 + 21 + 11 + 1)
 
   def test_mici_settings(self):
-    self._check("mici", "settings/", 101 + 9 + 1 + UPDATER_STATES)
+    self._check("mici", "settings/", 101 + 9 + 1 + UPDATER_STATES + COMMA_UTILITY_STATES)
+
+  def test_comma_utility_drawn_in_each_download_state(self):
+    for family in ("tici", "mici"):
+      self._check(family, "settings/software comma utility, ", COMMA_UTILITY_STATES)
 
   def test_software_panels_and_home_card(self):
     self._check("tici", "settings/software panel, ", UPDATER_STATES)

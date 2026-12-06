@@ -24,6 +24,7 @@ from openpilot.bluepilot.system.updated import status as st
 from openpilot.selfdrive.ui.bp.lib import home_cards as hc
 from openpilot.selfdrive.ui.bp.lib import updater_view as uv
 from openpilot.selfdrive.ui.bp.layouts.settings.updater_history import UpdaterHistoryDialog
+from openpilot.selfdrive.ui.bp.lib.comma_utility import DownloadState, comma_utility
 from openpilot.selfdrive.ui.bp.lib.driving_models_draw import fit, tint
 from openpilot.selfdrive.ui.bp.lib.updater_reader import UpdaterReader
 from openpilot.selfdrive.ui.layouts.settings.software import time_ago
@@ -74,6 +75,7 @@ STOCK_TITLE = "openpilot.system.updated.updated"
 
 BRANCH, RESTART, NOTES, UNINSTALL, UPDATES = "branch", "restart", "notes", "uninstall", "updates"
 CHECK, HISTORY = "check", "history"
+COMMA_UTILITY = "comma_utility"
 
 
 def _font(weight: FontWeight = FontWeight.MEDIUM) -> rl.Font:
@@ -199,6 +201,13 @@ class SoftwareLayoutBP(SoftwareLayoutSP):
     if self._advanced:
       actions.append((UPDATES, tr("Updates On") if self._reader.params.disabled else tr("Updates Off"),
                       self._toggle_updates, offroad))
+    utility_label = {
+      DownloadState.READY: tr("Comma Utility"),
+      DownloadState.DOWNLOADING: tr("Downloading…"),
+      DownloadState.SAVED: tr("Saved to /data"),
+      DownloadState.FAILED: tr("Retry Utility"),
+    }[comma_utility.state]
+    actions.append((COMMA_UTILITY, utility_label, comma_utility.start, comma_utility.can_start()))
     actions.append((UNINSTALL, tr("Uninstall"), self._on_uninstall, True))
     return actions
 
