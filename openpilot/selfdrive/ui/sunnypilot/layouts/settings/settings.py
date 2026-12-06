@@ -27,6 +27,7 @@ from openpilot.selfdrive.ui.sunnypilot.layouts.settings.visuals import VisualsLa
 # BluePilot: settings panel imports
 from openpilot.common.bluepilot import is_bluepilot
 if is_bluepilot():
+  from openpilot.selfdrive.ui.bp.lib.bp_icon import BP_ICON
   from openpilot.selfdrive.ui.bp.layouts.settings.bluepilot import BluePilotLayout
   from openpilot.selfdrive.ui.bp.layouts.settings.bp_web_panel import BPWebPanel
   # BluePilot: external GPU settings
@@ -143,7 +144,7 @@ class SettingsLayoutSP(OP.SettingsLayout):
       # BluePilot: Big Model (JetLink, chestnut), settings and portal panels
       **(({PanelType.BIG_MODEL: PanelInfo(tr_noop("Big Model"), BigModelLayout(),
                                           icon="../../../bluepilot/assets/offroad/icon_big_model.png"),
-           PanelType.BLUEPILOT: PanelInfo(tr_noop("BluePilot"), BluePilotLayout(), icon="icons/chffr_wheel.png"),
+           PanelType.BLUEPILOT: PanelInfo(tr_noop("BluePilot"), BluePilotLayout(), icon=BP_ICON),
            PanelType.BP_PORTAL: PanelInfo(tr_noop("BP Portal"), BPWebPanel(), icon="icons/network.png")}) if is_bluepilot() else {}),
     }
     # BluePilot: the Big Model panel's SELECT opens the Models panel's big-model picker
