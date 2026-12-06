@@ -143,7 +143,7 @@ class SidebarBP(Widget):
     # Shortcut straight to the BluePilot settings panel (same wheel icon as its settings nav entry)
     self._bluepilot_btn = IconButton(BP_ICON)
     self._bluepilot_btn.set_on_click(self._handle_bluepilot_click)
-    self._bluepilot_btn.set_scale(0.55)
+    self._bluepilot_btn.set_scale(0.65)
 
     # Shortcut to the Big Model panel (JetLink, chestnut), above the BluePilot one, with its settings nav icon
     self._big_model_btn = IconButton("../../../bluepilot/assets/offroad/icon_big_model.png")

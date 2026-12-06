@@ -1657,6 +1657,11 @@ def draw_tici_settings(layout, draw, attempt, calls) -> None:
       layout.open_settings(panel_type)
       draw(layout, 3)
       inst = info.instance
+      if panel_type == PanelType["BLUEPILOT"]:
+        for row in (inst._driving_scene_btn, inst._scene_map_roads, inst._scene_lead_vehicle, inst._park_sensors, inst._theme_pack_btn):
+          texture = row._icon_texture
+          assert texture is not None and texture.id != 0, f"{row.title} did not load its icon"
+        calls["settings icons loaded"] += 1
       scroller = getattr(inst, "_scroller", None)
       panel = getattr(scroller, "scroll_panel", None)
 
