@@ -181,8 +181,13 @@ class SoftwareLayoutBP(SoftwareLayoutSP):
 
   def _toggle_updates(self) -> None:
     """sunnypilot's Disable Updates, with its reboot prompt."""
+    if not ui_state.is_offroad():
+      return
     self.disable_updates_toggle.action_item.set_state(not self._reader.params.disabled)
     self._on_disable_updates_toggled(not self._reader.params.disabled)
+
+  def _handle_reboot(self, result: DialogResult) -> None:
+    super()._handle_reboot(result if ui_state.is_offroad() else DialogResult.CANCEL)
 
   def _actions(self) -> list[tuple[str, str, Callable[[], None], bool]]:
     """(name, label, action, enabled) for the buttons under the history."""

@@ -121,6 +121,19 @@ class TestPanelView(unittest.TestCase):
       confirm(sb.DialogResult.CONFIRM)
       state.params.put_bool.assert_called_once_with("DoReboot", True, block=True)
 
+  def test_toggling_updates_does_not_reboot_after_heading_onroad(self):
+    from openpilot.selfdrive.ui.bp.layouts.settings import software_bp as sb
+
+    panel = sb.SoftwareLayoutBP.__new__(sb.SoftwareLayoutBP)
+    panel.disable_updates_toggle = mock.Mock()
+    state = mock.Mock()
+    state.is_offroad.return_value = False
+    with mock.patch.object(sb, "ui_state", state), mock.patch.object(
+      sb.SoftwareLayoutSP, "_handle_reboot", autospec=True,
+    ) as handle_reboot:
+      panel._handle_reboot(sb.DialogResult.CONFIRM)
+      handle_reboot.assert_called_once_with(panel, sb.DialogResult.CANCEL)
+
   def test_work_phase_shows_progress_and_nothing_to_press(self):
     v = view(s=status(phase=st.DOWNLOADING, percent=45.0))
     self.assertEqual((v.title, v.tone, v.action_enabled), ("Downloading", hc.WORK, False))
