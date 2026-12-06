@@ -621,19 +621,6 @@
               ]
             },
             {
-              "key": "AccelBoostSP",
-              "widget": "toggle",
-              "title": "Acceleration Boost",
-              "description": "Adds a small push on top of sunnypilot's own acceleration, stronger in Aggressive and gentler in Relaxed. Eases off in curves and when sunnypilot slows or stops. Never goes past your set speed, and lead-car following still comes first.",
-              "enablement": [
-                {
-                  "type": "capability",
-                  "field": "has_longitudinal_control",
-                  "equals": true
-                }
-              ]
-            },
-            {
               "key": "IntelligentCruiseButtonManagement",
               "widget": "toggle",
               "title": "Intelligent Cruise Button Management (ICBM) (Alpha)",
@@ -2672,6 +2659,12 @@
           ]
         },
         {
+          "key": "BPCarGps",
+          "widget": "toggle",
+          "title": "[Vehicle] Use Car GPS",
+          "description": "Use the car's built-in GPS when the device has no GPS fix or only a weak one, for example behind a windshield film that blocks GPS. CAN FD Fords only."
+        },
+        {
           "key": "vbatt_pause_charging",
           "widget": "option",
           "title": "[Vehicle] 12V Battery Limit",
@@ -2800,20 +2793,70 @@
           ]
         },
         {
-          "key": "BPRadRacerTheme",
-          "widget": "toggle",
-          "title": "[Visuals] 8-Bit Racer Theme (C3X)",
-          "description": "Retro 8-bit racing game onroad view: hides the camera feed, draws the road as green game lines, and moves all metrics into a gauge cluster at the bottom of the screen.",
-          "visibility": [
+          "key": "BPThemePack",
+          "widget": "option",
+          "title": "[Visuals] Theme",
+          "description": "8-Bit Racer: a retro racing-game onroad view. The seasonal packs change the path, lane line and lead colors, the steering wheel icon and the alert sounds.",
+          "options": [
             {
-              "type": "not",
-              "condition": {
-                "type": "capability",
-                "field": "device_type",
-                "equals": "mici"
-              }
+              "value": "",
+              "label": "Off"
+            },
+            {
+              "value": "rad_racer",
+              "label": "8-Bit Racer"
+            },
+            {
+              "value": "new_years",
+              "label": "new_years"
+            },
+            {
+              "value": "valentines_day",
+              "label": "valentines_day"
+            },
+            {
+              "value": "st_patricks_day",
+              "label": "st_patricks_day"
+            },
+            {
+              "value": "april_fools",
+              "label": "april_fools"
+            },
+            {
+              "value": "easter_week",
+              "label": "easter_week"
+            },
+            {
+              "value": "cinco_de_mayo",
+              "label": "cinco_de_mayo"
+            },
+            {
+              "value": "fourth_of_july",
+              "label": "fourth_of_july"
+            },
+            {
+              "value": "halloween_week",
+              "label": "halloween_week"
+            },
+            {
+              "value": "veterans_day",
+              "label": "veterans_day"
+            },
+            {
+              "value": "thanksgiving_week",
+              "label": "thanksgiving_week"
+            },
+            {
+              "value": "christmas_week",
+              "label": "christmas_week"
             }
           ]
+        },
+        {
+          "key": "BPThemeAutoSeasonal",
+          "widget": "toggle",
+          "title": "[Visuals] Auto Seasonal Theme",
+          "description": "During a holiday's week, use that holiday's theme pack. Outside those weeks, the Theme above applies."
         },
         {
           "key": "BPRainbowLines",
@@ -2836,24 +2879,27 @@
         {
           "key": "BPShowConfidenceBall",
           "widget": "toggle",
-          "title": "[Visuals] Show Confidence Ball (C3X)",
-          "description": "Display the confidence ball on the left side of the driving view.",
-          "visibility": [
-            {
-              "type": "not",
-              "condition": {
-                "type": "capability",
-                "field": "device_type",
-                "equals": "mici"
-              }
-            }
-          ]
+          "title": "[Visuals] Show Confidence Ball",
+          "description": "Display the confidence ball beside the driving view: on the left on the comma 3X, on the right on the comma four. Off on the comma four: the driving view takes its strip."
         },
         {
           "key": "BPShowMadsBeam",
           "widget": "toggle",
           "title": "[Visuals] Show MADS Beam",
           "description": "In MADS (steering only), draw a colored beam behind the confidence ball. Off: the ball itself takes the MADS color, as in sunnypilot."
+        },
+        {
+          "key": "BPShowBlendfulReadout",
+          "widget": "toggle",
+          "title": "[Visuals] Show Blendful Readout (comma four)",
+          "description": "The box at the top center of the driving view while Blendful steers: how far it shifts the path, in cm, at the look-ahead point. Display only: Blendful keeps steering while it's on in Models.",
+          "visibility": [
+            {
+              "type": "capability",
+              "field": "device_type",
+              "equals": "mici"
+            }
+          ]
         },
         {
           "key": "BPAnimateSteeringWheel",
@@ -2957,6 +3003,39 @@
             {
               "value": 2,
               "label": "Large"
+            }
+          ],
+          "enablement": [
+            {
+              "type": "param",
+              "key": "FordPrefShowRadarLeadOverlay",
+              "equals": true
+            }
+          ]
+        },
+        {
+          "key": "FordPrefRadarOverlayStyle",
+          "widget": "multiple_button",
+          "title": "[Visuals] Radar Overlay Style (C3X)",
+          "description": "Boxes: three boxes under a large chevron. Tag: one small tag beside the lead chevron.",
+          "options": [
+            {
+              "value": 0,
+              "label": "Boxes"
+            },
+            {
+              "value": 1,
+              "label": "Tag"
+            }
+          ],
+          "visibility": [
+            {
+              "type": "not",
+              "condition": {
+                "type": "capability",
+                "field": "device_type",
+                "equals": "mici"
+              }
             }
           ],
           "enablement": [

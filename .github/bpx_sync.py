@@ -22,6 +22,7 @@ REPO = os.environ.get("GITHUB_REPOSITORY", "BluePilotDev/bluepilot")
 ODBC = "ford-op/opendbc"
 # required checks, mirrored from branch protection (the App can't read protection; keep in sync if a list changes)
 REQUIRED = ("build release", "static analysis", "unit tests", "process replay", "install smoke", "bluepilot-hooks")
+PR_METADATA_CHECK = "PR metadata"
 ODBC_REQUIRED = ("bluepilot-hooks", "safety", "bluepilot-safety", "./test.sh (Linux)")
 BP_FULL_BRANCH = "bpx-sync/bp-full"
 REPLAY = " A process replay difference gets the `replay-accepted` label once it is traced and written in the PR (the job never adds it)."
@@ -181,8 +182,11 @@ def pr_body(s: Summary) -> str:
   return "\n".join([
     f"❌ **Merge commit only: never squash or rebase.** A squash or rebase leaves bp-sunnypilot's commits out of `{s.target}`.",
     "",
-    f"Automated sync of bp-sunnypilot {commit_link(REPO, s.t)} into `{s.target}` (#225), {s.total} commits, with `opendbc_repo` resolved by the job.",
-    "The job merges this with a merge commit once the six required checks pass: the rows below inform, they don't block.",
+    "Refs #225",
+    "Device impact: Both",
+    "",
+    f"Automated sync of bp-sunnypilot {commit_link(REPO, s.t)} into `{s.target}`, {s.total} commits, with `opendbc_repo` resolved by the job.",
+    "The job merges this with a merge commit once the required checks pass: the rows below inform, they don't block.",
     "",
     "| | Check | Result |",
     "|---|---|---|",
@@ -198,7 +202,7 @@ def pr_body(s: Summary) -> str:
     *([f"- `{f}`" for f in s.overlap] or ["None."]),
     "",
     "## Validation",
-    *[f"- [ ] {c}" for c in REQUIRED],
+    *[f"- [ ] {c}" for c in required_checks(s.target)],
     "",
   ])
 
@@ -322,6 +326,10 @@ def upsert_pr(token: str, repo: str, head: str, base: str, title: str, body: str
   return gh(token, "pr", "create", "-R", repo, "--head", head, "--base", base, "--title", title, "--body", body).rsplit("/", 1)[-1]
 
 
+def required_checks(target: str) -> tuple[str, ...]:
+  return (*REQUIRED, PR_METADATA_CHECK) if target == "bp-dev" else REQUIRED
+
+
 def wait_checks(token: str, repo: str, pr: str, head: str, names: tuple, minutes: int = 45) -> tuple[str, str]:
   """("pass" | "fail" | "timeout", links to the failed checks). Only the PR's own runs count: step 1's head is a bp-opendbc
   commit whose push runs are green already. Skipped counts as passed, as in branch protection; cancelled as still pending."""
@@ -329,7 +337,8 @@ def wait_checks(token: str, repo: str, pr: str, head: str, names: tuple, minutes
     # only trust checks for the new head: right after a push the PR can still show the old one's
     if gh(token, "pr", "view", pr, "-R", repo, "--json", "headRefOid", "-q", ".headRefOid", check=False) == head:
       out = gh(token, "pr", "checks", pr, "-R", repo, "--json", "name,bucket,event,link", check=False)  # exits non-zero while pending
-      checks = [c for c in json.loads(out or "[]") if c["name"] in names and c["event"] == "pull_request"]
+      checks = [c for c in json.loads(out or "[]") if c["name"] in names
+                and c["event"] == ("" if c["name"] == PR_METADATA_CHECK else "pull_request")]
       failed = [c for c in checks if c["bucket"] == "fail"]
       if failed:
         return "fail", ", ".join(f"[{c['name']}]({c['link']})" for c in failed)
@@ -553,7 +562,7 @@ def merge(target: str) -> int:
   view = json.loads(gh(token, "pr", "view", pr, "-R", REPO, "--json", "headRefName,baseRefName,isCrossRepository,state"))
   require(view == {"headRefName": branch, "baseRefName": target, "isCrossRepository": False, "state": "OPEN"},
           f"#{pr} isn't the job's open PR from {branch} into {target}: {view}")
-  result, links = wait_checks(token, REPO, pr, head, REQUIRED)
+  result, links = wait_checks(token, REPO, pr, head, required_checks(target))
   if result == "pass":
     merge_pr(token, REPO, pr, head, branch, f"Merge bp-sunnypilot {t[:8]} into {target} (#{pr})",
              f"opendbc_repo: ford-op/opendbc bp-full {q[:8]}. Merged on green by the BPx sync job (#225).")

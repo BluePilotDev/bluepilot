@@ -10,7 +10,7 @@ Draws the retro scene around the (green) model road rendered by ModelRendererBP:
 Enabled via the BPRadRacerTheme param. Purely visual — no control-path impact.
 """
 import numpy as np
-import pyray as rl
+import raylib_nb as rl
 
 from openpilot.common.constants import CV
 from openpilot.selfdrive.ui.ui_state import ui_state
@@ -64,6 +64,9 @@ class RadRacerTheme:
   EGO_CLUSTER_PAD = 6          # gap between ego sprite bottom and gauge cluster top
   LEAD_EGO_GAP = 14            # min gap between lead sprite bottom and ego sprite top
   LEAD_SPRITE_PX = (10.0, 5.0, 2.0)  # lead sprite pixel scale at dRel 5/40/100 m
+  # where the model renderer keeps its lead markers: the 3X's chevrons (_lead_vehicles), or the comma four's bars
+  # (_lead_bars; its _lead_vehicles are the 3X base's, unused there)
+  LEAD_BARS = False
 
   def __init__(self):
     self._loaded = False
@@ -100,6 +103,7 @@ class RadRacerTheme:
 
   def render_background(self, rect: rl.Rectangle, model_renderer):
     self._ensure_loaded()
+    assert self._skyline_tex is not None  # set by _ensure_loaded
 
     horizon_y = self._horizon_y(rect, model_renderer)
     skyline_scroll = self._update_skyline_scroll(rect, model_renderer)
@@ -152,8 +156,8 @@ class RadRacerTheme:
   @staticmethod
   def _path_point_at(model_renderer, distance_m: float) -> tuple[float, float, float] | None:
     """Sample the planned path at distance_m using live model data when available."""
-    z_off = getattr(model_renderer, "_path_offset_z", 0.0)
-    cam_off = getattr(model_renderer, "_camera_offset", 0.0)
+    z_off = model_renderer._path_offset_z
+    cam_off = model_renderer._camera_offset
     sm = ui_state.sm
 
     if sm.valid['modelV2'] and len(sm['modelV2'].position.x) >= 2:
@@ -189,6 +193,7 @@ class RadRacerTheme:
         side = -side
       new_signs.append((d, side))
     self._signs = sorted(new_signs, reverse=True)  # draw far signs first
+    assert self._sign_tex is not None  # set by _ensure_loaded
 
     for d, side in self._signs:
       base = model_renderer._map_to_screen(d, side * SIGN_LATERAL_M, 0.0)
@@ -215,22 +220,33 @@ class RadRacerTheme:
   # Foreground: lead car sprites + ego car (drawn after the model road)
   # ------------------------------------------------------------------
 
-  def _ego_path_center_x(self, model_renderer) -> float | None:
-    """Horizontal center of the planned path at the near (bottom) edge of the ribbon."""
+  def _ego_path_center_x(self, model_renderer, row: float) -> float | None:
+    """Horizontal center of the planned path ribbon at screen row `row` (the ego car's bottom edge).
+
+    Not at the ribbon's nearest point: the projection keeps points up to 500 px outside the screen, so on the comma four
+    that point sat about 300 px below the screen, where any sideways offset of the path (Camera Offset, the device
+    mount) is magnified. The car then sat to one side of the road it drives on, 25 px for a 10 cm offset.
+    """
     pts = model_renderer._path.projected_points
     if pts.size == 0 or len(pts) < 4:
       return None
-    return float((pts[0][0] + pts[-1][0]) / 2.0)
+    n = len(pts) // 2
+    left, right = pts[:n], pts[n:][::-1]  # the left edge near to far, then the right edge back from far to near
+    center_x = (left[:, 0] + right[:, 0]) / 2.0
+    center_y = (left[:, 1] + right[:, 1]) / 2.0
+    order = np.argsort(center_y)
+    return float(np.interp(row, center_y[order], center_x[order]))  # past either end: that end's center
 
   def render_foreground(self, rect: rl.Rectangle, model_renderer, cluster_top: float):
     self._ensure_loaded()
+    assert self._ego_tex is not None  # set by _ensure_loaded
 
     ego_w = self._ego_tex.width * self.EGO_CAR_PX
     ego_h = self._ego_tex.height * self.EGO_CAR_PX
-    ego_cx = self._ego_path_center_x(model_renderer)
+    ego_top = cluster_top - ego_h - self.EGO_CLUSTER_PAD
+    ego_cx = self._ego_path_center_x(model_renderer, ego_top + ego_h)
     if ego_cx is None:
       ego_cx = rect.x + rect.width / 2
-    ego_top = cluster_top - ego_h - self.EGO_CLUSTER_PAD
     max_lead_bottom = ego_top - self.LEAD_EGO_GAP
 
     # Ego car first so lead sprites always paint on top when close
@@ -244,14 +260,17 @@ class RadRacerTheme:
       leads = [radar_state.leadOne, radar_state.leadTwo]
       # Draw the farther lead first so the closer one overlaps it
       order = sorted(range(2), key=lambda i: -(leads[i].dRel if leads[i] and leads[i].present else 0.0))
+      lead_vehicles = model_renderer._lead_bars if self.LEAD_BARS else model_renderer._lead_vehicles
       for i in order:
         lead = leads[i]
-        lv = model_renderer._lead_vehicles[i] if i < len(model_renderer._lead_vehicles) else None
+        lv = lead_vehicles[i] if i < len(lead_vehicles) else None
         if not (lead and lead.present) or lv is None or lead.dRel > LEAD_MAX_DRAW_M:
           continue
-        if getattr(lv, "chevron", None):  # 3X: chevron tip x, chevron base y (screen coordinates)
-          cx, base_y = lv.chevron[1][0], lv.chevron[0][1]
-        elif len(getattr(lv, "bar", ())) and lv.d_filter.initialized:
+        if not self.LEAD_BARS:
+          if not lv.chevron:
+            continue
+          cx, base_y = lv.chevron[1][0], lv.chevron[0][1]  # 3X: chevron tip x, chevron base y (screen coordinates)
+        elif len(lv.bar) and lv.d_filter.initialized:
           # comma four: middle of the bar's far edge (corners 0 and 3), the lead's rear at road level;
           # the bar is relative to the rect, as upstream draws it. Upstream keeps a hidden lead's last
           # bar to fade it out; its distance filter is initialized only in frames that moved the bar.
@@ -262,6 +281,7 @@ class RadRacerTheme:
         base_y = min(float(base_y), max_lead_bottom)
         px = float(np.interp(lead.dRel, [5.0, 40.0, 100.0], self.LEAD_SPRITE_PX))
         tex = self._lead_tex[i]
+        assert tex is not None  # set by _ensure_loaded
         w, h = tex.width * px, tex.height * px
         src = rl.Rectangle(0, 0, tex.width, tex.height)
         dst = rl.Rectangle(cx - w / 2, base_y - h, w, h)

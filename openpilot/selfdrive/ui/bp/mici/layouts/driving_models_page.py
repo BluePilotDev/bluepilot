@@ -14,7 +14,7 @@ by driving_models_reader.ViewReader. Tapping the page opens the Models settings 
 """
 from collections.abc import Callable
 
-import pyray as rl
+import raylib_nb as rl
 
 from openpilot.selfdrive.ui.bp.lib import driving_models as dm
 from openpilot.selfdrive.ui.bp.lib.driving_models_draw import TONE_COLORS, draw_progress, draw_tile_frame, fit, tint
@@ -53,6 +53,17 @@ ARROW_COLOR = rl.Color(255, 255, 255, 90)
 PROGRESS_TRACK = rl.Color(255, 255, 255, 36)
 
 
+def keep_page_in_view(scroller, home: Widget, joined: bool) -> None:
+  """The page joins (or leaves) the main scroller's swipe order just right of home. With a page past it in view (the
+  parked camera preview), move the scroll by one page, so that page stays in view rather than this one taking its place
+  (or the one after it sliding off). Called as the scroller lays out, before it places its pages: their rects are
+  still where the last frame put them."""
+  if home.rect.x + home.rect.width / 2 >= scroller.rect.x:
+    return  # home in view: the page's slot is off to its right, out of view
+  panel = scroller.scroll_panel
+  panel.set_offset(panel.get_offset() + (-home.rect.width if joined else home.rect.width))
+
+
 def name_lines(font, name: str, width: float) -> tuple[int, list[str]]:
   """The model's name as drawn: (size, lines). One line at NAME_SIZE where it fits, else two at NAME_WRAP_SIZE, the
   second cut with an ellipsis. The name's date ("Name (November 04, 2026)") is left out: no room."""
@@ -73,12 +84,18 @@ class DrivingModelsPageMici(Widget):
     self._was_shown = False
     self._shown_frame: int | None = None
     self._hidden_callback: Callable[[], None] | None = None
+    self._order_callback: Callable[[bool], None] | None = None
     self.set_visible(self._shown)
 
   def set_hidden_callback(self, callback: Callable[[], None] | None) -> None:
     """Called when the page leaves the swipe order offroad while it is the page in view: the scroller would otherwise
     snap to the next page. Onroad the main layout scrolls where it wants."""
     self._hidden_callback = callback
+
+  def set_order_callback(self, callback: Callable[[bool], None] | None) -> None:
+    """Called with True when the page joins the swipe order, and with False when it leaves while another page is in
+    view: the main layout keeps the page in view where it is (keep_page_in_view)."""
+    self._order_callback = callback
 
   def _in_view(self) -> bool:
     """Is the page, where the scroller last put it, the one in its viewport?"""
@@ -95,8 +112,12 @@ class DrivingModelsPageMici(Widget):
       return self._was_shown
     self._shown_frame = ui_state.sm.frame
     shown = not ui_state.started and self._reader.big_in_play() and self._read()
-    if self._was_shown and not shown and not ui_state.started and self._in_view() and self._hidden_callback:
-      self._hidden_callback()
+    if shown != self._was_shown:
+      if not shown and self._in_view():
+        if not ui_state.started and self._hidden_callback:
+          self._hidden_callback()
+      elif self._order_callback:
+        self._order_callback(shown)
     self._was_shown = shown
     return shown
 
@@ -121,7 +142,7 @@ class DrivingModelsPageMici(Widget):
     """From the big model to the on-device one, which drives when the big one cannot."""
     x0, x1, head = x + 6, x + GAP - 6, 9
     rl.draw_line_ex(rl.Vector2(x0, cy), rl.Vector2(x1 - 2, cy), 3, ARROW_COLOR)
-    rl.draw_triangle(rl.Vector2(x1 - head, cy - head), rl.Vector2(x1 - head, cy + head), rl.Vector2(x1, cy), ARROW_COLOR)
+    rl.draw_triangle_fan([rl.Vector2(x1 - head, cy - head), rl.Vector2(x1 - head, cy + head), rl.Vector2(x1, cy)], 3, ARROW_COLOR)
 
   @staticmethod
   def _chip(text: str, tone: rl.Color, x: float, y: float, max_w: float, outline: bool = False,

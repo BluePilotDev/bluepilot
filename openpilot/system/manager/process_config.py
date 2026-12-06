@@ -111,7 +111,7 @@ def and_(*fns):
   return lambda *args: operator.and_(*(fn(*args) for fn in fns))
 
 procs = [
-  DaemonProcess("manage_athenad", "openpilot.system.athena.manage_athenad", "AthenadPid"),
+  DaemonProcess("manage_athenad", "openpilot.system.athena.manage_athenad", "AthenadPid", always_run),
 
   NativeProcess("loggerd", "openpilot/system/loggerd", ["./loggerd"], logging),
   NativeProcess("encoderd", "openpilot/system/loggerd", ["./encoderd"], only_onroad),
@@ -155,19 +155,17 @@ procs = [
   PythonProcess("lateral_maneuversd", "openpilot.tools.lateral_maneuvers.lateral_maneuversd", lat_maneuver),
   PythonProcess("radard", "openpilot.selfdrive.controls.radard", only_onroad),
   PythonProcess("hardwared", "openpilot.system.hardware.hardwared", always_run),
-  PythonProcess("modem", "openpilot.common.hardware.comma.modem", always_run, enabled=COMMA_HARDWARE),
   PythonProcess("tombstoned", "openpilot.system.tombstoned", always_run, enabled=not PC),
   PythonProcess("updated", "openpilot.system.updated.updated", only_offroad, enabled=not PC),
   PythonProcess("uploader", "openpilot.system.loggerd.uploader", uploader_ready),
   PythonProcess("statsd", "openpilot.sunnypilot.system.statsd", always_run),
 
   # debug procs
-  NativeProcess("bridge", "openpilot/cereal/messaging", ["./bridge"], notcar),
   PythonProcess("webrtcd", "openpilot.system.webrtc.webrtcd", or_(livestream, notcar)),
   PythonProcess("joystick", "openpilot.tools.joystick.joystick_control", and_(joystick, iscar)),
 
   # sunnylink <3
-  DaemonProcess("manage_sunnylinkd", "openpilot.sunnypilot.sunnylink.athena.manage_sunnylinkd", "SunnylinkdPid"),
+  DaemonProcess("manage_sunnylinkd", "openpilot.sunnypilot.sunnylink.athena.manage_sunnylinkd", "SunnylinkdPid", always_run),
   PythonProcess("sunnylink_registration_manager", "openpilot.sunnypilot.sunnylink.registration_manager", sunnylink_need_register_shim),
   PythonProcess("statsd_sp", "openpilot.sunnypilot.sunnylink.statsd", and_(always_run, sunnylink_ready_shim)),
 ]
@@ -207,6 +205,21 @@ if is_bluepilot():
   procs += [
     RestartingPythonProcess(jetlink_adapter.OWNER, jetlink_adapter.__name__, jetlink_adapter.should_run),
   ]
+  # BluePilot: poll Jetson host health offroad while a JetLink status screen requests it
+  from openpilot.bluepilot.system.jetson import stats as jetson_stats
+  procs += [
+    PythonProcess(jetson_stats.PROCESS, "openpilot.bluepilot.system.jetson.stats_poller", jetson_stats.should_run),
+  ]
+  # BluePilot: publish downloaded map roads for the rendered driving view when enabled
+  from openpilot.bluepilot.selfdrive.map_ahead import gate as map_ahead_gate
+  procs += [
+    RestartingPythonProcess(map_ahead_gate.PROCESS, "openpilot.bluepilot.selfdrive.map_ahead.map_aheadd",
+                            map_ahead_gate.should_run),
+  ]
+
+  # BluePilot: keep updated's manager entry and conditions while publishing BluePilot progress and history.
+  from openpilot.bluepilot.system.updated import process as bp_updated
+  procs = bp_updated.replace(procs)
   # End BluePilot
 
 if os.path.exists("../../sunnypilot/sunnylink/uploader.py"):

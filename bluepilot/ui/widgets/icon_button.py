@@ -3,7 +3,7 @@ BluePilot Icon Button Widget
 Reusable button component with icon and optional label
 """
 
-import pyray as rl
+import raylib_nb as rl
 from collections.abc import Callable
 from openpilot.system.ui.lib.application import gui_app, FontWeight, MousePos
 from openpilot.system.ui.lib.text_measure import measure_text_cached
@@ -17,7 +17,7 @@ class IconButton(Widget):
   A button with an icon, styled to match BluePilot sidebar.
   """
 
-  def __init__(self, icon_path: str = None, size: int = None):
+  def __init__(self, icon_path: str | None = None, size: int | None = None):
     super().__init__()
     self._icon_path = icon_path
     self._icon_texture = None
@@ -49,11 +49,9 @@ class IconButton(Widget):
     """Set icon scale factor"""
     self._scale = scale
 
-  def _handle_mouse_release(self, mouse_pos: MousePos) -> bool:
+  def _handle_mouse_release(self, mouse_pos: MousePos) -> None:
     if self._on_click and self.enabled:
       self._on_click()
-      return True
-    return False
 
   def _render(self, rect: rl.Rectangle) -> None:
     # Determine colors based on state
@@ -100,11 +98,9 @@ class InfoButton(Widget):
   def set_on_click(self, callback: Callable):
     self._on_click = callback
 
-  def _handle_mouse_release(self, mouse_pos: MousePos) -> bool:
+  def _handle_mouse_release(self, mouse_pos: MousePos) -> None:
     if self._on_click and self.enabled:
       self._on_click()
-      return True
-    return False
 
   def _render(self, rect: rl.Rectangle) -> None:
     bg_color = BPColors.BUTTON_BG_PRESSED if self.is_pressed else BPColors.BUTTON_BG

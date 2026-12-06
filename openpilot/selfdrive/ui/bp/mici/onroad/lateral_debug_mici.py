@@ -8,7 +8,7 @@ Navigation: pushed via gui_app.push_widget(). Tap anywhere on screen to pop back
 The main layout's standstill/timeout transitions also pop this widget automatically.
 """
 import time
-import pyray as rl
+import raylib_nb as rl
 from openpilot.system.ui.widgets import Widget
 from openpilot.system.ui.lib.application import gui_app, FontWeight
 from openpilot.selfdrive.ui.ui_state import device, ui_state
@@ -93,7 +93,7 @@ class LateralDebugMici(Widget):
       pass
 
   def _handle_mouse_release(self, mouse_pos):
-    if rl.check_collision_point_rec(mouse_pos, self._adjuster_rect):
+    if rl.check_collision_point_rec(rl.Vector2(mouse_pos.x, mouse_pos.y), self._adjuster_rect):
       return
     self._back_callback()
 

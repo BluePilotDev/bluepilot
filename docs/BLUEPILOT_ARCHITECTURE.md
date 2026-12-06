@@ -1,7 +1,7 @@
 # How BluePilot is put together
 
 A map of BluePilot's own code for someone opening the repo for the first time. The rules for changing it (which repo,
-which branch, what CI checks) are in [AGENTS.md](../AGENTS.md); this page explains what is where and why.
+which branch, what CI checks) are in [Contributing](CONTRIBUTING.md); this page explains what is where and why.
 
 ## Three layers
 
@@ -39,6 +39,9 @@ arrive here as git submodules under `opendbc_repo/`.
 | Ford car code (CAN messages, speed control, cluster, hybrid data) | [ford-op/opendbc](https://github.com/ford-op/opendbc), branch `bp-full` |
 | sunnypilot plus Ford steering only, no BluePilot UI | [ford-op/bp-sunnypilot](https://github.com/ford-op/bp-sunnypilot) |
 | Everything else: UI, portal, settings, sounds, crash reporting | this repo, branch `bp-dev` |
+
+[How code reaches each branch](CONTRIBUTING.md#how-code-reaches-each-branch) shows how upstream changes move through
+these repos and which sync job moves each one.
 
 ## Where BluePilot's code lives in this repo
 
@@ -100,8 +103,18 @@ They are defined in `openpilot/cereal/custom.capnp` and registered in `openpilot
 ## Processes
 
 BluePilot adds processes at the end of `openpilot/system/manager/process_config.py` rather than replacing upstream's:
-`bp_portal` and `bp_route_preprocessor`. The one exception is `soundd`, where BluePilot runs a subclass
-(`openpilot/selfdrive/ui/bp/soundd_bp.py`) for custom sounds.
+`bp_portal` and `bp_route_preprocessor`. Two exceptions: `soundd`, where BluePilot runs a subclass
+(`openpilot/selfdrive/ui/bp/soundd_bp.py`) for custom sounds, and `updated`.
+
+**The updater.** The `updated` entry runs `bluepilot/system/updated/updated_bp.py`, which swaps a few names in
+upstream's `openpilot/system/updated/updated.py` and then calls its `main()`, so upstream's update logic runs
+unchanged. The wrapper writes what the updater is doing (phase, progress, the last check against origin, the last
+failure) to `BPUpdaterStatus` and a short history to `BPUpdaterHistory`; it stops a leftover updater that holds the
+update lock, and keeps a build that is ahead of origin rather than replacing it with origin's older commit. The
+manager starts it again if it dies. `test_updated_contract.py` beside it fails when upstream renames or reshapes
+what the wrapper depends on. The comma 3X's Software panel (`openpilot/selfdrive/ui/bp/layouts/settings/software_bp.py`),
+the comma four's (`openpilot/selfdrive/ui/bp/mici/layouts/settings/software_mici.py`) and the home's Software card all
+show it through `openpilot/selfdrive/ui/bp/lib/updater_view.py`.
 
 ## The portal
 
@@ -131,5 +144,6 @@ drives, changing settings and reading logs. It is off until turned on in setting
 | A portal API | `bluepilot/backend/bp_portal.py` and the folder for that area |
 | A new log field | `openpilot/cereal/custom.capnp`, `bluepilot/selfdrive/car/bp_card_publisher.py` |
 | A new process | `openpilot/system/manager/process_config.py` (BluePilot block at the end) |
+| What the updater does or shows | `bluepilot/system/updated/`, then `openpilot/selfdrive/ui/bp/lib/updater_view.py` |
 | How the Ford steers | not here: [bluepilot-lateral](https://github.com/BluePilotDev/bluepilot-lateral) |
 | Ford speed control, cruise buttons, cluster | not here: [ford-op/opendbc](https://github.com/ford-op/opendbc) `bp-full` |

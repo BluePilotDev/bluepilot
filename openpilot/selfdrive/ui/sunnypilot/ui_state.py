@@ -4,17 +4,25 @@ Copyright (c) 2021-, Haibin Wen, sunnypilot, and a number of other contributors.
 This file is part of sunnypilot and is licensed under the MIT License.
 See the LICENSE.md file in the root directory for more details.
 """
+from collections.abc import Callable
 from enum import Enum
 
 from openpilot.cereal import messaging, log, custom
 from opendbc.car.structs import car
 from opendbc.sunnypilot.car.interfaces import has_bsm
+from openpilot.common.bluepilot import is_bluepilot
 from openpilot.common.params import Params
 from openpilot.selfdrive.ui.sunnypilot.layouts.settings.display import OnroadBrightness
 from openpilot.sunnypilot.models.helpers import ACTIVE_BUNDLE_KEYS, get_active_source
 from openpilot.sunnypilot.sunnylink.sunnylink_state import SunnylinkState
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.system.ui.sunnypilot.widgets.screen_saver import ScreenSaverSP
+
+# BluePilot: skip an unreadable vehicle cache left by another fork.
+if is_bluepilot():
+  from bluepilot.selfdrive.car.cached_car_params import read_cached_params
+# End BluePilot
+
 
 OpenpilotState = log.SelfdriveState.OpenpilotState
 MADSState = custom.ModularAssistiveDrivingSystem.ModularAssistiveDrivingSystemState
@@ -29,6 +37,13 @@ class OnroadTimerStatus(Enum):
 
 
 class UIStateSP:
+  CP: "car.CarParams | None"
+  has_longitudinal_control: bool
+  chestnut_present: bool
+  chestnut_active: bool | None
+  chestnut_loading: bool
+  is_offroad: Callable[[], bool]
+
   def __init__(self):
     self.params = Params()
     self.CP_SP: custom.CarParamsSP | None = None
@@ -75,7 +90,7 @@ class UIStateSP:
       self.sunnylink_state.stop()
 
   def onroad_brightness_handle_alerts(self, _ui_state, alert):
-    if _ui_state.sm.recv_frame["carState"] < _ui_state.started_frame:
+    if not _ui_state.received_since_started("carState"):
       return
 
     has_alert = _ui_state.started and self.onroad_brightness != OnroadBrightness.AUTO and alert is not None
@@ -159,8 +174,15 @@ class UIStateSP:
   def update_params(self) -> None:
     CP_SP_bytes = self.params.get("CarParamsSPPersistent")
     if CP_SP_bytes is not None:
-      self.CP_SP = messaging.log_from_bytes(CP_SP_bytes, custom.CarParamsSP)
-      self.has_icbm = self.CP_SP.intelligentCruiseButtonManagementAvailable and self.params.get_bool("IntelligentCruiseButtonManagement")
+      # BluePilot: keep the last readable sunnypilot parameters when the cache is invalid.
+      if is_bluepilot():
+        CP_SP = read_cached_params(CP_SP_bytes, custom.CarParamsSP, "CarParamsSPPersistent")
+      else:
+        CP_SP = messaging.log_from_bytes(CP_SP_bytes, custom.CarParamsSP)
+      if CP_SP is not None:
+        self.CP_SP = CP_SP
+        self.has_icbm = self.CP_SP.intelligentCruiseButtonManagementAvailable and self.params.get_bool("IntelligentCruiseButtonManagement")
+      # End BluePilot
 
     self._enforce_constraints()
     source = get_active_source(chestnut=self.chestnut_present, chestnut_active=self.chestnut_active,
@@ -254,7 +276,7 @@ class DeviceSP:
   def __init__(self):
     self._blocked_by_screensaver: bool = False
 
-  def _set_awake(self, on: bool, _ui_state=None):
+  def _set_awake(self, on: bool, _ui_state):
     self._blocked_by_screensaver = False
 
     if not on and _ui_state.screensaver_enabled:
@@ -279,13 +301,18 @@ class DeviceSP:
     self._blocked_by_screensaver = False
 
   @staticmethod
-  def set_onroad_brightness(_ui_state, awake: bool, cur_brightness: float) -> float:
+  def set_onroad_brightness(_ui_state, awake: bool, cur_brightness: float, auto_floor: float, backlight_min: float) -> float:
+    """The onroad brightness setting applied to the auto brightness. auto_floor is upstream's own lowest
+    auto level: an alert never shows darker than that, whatever the setting or the timer."""
     if not awake or not _ui_state.started:
       return cur_brightness
 
+    if _ui_state.sm['selfdriveState'].alertSize != log.SelfdriveState.AlertSize.none:
+      return max(auto_floor, cur_brightness)
+
     if _ui_state.onroad_brightness_timer != 0:
       if _ui_state.onroad_brightness == OnroadBrightness.AUTO_DARK:
-        return max(30.0, cur_brightness)
+        return max(backlight_min, cur_brightness)
       return cur_brightness
 
     # 0: Auto (Default), 1: Auto (Dark), 2: Screen Off
@@ -300,7 +327,19 @@ class DeviceSP:
     return float((_ui_state.onroad_brightness - 2) * 5)
 
   @staticmethod
-  def set_min_onroad_brightness(_ui_state, min_brightness: int) -> int:
+  def backlight_and_dim(brightness: float, backlight_min: float, dims: bool) -> tuple[int, float]:
+    """(backlight, UI dim) for a brightness. Where upstream dims the UI below the backlight's floor (mici,
+    whose panel can't show a lower backlight), sunnypilot's darker settings do the same. Elsewhere (tizi,
+    which upstream never dims) they drive the backlight itself, without drawing a full-screen overlay every
+    frame. 0 is screen off: the backlight off, nothing to dim."""
+    if brightness <= 0:
+      return 0, 0.0
+    if dims:
+      return round(max(brightness, backlight_min)), max(0.0, 1 - brightness / backlight_min)
+    return round(brightness), 0.0
+
+  @staticmethod
+  def set_min_onroad_brightness(_ui_state, min_brightness: float) -> float:
     if _ui_state.onroad_brightness == OnroadBrightness.AUTO_DARK:
       min_brightness = 10
 

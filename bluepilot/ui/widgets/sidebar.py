@@ -11,21 +11,21 @@ State Management:
 import subprocess
 import threading
 import time
-import pyray as rl
+import raylib_nb as rl
 from collections.abc import Callable
 from openpilot.cereal import log
 from openpilot.common.params import Params
 from openpilot.selfdrive.ui.ui_state import ui_state, ChestnutState
 from openpilot.selfdrive.ui.sunnypilot.layouts.sidebar import SidebarSP
 from openpilot.common.hardware import PC
-from openpilot.system.ui.lib.application import gui_app
+from openpilot.selfdrive.ui.bp.lib.bp_icon import BP_ICON
 from openpilot.system.ui.widgets import Widget
 from bluepilot.ui.lib.colors import BPColors
 from bluepilot.ui.lib.constants import BPConstants, get_carrier_name
 from bluepilot.ui.widgets.metric_card import MetricCard, MetricData
 from bluepilot.ui.widgets.network_card import NetworkCard
 from bluepilot.ui.widgets.icon_button import IconButton, InfoButton, FanWidget
-from bluepilot.ui.widgets.recent_changes import RecentChangesDialog, _read_bp_version
+from bluepilot.ui.widgets.recent_changes import show_recent_changes
 
 
 ThermalStatus = log.DeviceState.ThermalStatus
@@ -41,9 +41,21 @@ NETWORK_TYPES = {
   NetworkType.ethernet: "Ethernet",
 }
 
+
+def active_ssid(nmcli_terse: str) -> str:
+  """The SSID on the line marked active in `nmcli -t -f active,ssid dev wifi list` output, or "". Terse mode escapes
+  ':' and '\\' in values with a backslash."""
+  for line in nmcli_terse.splitlines():
+    active, sep, ssid = line.partition(":")
+    if sep and active == "yes" and ssid:
+      return ssid.replace("\\:", ":").replace("\\\\", "\\")
+  return ""
+
+
 # Update intervals (in frames at 20Hz UI rate)
 METRICS_UPDATE_INTERVAL = 20  # ~1 second
 PARAMS_UPDATE_INTERVAL = 40   # ~2 seconds
+BIG_MODEL_CHECK_S = 1.0
 
 
 class SidebarBP(Widget):
@@ -53,7 +65,7 @@ class SidebarBP(Widget):
   - CPU, GPU, Memory metric cards (compact layout)
   - Vehicle, Connect, SunnyLink metric cards (standard layout)
   - Animated fan icon
-  - Settings, Flag/Home, Info, BluePilot settings shortcut, Debug buttons
+  - Settings, Flag/Home, Info, BluePilot and Big Model settings shortcuts, Debug buttons
   """
 
   def __init__(self):
@@ -93,6 +105,7 @@ class SidebarBP(Widget):
     self._on_info_click: Callable | None = None
     self._on_debug_click: Callable | None = None
     self._on_bluepilot_click: Callable | None = None
+    self._on_big_model_click: Callable | None = None
     self._on_network_click: Callable | None = None
     self._open_settings_callback: Callable | None = None  # For compatibility
 
@@ -127,9 +140,16 @@ class SidebarBP(Widget):
     self._debug_btn.set_scale(0.65)
 
     # Shortcut straight to the BluePilot settings panel (same wheel icon as its settings nav entry)
-    self._bluepilot_btn = IconButton("icons/chffr_wheel.png")
+    self._bluepilot_btn = IconButton(BP_ICON)
     self._bluepilot_btn.set_on_click(self._handle_bluepilot_click)
-    self._bluepilot_btn.set_scale(0.55)
+    self._bluepilot_btn.set_scale(0.65)
+
+    # Shortcut to the Big Model panel (JetLink, chestnut), above the BluePilot one, with its settings nav icon
+    self._big_model_btn = IconButton("../../../bluepilot/assets/offroad/icon_big_model.png")
+    self._big_model_btn.set_on_click(self._handle_big_model_click)
+    self._big_model_btn.set_scale(0.7)
+    self._big_model_shown = False
+    self._big_model_at = -float('inf')
 
     # Fan widget - rotates continuously based on fan speed
     self._fan_widget = FanWidget()
@@ -153,7 +173,7 @@ class SidebarBP(Widget):
     """Compatibility property for main.py"""
     return self._is_visible
 
-  def set_visible(self, visible: bool):
+  def set_visible(self, visible: bool):  # ty: ignore[incompatible-method-override]  # main.py passes only a bool
     """Compatibility method for main.py"""
     self._is_visible = visible
     if visible:
@@ -161,10 +181,10 @@ class SidebarBP(Widget):
     else:
       self.hide_event()
 
-  def set_callbacks(self, on_settings: Callable = None, on_flag: Callable = None,
-                    on_info: Callable = None, on_debug: Callable = None,
-                    on_network: Callable = None, open_settings: Callable = None,
-                    on_bluepilot: Callable = None):
+  def set_callbacks(self, on_settings: Callable | None = None, on_flag: Callable | None = None,
+                    on_info: Callable | None = None, on_debug: Callable | None = None,
+                    on_network: Callable | None = None, open_settings: Callable | None = None,
+                    on_bluepilot: Callable | None = None, on_big_model: Callable | None = None):
     """Set button callbacks - supports both old and new API"""
     self._on_settings_click = on_settings
     self._on_flag_click = on_flag
@@ -172,6 +192,7 @@ class SidebarBP(Widget):
     self._on_debug_click = on_debug
     self._on_network_click = on_network
     self._on_bluepilot_click = on_bluepilot
+    self._on_big_model_click = on_big_model
     self._open_settings_callback = open_settings
 
   def _handle_settings_click(self):
@@ -188,17 +209,7 @@ class SidebarBP(Widget):
     if self._on_info_click:
       self._on_info_click()
     else:
-      self._show_recent_changes()
-
-  def _show_recent_changes(self):
-    """Show the recent changes dialog."""
-    bp_version = _read_bp_version()
-    if bp_version:
-      params = Params()
-      def _on_dismiss(_result=None):
-        params.put("BPLastSeenVersion", bp_version)
-      dialog = RecentChangesDialog(bp_version, dismiss_callback=_on_dismiss)
-      gui_app.push_widget(dialog)
+      show_recent_changes()
 
   def _handle_debug_click(self):
     if self._on_debug_click:
@@ -207,6 +218,10 @@ class SidebarBP(Widget):
   def _handle_bluepilot_click(self):
     if self._on_bluepilot_click:
       self._on_bluepilot_click()
+
+  def _handle_big_model_click(self):
+    if self._on_big_model_click:
+      self._on_big_model_click()
 
   def _handle_network_click(self):
     if self._on_network_click:
@@ -240,8 +255,26 @@ class SidebarBP(Widget):
       self._params_counter = 0
       self._update_sunnylink_status()
 
+    now = time.monotonic()
+    if now - self._big_model_at >= BIG_MODEL_CHECK_S:
+      self._big_model_at = now
+      self._big_model_shown = self._big_model_in_play()
+
     # Update metric cards with current values
     self._update_metric_cards()
+
+  @staticmethod
+  def _big_model_in_play() -> bool:
+    """Is there a big model to show: a chestnut on the port, or JetLink on, a host on its port or JetLink unable to run
+    (jetlink_status.shown)? JetLink's status is a few file reads, so this runs once a second, not per frame."""
+    if ui_state.chestnut_state != ChestnutState.DISCONNECTED:
+      return True
+    try:
+      from openpilot.bluepilot import jetlink_adapter
+      from openpilot.selfdrive.ui.bp.lib import jetlink_status
+      return jetlink_status.shown(jetlink_adapter.status())
+    except Exception:
+      return False
 
   def _update_network_status(self, device_state):
     """Update network type and strength"""
@@ -287,14 +320,14 @@ class SidebarBP(Widget):
     return self._wifi_ssid_cache
 
   def _fetch_wifi_ssid(self):
-    """Background fetch of connected WiFi SSID via iwgetid"""
+    """Background fetch of the connected WiFi SSID from NetworkManager (AGNOS 20.6 dropped iwgetid)."""
     if PC:
       self._wifi_ssid_fetching = False
       return
     try:
-      result = subprocess.check_output(["iwgetid", "-r"], encoding='utf-8', timeout=3).strip()
-      if result:
-        self._wifi_ssid_cache = result
+      out = subprocess.check_output(["nmcli", "-t", "-f", "active,ssid", "dev", "wifi", "list", "--rescan", "no"],
+                                    encoding='utf-8', timeout=3)
+      self._wifi_ssid_cache = active_ssid(out)
     except Exception:
       pass
     finally:
@@ -537,6 +570,11 @@ class SidebarBP(Widget):
     # BluePilot settings shortcut, always visible, directly under the onroad debug button's slot
     if self._on_bluepilot_click is not None:
       self._bluepilot_btn.render(rl.Rectangle(self._btn_x, bottom_y, btn_size, btn_size))
+      bottom_y -= btn_size + btn_spacing
+
+    # Big Model shortcut while a chestnut or a JetLink host is in play
+    if self._on_big_model_click is not None and self._big_model_shown:
+      self._big_model_btn.render(rl.Rectangle(self._btn_x, bottom_y, btn_size, btn_size))
       bottom_y -= btn_size + btn_spacing
 
     # Debug only when onroad

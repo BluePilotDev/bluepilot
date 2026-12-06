@@ -524,6 +524,35 @@ struct GpsLocationSP @0xcb9fd56c7057593a {
 struct ModelDataV2BP @0xc2243c65e0340384 {
   acceleratorState @0 :AcceleratorState;  # jetlink.openpilot STATES; none with the link off or no usable JetLink
   handovers @1 :UInt32;  # swaps and hand-backs since this modeld started: each step is a change of driving model
+  # while the big model drives (valid false otherwise): the host's health from its last answer that carried it, about
+  # once a second, and the link's numbers for the last frame
+  host @2 :HostTelemetry;
+  link @3 :LinkStats;
+
+  # JetLink's server telemetry (a Jetson's TegraTelemetry); a field the host does not send stays 0
+  struct HostTelemetry {
+    valid @0 :Bool;
+    tempC @1 :Float32;         # junction (tj) or GPU zone
+    memoryTempC @2 :Float32;   # SoC or CPU zone
+    powerW @3 :Float32;        # the board's input
+    powerLimitW @4 :Float32;   # the power mode's budget
+    supplyMv @5 :UInt32;
+    supplyMa @6 :UInt32;
+    gpuLoadPct @7 :UInt8;
+    gpuClockMhz @8 :UInt32;
+    fanRpm @9 :UInt32;
+  }
+
+  # the frame as the server timed it, and the link's counts since the big model took over
+  struct LinkStats {
+    valid @0 :Bool;
+    serverGpuMs @1 :Float32;
+    serverQueueMs @2 :Float32;
+    serverTotalMs @3 :Float32;  # excludes USB
+    heldFrames @4 :UInt32;      # late replies: the previous output published again
+    overFrames @5 :UInt32;      # frames past the 50 ms budget
+    framesLost @6 :UInt32;      # frames sent and never answered
+  }
 
   # zoompilot's ModelDataV2ZP.AcceleratorState ordinals, so one reader serves both forks' logs
   enum AcceleratorState {
@@ -603,7 +632,7 @@ struct ControllerStateBP @0xcd96dafb67a082d0 {
   bmsRainbowLaneLines @16 :Bool;  # BPRainbowLines
   bmsShowBlindspotOverlay @17 :Bool;  # ShowBlindspotOverlay
   bmsShowBrakeStatus @18 :Bool;  # ShowBrakeStatus
-  bmsShowConfidenceBall @19 :Bool;  # BPShowConfidenceBall (TICI only)
+  bmsShowConfidenceBall @19 :Bool;  # BPShowConfidenceBall (both devices)
   bmsAnimateSteeringWheel @20 :Bool;  # BPAnimateSteeringWheel
   bmsWheelIconStyle @21 :UInt8;  # BPSteeringWheelIconStyle: 0=Comma 4, 1=Comma 3x
   bmsShowRadarLeadOverlay @22 :Bool;  # FordPrefShowRadarLeadOverlay
@@ -666,6 +695,7 @@ struct CarStateBP @0xb057204d7deadf3f {
   hybridBattery @1 :HybridBattery;
   brakeLightStatus @2 :BrakeLightStatus;
   gps @3 :Gps;
+  parkAid @4 :ParkAid;
 
   # Ford APIM GPS; ubloxd's fallback when the u-blox has no fix
   struct Gps {
@@ -710,6 +740,19 @@ struct CarStateBP @0xb057204d7deadf3f {
     dataAvailable @0 :Bool;
     brakeLightsOn @1 :Bool;
   }
+
+  # Ford park aid (camera bus ParkAid_Aud_Warn_Stat/Stat2). Each zone is a step, not a distance: 15 clear,
+  # lower closer, 0 off. Zones run left to right as seen from the driver's seat: corner, center, center, corner.
+  struct ParkAid {
+    dataAvailable @0 :Bool;     # both park aid frames arrived in the last second
+    frontStatus @1 :UInt8;      # the module's: 0 disabled, 1 enabled, 3 faulted
+    rearStatus @2 :UInt8;
+    frontZones @3 :List(UInt8);
+    rearZones @4 :List(UInt8);
+    frontChime @5 :UInt8;       # the chime step the module asks for, 0 none
+    rearChime @6 :UInt8;
+    fault @7 :UInt8;            # PrkAid_D_Falt: 0 no fault
+  }
 }
 
 struct CustomReserved15 @0xbd443b539493bc68 {
@@ -724,5 +767,41 @@ struct CustomReserved17 @0xa30662f84033036c {
 struct CustomReserved18 @0xc86a3d38d13eb3ef {
 }
 
-struct CustomReserved19 @0xa4f1eb3323f5f582 {
+# BluePilot: the roads that leave yours ahead, from mapd's downloaded map tiles, for the comma 3X scenic road
+# (claims the CustomReserved19 slot). bluepilot/selfdrive/map_ahead/map_aheadd.py fills it, only while the scenic
+# road and its map roads setting are on
+struct MapAheadBP @0xa4f1eb3323f5f582 {
+  status @0 :Status;
+  roadLanes @1 :UInt8;         # the lane count tagged on your road; 0: not tagged
+  roadOneWay @2 :Bool;
+  matchOffset @3 :Float32;     # m from the GPS fix to your road's centerline
+  sideRoads @4 :List(SideRoad);  # nearest first
+  # your road's center line ahead, as the side roads follow it (to LOOK_AHEAD, onto the straightest road where it
+  # ends): points in m along and to the right of your road's heading where you are, from the matched point (0, 0)
+  aheadAlong @5 :List(Float32);
+  aheadRight @6 :List(Float32);
+
+  enum Status {
+    noMaps @0;    # no downloaded maps on the device
+    noFix @1;     # no GPS fix
+    noTile @2;    # no map tile for where you are, or it could not be read
+    noRoad @3;    # no mapped road that runs the way you are going
+    matched @4;
+  }
+
+  struct SideRoad {
+    distance @0 :Float32;   # m ahead along your road, as of the fix
+    angleDeg @1 :Float32;   # from your heading there, positive to the right
+    lanes @2 :UInt8;        # 0: not tagged
+    oneWay @3 :Bool;
+    named @4 :Bool;
+    ramp @5 :Bool;          # looks like a ramp: one-way, unnamed, leaving at a shallow angle (the map has no road types)
+    id @6 :UInt32;          # this road: its first node past the junction, stable while the same tile is loaded
+    # its shape from the junction: points in m along and to the right of your heading there, starting at 0, 0
+    shapeAlong @7 :List(Float32);
+    shapeRight @8 :List(Float32);
+    # the roundabout where your road ahead ends (the end of aheadAlong/aheadRight), or a road off it: listed at that
+    # distance, its shape starting where it leaves the ring
+    roundabout @9 :Bool;
+  }
 }

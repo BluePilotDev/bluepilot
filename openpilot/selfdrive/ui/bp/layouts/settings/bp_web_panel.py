@@ -1,4 +1,4 @@
-import pyray as rl
+import raylib_nb as rl
 import subprocess
 import threading
 import json
@@ -11,6 +11,7 @@ from openpilot.system.ui.lib.application import FontWeight, MousePos
 from openpilot.system.ui.widgets.label import gui_label
 from openpilot.system.ui.widgets.scroller_tici import Scroller
 from openpilot.system.ui.widgets.list_view import toggle_item
+from openpilot.selfdrive.ui.bp.lib.bp_icon import bp_list_icon
 from openpilot.system.ui.lib.multilang import tr
 from openpilot.selfdrive.ui.ui_state import ui_state
 
@@ -308,7 +309,7 @@ class _StatsSection(Widget):
   def _handle_mouse_release(self, mouse_pos: MousePos):
     if self._loading or not self._params.get_bool("EnableWebRoutesServer"):
       return
-    if rl.check_collision_point_rec(mouse_pos, self._get_btn_rect()):
+    if rl.check_collision_point_rec(rl.Vector2(mouse_pos.x, mouse_pos.y), self._get_btn_rect()):
       self.refresh_stats()
 
 
@@ -329,6 +330,7 @@ class BPWebPanel(Widget):
       lambda: tr("Enable the web server for viewing logs and videos over WiFi."),
       initial_state=self._params.get_bool("EnableWebRoutesServer"),
       callback=self._on_toggle,
+      icon=bp_list_icon("web_server"),
     )
 
     # QR code & URL display section

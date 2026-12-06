@@ -11,7 +11,7 @@ Clickable to open the Models settings panel.
 
 import re
 
-import pyray as rl
+import raylib_nb as rl
 
 from openpilot.selfdrive.ui.bp.lib import driving_models
 from openpilot.selfdrive.ui.bp.lib.driving_models_draw import TONE_COLORS, draw_progress, draw_tile_frame, fit, tint
@@ -60,7 +60,7 @@ CONNECTOR_H = 76
 COMPACT_GAP = 20
 LINK_TEXT = "Falls back to"
 NO_BIG_TITLE = "No big model"
-NO_BIG_HINT = "Turn on JetLink in BluePilot settings to add one."
+NO_BIG_HINT = "Add one in Settings > Big Model."
 
 
 def _split_name(name: str) -> tuple[str, str]:
@@ -88,7 +88,7 @@ class ModelInfoWidget(Widget):
 
   def _render(self, rect: rl.Rectangle):
     rl.draw_rectangle_rounded(rect, 0.04, 10, CARD_BG)
-    rl.draw_rectangle_rounded_lines(rect, 0.04, 10, CARD_BORDER)
+    rl.draw_rectangle_rounded_lines_ex(rect, 0.04, 10, 1, CARD_BORDER)
 
     x, w = rect.x + PAD, rect.width - 2 * PAD
     top = self._draw_header(x, rect.y + PAD, w)
@@ -130,8 +130,8 @@ class ModelInfoWidget(Widget):
     if draw:
       lx = x + 44
       rl.draw_line_ex(rl.Vector2(lx, y + 6), rl.Vector2(lx, y + CONNECTOR_H - 18), 4, LINE_COLOR)
-      rl.draw_triangle(rl.Vector2(lx - 12, y + CONNECTOR_H - 20), rl.Vector2(lx, y + CONNECTOR_H - 6),
-                       rl.Vector2(lx + 12, y + CONNECTOR_H - 20), LINE_COLOR)
+      rl.draw_triangle_fan([rl.Vector2(lx - 12, y + CONNECTOR_H - 20), rl.Vector2(lx, y + CONNECTOR_H - 6),
+                            rl.Vector2(lx + 12, y + CONNECTOR_H - 20)], 3, LINE_COLOR)
       font = gui_app.font(FontWeight.NORMAL)
       size = measure_text_cached(font, LINK_TEXT, NOTE_SIZE)
       rl.draw_text_ex(font, LINK_TEXT, rl.Vector2(lx + 32, y + (CONNECTOR_H - size.y) / 2), NOTE_SIZE, 0, DIM_COLOR)

@@ -25,6 +25,64 @@ env:
   GIT_CONFIG_VALUE_0: openpilot/selfdrive/modeld/models/big_driving_tinygrad.pkl
 
 jobs:
+  bluepilot_pr_scope:
+    # Only the two optional jobs consume these outputs.
+    name: Classify BluePilot PR files
+    if: github.repository == 'BluePilotDev/bluepilot' && github.event_name == 'pull_request'
+    runs-on: ubuntu-slim
+    timeout-minutes: 2
+    permissions:
+      pull-requests: read
+    outputs:
+      macos: ${{ steps.files.outputs.macos }}
+      docs_only: ${{ steps.files.outputs.docs_only }}
+    steps:
+    - uses: actions/github-script@v9
+      id: files
+      with:
+        script: |
+          const keepOptionalJobs = () => core.warning("Could not verify the PR file list. Running the optional jobs.");
+          const pr = context.payload.pull_request;
+          if (!pr) {
+            return keepOptionalJobs();
+          }
+          const params = { ...context.repo, pull_number: pr.number };
+          const matchesEvent = pull => pull.head.sha === pr.head.sha && pull.base.sha === pr.base.sha;
+
+          let files;
+          try {
+            const { data: before } = await github.rest.pulls.get(params);
+            // GitHub's PR files endpoint returns at most 3,000 files.
+            if (!matchesEvent(before) || !Number.isInteger(before.changed_files) ||
+                before.changed_files < 1 || before.changed_files > 3000) {
+              return keepOptionalJobs();
+            }
+            files = await github.paginate(github.rest.pulls.listFiles, { ...params, per_page: 100 });
+            const { data: after } = await github.rest.pulls.get(params);
+            if (!matchesEvent(after) || before.changed_files !== files.length || after.changed_files !== files.length) {
+              return keepOptionalJobs();
+            }
+          } catch {
+            return keepOptionalJobs();
+          }
+
+          if (files.some(file => !file.filename || (file.status === 'renamed' && !file.previous_filename))) {
+            return keepOptionalJobs();
+          }
+          const paths = files.flatMap(file => file.previous_filename
+            ? [file.filename, file.previous_filename]
+            : [file.filename]);
+          const rootDocs = new Set([
+            'AGENTS.md', 'CHANGELOG.md', 'CLAUDE.md', 'CONTRIBUTING.md', 'README.md', 'RELEASES.md', 'SECURITY.md',
+            '.cursorrules', '.github/pull_request_template.md',
+          ]);
+          const isDoc = path => rootDocs.has(path) || /^\.cursor\/rules\/.+\.mdc$/.test(path)
+            || /^docs\/.+\.(md|rst|txt|svg|png|jpe?g|gif|webp|ico)$/i.test(path);
+          // The portal and the upstream hook allowlist are separate from the macOS build.
+          const affectsMacos = path => !isDoc(path) && path !== '.github/bluepilot-hooks.txt' && !/^bluepilot\/(backend|web)\//.test(path);
+          core.setOutput('docs_only', paths.every(isDoc));
+          core.setOutput('macos', paths.some(affectsMacos));
+
   build_release:
     name: build release
     runs-on: ${{
@@ -45,7 +103,7 @@ jobs:
       with:
         timeout_minutes: 2
         max_attempts: 3
-        command: git lfs pull
+        command: ./lfs.py pull
     - name: Build devel
       timeout-minutes: 3
       run: TARGET_DIR=$STRIPPED_DIR tools/release/build_stripped.sh
@@ -87,6 +145,8 @@ jobs:
 
   build_mac:
     name: build macOS
+    needs: bluepilot_pr_scope
+    if: ${{ !cancelled() && needs.bluepilot_pr_scope.outputs.macos != 'false' }}
     runs-on: ${{ ((github.repository == 'commaai/openpilot') && ((github.event_name != 'pull_request') || (github.event.pull_request.head.repo.full_name == 'commaai/openpilot'))) && 'namespace-profile-macos-8x14' || 'macos-latest' }}
     steps:
     - uses: actions/checkout@v7
@@ -102,7 +162,7 @@ jobs:
         key: scons-${{ runner.os }}-${{ github.job }}-${{ github.sha }}
         restore-keys: scons-${{ runner.os }}-${{ github.job }}-
     - name: Building openpilot
-      run: scons
+      run: tools/op.sh build
 
   static_analysis:
     name: static analysis
@@ -140,7 +200,7 @@ jobs:
         key: scons-${{ runner.os }}-${{ github.job }}-${{ github.sha }}
         restore-keys: scons-${{ runner.os }}-${{ github.job }}-
     - name: Build openpilot
-      run: scons
+      run: tools/op.sh build
     - name: Run unit tests
       # bp-sunnypilot: 15, not upstream's 999: the tests take about four minutes, and a hang should fail fast
       timeout-minutes: ${{ contains(runner.name, 'nsc') && 2 || 15 }}
@@ -298,6 +358,8 @@ jobs:
 
   create_ui_report:
     name: Create UI Report
+    needs: bluepilot_pr_scope
+    if: ${{ !cancelled() && needs.bluepilot_pr_scope.outputs.docs_only != 'true' }}
     runs-on: ${{
       (github.repository == 'commaai/openpilot') &&
       ((github.event_name != 'pull_request') ||

@@ -3,20 +3,22 @@
 # with the reason; anything else fails the bluepilot-hooks check. Prefer moving code into a BluePilot file
 # (bluepilot/, openpilot/selfdrive/ui/bp/) to adding a line.
 
+.codespellignore                                                                        # GitHub GraphQL field names used by BluePilot CI
 .gitattributes                                                                         # BluePilot's own binaries are plain git files, not LFS
 .gitignore                                                                             # local agent docs and tools
 .gitmodules                                                                            # JetLink submodule (jetlink_repo)
 README.md                                                                              # BluePilot's README
+docs/AI_POLICY.md                                                                      # BluePilot model, disclosure, and review requirements
 docs/CONTRIBUTING.md                                                                   # BluePilot's contributing guide
+docs/SAFETY.md                                                                         # BluePilot driving change validation
 launch_chffrplus.sh                                                                    # boot logo
 launch_env.sh                                                                          # connect backend (comma / Konik / offline)
-panda                                                                                  # the pin bp-sunnypilot pairs with the sunnypilot opendbc sync that bp-full contains (bb6cef0d); the firmware build fails with bp-dev's older one
 opendbc_repo                                                                           # points at ford-op/opendbc bp-full (BluePilot's Ford car code), not bp-opendbc
-openpilot/cereal/custom.capnp                                                          # controllerStateBP, carStateBP and BluePilot's other structs
+openpilot/cereal/custom.capnp                                                          # controllerStateBP, carStateBP, mapAheadBP and BluePilot's other structs
 openpilot/cereal/log.capnp                                                             # controllerStateBP, carStateBP in customReserved13/14
 openpilot/cereal/messaging/tests/test_messaging.py                                     # test forks its subprocess, so it runs on macOS
 openpilot/cereal/services.py                                                           # controllerStateBP, carStateBP services
-openpilot/common/hardware/comma/hardware.py                                            # no core frequency cap (thermal framework throttles)
+openpilot/common/hardware/comma/hardware.py                                            # no core frequency cap; lifts the boot cap out of power save (thermal framework throttles)
 openpilot/common/params_keys.h                                                         # BluePilot params
 openpilot/selfdrive/car/card.py                                                        # publishes controllerStateBP / carStateBP; crash reporting
 openpilot/selfdrive/car/cruise.py                                                      # ICBM target follows the Ford cluster set speed (#232)
@@ -27,13 +29,12 @@ openpilot/selfdrive/selfdrived/selfdrived.py                                    
 openpilot/selfdrive/ui/layouts/main.py                                                 # BluePilot sidebar (debug, network, BluePilot settings buttons), home, onroad view, debug panel; Driving Models card opens Models
 openpilot/selfdrive/ui/mici/layouts/main.py                                            # BluePilot home and onroad view; Driving Models page right of home while a big model is in play (comma four)
 openpilot/selfdrive/ui/mici/layouts/settings/device/prime.py                           # pairing on the selected connect backend
-openpilot/selfdrive/ui/sunnypilot/layouts/settings/settings.py                         # BluePilot and portal settings panels
+openpilot/selfdrive/ui/sunnypilot/layouts/settings/settings.py                         # BluePilot, Big Model and portal settings panels
 openpilot/selfdrive/ui/sunnypilot/layouts/settings/vehicle/__init__.py                 # BluePilot platform selector
-openpilot/selfdrive/ui/sunnypilot/mici/layouts/settings.py                             # BluePilot settings button; Models panel shared with the Driving Models page (comma four)
+openpilot/selfdrive/ui/sunnypilot/mici/layouts/settings.py                             # BluePilot settings button; Models panel shared with the Driving Models page, BluePilot's with Camera Offset (comma four)
 openpilot/selfdrive/ui/sunnypilot/model_info.py                                        # JetLink's default big model in the pickers
-openpilot/selfdrive/ui/sunnypilot/ui_state.py                                          # subscribes to controllerStateBP
-openpilot/selfdrive/ui/ui.py                                                           # UI at CTRL_LOW priority (reverts comma #37984)
-openpilot/selfdrive/ui/ui_state.py                                                     # subscribes to carStateBP; a JetLink host on the port is not a chestnut nor an unknown USB device
+openpilot/selfdrive/ui/sunnypilot/ui_state.py                                          # subscribes to controllerStateBP; skips an unreadable vehicle cache
+openpilot/selfdrive/ui/ui_state.py                                                     # subscribes to carStateBP; a JetLink host on the port is not a chestnut nor an unknown USB device; skips an unreadable vehicle cache
 openpilot/selfdrive/ui/widgets/pairing_dialog.py                                       # pairing on the selected connect backend
 openpilot/sunnypilot/mads/state.py                                                     # MADS pauses, not refuses, in JetLink's second after a model swap
 openpilot/sunnypilot/mapd/mapd_installer.py                                            # crash reporting
@@ -43,6 +44,7 @@ openpilot/sunnypilot/selfdrive/car/intelligent_cruise_button_management/controll
 openpilot/sunnypilot/selfdrive/car/interfaces.py                                       # BluePilot startup settings for car init: disable_BP_lat_UI, send_hands_free_cluster_msg, BPLaneChangeCluster
 openpilot/sunnypilot/selfdrive/controls/controlsd_ext.py                               # publishes the BPx settings to the car code
 openpilot/sunnypilot/selfdrive/controls/lib/blinker_pause_lateral.py                   # enable param can be chosen
+openpilot/sunnypilot/selfdrive/pandad/rivian_long_flasher.py                           # ignores an unreadable vehicle cache before checking for a Rivian
 openpilot/sunnypilot/selfdrive/selfdrived/events.py                                    # Speed Limit Assist prompt direction on the comma four: sunnypilot#1961 ahead of upstream (#272)
 openpilot/sunnypilot/sunnylink/capabilities.py                                         # platform capability for the settings schema
 openpilot/sunnypilot/sunnylink/docs/README.md                                          # platform capability
@@ -50,15 +52,15 @@ openpilot/sunnypilot/sunnylink/settings_ui.json                                 
 openpilot/sunnypilot/sunnylink/settings_ui_src/_macros.yaml                            # comma-four-only and Edge MK2 rules
 openpilot/sunnypilot/sunnylink/settings_ui_src/pages/vehicle.yaml                      # BluePilot's Ford settings
 openpilot/sunnypilot/sunnylink/tests/test_settings_changes.py                          # tests for BluePilot's Ford settings page
+openpilot/sunnypilot/sunnylink/tools/generate_settings_schema.py                       # the device's own theme list in the schema sunnylink gets
 openpilot/sunnypilot/system/params_migration.py                                        # BluePilot lateral param renames
-openpilot/sunnypilot/system/statsd.py                                                  # closes the stat socket before the zmq context ends (exit hang)
+openpilot/system/athena/athenad.py                                                     # keeps vehicle RPCs working with an unreadable cache
 openpilot/system/athena/registration.py                                                # dongle ID per connect backend
 openpilot/system/hardware/fan_controller.py                                            # fan setpoint 77C
 openpilot/system/hardware/hardwared.py                                                 # JetLink's host powers off before the comma does
-openpilot/system/manager/build.py                                                      # re-syncs the venv when uv.lock changes
 openpilot/system/manager/manager.py                                                    # crash reporting
 openpilot/system/manager/process.py                                                    # crash reporting
-openpilot/system/manager/process_config.py                                             # BluePilot soundd, portal and route preprocessor
+openpilot/system/manager/process_config.py                                             # BluePilot soundd, portal, route preprocessor and map-ahead publisher
 openpilot/system/qcomgpsd/qcomgpsd.py                                                  # all GNSS constellations, diag-port fault recovery, car GPS fallback
 openpilot/system/tombstoned.py                                                         # crash reporting
 openpilot/system/ubloxd/ubloxd.py                                                      # car GPS fallback

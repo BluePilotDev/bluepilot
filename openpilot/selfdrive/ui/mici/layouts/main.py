@@ -1,4 +1,5 @@
-import pyray as rl
+import time
+import raylib_nb as rl
 import openpilot.cereal.messaging as messaging
 from openpilot.selfdrive.ui.mici.layouts.home import MiciHomeLayout
 from openpilot.selfdrive.ui.mici.layouts.settings.settings import SettingsLayout
@@ -23,6 +24,7 @@ if is_bluepilot():
   from openpilot.selfdrive.ui.bp.mici.onroad.augmented_road_view_bp import MiciAugmentedRoadViewBP as AugmentedRoadView
 
 ONROAD_DELAY = 2.5  # seconds
+GREET_IGNITION_OFF_TIME = 60 * 60  # greet again when the car turns on after being off this long
 
 
 class MiciMainLayout(Scroller):
@@ -34,7 +36,8 @@ class MiciMainLayout(Scroller):
     self._prev_onroad = False
     self._prev_standstill = False
     self._onroad_time_delay: float | None = None
-    self._setup = False
+    self._prev_ignition = False
+    self._ignition_off_time = time.monotonic()  # home already greets on boot
 
     # Initialize widgets
     self._home_layout = MiciHomeLayout()
@@ -50,20 +53,20 @@ class MiciMainLayout(Scroller):
       widget.set_rect(rl.Rectangle(0, 0, gui_app.width, gui_app.height))
 
     self._scroller.add_widgets([
-      self._alerts_layout,
       self._home_layout,
       self._car_onroad_layout,
       self._body_onroad_layout,
     ])
     # BluePilot: the Driving Models page (TICI's home card), right of home, offroad and only with a big model in play
-    # (the page decides); tapping it opens the Models settings panel, and if it goes while in view home is shown. Added
-    # like the others (add_widget wraps its touch callback), then moved from the end to just after home: home stays the
-    # second page, where _render's first scroll expects it.
+    # (the page decides); tapping it opens the Models settings panel, and if it goes while in view home is shown; if it
+    # comes or goes while a page past it is in view (the parked preview), that page stays in view. Added like the others
+    # (add_widget wraps its touch callback), then moved from the end to just after home, the first page.
     if is_bluepilot():
-      from openpilot.selfdrive.ui.bp.mici.layouts.driving_models_page import DrivingModelsPageMici
+      from openpilot.selfdrive.ui.bp.mici.layouts.driving_models_page import DrivingModelsPageMici, keep_page_in_view
       self._models_page = DrivingModelsPageMici()
       self._models_page.set_rect(rl.Rectangle(0, 0, gui_app.width, gui_app.height))
       self._models_page.set_hidden_callback(lambda: self._scroll_to(self._home_layout))
+      self._models_page.set_order_callback(lambda joined: keep_page_in_view(self._scroller, self._home_layout, joined))
       models_panel = getattr(self._settings_layout, 'models_panel', None)
       if models_panel is not None:
         self._models_page.set_click_callback(lambda: gui_app.push_widget(models_panel))
@@ -96,11 +99,10 @@ class MiciMainLayout(Scroller):
     return self._body_onroad_layout if ui_state.is_body else self._car_onroad_layout
 
   def _setup_callbacks(self):
-    self._alerts_layout.set_enabled(lambda: self.enabled)
     self._alerts_layout.set_pairing_callback(self._settings_layout.show_pairing)
     self._home_layout.set_callbacks(
       on_settings=lambda: gui_app.push_widget(self._settings_layout),
-      on_alerts=lambda: self._scroll_to(self._alerts_layout),
+      on_alerts=lambda: gui_app.push_widget(self._alerts_layout),
       alert_count_callback=self._alerts_layout.active_alerts,
       alert_icon_callback=self._alerts_layout.highest_severity_icon,
     )
@@ -114,23 +116,15 @@ class MiciMainLayout(Scroller):
     layout_x = int(layout.rect.x)
     self._scroller.scroll_to(layout_x, smooth=True)
 
-  def _update_state(self):
-    super()._update_state()
-    # TODO: Hack to run alert updates while not in view. Add a nav stack tick?
-    self._alerts_layout._update_state()
-
-  def _render(self, _):
-    if not self._setup:
-      if self._alerts_layout.active_alerts() > 0:
-        self._scroller.scroll_to(self._alerts_layout.rect.x)
-      else:
-        self._scroller.scroll_to(self._rect.width)
-      self._setup = True
-
-    # Render
-    super()._render(self._rect)
-
   def _handle_transitions(self):
+    # greet when getting in the car after it's been off for a while
+    if ui_state.ignition != self._prev_ignition:
+      self._prev_ignition = ui_state.ignition
+      if not ui_state.ignition:
+        self._ignition_off_time = time.monotonic()
+      elif time.monotonic() - self._ignition_off_time > GREET_IGNITION_OFF_TIME:
+        self._home_layout.play_wake_animation()
+
     # Don't pop if onboarding
     if gui_app.widget_in_stack(self._onboarding_window):
       return

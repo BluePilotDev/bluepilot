@@ -11,8 +11,15 @@ from itertools import accumulate
 from openpilot.cereal import messaging
 from opendbc.car.structs import car
 from panda import Panda
+from openpilot.common.bluepilot import is_bluepilot
 from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
+
+# BluePilot: skip an unreadable vehicle cache left by another fork.
+if is_bluepilot():
+  from bluepilot.selfdrive.car.cached_car_params import read_cached_params
+# End BluePilot
+
 
 FW_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "rivian_long_fw.bin.signed")
 SECTOR_SIZES = [0x4000] * 4 + [0x10000] + [0x20000] * 11
@@ -29,8 +36,13 @@ def _is_rivian() -> bool:
   # check cached fingerprint
   CP_bytes = params.get("CarParamsPersistent")
   if CP_bytes is not None:
-    CP = messaging.log_from_bytes(CP_bytes, car.CarParams)
-    if CP.brand == "rivian":
+    # BluePilot: an unreadable cached fingerprint must never trigger a firmware flash.
+    if is_bluepilot():
+      CP = read_cached_params(CP_bytes, car.CarParams, "CarParamsPersistent")
+    else:
+      CP = messaging.log_from_bytes(CP_bytes, car.CarParams)
+    if CP is not None and CP.brand == "rivian":
+      # End BluePilot
       return True
 
   return False

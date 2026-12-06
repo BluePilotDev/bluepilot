@@ -1,6 +1,6 @@
 import time
 import math
-import pyray as rl
+import raylib_nb as rl
 from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.common.params import Params
 from openpilot.common.params import UnknownKeyName

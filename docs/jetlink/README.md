@@ -4,9 +4,10 @@ JetLink runs openpilot's large driving models on a computer connected to the com
 camera frames over the cable and drives on the big model's output. The comma's own small model drives until the big
 model is ready, and takes back over whenever the link drops or falls behind.
 
-JetLink is [zoompilot/jetlink](https://github.com/zoompilot/jetlink) by Zeph Leggett, MIT-licensed. BluePilot carries
-it as the `jetlink_repo` submodule, pinned to v0.9.0. **It is experimental.** If the link drops or lags while
-engaged, the comma chimes once, shows **Big Model Lost** and stays engaged on the small model. Be ready to take over.
+JetLink is [zoompilot/jetlink](https://github.com/zoompilot/jetlink) by Zeph Leggett, MIT-licensed. BluePilot pins
+the `jetlink_repo` submodule to `d194cb694`, one commit after v0.10.4, for compatibility with tinygrad's QCOM
+memory allocation API. **It is experimental.** If the link drops or lags while engaged, the comma chimes once,
+shows **Big Model Lost** and stays engaged on the small model. Be ready to take over.
 
 - [For owners](#for-owners): what you need, setting it up, what the comma shows, what to do.
 - [For developers](#for-developers): where the code is, logs, tests, and moving the pin.
@@ -81,6 +82,11 @@ as no chestnut is fitted. The model that runs when you have not picked one is Je
 ### Good to know
 
 - **ADB over USB is unavailable while JetLink holds the port.** The BluePilot portal over WiFi still works.
+- **Big models read lanes narrower, which reduces angle-mode lane centering.** On the same road a big model places
+  the lane lines closer to the car than the small model does (about 2.85 m against 3.4 m on one highway lane). The
+  car's position in the lane reads the same. Angle-mode lane centering does less as the lane reads narrower: it
+  fades below 2.8 m and is off at about 2.7 m, so with a big model driving it does less on narrower lanes. The
+  In-Lane Offset still applies. Curvature mode is not affected, and neither is angle mode while Blendful runs.
 - With the link on, a JetLink script runs as root at boot. It cuts the comma's draw from the USB-C port and sets up the
   port for the computer. With the link off it never runs.
 - When the comma powers off for good, it first asks the computer to shut down, and waits for it for at most 30
@@ -95,7 +101,7 @@ as no chestnut is fitted. The model that runs when you have not picked one is Je
 
 | What | Where |
 |---|---|
-| JetLink, pinned to v0.9.0 (API 4) | `jetlink_repo` (submodule), linked as `jetlink` by `launch_chffrplus.sh` |
+| JetLink, pinned to `d194cb694` (API 4) | `jetlink_repo` (submodule), linked as `jetlink` by `launch_chffrplus.sh` |
 | The adapter: JetLink's hooks, or every hook answering as the link off when JetLink is missing, too old or another API | `bluepilot/jetlink_adapter/__init__.py` |
 | The big-model list in sunnypilot's model manager, and a stale pick carried over | `bluepilot/jetlink_adapter/catalog.py`, wired in `openpilot/sunnypilot/models/manager.py` |
 | modelDataV2BP, what both modelds publish | `bluepilot/jetlink_adapter/telemetry.py` |

@@ -1,5 +1,5 @@
 from enum import IntEnum
-import pyray as rl
+import raylib_nb as rl
 from openpilot.cereal import log
 from openpilot.common.params import Params
 from openpilot.selfdrive.ui import UI_BORDER_SIZE
@@ -8,6 +8,7 @@ from openpilot.selfdrive.ui.bp.onroad.cameraview_bp import CameraViewBP
 from openpilot.selfdrive.ui.bp.onroad.blindspot_renderer import BlindspotRendererMixin
 from openpilot.selfdrive.ui.bp.onroad.hud_renderer_bp import HudRendererBP
 from openpilot.selfdrive.ui.bp.onroad.alert_renderer_bp import AlertRendererBP
+from openpilot.selfdrive.ui.onroad.alert_renderer import get_alert
 from openpilot.selfdrive.ui.bp.onroad.model_renderer_bp import ModelRendererBP
 from openpilot.selfdrive.ui.bp.onroad.driver_state_bp import DriverStateRendererBP
 from openpilot.selfdrive.ui.bp.lib.dm_icon_style import DMIconStyle
@@ -17,6 +18,8 @@ from openpilot.selfdrive.ui.bp.onroad.power_flow_gauge import PowerFlowGauge
 from openpilot.selfdrive.ui.bp.onroad.powerflow_gauge_arched import PowerflowGaugeArched, POWERFLOW_ANGLE_SPAN
 from openpilot.selfdrive.ui.bp.onroad.torque_bar_renderer_bp import TorqueBarRendererBP
 from openpilot.selfdrive.ui.bp.onroad.rad_racer_theme import RadRacerTheme
+from openpilot.selfdrive.ui.bp.onroad.egpu_badge_bp import EgpuBadgeBP
+from openpilot.selfdrive.ui.bp.onroad.park_sensors_bp import ParkSensorsOverlay, is_reverse_gear_alert
 from openpilot.selfdrive.ui.bp.mici.onroad.confidence_ball_bp import ConfidenceBallTiciBP
 from openpilot.selfdrive.ui.onroad.driver_state import BTN_SIZE
 from openpilot.selfdrive.ui.sunnypilot.onroad.developer_ui import DeveloperUiState, get_bottom_dev_ui_offset
@@ -46,6 +49,10 @@ SHARED_BORDER_THICKNESS = 2.0  # Power flow mode-colored border thickness
 TORQUE_STRIP_HEIGHT = 11   # Height of the torque strip inside shared container
 TORQUE_STRIP_GAP = 3       # Gap between strip bottom and gauge content top
 
+# BluePilot: the external GPU badge's distance from the road view's corner
+EGPU_BADGE_MARGIN = 20
+DEV_UI_RIGHT_W = 230.0  # the developer UI's right column (184 px plus its margins)
+
 # Full screen reference for sidebar detection
 FULL_CONTENT_WIDTH = 2100.0
 
@@ -54,6 +61,9 @@ class AugmentedRoadViewBP(CameraViewBP, AugmentedRoadView, BlindspotRendererMixi
   """BluePilot AugmentedRoadView with blindspot indicators, gauges, and BP renderers."""
 
   BLIND_SPOT_WIDTH = 250  # Wider for TICI's larger screen
+  # the BP renderers set in __init__, typed so their BP methods resolve
+  model_renderer: ModelRendererBP
+  _hud_renderer: HudRendererBP
 
   def __init__(self, *args, **kwargs):
     super().__init__(*args, **kwargs)
@@ -87,6 +97,10 @@ class AugmentedRoadViewBP(CameraViewBP, AugmentedRoadView, BlindspotRendererMixi
 
     # BluePilot: Rad Racer 8-bit theme (drawing host; selection lives in theme_scene)
     self._rad_racer_theme = RadRacerTheme()
+    self._park_sensors = ParkSensorsOverlay(self._bp_params)
+
+    # BluePilot: external GPU badge (chestnut, JetLink), lower right (BPEgpuBadge)
+    self._egpu_badge = EgpuBadgeBP()
 
   def update_fade_out_bottom_overlay(self, _content_rect):
     """BluePilot: Skip sunnypilot's 3X fade overlay (its texture is the comma four's) — causes unwanted black gradient at bottom."""
@@ -214,6 +228,21 @@ class AugmentedRoadViewBP(CameraViewBP, AugmentedRoadView, BlindspotRendererMixi
         torque_rect = rl.Rectangle(ui_rect.x, ui_rect.y, ui_rect.width, ui_rect.height - get_bottom_dev_ui_offset())
       self._torque_bar.render(torque_rect, gauge_height_offset=gauge_height_offset)
 
+    # BluePilot: the external GPU badge, under alerts
+    self._render_egpu_badge(ui_rect)
+    # BluePilot: park sensor zones while the sensors are on and something is near, under alerts (in Reverse, over
+    # them: the full-screen Reverse Gear alert would cover them)
+    self._park_sensors.update(ui_state.sm, ui_state._started_frame)
+    park_kwargs = {"dev_ui_right": ui_state.developer_ui in (DeveloperUiState.RIGHT, DeveloperUiState.BOTH),
+                   "dev_ui_bottom": get_bottom_dev_ui_offset()}
+    # In Reverse they go over the Reverse Gear alert, splitting the view with it; any other alert (a warning, or
+    # selfdrived not responding) keeps the whole view and is drawn over them
+    alert = get_alert(ui_state.sm)
+    park_over = self._park_sensors.over_alerts and (
+      alert is None or is_reverse_gear_alert(alert, str(ui_state.sm["selfdriveState"].alertType)))
+    if not park_over:
+      self._park_sensors.render(ui_rect, **park_kwargs)
+
     # BluePilot: theme scene foreground — decor + near particles over the HUD, under alerts.
     if _scene is not None and not _scene.replaces_hud():
       _scene.draw_foreground(self._content_rect, getattr(self, "_bp_hide_camera_view", False))
@@ -221,13 +250,16 @@ class AugmentedRoadViewBP(CameraViewBP, AugmentedRoadView, BlindspotRendererMixi
     # Alerts last so they are never covered by gauges or other overlays.
     # BluePilot: Full-screen alerts (e.g. reverse gear) must use content_rect so they cover
     # the confidence ball strip; otherwise the camera shows through where the ball was.
-    alert = self.alert_renderer.get_alert(ui_state.sm)
     alert_rect = (
       self._content_rect
       if (alert and alert.size == log.SelfdriveState.AlertSize.full and self._show_confidence_ball)
       else ui_rect
     )
+    if park_over:
+      alert_rect = self._park_sensors.alert_rect(alert_rect, ui_rect, **park_kwargs)
     self.alert_renderer.render(alert_rect)
+    if park_over:
+      self._park_sensors.render(ui_rect, **park_kwargs)
 
     bp_ui_log.scissor("AugRoadView", "end")
     rl.end_scissor_mode()
@@ -265,6 +297,9 @@ class AugmentedRoadViewBP(CameraViewBP, AugmentedRoadView, BlindspotRendererMixi
     # Driver monitor floats bottom-left of the road view, just above the gauge cluster
     self.driver_state_renderer.render(self._rad_racer_theme.driver_monitor_rect(content_rect))
 
+    # BluePilot: the external GPU badge, under alerts, above the gauge cluster like the driver monitor
+    self._render_egpu_badge(self._rad_racer_theme.driver_monitor_rect(content_rect))
+
     # Alerts always on top
     self.alert_renderer.render(content_rect)
 
@@ -273,6 +308,18 @@ class AugmentedRoadViewBP(CameraViewBP, AugmentedRoadView, BlindspotRendererMixi
 
     if not self._hide_onroad_border:
       self._draw_border(rect)
+
+  def _render_egpu_badge(self, rect: rl.Rectangle) -> None:
+    """The external GPU badge in the bottom-right corner, clear of the developer UI's right column and bottom bar,
+    and left of the driver monitor where a right-hand-drive car puts it there."""
+    if self._egpu_badge.update() is None:
+      return
+    right = rect.x + rect.width - EGPU_BADGE_MARGIN
+    if ui_state.developer_ui in (DeveloperUiState.RIGHT, DeveloperUiState.BOTH):
+      right -= DEV_UI_RIGHT_W
+    if self.driver_state_renderer.is_rhd:
+      right -= BTN_SIZE + EGPU_BADGE_MARGIN
+    self._egpu_badge.draw(right, rect.y + rect.height - EGPU_BADGE_MARGIN - get_bottom_dev_ui_offset())
 
   def _get_dm_center_y(self, content_rect: rl.Rectangle) -> float:
     """Get the driver monitor face icon's vertical center Y coordinate.

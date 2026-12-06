@@ -10,7 +10,7 @@ Only used when the hybrid gauge style is arched (FordPrefGaugeStyle = 1).
 """
 import traceback
 import numpy as np
-import pyray as rl
+import raylib_nb as rl
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.lib.application import gui_app, FontWeight
 from openpilot.system.ui.lib.text_measure import measure_text_cached
@@ -18,7 +18,8 @@ from openpilot.system.ui.widgets import Widget
 from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.ui.mici.onroad.torque_bar import arc_bar_pts
-from openpilot.system.ui.lib.shader_polygon import draw_polygon
+from openpilot.system.ui.lib.polygon import draw_polygon
+from openpilot.bluepilot.ui.lib.bp_draw import draw_text_pro
 
 # Match powerflow arch so battery segment aligns (same center, radius, line height)
 POWERFLOW_RADIUS = 3400
@@ -91,7 +92,7 @@ class HybridBatteryGaugeArched(Widget):
     try:
       if "carStateBP" not in sm.recv_frame:
         return False
-      if sm.recv_frame["carStateBP"] < ui_state.started_frame:
+      if sm.recv_frame["carStateBP"] < ui_state._started_frame:
         return False
       return sm['carStateBP'].hybridBattery.dataAvailable
     except (KeyError, AttributeError, TypeError):
@@ -142,7 +143,7 @@ class HybridBatteryGaugeArched(Widget):
     """Set whether the powerflow gauge is visible this frame (view calls before render)."""
     self._powerflow_visible = visible
 
-  def render(self, rect: rl.Rectangle = None, left_offset: int = 0, powerflow_visible: bool = True) -> bool | int | None:
+  def render(self, rect: rl.Rectangle | None = None, left_offset: int = 0, powerflow_visible: bool = True) -> bool | int | None:
     if rect is not None:
       self.set_rect(rect)
     self._left_offset = left_offset
@@ -239,7 +240,7 @@ class HybridBatteryGaugeArched(Widget):
       # Center text at (soc_x, soc_y); draw_text_pro uses origin for rotation center
       soc_origin = rl.Vector2(soc_size.x / 2, soc_size.y / 2)
       soc_rotation = soc_angle_deg + 90  # tangent to arc
-      rl.draw_text_pro(
+      draw_text_pro(
         self._font_bold,
         soc_text,
         rl.Vector2(soc_x, soc_y),
@@ -274,7 +275,7 @@ class HybridBatteryGaugeArched(Widget):
       a_y = va_center_y + (half_total - a_size.x / 2) * tangent_y
       v_origin = rl.Vector2(v_size.x / 2, v_size.y / 2)
       a_origin = rl.Vector2(a_size.x / 2, a_size.y / 2)
-      rl.draw_text_pro(
+      draw_text_pro(
         self._font_bold,
         voltage_text,
         rl.Vector2(v_x, v_y),
@@ -285,7 +286,7 @@ class HybridBatteryGaugeArched(Widget):
         TEXT_COLOR
       )
       amps_color = CHARGING_COLOR if amps > 0 else DISCHARGING_COLOR if amps < 0 else TEXT_COLOR
-      rl.draw_text_pro(
+      draw_text_pro(
         self._font_bold,
         amps_text,
         rl.Vector2(a_x, a_y),

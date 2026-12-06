@@ -12,5 +12,4 @@ alwaysApply: true
 
 # BluePilot Codebase Rules
 
-Read and follow `AGENTS.md` at the repo root before making changes. It says which repo a change belongs in, how to
-change an upstream file, and what CI requires.
+Follow [AGENTS.md](../../AGENTS.md) and the [contributor requirements](../../docs/CONTRIBUTING.md) before making changes.

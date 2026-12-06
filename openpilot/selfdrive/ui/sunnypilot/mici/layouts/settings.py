@@ -14,11 +14,14 @@ from openpilot.selfdrive.ui.sunnypilot.mici.layouts.models import ModelsLayoutMi
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.lib.application import gui_app, FontWeight
 from openpilot.system.ui.lib.multilang import tr
-# BluePilot: BluePilot settings panel button
+# BluePilot: BluePilot settings and Software panels
 from openpilot.common.bluepilot import is_bluepilot
 if is_bluepilot():
+  from openpilot.selfdrive.ui.bp.lib.bp_icon import BP_ICON
   from openpilot.selfdrive.ui.bp.mici.widgets.button_bp import BigButtonBP
   from openpilot.selfdrive.ui.bp.mici.layouts.settings.bluepilot import BluePilotLayoutMici
+  from openpilot.selfdrive.ui.bp.mici.layouts.settings.software_mici import SoftwareLayoutMiciBP
+# End BluePilot
 
 ICON_SIZE = 70
 BIG_ICON_SIZE = 110
@@ -51,7 +54,13 @@ class SettingsLayoutSP(OP.SettingsLayout):
     sunnylink_btn = SunnylinkBigButton(tr("sunnylink"), "", gui_app.texture("../../sunnypilot/selfdrive/assets/icons_mici/sunnylink.png", 76, 44))
     sunnylink_btn.set_click_callback(lambda: gui_app.push_widget(sunnylink_panel))
 
-    models_panel = ModelsLayoutMici()
+    # BluePilot: the Models page with Camera Offset added (bp/mici/layouts/models_bp.py)
+    if is_bluepilot():
+      from openpilot.selfdrive.ui.bp.mici.layouts.models_bp import ModelsLayoutMiciBP
+      models_panel = ModelsLayoutMiciBP()
+    else:
+      models_panel = ModelsLayoutMici()
+    # End BluePilot
     models_btn = SettingsBigButton(tr("models"), "", gui_app.texture("../../sunnypilot/selfdrive/assets/offroad/icon_models.png", ICON_SIZE, ICON_SIZE))
     models_btn.set_click_callback(lambda: gui_app.push_widget(models_panel))
     # BluePilot: the home's Driving Models page opens this same panel
@@ -80,9 +89,15 @@ class SettingsLayoutSP(OP.SettingsLayout):
     # BluePilot: BluePilot settings button, after models and the next stock item
     if is_bluepilot():
       bp_panel = BluePilotLayoutMici(back_callback=gui_app.pop_widget)
-      bluepilot_btn = BigButtonBP("bluepilot", "", gui_app.texture("../../../bluepilot/assets/icons_mici/settings/car_icon.png", ICON_SIZE, ICON_SIZE))
+      bluepilot_btn = BigButtonBP("bluepilot", "", gui_app.texture(BP_ICON, ICON_SIZE, ICON_SIZE))
       bluepilot_btn.set_click_callback(lambda: gui_app.push_widget(bp_panel))
       items.insert(3, bluepilot_btn)
+      software_panel = SoftwareLayoutMiciBP()
+      for item in items:
+        if getattr(item, "text", None) == "software":
+          item.set_click_callback(lambda: gui_app.push_widget(software_panel))
+          break
+    # End BluePilot
 
     # front slots (only one ever visible at a time): exit-always-offroad, then enable-onroad
     items.insert(0, self._enable_offroad_btn_onroad)

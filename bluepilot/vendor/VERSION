@@ -13,3 +13,14 @@ To update:
   unzip it, replace bluepilot/vendor/sentry_sdk with its sentry_sdk folder,
   copy sentry_sdk-<version>.dist-info/licenses/LICENSE to bluepilot/vendor/sentry_sdk/LICENSE,
   update this file, run bluepilot/system/tests
+
+mapd_offline: offline.capnp from pfeiferj/openpilot-mapd v1.12.0
+
+Source: https://github.com/pfeiferj/openpilot-mapd/blob/v1.12.0/offline.capnp
+  sha256 5033df0bb036d58b4999732586b61f063c301e1e15a90cf122a161182d0bedcd (as published)
+The schema of the offline map tiles mapd v1.12.0 reads (sunnypilot's mapd_installer pins v1.12.0). Its two Go
+lines (the go.capnp import and $Go annotations) are dropped so pycapnp loads it; the structs are unchanged.
+LICENSE is the repository's (MIT). Used by bluepilot/selfdrive/map_ahead.
+
+To update: when mapd_installer.py's VERSION moves, fetch that tag's offline.capnp, drop the Go lines, compare the
+structs, update this entry, run bluepilot/selfdrive/map_ahead/tests.

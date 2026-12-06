@@ -3,9 +3,9 @@
 code runs, so this draws frames instead of checking imports or signatures.
 
 Each screen family runs in its own process (ui_frames_child.py): raylib has one window per process and the
-3X layout (BIG) is chosen at import. On the Mac it draws into a hidden window. On Linux with no display raylib
-picks its headless EGL backend by itself (needs libegl1 and libgles2, as upstream's UI report job installs).
-Skips when no window can be created.
+3X layout (BIG) is chosen at import. On the Mac it draws into a hidden window. On Linux with no display CI sets
+RAYLIB_BACKEND=headless (needs libegl1 and libgles2, as the unit test job installs).
+Skips when no window can be created, except in CI.
 """
 import concurrent.futures
 import json
@@ -16,6 +16,9 @@ import unittest
 
 CHILD = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ui_frames_child.py")
 NO_WINDOW = 77
+UPDATER_STATES = 11
+SOFTWARE_HISTORY = 3  # the 3X Software panel's Refresh, and its full history full and empty (draw_tici_software_history)
+COMMA_UTILITY_STATES = 4
 
 
 def run_family(family: str) -> tuple[int, str]:
@@ -42,30 +45,56 @@ class TestUiFrames(unittest.TestCase):
 
   def _results(self, family: str) -> dict:
     if family in self.no_window:
+      if os.environ.get("CI"):  # CI always has a window (RAYLIB_BACKEND=headless): no window there is a failure
+        self.fail(f"{family}: no window in CI: {self.no_window[family]}")
       self.skipTest(f"{family}: {self.no_window[family]}")
     results = self.results[family]
     self.assertIsNotNone(results, f"{family} child crashed:\n{self.output[family][-6000:]}")
     return results
 
-  def _check(self, family: str, prefix: str, minimum: int):
+  def _check(self, family: str, prefix: str, expected: int):
     results = self._results(family)
     cases = {name: r for name, r in results.items() if name.startswith(prefix)}
-    self.assertGreaterEqual(len(cases), minimum)
+    # an exact count, so a screen family that stops being drawn fails here
+    self.assertEqual(len(cases), expected, f"{family} {prefix}: the case count changed. If a screen was added or removed "
+                     + f"on purpose, update the number in this test; otherwise a case went missing. Drawn: {sorted(cases)}")
     for name, r in cases.items():
       with self.subTest(family=family, case=name):
         self.assertIsNone(r["error"], f"{family} {name}:\n{r['error']}")
 
+  # theme pack cases: one per folder in openpilot/selfdrive/assets/bp_themes (11), plus any user packs in /data/bp_themes
   def test_tici_onroad(self):
-    self._check("tici", "onroad/", 25)
+    # onroad_cases: 39 3X-only + 21 shared + 11 theme packs; vision overlay motion, main layout, controls debug panel
+    self._check("tici", "onroad/", 39 + 21 + 11 + 3)
 
   def test_tici_settings(self):
-    self._check("tici", "settings/", 15)
+    # One per settings panel, radar overlay size, Lanefull locked, Big Model states, and the Software panel states and history.
+    self._check("tici", "settings/", 18 + 1 + 1 + 18 + UPDATER_STATES + SOFTWARE_HISTORY + COMMA_UTILITY_STATES)
+
+  def test_tici_big_model_panel_drawn_in_each_state(self):
+    self._check("tici", "settings/big model, ", 18)
 
   def test_mici_onroad(self):
-    self._check("mici", "onroad/", 25)
+    # onroad_cases: 31 comma four-only (8 of them the Dashboard theme) + 21 shared + 11 theme packs; main layout
+    self._check("mici", "onroad/", 31 + 21 + 11 + 1)
 
   def test_mici_settings(self):
-    self._check("mici", "settings/", 50)
+    # Firmware Status adds the button press and the confirmation dialog to the settings walk.
+    self._check("mici", "settings/", 103 + 9 + 3 + UPDATER_STATES + COMMA_UTILITY_STATES)
+
+  def test_comma_utility_drawn_in_each_download_state(self):
+    for family in ("tici", "mici"):
+      self._check(family, "settings/software comma utility, ", COMMA_UTILITY_STATES)
+
+  def test_software_panels_and_home_card(self):
+    self._check("tici", "settings/software panel, ", UPDATER_STATES)
+    self._check("tici", "settings/software history, ", SOFTWARE_HISTORY)
+    self._check("mici", "settings/software mici, ", 1 + UPDATER_STATES)
+    self._check("tici", "home/software", 8 + UPDATER_STATES)
+    self._check("tici", "home/cards", 2 + 1)  # paired, unpaired, and a tap on the Software card opening the panel
+
+  def test_mici_jetson_stats_drawn_in_each_state(self):
+    self._check("mici", "settings/jetson stats, ", 9)
 
   def test_mici_home_pages(self):
     # the page order, the Driving Models page in each state, the page gone while in view, its tap
@@ -74,9 +103,17 @@ class TestUiFrames(unittest.TestCase):
   def test_tici_driving_models_card(self):
     self._check("tici", "home/driving models", 2 * 6)
 
+  def test_tici_drive_stats_card(self):
+    self._check("tici", "home/drive stats", 2)
+
+  def test_tici_update_view(self):
+    # a release (each of its three tabs), a dev build (BluePilot and SP tabs), a build it can't read, while it reads,
+    # opening from home, the install guard, fullscreen expansion, and installed release changes
+    self._check("tici", "home/update view", 3 + 2 + 1 + 1 + 1 + 1 + 1 + 1)
+
   def test_tici_bluepilot_settings_page_drawn_with_sections_open(self):
     calls = self._results("tici")["settings/BLUEPILOT"]["calls"]
-    for drawn in ("sections expanded", "CollapsibleSectionHeader._render", "FloatControlAction._render"):
+    for drawn in ("sections expanded", "CollapsibleSectionHeader._render", "FloatControlAction._render", "settings icons loaded"):
       with self.subTest(drawn=drawn):
         self.assertGreater(calls.get(drawn, 0), 0)
 
