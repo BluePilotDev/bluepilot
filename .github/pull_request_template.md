@@ -4,6 +4,9 @@
      Search for related PRs and link relevant matches here. Explain the relationship and identify any prerequisite PRs.
      For scheduled public work, assign the release milestone and BluePilot Development project to the issue and PR. -->
 
+Device impact:
+<!-- Fill in the line above with one value: C3X, C4, Both, or None. Use the scope of the actual device change. -->
+
 ## With the feature off
 
 <!-- What changes for a user who leaves this off, or who doesn't have the car or device it is for.
@@ -13,7 +16,7 @@
 ## How it was tested
 
 <!-- Driving changes: the car, the device, the route, and what the logs show. Say what was and wasn't driven.
-     UI or device changes: report the outcome on each affected model (comma 3X or comma four).
+     UI or device changes: report the outcome for every device listed in Device impact.
      Include the vehicle and network conditions when they affect the outcome.
      Delete what doesn't apply. -->
 

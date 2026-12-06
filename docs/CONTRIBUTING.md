@@ -138,9 +138,10 @@ PR completes the issue, or `Refs #123` on its own line when the issue tracks sev
 work, assign both to the same [release milestone](#release-milestones) and Project. A release title tag
 such as `[BP 8.0]` must match the milestone's major and minor version.
 
-The **PR metadata** status verifies the issue link and release milestone. Reviewers check Project
-assignment. The workflow rechecks PR and issue edits and reconciles open PRs on a schedule. A maintainer
-can run **BluePilot PR metadata** from the Actions tab and enter a PR number to recheck it.
+The **PR metadata** status verifies the issue link, release milestone, and [device impact](#device-impact).
+Reviewers check Project assignment and confirm the declared devices against the change. The workflow
+rechecks PR and issue edits and reconciles open PRs on a schedule. A maintainer can run **BluePilot PR
+metadata** from the Actions tab and enter a PR number to recheck it.
 
 To update a PR, merge its target branch into your branch. Preserve published branch history so review
 comments and other contributors' checkouts still apply. Maintainers squash-merge routine PRs. Upstream
@@ -161,6 +162,27 @@ A pull request that gets merged has:
 
 Keep formatting changes with the code they affect. Keep BluePilot additions in BluePilot files where possible.
 Keep existing tests and lint rules in place. Review the validation cost of risky changes before expanding scope.
+
+### Device impact
+
+Put one `Device impact: <value>` line in the PR description before marking it ready.
+The metadata check applies to all ready PRs into `bp-dev`, including PRs opened before the template
+changed. Drafts can leave the field blank.
+
+| Value | When to use it |
+|---|---|
+| `C3X` | The change affects comma 3X only. |
+| `C4` | The change affects comma four only. |
+| `Both` | The change affects both devices, including changes to shared device behavior. |
+| `None` | The change has no device impact, such as contributor documentation or CI maintenance with identical device outputs. |
+
+The scope includes runtime behavior, UI, startup, install, and release packaging. Use it to select
+[device validation](CODING_STANDARDS.md#device-and-vehicle-validation). Add a manual validation row for
+each affected device when the change needs hardware verification, and record any result still pending.
+All required CI checks apply to every scope.
+
+GitHub device labels can support filtering or routing. For a user-facing release note specific to one
+device, use the existing [release-note suffix](RELEASING.md#changelog-and-version-draft).
 
 ### Related pull requests
 
@@ -202,9 +224,9 @@ Include the tracking issue link as well.
 ### Workflow review
 
 Before marking a PR ready, verify the linked issue, owning repository, target branch, topic branch prefix,
-and validation notes. For release integration, check that the issue and PR titles use matching release and
-area tags, and that both have the target milestone and appear in the Project. Confirm any release deferral
-with the maintainer before marking the PR ready.
+device impact, and validation notes. For release integration, check that the issue and PR titles use matching
+release and area tags, and that both have the target milestone and appear in the Project. Confirm any
+release deferral with the maintainer before marking the PR ready.
 
 Reviewers check these conventions before approval. Maintainers can correct titles, milestones, and Project
 tracking, or ask the author to fix the branch, scope, or validation evidence.
