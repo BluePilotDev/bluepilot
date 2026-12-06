@@ -257,7 +257,9 @@ def onroad_cases(family: str, theme_packs: list[str]) -> list[tuple[str, dict, d
     for value, method in renders.items():
       cases.append((f"complication {value}", {"mici_complication": value}, {}, model + hud + [f"MiciComplication.{method}"]))
   cases += [
-    ("rad racer", {"BPThemePack": "rad_racer"}, {}, ["RadRacerTheme.render_background", "RadRacerTheme.render_foreground"]),
+    ("rad racer", {"BPThemePack": "rad_racer"}, {},
+     ["RadRacerTheme.render_background", "RadRacerTheme.render_foreground"] +
+     (["!torque bar drawn"] if family == "mici" else [])),
     ("rad racer, openpilot long", {"BPThemePack": "rad_racer"}, {"op_long": True},
      ["RadRacerTheme.render_background", "RadRacerTheme.render_foreground"] +
      (["!ModelRenderer._draw_lead_indicator"] if family == "mici" else [])),
@@ -298,7 +300,9 @@ def onroad_cases(family: str, theme_packs: list[str]) -> list[tuple[str, dict, d
   else:
     cases.append(("egpu badge, lower right display on", {"mici_complication": 2}, {"chestnut": True},
                   model + hud_badge + ["EgpuBadgeBP.draw", "MiciComplication._render_current_speed"]))
-  cases += [(f"theme pack {name}", {"BPThemePack": name}, {}, model + hud) for name in theme_packs]
+  # the comma four's torque bar isn't drawn while a theme is active
+  no_bar = ["!torque bar drawn"] if family == "mici" else []
+  cases += [(f"theme pack {name}", {"BPThemePack": name}, {}, model + hud + no_bar) for name in theme_packs]
   return cases
 
 
