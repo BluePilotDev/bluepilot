@@ -16,6 +16,7 @@ from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.lib.application import gui_app, FontWeight
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.lib.multilang import tr, trn
+from openpilot.selfdrive.ui.bp.widgets.update_alert_bp import UpdateAlertBP
 from bluepilot.ui.widgets.drive_stats import DriveStatsWidget
 from bluepilot.ui.widgets.model_info import ModelInfoWidget
 from bluepilot.ui.widgets.software_card import SoftwareCard
@@ -51,6 +52,10 @@ def _commit_date(git_commit_date: str) -> str:
 class HomeLayoutBP(HomeLayout):
   def __init__(self):
     super().__init__()
+    # BluePilot's update view (its notes, then upstream's, beside the update's details) in place of upstream's
+    self.update_alert = UpdateAlertBP()
+    self._layout_widgets[HomeLayoutState.UPDATE] = self.update_alert
+    self.update_alert.set_dismiss_callback(lambda: self._set_state(HomeLayoutState.HOME))
     # BP widgets for the left column (PrimeWidget is still created by super but won't be rendered)
     self._drive_stats = DriveStatsWidget()
     self._model_info = ModelInfoWidget()

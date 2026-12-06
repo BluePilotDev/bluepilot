@@ -105,6 +105,11 @@ class TestUiFrames(unittest.TestCase):
   def test_tici_drive_stats_card(self):
     self._check("tici", "home/drive stats", 2)
 
+  def test_tici_update_view(self):
+    # a release (each of its three tabs), a dev build (BluePilot and SP tabs), a build it can't read, while it reads,
+    # the home opening it, and install availability on tap
+    self._check("tici", "home/update view", 3 + 2 + 1 + 1 + 1 + 1)
+
   def test_tici_bluepilot_settings_page_drawn_with_sections_open(self):
     calls = self._results("tici")["settings/BLUEPILOT"]["calls"]
     for drawn in ("sections expanded", "CollapsibleSectionHeader._render", "FloatControlAction._render"):
