@@ -18,7 +18,7 @@ openpilot/cereal/custom.capnp                                                   
 openpilot/cereal/log.capnp                                                             # controllerStateBP, carStateBP in customReserved13/14
 openpilot/cereal/messaging/tests/test_messaging.py                                     # test forks its subprocess, so it runs on macOS
 openpilot/cereal/services.py                                                           # controllerStateBP, carStateBP services
-openpilot/common/hardware/comma/hardware.py                                            # no core frequency cap (thermal framework throttles)
+openpilot/common/hardware/comma/hardware.py                                            # no core frequency cap; lifts the boot cap out of power save (thermal framework throttles)
 openpilot/common/params_keys.h                                                         # BluePilot params
 openpilot/selfdrive/car/card.py                                                        # publishes controllerStateBP / carStateBP; crash reporting
 openpilot/selfdrive/car/cruise.py                                                      # ICBM target follows the Ford cluster set speed (#232)
@@ -31,7 +31,7 @@ openpilot/selfdrive/ui/mici/layouts/main.py                                     
 openpilot/selfdrive/ui/mici/layouts/settings/device/prime.py                           # pairing on the selected connect backend
 openpilot/selfdrive/ui/sunnypilot/layouts/settings/settings.py                         # BluePilot, Big Model and portal settings panels
 openpilot/selfdrive/ui/sunnypilot/layouts/settings/vehicle/__init__.py                 # BluePilot platform selector
-openpilot/selfdrive/ui/sunnypilot/mici/layouts/settings.py                             # BluePilot settings button; Models panel shared with the Driving Models page (comma four)
+openpilot/selfdrive/ui/sunnypilot/mici/layouts/settings.py                             # BluePilot settings button; Models panel shared with the Driving Models page, BluePilot's with Camera Offset (comma four)
 openpilot/selfdrive/ui/sunnypilot/model_info.py                                        # JetLink's default big model in the pickers
 openpilot/selfdrive/ui/sunnypilot/ui_state.py                                          # subscribes to controllerStateBP; skips an unreadable vehicle cache
 openpilot/selfdrive/ui/ui_state.py                                                     # subscribes to carStateBP; a JetLink host on the port is not a chestnut nor an unknown USB device; skips an unreadable vehicle cache

@@ -2879,24 +2879,27 @@
         {
           "key": "BPShowConfidenceBall",
           "widget": "toggle",
-          "title": "[Visuals] Show Confidence Ball (C3X)",
-          "description": "Display the confidence ball on the left side of the driving view.",
-          "visibility": [
-            {
-              "type": "not",
-              "condition": {
-                "type": "capability",
-                "field": "device_type",
-                "equals": "mici"
-              }
-            }
-          ]
+          "title": "[Visuals] Show Confidence Ball",
+          "description": "Display the confidence ball beside the driving view: on the left on the comma 3X, on the right on the comma four. Off on the comma four: the driving view takes its strip."
         },
         {
           "key": "BPShowMadsBeam",
           "widget": "toggle",
           "title": "[Visuals] Show MADS Beam",
           "description": "In MADS (steering only), draw a colored beam behind the confidence ball. Off: the ball itself takes the MADS color, as in sunnypilot."
+        },
+        {
+          "key": "BPShowBlendfulReadout",
+          "widget": "toggle",
+          "title": "[Visuals] Show Blendful Readout (comma four)",
+          "description": "The box at the top center of the driving view while Blendful steers: how far it shifts the path, in cm, at the look-ahead point. Display only: Blendful keeps steering while it's on in Models.",
+          "visibility": [
+            {
+              "type": "capability",
+              "field": "device_type",
+              "equals": "mici"
+            }
+          ]
         },
         {
           "key": "BPAnimateSteeringWheel",

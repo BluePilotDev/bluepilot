@@ -105,6 +105,8 @@ class MiciAugmentedRoadViewBP(MiciCameraViewBP, AugmentedRoadView, BlindspotRend
     self._fade_alpha_filter = FirstOrderFilter(0, 0.1, 1 / gui_app.target_fps)
     self._hide_onroad_fade = self._bp_params.get_bool("mici_hide_onroad_fade")
     self._hide_onroad_border = self._bp_params.get_bool("BPHideOnroadBorder")
+    # BluePilot: Show Confidence Ball (default on); off, the road view takes the side panel's strip
+    self._show_confidence_ball = self._read_show_confidence_ball()
 
     # BluePilot: Replace HUD renderer with BP version (brake coloring + powerflow)
     self._hud_renderer = MiciHudRendererBP()
@@ -155,6 +157,7 @@ class MiciAugmentedRoadViewBP(MiciCameraViewBP, AugmentedRoadView, BlindspotRend
     super()._refresh_bp_params()
     self._hide_onroad_fade = self._bp_params.get_bool("mici_hide_onroad_fade")
     self._hide_onroad_border = self._bp_params.get_bool("BPHideOnroadBorder")
+    self._show_confidence_ball = self._read_show_confidence_ball()
 
   def _render_egpu_badge(self) -> None:
     """The external GPU badge at the road view's right edge, clear of the torque bar and the lower-right display."""
@@ -177,6 +180,16 @@ class MiciAugmentedRoadViewBP(MiciCameraViewBP, AugmentedRoadView, BlindspotRend
     self._draw_blindspot_screen_edges(self.rect, self.BLIND_SPOT_WIDTH)
     self._bookmark_icon.render(self.rect)
     self._swipe_detector.render(self.rect)
+
+  def _read_show_confidence_ball(self) -> bool:
+    # get_bool reads False for an unset key; the ball defaults on
+    return bool(self._bp_params.get("BPShowConfidenceBall", return_default=True))
+
+  def _side_panel_width(self, show_navigation: bool) -> float:
+    """The strip right of the road view: the navigation panel, else the confidence ball's side panel, else none."""
+    if show_navigation:
+      return PANEL_WIDTH
+    return SIDE_PANEL_WIDTH if self._show_confidence_ball else 0
 
   def _draw_bottom_fade(self):
     # Fade out bottom overlay (only when engaged). BluePilot: the filter keeps running while hidden,
@@ -205,11 +218,12 @@ class MiciAugmentedRoadViewBP(MiciCameraViewBP, AugmentedRoadView, BlindspotRend
       return
     show_navigation = ui_state.navigation_enabled and ui_state.nav_destination_set and alert_to_render is None  # upstream
 
-    # Create inner content area (camera view, excluding side panel or navigation panel)
+    # Create inner content area (camera view, excluding side panel or navigation panel). BluePilot: with the
+    # confidence ball hidden there's no side panel and the road view runs to the right edge
     self._content_rect = rl.Rectangle(
       self.rect.x,
       self.rect.y,
-      self.rect.width - (PANEL_WIDTH if show_navigation else SIDE_PANEL_WIDTH),
+      self.rect.width - self._side_panel_width(show_navigation),
       self.rect.height,
     )
 
@@ -290,7 +304,7 @@ class MiciAugmentedRoadViewBP(MiciCameraViewBP, AugmentedRoadView, BlindspotRend
 
     if show_navigation:  # upstream: the navigation panel takes the confidence ball's place
       self._navigation.render(rl.Rectangle(self._content_rect.x + self._content_rect.width, self.rect.y, PANEL_WIDTH, self.rect.height))
-    else:
+    elif self._show_confidence_ball:
       ball_rect = rl.Rectangle(
         self._rect.x + self._rect.width - SIDE_PANEL_WIDTH,
         self._content_rect.y,

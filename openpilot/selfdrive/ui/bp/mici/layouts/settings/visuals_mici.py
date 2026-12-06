@@ -23,11 +23,13 @@ from openpilot.selfdrive.ui.bp.mici.widgets.button_bp import (
 # BluePilot: seasonal theme packs (discovered on disk at panel build time)
 from openpilot.selfdrive.ui.bp.lib import theme_pack
 from openpilot.selfdrive.ui.bp.lib.bp_icon import bp_icon
+from openpilot.selfdrive.ui.bp.lib.vehicle_support import power_flow_supported
 from openpilot.selfdrive.ui.bp.lib import egpu_badge
 from openpilot.selfdrive.ui.bp.lib.model_path_color_bp import PARAM_KEY as MODEL_PATH_COLOR_PARAM, model_path_color_label
 from openpilot.selfdrive.ui.bp.widgets.model_path_color_dialog_bp import ModelPathColorDialogBP
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.lib.application import gui_app
+from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.widgets.scroller import NavScroller
 
 
@@ -62,7 +64,11 @@ class VisualsLayoutMici(NavScroller):
     self.theme_auto_seasonal = BigParamControlBP("Auto Seasonal Theme", theme_pack.AUTO_PARAM_KEY)
     self.hide_fade = BigParamControlBP("Hide Onroad Fade", "mici_hide_onroad_fade")
     self.hide_border = BigParamControlBP("Hide Onroad Border", "BPHideOnroadBorder")
+    self.show_confidence_ball = BigParamControlBP("Show Confidence Ball", "BPShowConfidenceBall")
     self.show_mads_beam = BigParamControlBP("Show MADS Beam", "BPShowMadsBeam")
+    # the beam is drawn in the ball's strip: nothing to show with the ball hidden
+    self.show_mads_beam.set_enabled(lambda: self.show_confidence_ball._checked)
+    self.show_blendful_readout = BigParamControlBP("Show Blendful Readout", "BPShowBlendfulReadout")
     self.hide_camera_view = BigParamControlBP("Minimal Driving View", "BPHideCameraView")
     self.rainbow_lane_lines = BigParamControlBP("Rainbow Lane Lines", "BPRainbowLines")
     self.show_blindspot_ui = BigParamControlBP("Show Blindspot Overlay", "ShowBlindspotOverlay")
@@ -81,6 +87,9 @@ class VisualsLayoutMici(NavScroller):
       "Hybrid/EV Power Flow Style", "FordPrefHybridPowerFlowAlternate", ["flat", "round"],
     )
 
+    self._power_flow_supported = True
+    self.show_hybrid_power_flow.set_enabled(lambda: self._power_flow_supported)
+
     self.egpu_badge = BigMultiParamToggleBP(
       "External GPU Badge", egpu_badge.MODE_PARAM, [label.lower() for label in egpu_badge.MODE_LABELS.values()],
     )
@@ -95,7 +104,9 @@ class VisualsLayoutMici(NavScroller):
       self.theme_auto_seasonal,
       self.hide_fade,
       self.hide_border,
+      self.show_confidence_ball,
       self.show_mads_beam,
+      self.show_blendful_readout,
       self.hide_camera_view,
       self.rainbow_lane_lines,
       self.show_blindspot_ui,
@@ -113,7 +124,9 @@ class VisualsLayoutMici(NavScroller):
       ("RainbowMode", self.rainbow_mode),
       ("mici_hide_onroad_fade", self.hide_fade),
       ("BPHideOnroadBorder", self.hide_border),
+      ("BPShowConfidenceBall", self.show_confidence_ball),
       ("BPShowMadsBeam", self.show_mads_beam),
+      ("BPShowBlendfulReadout", self.show_blendful_readout),
       ("BPHideCameraView", self.hide_camera_view),
       ("BPThemeAutoSeasonal", self.theme_auto_seasonal),
       ("BPRainbowLines", self.rainbow_lane_lines),
@@ -141,10 +154,12 @@ class VisualsLayoutMici(NavScroller):
   def _update_buttons(self):
     ui_state.update_params()
     power_flow_enabled = ui_state.params.get_bool("FordPrefHybridPowerFlow")
-    self.hybrid_power_flow_style.set_enabled(power_flow_enabled)
+    self.hybrid_power_flow_style.set_enabled(power_flow_enabled and self._power_flow_supported)
 
   def _update_toggles(self):
     ui_state.update_params()
+    self._power_flow_supported = power_flow_supported(ui_state.CP)
+    self.show_hybrid_power_flow.set_value("" if self._power_flow_supported else tr("not supported on this vehicle"))
     for key, item in self._refresh_toggles:
       item.set_checked(ui_state.params.get_bool(key))
     wheel_style = get_steering_wheel_icon_style(ui_state.params, SteeringWheelIconStyle.COMMA_4)
