@@ -32,7 +32,7 @@ from openpilot.selfdrive.ui.bp.lib.blendful import blendful_running
 from opendbc.bluepilot_lateral.core.lateral_curv_ext import PrimaryLateralControl
 from openpilot.selfdrive.ui.bp.onroad.augmented_road_view_bp import GaugeStyle
 from openpilot.selfdrive.ui.bp.lib import egpu_badge, jetlink_settings, jetlink_status
-from openpilot.selfdrive.ui.bp.onroad.rendered_world import DRIVING_SCENE_RENDERED
+from openpilot.selfdrive.ui.bp.onroad.rendered_world import DRIVING_SCENE_RENDERED, DRIVING_SCENES_DRAWN, migrate_scenic_scene
 from openpilot.selfdrive.ui.bp.widgets.live_description_item import live_text_item
 from openpilot.bluepilot.system.car_gps_bp import car_gps_supported
 
@@ -68,6 +68,7 @@ class BluePilotLayout(Widget):
   def __init__(self):
     super().__init__()
     self._params = Params()
+    migrate_scenic_scene(self._params)
 
     # Create WifiManager instance for preferred network selector
     self._wifi_manager = WifiManager()
@@ -97,6 +98,8 @@ class BluePilotLayout(Widget):
       ("BPSceneRoadMotion", self._scene_road_motion),
       ("BPSceneDashedLines", self._scene_dashed_lines),
       ("BPSceneLeadVehicle", self._scene_lead_vehicle),
+      ("BPSceneGround", self._scene_ground),
+      ("BPSceneScenery", self._scene_scenery),
       ("BPRainbowLines", self._rainbow_lane_lines),
       ("ShowBlindspotOverlay", self._show_blindspot),
       ("BPLaneChangeAnimation", self._lane_change_anim),
@@ -204,6 +207,23 @@ class BluePilotLayout(Widget):
       selected_index=self._get_driving_scene(self._params),
       icon="chffr_wheel.png"
     )
+    self._scene_scenery = toggle_item(
+      lambda: tr("Scenery"),
+      lambda: tr("Rendered only: draw grass, hills, trees and a sky that follows the time of day. Draws more each " +
+                 "frame than the road alone."),
+      initial_state=self._safe_get_bool(self._params, "BPSceneScenery"),
+      callback=self._set_scenery,
+      icon="monitoring.png"
+    )
+    self._scene_sky_btn = multiple_button_item(
+      lambda: tr("Sky"),
+      lambda: tr("With scenery. Auto follows the sun where you are: day, dusk, then night with stars and headlights."),
+      buttons=[lambda: tr("Auto"), lambda: tr("Day"), lambda: tr("Dusk"), lambda: tr("Night")],
+      button_width=180,
+      callback=self._set_scene_sky,
+      selected_index=self._get_scene_sky(self._params),
+      icon="monitoring.png"
+    )
     self._scene_road_motion = toggle_item(
       lambda: tr("Road Motion"),
       lambda: tr("Pavement seams and roadside posts pass at your speed."),
@@ -224,6 +244,14 @@ class BluePilotLayout(Widget):
       lambda: tr("Draw the detected lead vehicle on the rendered road."),
       initial_state=self._safe_get_bool(self._params, "BPSceneLeadVehicle"),
       callback=lambda state: self._toggle_callback(state, "BPSceneLeadVehicle"),
+      icon="monitoring.png"
+    )
+    self._scene_ground = toggle_item(
+      lambda: tr("Grass Beside the Road"),
+      lambda: tr("Rendered only: draw grass and a gravel shoulder beside the road, in place of the dark ground. " +
+                 "Scenery always has them."),
+      initial_state=self._safe_get_bool(self._params, "BPSceneGround"),
+      callback=lambda state: self._toggle_callback(state, "BPSceneGround"),
       icon="monitoring.png"
     )
 
@@ -917,9 +945,12 @@ class BluePilotLayout(Widget):
       _section(tr("Driving View"), tr("Minimal view, rendered road, lead car"), "icons/chffr_wheel.png", [
         self._hide_camera_view,
         self._driving_scene_btn,
+        self._scene_scenery,
+        self._scene_sky_btn,
         self._scene_road_motion,
         self._scene_dashed_lines,
         self._scene_lead_vehicle,
+        self._scene_ground,
       ]) +
       _section(tr("Visuals"), tr("Theme, gauges, overlays"), sp_icons + "icon_visuals.png", [
         self._hide_onroad_border,
@@ -1152,6 +1183,12 @@ class BluePilotLayout(Widget):
     self._driving_scene_btn.action_item.set_enabled(minimal)
     for item in (self._scene_road_motion, self._scene_dashed_lines, self._scene_lead_vehicle):
       item.action_item.set_enabled(minimal and scene == DRIVING_SCENE_RENDERED)
+    rendered = minimal and scene == DRIVING_SCENE_RENDERED
+    scenery = fresh["BPSceneScenery"] if "BPSceneScenery" in fresh else self._safe_get_bool(ui_state.params, "BPSceneScenery")
+    self._scene_scenery.action_item.set_enabled(rendered)
+    self._scene_ground.action_item.set_enabled(rendered and not scenery)
+    self._scene_sky_btn.action_item.set_selected_button(self._get_scene_sky(ui_state.params))
+    self._scene_sky_btn.action_item.set_enabled(rendered and scenery)
     # Angle-mode items: always visible (Angle Tuning section), grayed out when curvature mode is active
     self._low_speed_curv_factor.action_item.set_enabled(is_angle)
     self._high_speed_curv_factor.action_item.set_enabled(is_angle)
@@ -1307,9 +1344,29 @@ class BluePilotLayout(Widget):
 
   def _get_driving_scene(self, params) -> int:
     try:
-      return 1 if int(self._safe_get(params, "BPDrivingScene") or 0) == DRIVING_SCENE_RENDERED else 0
+      scene = int(self._safe_get(params, "BPDrivingScene") or 0)
     except (TypeError, ValueError):
       return 0
+    return DRIVING_SCENE_RENDERED if scene in DRIVING_SCENES_DRAWN else 0  # 2, the old scenic road: Rendered
+
+  def _get_scene_sky(self, params) -> int:
+    try:
+      sky = int(self._safe_get(params, "BPSceneSky") or 0)
+    except (TypeError, ValueError):
+      return 0
+    return sky if 0 <= sky <= 3 else 0
+
+  def _set_scene_sky(self, button_index: int):
+    try:
+      self._params.put("BPSceneSky", button_index)
+    except UnknownKeyName:
+      pass
+
+  def _set_scenery(self, state: bool):
+    # a backup restored since the panel was built can bring back scene 2, the old scenic road, which draws scenery
+    # whatever this says: move it to the rendered world first, so the driver's choice is the one drawn
+    migrate_scenic_scene(self._params)
+    self._toggle_callback(state, "BPSceneScenery")
 
   def _set_driving_scene(self, button_index: int):
     try:
