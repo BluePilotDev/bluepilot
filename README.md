@@ -99,7 +99,7 @@ BluePilot includes **all** features from the upstream SunnyPilot project, plus i
 
 | Origin | What it covers |
 |---|---|
-| **BluePilot** | Ford lateral control (Curvature and Angle schemes with per-scheme tuning), Ford longitudinal refinements (coasting, downhill compensation), Ford radar parsing and vision-only mode, BlueCruise cluster UI, hybrid/EV gauges, radar lead overlay, the BluePilot Portal web app, Connect Backend selection (Comma / Konik / Offline), custom engage sounds, extra visual themes, the entire **BluePilot** settings menu, and the Ford extension of ICBM |
+| **BluePilot** | Ford lateral control (Curvature and Angle schemes with per-scheme tuning), Ford longitudinal refinements (coasting, downhill compensation), Ford radar parsing, BlueCruise cluster UI, hybrid/EV gauges, radar lead overlay, the BluePilot Portal web app, Connect Backend selection (Comma / Konik / Offline), custom engage sounds, extra visual themes, the entire **BluePilot** settings menu, and the Ford extension of ICBM |
 | **sunnypilot** | MADS, NNLC, DEC, Speed Limit Assist, ICBM core, Smart Cruise Control (Map & Vision), Driving Model Manager, sunnylink, lane change customization, torque tuning suite, OSM offline maps, and all the standard settings panels (Device, Toggles, Steering, Cruise, Visuals, etc.) |
 
 For complete upstream documentation see the [sunnypilot docs](https://docs.sunnypilot.ai/) and [README_SP.md](README_SP.md).
@@ -293,7 +293,7 @@ Curvature and angle control no longer share any tuning values:
 * **BluePilot longitudinal tuning** - When using sunnypilot longitudinal control, BluePilot softens openpilot's binary gas/brake behavior with more coasting, mimicking Ford's own CAN-FD ACC feel (bypassable in settings)
 * **Ford ACC remains the default** - in community polls, about 90% of CAN-FD drivers prefer stock Ford ACC; BluePilot fully supports either
 * **Downhill compensation** - pitch-based gas/brake compensation, with a disable toggle if your Ford already handles hills and the two systems conflict
-* **Ford radar parsing** - real radar data for lead tracking (~98% parse accuracy), with an optional vision-only mode
+* **Ford radar parsing** - real radar data for lead tracking (~98% parse accuracy)
 
 ### Visuals
 
@@ -388,7 +388,6 @@ Many settings can only be changed while the vehicle is off (or in `Always Offroa
 |---|---|---|
 | Bypass BP Longitudinal Control | toggle | Use stock longitudinal logic instead of BluePilot's coasting/TTC tuning (no effect when using Ford ACC). |
 | Disable Downhill Compensation | toggle | Disable pitch-based gas/brake compensation. Turn on if you get jerky braking on hills — most Fords already manage downhill speed and the two systems can fight. |
-| Disable Ford Radar (Vision-Only Leads) | toggle | Ignore the vehicle radar and track leads exclusively from the vision model. Requires reboot. |
 
 ### Lateral Tuning
 
@@ -593,7 +592,7 @@ Common questions, known quirks, and their fixes.
 
 **Are the recommended settings still valid on bp-7.0?** The [recommended settings post](https://bluepilot.dev/2026/03/19/bluepilot-most-frequently-reccomended-settings/) applies to **curvature mode only**. For 7.0 the community recommendation is: switch to Angle, then follow the tuning video.
 
-**Occasional radar errors on CAN-FD Fords.** Known cosmetic bug: BluePilot parses raw Ford radar data (~98% accuracy) and occasionally hits frames it can't interpret (believed to be roadside objects, never a lead vehicle). It clears itself within ~10 seconds. If you must restart the vehicle to restore ACC, that's a physical radar module problem, not BluePilot. The `Disable Ford Radar (Vision-Only Leads)` toggle avoids radar entirely.
+**Occasional radar errors on CAN-FD Fords.** Known cosmetic bug: BluePilot parses raw Ford radar data (~98% accuracy) and occasionally hits frames it can't interpret (believed to be roadside objects, never a lead vehicle). It clears itself within ~10 seconds. If you must restart the vehicle to restore ACC, that's a physical radar module problem, not BluePilot.
 
 **Hard brake slams in stop-and-go (openpilot longitudinal).** The radar loses a too-slow lead and AEB kicks in — one reason the recommended setup keeps stock Ford ACC (Alpha Long off). If you do run openpilot longitudinal: enable Dynamic Experimental Control, disable Downhill Compensation, and on hybrids avoid Eco mode (aggressive regen makes braking harsh).
 

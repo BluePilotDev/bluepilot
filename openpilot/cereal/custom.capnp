@@ -652,7 +652,7 @@ struct ControllerStateBP @0xcd96dafb67a082d0 {
   # --- Longitudinal Tuning ---
   bmsBypassBpLongitudinalControl @32 :Bool;  # disable_BP_long_UI
   bmsDisableDownhillCompensation @33 :Bool;  # disable_downhill_comp_UI
-  bmsDisableFordRadarVisionOnly @34 :Bool;  # disable_ford_radar_UI
+  bmsRemovedSpare34 @34 :Bool;  # removed: Ford radar toggle (#240)
 
   # --- Lateral Tuning ---
   bmsDisableBpLateralControl @35 :Bool;  # disable_BP_lat_UI

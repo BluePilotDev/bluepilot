@@ -8,6 +8,9 @@
         "Use Car GPS: your Ford's GPS stands in when the comma has no fix or a weak one, as behind a windshield film that blocks GPS (CAN FD Fords)",
         "Show MADS Beam: turn it off for sunnypilot's look, a MADS-colored ball with no beam"
       ],
+      "removals": [
+        "Disable Ford Radar toggle removed: it never did anything"
+      ],
       "known_issues": [
         "After the update the comma compiles for 10 to 15 minutes before the home screen, and the bar can stop for minutes: leave it plugged in"
       ]

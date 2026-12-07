@@ -98,7 +98,6 @@ def _refresh_settings_cache() -> dict:
     # --- Longitudinal Tuning ---
     "bmsBypassBpLongitudinalControl":  _get_bool(p, "disable_BP_long_UI"),
     "bmsDisableDownhillCompensation":  _get_bool(p, "disable_downhill_comp_UI"),
-    "bmsDisableFordRadarVisionOnly":   _get_bool(p, "disable_ford_radar_UI"),
     # --- Lateral Tuning ---
     "bmsDisableBpLateralControl":      _get_bool(p, "disable_BP_lat_UI"),
     "bmsPrimaryControlVariable":       _get_int(p, "FordPrefLateralControl", 0),

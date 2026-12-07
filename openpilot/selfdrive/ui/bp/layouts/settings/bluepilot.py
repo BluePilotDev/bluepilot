@@ -134,7 +134,6 @@ class BluePilotLayout(Widget):
       ("disable_BP_lat_UI", self._disable_BP_lat),
       ("disable_BP_long_UI", self._disable_BP_long),
       ("disable_downhill_comp_UI", self._disable_dowhill_comp),
-      ("disable_ford_radar_UI", self._disable_ford_radar),
       ("BpShowLateralControl", self._show_lateral_control),
       ("BPUIDebugLog", self._ui_debug_log),
     )
@@ -824,15 +823,6 @@ class BluePilotLayout(Widget):
       icon=bp_list_icon("downhill_off")
     )
 
-    # Disable Ford radar — vision-only lead detection (requires reboot)
-    self._disable_ford_radar = toggle_item(
-      lambda: tr("Disable Ford Radar (Vision-Only Leads)"),
-      lambda: tr("Ignore the vehicle radar and drive leads exclusively from the vision model. Requires reboot."),
-      initial_state=self._safe_get_bool(self._params, "disable_ford_radar_UI"),
-      callback=lambda state: self._toggle_callback(state, "disable_ford_radar_UI"),
-      icon=bp_list_icon("radar_off")
-    )
-
     # Show lateral control mode overlay toggle
     self._show_lateral_control = toggle_item(
       lambda: tr("Show Lateral Control Mode"),
@@ -993,10 +983,9 @@ class BluePilotLayout(Widget):
         self._hybrid_gauge_size_btn,
         self._hybrid_gauge_style_btn,
       ]) +
-      _section(tr("Longitudinal Tuning"), tr("BP long control, downhill, radar"), "icons/speed_limit.png", [
+      _section(tr("Longitudinal Tuning"), tr("BP long control, downhill"), "icons/speed_limit.png", [
         self._disable_BP_long,
         self._disable_dowhill_comp,
-        self._disable_ford_radar,
       ]) +
       lateral_section
     )
