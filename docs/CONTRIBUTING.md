@@ -68,7 +68,12 @@ jobs. Four jobs move the code, in this order:
    `bp-sunnypilot`, only when every check on its tip is green and no sync is pending.
 4. **bpx sync** (triggered by step 3, this repo). Merges the new car-code pin into `bp-full` when it isn't there, then
    opens the sync PR into `bp-dev` with `opendbc_repo` at the `bp-full` commit that has it. It merges on green with a
-   merge commit; a conflict or a red check goes into one issue.
+   merge commit; a conflict or a red check goes into one issue. When upstream changed a file on the hook list, a review
+   comment reads those files first, and a review that doesn't start with "Good to merge", or no review, holds the PR:
+   it gets the `sync-hold` label and the issue says what to look at. A held sync stays held through later upstream
+   commits. To release it, a maintainer checks what the review names and merges the PR by hand with a merge commit;
+   closing it is the no. The job closes the issue once `bp-dev` has the sync. Removing the `sync-hold` label also
+   releases the hold: the next run decides again from the current review.
 
 A library release reaches the build separately: publishing it moves `release` and opens the pin-bump PRs in
 ford-op/opendbc and ford-op/bp-sunnypilot.
