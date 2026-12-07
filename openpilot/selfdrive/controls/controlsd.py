@@ -211,7 +211,7 @@ class Controls(ControlsExt):
     dat.valid = CS.canValid
     cs = dat.controlsState
 
-    cs.curvature = self.curvature
+    cs.curvature = self.curvature + 0.001  # deliberate: process replay must go red
     cs.longitudinalPlanMonoTime = self.sm.logMonoTime['longitudinalPlan']
     cs.lateralPlanMonoTime = self.sm.logMonoTime['modelV2']
     cs.desiredCurvature = self.desired_curvature
