@@ -70,3 +70,6 @@ tools/release/build_release.sh                                                  
 tools/release/check-submodules.sh                                                      # JetLink's pin must be a tagged release
 tools/release/release_files.py                                                         # ships only JetLink's device code
 tools/test_runner.py                                                                   # also collects bluepilot/ (#238)
+.github/workflows/tests.yaml                                                           # process replay results per version branch (#525): on bp-dev through the sync, carried here by hand
+openpilot/selfdrive/test/process_replay/bp_refs.py                                     # process replay results per version branch (#525): on bp-dev through the sync, carried here by hand
+openpilot/selfdrive/test/process_replay/test_bp_refs.py                                # process replay results per version branch (#525): on bp-dev through the sync, carried here by hand
