@@ -1,5 +1,8 @@
+import os
 from types import SimpleNamespace
+from unittest import mock
 
+from openpilot.common.bluepilot import PRIVATE_BUILD_ENV
 from openpilot.common.params import Params
 from openpilot.common.test import OpenpilotTestCase
 from opendbc.bluepilot_lateral.core import strategy
@@ -13,6 +16,23 @@ from opendbc.car.ford.values import CAR
 from opendbc.sunnypilot.car.interfaces import setup_interfaces
 
 from openpilot.bluepilot.selfdrive.car import ford_lateral_support as support
+from openpilot.sunnypilot.selfdrive.car.interfaces import initialize_params
+
+# Database Tuning runs only on a private build (common/bluepilot.py is_private_build). These tests run as one, whatever
+# repository they run from, except TestPublicBuild, which runs as a public one.
+_env = mock.patch.dict(os.environ)
+_checkout = mock.patch("openpilot.common.bluepilot._private_checkout", return_value=True)
+
+
+def setUpModule():
+  _env.start()
+  os.environ.pop(PRIVATE_BUILD_ENV, None)
+  _checkout.start()
+
+
+def tearDownModule():
+  _checkout.stop()
+  _env.stop()
 
 F150 = ("ML3V-14D003-BD", "ML34-14D007-EDL")
 UNKNOWN = ("ZZ9V-14D003-AA", "ZZ94-14D007-AAA")
@@ -106,6 +126,41 @@ class TestStartRecordWithTheCarInterface(OpenpilotTestCase):
     support.record_start(_real_ci(harness.UNKNOWN), self.params)  # no row: BluePilot's own lateral, by its tuning
     self.assertFalse(self.params.get_bool(support.FIRMWARE_ACTIVE_PARAM))
     self.assertFalse(support.tuning_grayed(self.params))
+
+
+class TestPublicBuild(OpenpilotTestCase):
+  """Off a private build "Database Tuning" never runs, whatever the param says: the car code isn't given the setting,
+  the record says it is off, and the tuning is never grayed out."""
+
+  def setup_method(self):
+    checkout = mock.patch("openpilot.common.bluepilot._private_checkout", return_value=False)
+    self.checkout = checkout.start()
+    self.addCleanup(checkout.stop)
+    self.params = Params()
+    self.params.remove(support.SUPPORT_PARAM)
+    self.params.remove(support.NOTICE_ALERT)
+    self.params.put_bool(support.FIRMWARE_SETTING, True, block=True)
+
+  def test_the_car_code_is_not_given_the_setting(self):
+    self.assertNotIn(support.FIRMWARE_SETTING, {k for d in initialize_params(self.params) for k in d})
+    self.checkout.return_value = True
+    self.assertIn({support.FIRMWARE_SETTING: True}, initialize_params(self.params))
+
+  def test_a_row_is_steered_by_bluepilots_own_lateral(self):
+    support.record_start(_real_ci(harness.F150_2021, initialize_params(self.params)), self.params)
+    stored = self.params.get(support.SUPPORT_PARAM)
+    self.assertEqual((stored["active"], stored["controller"], stored["level"]), (True, LateralController.classic, SupportLevel.full))
+    self.assertEqual(support.support_row(stored)[0], "BluePilot lateral")
+    self.assertFalse(support.database_tuning_on(self.params))
+    self.assertFalse(self.params.get_bool(support.FIRMWARE_ACTIVE_PARAM))
+    self.assertFalse(support.tuning_grayed(self.params))
+
+  def test_a_private_checkout_runs_as_a_public_one_with_the_variable_at_0(self):
+    self.checkout.return_value = True
+    self.assertTrue(support.database_tuning_on(self.params))
+    with mock.patch.dict(os.environ, {PRIVATE_BUILD_ENV: "0"}):
+      self.assertFalse(support.database_tuning_on(self.params))
+      self.assertNotIn(support.FIRMWARE_SETTING, {k for d in initialize_params(self.params) for k in d})
 
 
 class TestStartRecord(OpenpilotTestCase):

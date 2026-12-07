@@ -71,9 +71,10 @@ class TestUiFrames(unittest.TestCase):
 
   def test_tici_settings(self):
     # One per settings panel, radar overlay size, Lanefull locked, Big Model states, the Software panel states and history,
-    # the Steering Database card's states and with the setting off, and the Big Model log view with and without lines.
+    # the Steering Database card's states, with the setting off and off a private build, and the Big Model log view with
+    # and without lines.
     self._check("tici", "settings/", 18 + 1 + 1 + 18 + UPDATER_STATES + SOFTWARE_HISTORY + COMMA_UTILITY_STATES +
-                STEERING_DATABASE_STATES + 1 + 2)
+                STEERING_DATABASE_STATES + 2 + 2)
 
   def test_tici_big_model_panel_drawn_in_each_state(self):
     self._check("tici", "settings/big model, ", 18)
@@ -87,10 +88,10 @@ class TestUiFrames(unittest.TestCase):
     self._check("mici", "onroad/", 31 + 23 + 11 + 1)
 
   def test_mici_settings(self):
-    # the Lateral page's three sunnypilot lane change rows add a press each; the Ford lateral adds five: presses on
-    # Steering Support, Database Tuning and Hold Blinker Through Lane Change, and the restart notice on the Lateral and
-    # Vehicle pages
-    self._check("mici", "settings/", 103 + 3 + 5 + 9 + 1 + UPDATER_STATES + COMMA_UTILITY_STATES)
+    # the Lateral page's three sunnypilot lane change rows add a press each; the Ford lateral adds four: presses on
+    # Steering Support and Hold Blinker Through Lane Change, and the restart notice on the Lateral and Vehicle pages
+    # (Database Tuning is listed on a private build only, and the frames run as a public one)
+    self._check("mici", "settings/", 103 + 3 + 4 + 9 + 1 + UPDATER_STATES + COMMA_UTILITY_STATES)
 
   def test_comma_utility_drawn_in_each_download_state(self):
     for family in ("tici", "mici"):
@@ -144,7 +145,8 @@ class TestUiFrames(unittest.TestCase):
 
   def test_tici_steering_database_drawn_in_each_state(self):
     # each state drawn whole on the 3X's screen at the bottom of the BluePilot panel, and gone with the setting off
-    self._check("tici", "settings/steering database, ", STEERING_DATABASE_STATES + 1)
+    # and off a private build
+    self._check("tici", "settings/steering database, ", STEERING_DATABASE_STATES + 2)
 
   def test_tici_controls_debug_panel_drawn(self):
     self.assertGreater(self._results("tici")["onroad/controls debug panel"]["calls"].get("DebugDataCard._render", 0), 0)
