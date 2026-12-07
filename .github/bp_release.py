@@ -154,6 +154,31 @@ def _version(tag: str, prefix: str) -> tuple[int, int, int] | None:
     return None
 
 
+# the device's Changes dialog sections (openpilot/selfdrive/ui/bp/lib/update_notes.py BP_CATEGORIES; a test keeps them equal)
+SECTIONS = (("changes", "New and changed"), ("fixes", "Fixes"), ("removals", "Removed"), ("known_issues", "Known issues"))
+DEVICES = {"C3X": "comma 3X", "C4": "comma four"}  # an item's "|C4" device tags
+
+
+def highlights(changes: dict, version: str) -> str:
+  """The top of the release notes: the version's BP_CHANGES.json entry in markdown. No entry: no text (the notes are then
+  GitHub's generated list only)."""
+  entry = changes.get("versions", {}).get(version)
+  if not entry:
+    return ""
+  lines = ["## Highlights", ""]
+  if entry.get("agnos_version"):
+    lines += [f"AGNOS {entry['agnos_version']}", ""]
+  for key, title in SECTIONS:
+    items = []
+    for item in entry.get(key) or []:
+      text, *tags = item.split("|")
+      devices = ", ".join(DEVICES.get(t.strip(), t.strip()) for t in tags if t.strip())
+      items.append(f"- {text.strip()}" + (f" ({devices})" if devices else ""))
+    if items:
+      lines += [f"### {title}", *items, ""]
+  return "\n".join(lines)
+
+
 # --- the job: everything below talks to GitHub ---
 
 def gather(git: Git, cfg: Config, tag: str, version: tuple[int, int, int], token: str) -> Facts:
@@ -201,8 +226,19 @@ def release(environ, git: Git) -> int:
   facts = gather(git, cfg, tag, version, environ["GH_TOKEN"])
   updates = plan(version, facts, cfg)
   dry = environ.get("DRY_RUN") == "true"
-  if stays := current_stays(version, facts, cfg):
+  stays = current_stays(version, facts, cfg)
+  if stays:
     print(stays)
+  # for the publish step: the notes from the tagged commit (a patch's BP_CHANGES.json is on its version branch, not in this
+  # checkout), and the latest mark only when bp-current is on this release
+  path = f"{facts.commit}:BP_CHANGES.json"
+  notes = highlights(json.loads(git("show", path)), ".".join(map(str, version))) if git.ok("cat-file", "-e", path) else ""
+  if environ.get("NOTES_FILE"):
+    with open(environ["NOTES_FILE"], "w") as f:
+      f.write(notes)
+  if environ.get("GITHUB_OUTPUT"):
+    with open(environ["GITHUB_OUTPUT"], "a") as f:
+      f.write(f"latest={'false' if stays else 'true'}\n")
   if not updates:
     print(f"Nothing to do: the branches are already where {tag} puts them.")
   for u in updates:

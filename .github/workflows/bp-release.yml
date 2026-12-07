@@ -1,8 +1,8 @@
 # BluePilot: the release job (spec: #227). A pushed release tag (v7.2.0, v7.2.1) creates the version's branch (bp-7.2) for a
-# new version and moves bp-current when it's the highest version released, then leaves a draft GitHub release for the tag.
+# new version and moves bp-current when it's the highest version released, then publishes the GitHub release for the tag.
 # The rules are in .github/bp_release.py; any failed rule writes nothing. Full BluePilot only: this file doesn't exist in ford-op/bp-sunnypilot.
 #
-# The App token can push to bp-current (and creates the draft release), so only the default branch's reviewed workflow file
+# The App token can push to bp-current (and publishes the release), so only the default branch's reviewed workflow file
 # may hold it. A tag push runs the
 # tagged commit's copy of this file: there, `dispatch` only checks the tag's form and starts a workflow_dispatch run on the
 # default branch with the built-in token (one of the two events that token can start a run with). `release` runs only on
@@ -88,7 +88,7 @@ jobs:
         private-key: ${{ secrets.SYNC_APP_PRIVATE_KEY }}
         owner: BluePilotDev
         repositories: bluepilot
-        permission-contents: write  # the push and the draft release; nothing else
+        permission-contents: write  # the push and the release; nothing else
     # the dispatched ref (the default branch) is the code; the tag is only read as data. History and trees only, no LFS,
     # and the working tree is just .github. Pushes use the App token's URL.
     - uses: actions/checkout@v7
@@ -98,6 +98,7 @@ jobs:
         sparse-checkout: .github
         persist-credentials: false
     - name: Release
+      id: release
       env:
         TAG: ${{ inputs.tag }}  # untrusted: bp_release.py checks it before using it
         DRY_RUN: ${{ inputs.dry_run }}
@@ -107,20 +108,24 @@ jobs:
         TAG_PREFIX: ${{ inputs.tag_prefix }}
         GH_TOKEN: ${{ github.token }}
         BP_TOKEN: ${{ steps.bp.outputs.token }}  # empty on a dry run
+        NOTES_FILE: ${{ runner.temp }}/highlights.md  # the tagged commit's BP_CHANGES.json entry; also sets the latest output
       run: python3 .github/bp_release.py
-    # A draft GitHub release for the tag, with GitHub's list of the pull requests merged since the nearest earlier tag in
-    # its history. The maintainer writes the top of the notes and publishes it (docs/RELEASING.md); a draft notifies nobody.
+    # The GitHub release for the tag: the Highlights from bp_release.py above GitHub's list of the pull requests merged since
+    # the nearest earlier tag in its history. Marked latest only when bp-current is on it (a patch on an older version line
+    # isn't). The notes can be edited on the Releases page afterward (docs/RELEASING.md).
     # Runs only after bp_release.py accepted the tag, so the branches are already written: if this step fails, run the job
-    # again (bp_release.py then has nothing to do and the draft is made). A rerun leaves an existing release alone.
-    - name: Draft the GitHub release
+    # again (bp_release.py then has nothing to do and the release is made). A rerun leaves an existing release alone.
+    - name: Publish the GitHub release
       if: inputs.dry_run != true
       env:
         TAG: ${{ inputs.tag }}  # checked by bp_release.py in the step above
         TAG_PREFIX: ${{ inputs.tag_prefix }}
+        LATEST: ${{ steps.release.outputs.latest }}
+        NOTES_FILE: ${{ runner.temp }}/highlights.md
         GH_TOKEN: ${{ steps.bp.outputs.token }}
       run: |
         # every release, drafts included. A listing that fails stops the step here: guessing "none yet" could leave a
-        # second draft for the same tag
+        # second release for the same tag
         releases=$(gh release list -R "$GITHUB_REPOSITORY" --limit 1000 --json tagName --jq '.[].tagName')
         if grep -qxF -- "$TAG" <<< "$releases"; then
           echo "a release for $TAG already exists: left as it is"
@@ -132,9 +137,13 @@ jobs:
         if prev=$(git describe --tags --abbrev=0 --exclude 'bpx-test/*' "refs/tags/$TAG^" 2> /dev/null); then
           since=(--notes-start-tag "$prev")
         fi
-        # a test run's draft (docs/RELEASING.md, "Testing the release job") must not read as the real one
         title="BluePilot ${TAG#"$TAG_PREFIX"}"
+        mark=(--latest)
+        [ "$LATEST" = true ] || mark=(--latest=false)
+        # a test run (docs/RELEASING.md, "Testing the release job") leaves a draft: it notifies nobody and must not read as
+        # the real one. A draft can't be marked latest
         case "$TAG" in
-          bpx-test/*) title="TEST $TAG: not a release, delete this draft" ;;
+          bpx-test/*) title="TEST $TAG: not a release, delete this draft"; mark=(--draft) ;;
         esac
-        gh release create "$TAG" -R "$GITHUB_REPOSITORY" --draft --verify-tag --title "$title" --generate-notes "${since[@]}"
+        gh release create "$TAG" -R "$GITHUB_REPOSITORY" --verify-tag --title "$title" --notes-file "$NOTES_FILE" \
+          --generate-notes "${since[@]}" "${mark[@]}"
