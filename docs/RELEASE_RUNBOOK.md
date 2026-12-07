@@ -100,8 +100,8 @@ Everything from here runs without asking, and stops at the first failure.
    it, and exactly one `Device impact:` value.
 4. Wait for its six required checks (`build release`, `static analysis`, `unit tests`, `process replay`,
    `install smoke`, `bluepilot-hooks`) and `PR metadata`: `gh pr checks N -R $R --watch`, then read each of the seven by
-   name. Don't use `--required`: it reports no required checks in this repo. `bp-dev` has no server-side required checks
-   this runbook can rely on, so reading the checks by name is the gate. Any of the seven red: stop.
+   name. Read them by name even though `bp-dev` requires the six: `PR metadata` is not a required check, and reading
+   the names catches a missing ruleset. Any of the seven red: stop.
 5. Right before the merge, check that the base is still `B`, both as the pull request sees it and on the branch:
    ```bash
    test "$(gh pr view N -R $R --json baseRefOid -q .baseRefOid)" = "$B" \
