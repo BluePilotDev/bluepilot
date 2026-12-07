@@ -3,6 +3,9 @@
 How a BluePilot release is made, for the maintainer who makes it. A release is a tag: pushing `v7.2.0` is the act of
 releasing, and a job does the rest. Only repo admins can push `v*` tags.
 
+An agent cutting a release follows the [release runbook](RELEASE_RUNBOOK.md): the same steps in order, with the
+checks between them and where to stop. This page stays the description of the process and the manual fallback.
+
 ## Release scope
 
 Before tagging, the release maintainer reviews the exact `bp-dev` candidate against the previous release.

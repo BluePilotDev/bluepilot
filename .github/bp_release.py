@@ -213,14 +213,19 @@ def gather(git: Git, cfg: Config, tag: str, version: tuple[int, int, int], token
   source = remote_branch(git, cfg.source)
   current = remote_branch(git, cfg.current)
   current_bpversion = git("show", f"{current}:BPVERSION") if current and git.ok("cat-file", "-e", f"{current}:BPVERSION") else None
+  return Facts(commit=commit, bpversion=bpversion, on_source=bool(source) and git.is_ancestor(commit, source),
+               version_branch=remote_branch(git, version_branch(cfg, version)), current=current,
+               tags=[tag, *filter(released, commits)], current_bpversion=current_bpversion,
+               not_green=push_not_green(token, commit))
+
+
+def push_not_green(token: str, commit: str) -> list[str]:
+  """not_green() for a commit, read from the Actions and Checks APIs (the release preflight uses it too)."""
   suites = gh(token, "api", "--paginate", f"repos/{REPO}/actions/runs?head_sha={commit}&event=push&per_page=100",
               "-q", ".workflow_runs[].check_suite_id")
   runs = gh(token, "api", "--paginate", f"repos/{REPO}/commits/{commit}/check-runs?per_page=100",
             "-q", ".check_runs[] | {name, status, conclusion, suite: .check_suite.id}")
-  return Facts(commit=commit, bpversion=bpversion, on_source=bool(source) and git.is_ancestor(commit, source),
-               version_branch=remote_branch(git, version_branch(cfg, version)), current=current,
-               tags=[tag, *filter(released, commits)], current_bpversion=current_bpversion,
-               not_green=not_green([json.loads(line) for line in runs.splitlines()], {int(s) for s in suites.split()}))
+  return not_green([json.loads(line) for line in runs.splitlines()], {int(s) for s in suites.split()})
 
 
 def release(environ, git: Git) -> int:
