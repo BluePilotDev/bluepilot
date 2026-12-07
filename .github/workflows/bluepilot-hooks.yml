@@ -29,3 +29,8 @@ jobs:
         persist-credentials: false
     - run: git fetch --no-tags origin +refs/heads/bp-sunnypilot:refs/remotes/origin/bp-sunnypilot
     - run: python3 .github/bluepilot_hooks.py origin/bp-sunnypilot
+    # opendbc_repo must be on ford-op/opendbc bp-full and its library pointer on the library's main (#520); read from the
+    # tree, no submodule checkout. --report-only: prints the result and passes; delete the flag to make it fail the PR.
+    - run: python3 .github/bp_pin_check.py --report-only
+      env:
+        GITHUB_TOKEN: ${{ github.token }}  # read-only; raises the API rate limit for the compare calls
