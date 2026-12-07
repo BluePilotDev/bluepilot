@@ -18,7 +18,7 @@ MSG_Lane_Assist_Data1 = 0x3CA      # TX by OP, Lane Keep Assist
 MSG_LateralMotionControl = 0x3D3   # TX by OP, Lateral Control message
 MSG_LateralMotionControl2 = 0x3D6  # TX by OP, alternate Lateral Control message
 MSG_IPMA_Data = 0x3D8              # TX by OP, IPMA and LKAS user interface
-MSG_BodyInfo_3_FD1 = 0x3B3         # RX from GWM, CAN ignition on TRON cars (BluePilot toggle)
+MSG_BodyInfo_3_FD1 = 0x3B3         # RX from GWM, for CAN ignition on 16-byte (2026 F-150) cars
 class Buttons:
   CANCEL = 0
   RESUME = 1
@@ -542,36 +542,21 @@ class TestFordCANFDLongitudinalSafety(TestFordLongitudinalSafetyBase):
 
   FWD_BLACKLISTED_ADDRS = {2: [MSG_ACCDATA, MSG_ACCDATA_3, MSG_Lane_Assist_Data1, MSG_LateralMotionControl2,
                                MSG_IPMA_Data]}
-# BluePilot TRON test branch: CAN ignition from opendbc#4069 (e999885bb1), gated by ALT_EXP_BP_CAN_IGNITION
+
+
 # BodyInfo_3_FD1->Ignition_Status: 0=Unknown, 1=Off, 2=Accessory, 4=Run, 8=Start, 15=Invalid
 class TestFordIgnition(common.SafetyTestBase):
   SAFETY_MODEL = None
-  BP_CAN_IGNITION = 8192
-
-  def setUp(self):
-    super().setUp()
-    self.safety.init_tests()
-    self.safety.set_alternative_experience(self.BP_CAN_IGNITION)
-    self._reset_ignition()
-
-  def tearDown(self):
-    self._reset_ignition()
-    self.safety.set_alternative_experience(0)
-
-  def _reset_ignition(self):
-    # no setter for ignition_can in libsafety: an Off frame with the toggle on clears it
-    self.safety.set_alternative_experience(self.BP_CAN_IGNITION)
-    self.safety.ignition_can_hook(self._ign_msg(1))
 
   def _ign_msg(self, ignition_status, bus=0, length=16):
-    # TRON frames are 16 bytes, with the DBC payload in bytes 0-7
+    # 2026 F-150 frames are 16 bytes, with the DBC payload in bytes 0-7
     dat = bytearray(length)
     dat[0] = ignition_status << 4
     return common.make_msg(bus, MSG_BodyInfo_3_FD1, dat=bytes(dat))
 
   def test_ignition_on(self):
     for ignition_status in (4, 8):
-      self._reset_ignition()
+      self.safety.init_tests()
       self.safety.ignition_can_hook(self._ign_msg(ignition_status))
       self.assertTrue(self.safety.get_ignition_can())
 
@@ -587,11 +572,6 @@ class TestFordIgnition(common.SafetyTestBase):
     for bus, length in ((0, 8), (1, 16), (2, 16)):
       self.safety.ignition_can_hook(self._ign_msg(4, bus, length))
       self.assertFalse(self.safety.get_ignition_can())
-
-  def test_toggle_off(self):
-    self.safety.set_alternative_experience(0)
-    self.safety.ignition_can_hook(self._ign_msg(4))
-    self.assertFalse(self.safety.get_ignition_can())
 
 
 if __name__ == "__main__":

@@ -308,7 +308,6 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     // (test_lateral_params.py checks them)
     {"FordPrefLateralControl", {PERSISTENT | BACKUP, INT, "0"}},
     {"FordPrefSteerAngleCurvature", {PERSISTENT | BACKUP, BOOL, "0"}},
-    {"BPCanIgnition", {PERSISTENT | BACKUP, BOOL, "0"}},  // BluePilot TRON test branch
     {"disable_BP_lat_UI", {PERSISTENT | BACKUP, BOOL, "0"}},
     // curvature-primary mode
     {"enable_human_turn_detection_curv", {PERSISTENT | BACKUP, BOOL, "1"}},

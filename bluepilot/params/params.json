@@ -35,14 +35,6 @@
       "enabled": true
     },
     {
-      "name": "BPCanIgnition",
-      "default": false,
-      "type": "bool",
-      "flags": ["PERSISTENT", "BACKUP"],
-      "create_default": true,
-      "enabled": true
-    },
-    {
       "name": "FordPrefDisableDownhillCompUI",
       "default": false,
       "type": "bool",

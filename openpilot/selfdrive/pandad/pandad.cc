@@ -221,26 +221,6 @@ std::optional<bool> send_panda_states(PubMaster *pm, Panda *panda, bool is_onroa
     panda->set_safety_model(cereal::CarParams::SafetyModel::NO_OUTPUT);
   }
 
-  // BluePilot TRON test branch: "Use CAN Ignition Signal". The panda can't read params, so mirror the toggle into
-  // the alternative experience bit its ignition_can_hook checks. Only offroad (0xdf is refused in car safety modes);
-  // onroad, card puts the same bit in CarParams. The panda keeps it in RAM, so it can wake the device on CAN ignition.
-  if (!is_onroad) {
-    static Params bp_params;
-    static uint32_t bp_param_cnt = 0U;
-    static bool bp_can_ignition = false;
-    if ((bp_param_cnt++ % 10U) == 0U) {
-      bp_can_ignition = bp_params.getBool("BPCanIgnition");
-    }
-    const uint16_t bp_bit = 8192U;  // ALT_EXP_BP_CAN_IGNITION
-    const uint16_t alt_exp = health.alternative_experience_pkt;
-    const uint16_t alt_exp_desired = bp_can_ignition ? (uint16_t)(alt_exp | bp_bit) : (uint16_t)(alt_exp & ~bp_bit);
-    if (alt_exp_desired != alt_exp) {
-      LOGW("BluePilot: CAN ignition %s (alternative experience %d -> %d)", bp_can_ignition ? "on" : "off", alt_exp, alt_exp_desired);
-      panda->set_alternative_experience(alt_exp_desired);
-    }
-  }
-  // End BluePilot
-
   if (!panda->comms_healthy()) {
     evt.setValid(false);
   }
