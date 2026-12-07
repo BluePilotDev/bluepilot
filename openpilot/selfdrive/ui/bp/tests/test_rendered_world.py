@@ -140,7 +140,7 @@ class TestRoadEndFade(unittest.TestCase):
     model = three_lane_model()
     xs = np.array([NEAR_X, 20.0, 40.0], dtype=np.float32)
 
-    with mock.patch.object(scene, "_fog_gradient") as fog, mock.patch.object(scene, "_quad"), \
+    with mock.patch.object(scene, "_fog_gradient") as fog, mock.patch.object(scene, "_quad"), mock.patch.object(scene, "_quads"), \
          mock.patch("openpilot.selfdrive.ui.bp.onroad.rendered_world.draw_polygon"), mock.patch.object(rl, "draw_rectangle_rec"):
       scene._draw_grass(rect, cam, xs, edge_bounds(model, xs))
       scene._draw_lane_lines(rect, cam, model, xs, 40.0, False)
@@ -158,9 +158,9 @@ class TestRoadEndFade(unittest.TestCase):
 
     def dash_alphas(end_x):
       scene._end_x = end_x
-      with mock.patch.object(scene, "_quad") as quad, mock.patch("openpilot.selfdrive.ui.bp.onroad.rendered_world.draw_polygon"):
+      with mock.patch.object(scene, "_quads") as quads, mock.patch("openpilot.selfdrive.ui.bp.onroad.rendered_world.draw_polygon"):
         scene._draw_lane_lines(rect, cam, model, xs, 36.0, True)
-      return [call.args[1].a for call in quad.call_args_list]
+      return [int(c) >> 24 for call in quads.call_args_list for c in call.args[1]]   # each dash's alpha
 
     normal = dash_alphas(None)
     shortened = dash_alphas(36.0)

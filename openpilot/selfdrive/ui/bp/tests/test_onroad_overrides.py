@@ -95,11 +95,20 @@ class TestOnroadOverrides(OpenpilotTestCase):
          mock.patch.object(renderer, "_draw_path") as draw_path:
       renderer._paint_scene_path(np.zeros((4, 2), np.float32), np.array([5.0, 15.0, 5.0, 15.0], np.float32))
 
-    draw_path.assert_called_once_with()
+    draw_path.assert_called_once_with(edges=False)  # the rendered road's path has no status edges
     self.assertEqual(len(sampled), 1)
     np.testing.assert_allclose(sampled[0], [-2.0, -2.0, -2.0, -2.0])
     self.assertIs(renderer._acceleration_x, acceleration)
     self.assertIs(renderer._path.projected_points, projected)
+
+  def test_path_edges_only_when_asked(self):
+    from openpilot.selfdrive.ui.bp.onroad.model_renderer_bp import ModelRendererBP
+    renderer = self._plain_model_renderer(ModelRendererBP)
+    for edges in (True, False):
+      with mock.patch("openpilot.selfdrive.ui.onroad.model_renderer.ModelRenderer._draw_path"), \
+           mock.patch.object(renderer, "_draw_path_edges") as draw_edges:
+        renderer._draw_path(edges=edges)
+      self.assertEqual(draw_edges.called, edges)
 
   def test_tici_path_narrows_while_lateral_is_inactive(self):
     # upstream's _render sets the path's half width each frame (0.9 m steering, 0.4 m not)

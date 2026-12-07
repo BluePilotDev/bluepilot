@@ -38,6 +38,8 @@ VISION_OVERLAY_LATERAL_SMOOTHING_S = 0.2
 
 # BluePilot: Overlay size scale factors (Small=0, Medium=1, Large=2)
 OVERLAY_SCALE_FACTORS = {0: 0.6, 1: 1.0, 2: 1.5}
+LANE_CHANGE_NEAR_X = 2.0  # m: the camera view's lane change animation starts here (nearer is below the view)
+FRAME_DT_MAX = 0.15       # s: a longer gap (a pause, the first frame onroad) moves the animations on by this at most
 LANE_LINE_WIDTH = 0.05
 MINIMAL_VIEW_LANE_LINE_WIDTH = 0.075
 MINIMAL_VIEW_OUTER_LANE_LINE_WIDTH = 0.09
@@ -107,6 +109,7 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
     # BluePilot: rendered world, the drawn road scene for the Minimal Driving View (BPDrivingScene)
     self._rendered_world = RenderedWorld()
     self._map_roads = MapRoads()
+    self.map_status: str | None = None   # why no map roads show, this frame
     self._sky = SkyClock(self._bp_params)
     self._scene_sky = SKY_AUTO
     self._path_half_w = PATH_HALF_W
@@ -249,6 +252,7 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
     render_lead_indicator = (self._longitudinal_control or self.ford_overlay_enabled) and radar_state is not None
     bp_ui_log.state("ModelRenderer", "render_lead", render_lead_indicator)
     rendered_world = self.rendered_world_active
+    self.map_status = None  # set below while the rendered world draws; the HUD shows it
     # BluePilot: the rendered world draws the lead as a car whenever its lead vehicle option is on
     track_leads = render_lead_indicator or (rendered_world and self._scene_opts.lead_vehicle and radar_state is not None)
 
@@ -282,20 +286,25 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
       # BluePilot: the rendered world draws the road, lines, path and leads itself
       v_ego = sm['carState'].vEgo if sm.valid['carState'] else 0.0
       yaw_rate = float(model.orientationRate.z[0]) if len(model.orientationRate.z) else 0.0
-      self._rendered_world.advance(v_ego, 1 / gui_app.target_fps, self._scene_opts.road_motion, yaw_rate)
+      self._rendered_world.advance(v_ego, self._frame_dt(), self._scene_opts.road_motion, yaw_rate)
       if self._scene_opts.scenery:
         self._sky.update(sm, ui_state.light_sensor)
         self._rendered_world.palette = self._sky.palette(self._scene_sky)
       self._update_map_roads(v_ego, yaw_rate)
       self._rendered_world.draw(self._rect, self._scene_model, self._scene_leads(radar_state), self._scene_opts,
                                 self._paint_scene_path, self._path_half_w, lane_change=lane_change)
+      # why no map roads show: the HUD draws it in the road name's place (HudRendererBP)
+      self.map_status = self._map_roads.status if self._scene_opts.map_roads else None
     else:
       if self._map_roads.active:
         self._stop_map_roads()
       self._draw_lane_lines()
-      if lane_change is not None:
-        self._draw_lane_change(lane_change)
+      lane_change_shapes = self._lane_change_shapes(lane_change) if lane_change is not None else []
+      if lane_change_shapes:
+        self._draw_lane_change([s for s in lane_change_shapes if not s.over_path])
       self._draw_path()
+      if lane_change_shapes:  # the curve over the path
+        self._draw_lane_change([s for s in lane_change_shapes if s.over_path])
       self.blendful.draw(self._rect)  # sunnypilot's lane-center line, as upstream's _render draws it
 
     # BluePilot: In Rad Racer theme, leads are drawn as sprites by RadRacerTheme
@@ -315,10 +324,18 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
         self.chevron_metrics.tag_boxes = None
       self.chevron_metrics.draw_lead_status(sm, radar_state, self._rect, self._lead_vehicles)
 
+  @staticmethod
+  def _frame_dt() -> float:
+    """s since the last frame, for the rendered world, map roads and lane change animation: the real time, so they
+    keep pace with the car when a frame comes late instead of slowing for it, which shows as a stutter. Within
+    FRAME_DT_MAX; the nominal frame time before raylib has measured one."""
+    dt = rl.get_frame_time()
+    return min(float(dt), FRAME_DT_MAX) if dt > 0 else 1 / gui_app.target_fps
+
   def _update_map_roads(self, v_ego: float, yaw_rate: float = 0.0) -> None:
     """The rendered world's side roads, while its map roads setting is on; the socket closes when it goes off."""
     if self._scene_opts.map_roads:
-      self._rendered_world.side_roads = self._map_roads.update(v_ego, 1 / gui_app.target_fps, time.monotonic(), yaw_rate)
+      self._rendered_world.side_roads = self._map_roads.update(v_ego, self._frame_dt(), time.monotonic(), yaw_rate)
       self._rendered_world.map_road = self._map_roads.road
     elif self._map_roads.active:
       self._stop_map_roads()
@@ -346,7 +363,7 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
 
   def _paint_scene_path(self, ribbon: np.ndarray, ribbon_x: np.ndarray) -> None:
     """Draw the rendered world's path polygon the way the camera view draws its path: the same colors (stock,
-    acceleration, theme pack or rainbow) and the same status edges. The acceleration colors go by point, so the
+    acceleration, theme pack or rainbow), without its status edges. The acceleration colors go by point, so the
     model's acceleration is taken at each of the polygon's distances ahead (ribbon_x): its points are not the
     model's (it starts ahead of you and its end is rounded)."""
     saved, saved_accel = self._path.projected_points, self._acceleration_x
@@ -361,7 +378,7 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
       self._acceleration_x = np.interp(ribbon_x, raw[:n, 0], saved_accel[:n]).astype(np.float32)
     try:
       self._update_path_gradient()
-      self._draw_path()
+      self._draw_path(edges=False)  # no bright borders on the rendered road's path
     finally:
       self._path.projected_points, self._acceleration_x = saved, saved_accel
 
@@ -391,11 +408,19 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
     cs = sm['carState']
     lines = [ln.raw_points for ln in self._lane_lines] if model_updated else None
     probs = list(self._lane_line_probs) if model_updated else None
+    path = self._path.raw_points if model_updated else None
+    v_ego = float(cs.vEgo) if sm.valid['carState'] else 0.0
     self._lane_change.update(meta.laneChangeState, meta.laneChangeDirection, cs.leftBlindspot, cs.rightBlindspot,
-                             lines, probs, 1 / gui_app.target_fps)
+                             lines, probs, self._frame_dt(), path=path, v_ego=v_ego)
     return self._lane_change if self._lane_change.visible else None
 
-  def _draw_lane_change(self, lane_change: LaneChangeOverlay) -> None:
+  def _lane_change_shapes(self, lane_change: LaneChangeOverlay) -> list:
+    """The lane change animation's shapes for the camera view, the curve starting at the path's start."""
+    path = self._path.raw_points
+    start_y = float(np.interp(LANE_CHANGE_NEAR_X, path[:, 0], path[:, 1])) if path.shape[0] >= 2 else 0.0
+    return lane_change.shapes(near_x=LANE_CHANGE_NEAR_X, start_y=start_y)
+
+  def _draw_lane_change(self, shapes: list) -> None:
     """The lane change animation in the camera view, projected through the road camera like the lane lines."""
     clip = self._clip_region
 
@@ -409,7 +434,7 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
       out[~inside] = np.nan
       return out
 
-    draw_ribbons(self._rect, lane_change.shapes(near_x=2.0), project)
+    draw_ribbons(self._rect, shapes, project)
 
   def _update_lead_radar_status(self, radar_state):
     """Track whether each lead is radar-sourced for coloring."""
@@ -732,8 +757,8 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
 
     return (points + normal * (width * scales)[:, None]).astype(np.float32)
 
-  def _draw_path(self):
-    """Draw path with status-colored edges."""
+  def _draw_path(self, edges: bool = True):
+    """Draw path with status-colored edges (edges: False draws the path alone, as the rendered world does)."""
     # BluePilot: Rad Racer theme draws the path as a dashed center line in _draw_rad_racer_road
     if self._rad_racer:
       return
@@ -748,7 +773,8 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
     else:
       super()._draw_path()
 
-    self._draw_path_edges()
+    if edges:
+      self._draw_path_edges()
 
   def _themed_path_gradient(self) -> Gradient | None:
     """Bottom-to-top path gradient from the active theme pack, or None.
