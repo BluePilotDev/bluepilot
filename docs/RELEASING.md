@@ -60,10 +60,9 @@ request, so the difference between the versions stays tracked.
 
 1. Merge the change into `bp-dev`, or open the tracking issue when it does not go there.
 2. Open a pull request into `bp-7.2` that cherry-picks the change, sets `BPVERSION` to `7.2.1` and adds a `7.2.1`
-   entry to `BP_CHANGES.json`. The version branch requires the same six checks as `bp-dev`. Until
-   [#525](https://github.com/BluePilotDev/bluepilot/issues/525) is done, `process replay` compares the pull request
-   against `bp-dev` and fails on changes the version branch never had: write that reason on the pull request and
-   add the `replay-accepted` label.
+   entry to `BP_CHANGES.json`. The version branch requires the same six checks as `bp-dev`.
+   `process replay` compares the pull request against results the version branch published itself, on the branch
+   `process-replay-bp-7.2`. Each push to the version branch publishes them, starting with the push that creates it.
 3. A fix to steering or safety is driven before it is tagged.
 4. Merge it, wait for the push checks, and tag the **tip** of `bp-7.2`:
    ```bash
