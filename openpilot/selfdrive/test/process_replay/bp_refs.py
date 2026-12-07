@@ -7,9 +7,12 @@ developer's local run and for CI in a fork too. BP_REF_REPO (owner/repo) overrid
 
 A sync PR compares the other cars against its source's references at the source commit it merges, which checks that the
 merge, or a conflict resolution, kept stock behavior. BP_REF_CARS, which run BluePilot lateral, stay on this repo's own.
+
+A version branch (bp-X.Y) keeps its own references on process-replay-bp-X.Y: a PR into it, or a push to it, uses those.
 """
 import json
 import os
+import re
 import urllib.request
 from fnmatch import fnmatch
 from typing import NamedTuple
@@ -18,11 +21,13 @@ from openpilot.common.basedir import BASEDIR
 from openpilot.tools.lib.url_file import URLFile, URLFileException
 
 BP_REF_CARS = {"FORD"}
+DEFAULT_BRANCH = "process-replay"
 
 
 class Source(NamedTuple):
   repo: str
   commit: str | None  # None: the repo's live ref_commit
+  branch: str = DEFAULT_BRANCH  # the repo's branch with the references
 
 
 class Ref(NamedTuple):
@@ -58,6 +63,13 @@ def bp_ref_repo(environ=os.environ, root=BASEDIR) -> str:
   return "BluePilotDev/bluepilot" if os.path.isfile(os.path.join(root, "BPVERSION")) else "ford-op/bp-sunnypilot"
 
 
+def results_branch(environ) -> str:
+  """The branch with this repo's own references: a version branch's own, else the default. The base branch on a PR,
+  the pushed branch on a push (Actions sets GITHUB_BASE_REF empty there)."""
+  name = environ.get("GITHUB_BASE_REF") or environ.get("GITHUB_REF_NAME", "")
+  return f"{DEFAULT_BRANCH}-{name}" if re.fullmatch(r"bp-\d+\.\d+", name) else DEFAULT_BRANCH
+
+
 def github_merge_base(repo: str, mirror: str, sha: str, environ=os.environ, opener=urllib.request.urlopen) -> str:
   """The newest mirror commit in sha's history, from GitHub's compare API (the CI checkout is shallow)."""
   url = f"https://api.github.com/repos/{repo}/compare/{mirror}...{sha}?per_page=1"
@@ -72,7 +84,7 @@ def github_merge_base(repo: str, mirror: str, sha: str, environ=os.environ, open
 def ref_sources(environ, root, merge_base=github_merge_base) -> Groups[Source]:
   """merge_base(repo, mirror, sha): the newest mirror commit in sha's history. CI passes GITHUB_HEAD_REF (set by
   Actions), BP_PR_HEAD_SHA, BP_PR_HEAD_REPO and BP_PR_BASE_SHA (tests.yaml)."""
-  own = Source(bp_ref_repo(environ, root), None)
+  own = Source(bp_ref_repo(environ, root), None, results_branch(environ))
   repo, head = environ.get("GITHUB_REPOSITORY", ""), environ.get("BP_PR_HEAD_SHA", "")
   sync = SYNCS.get(repo)
   # only this repo's own branches are sync PRs: a fork's PR can't pick what it is compared against
@@ -86,8 +98,8 @@ def ref_sources(environ, root, merge_base=github_merge_base) -> Groups[Source]:
   return Groups(own, Source(sync.refs, source_commit))
 
 
-def base_url(repo: str) -> str:
-  return f"https://raw.githubusercontent.com/{repo}/refs/heads/process-replay/"
+def base_url(repo: str, branch: str = DEFAULT_BRANCH) -> str:
+  return f"https://raw.githubusercontent.com/{repo}/refs/heads/{branch}/"
 
 
 def read_url(url: str) -> str:
@@ -101,12 +113,13 @@ def ref_bases(local_commit: str | None, environ=os.environ, root=BASEDIR, read=r
     local = Ref(base_url("sunnypilot/ci-artifacts"), local_commit)
     return Groups(local, local)
   refs = []
-  for cars, (repo, commit) in zip((", ".join(sorted(BP_REF_CARS)), "the other cars"), ref_sources(environ, root, merge_base), strict=True):
+  for cars, (repo, commit, branch) in zip((", ".join(sorted(BP_REF_CARS)), "the other cars"), ref_sources(environ, root, merge_base), strict=True):
     if commit is None:
       try:
-        commit = read(base_url(repo) + "ref_commit")
+        commit = read(base_url(repo, branch) + "ref_commit")
       except URLFileException:
         commit = "none-published"  # their references then fail to load, so the test fails
-    print(f"***** testing {cars} against {repo} commit {commit} *****")
-    refs.append(Ref(base_url(repo), commit))
+    where = repo if branch == DEFAULT_BRANCH else f"{repo} {branch}"
+    print(f"***** testing {cars} against {where} commit {commit} *****")
+    refs.append(Ref(base_url(repo, branch), commit))
   return Groups(*refs)

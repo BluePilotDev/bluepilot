@@ -233,6 +233,13 @@ jobs:
         restore-keys: scons-${{ runner.os }}-${{ github.job }}-
     - name: Build openpilot
       run: scons
+    - name: BluePilot refs branch  # BluePilot: where this push publishes its refs; bp_refs.py picks the same branch
+      id: refs-branch
+      if: github.repository == 'BluePilotDev/bluepilot' && github.event_name == 'push'
+      run: |
+        if [ "$GITHUB_REF_NAME" = bp-dev ]; then echo "name=process-replay"
+        elif [[ "$GITHUB_REF_NAME" =~ ^bp-[0-9]+\.[0-9]+$ ]]; then echo "name=process-replay-$GITHUB_REF_NAME"
+        fi >> "$GITHUB_OUTPUT"
     - name: Check for the replay-accepted label  # BluePilot: a PR's replay difference passes only with the label
       id: accepted
       if: github.event_name == 'pull_request'
@@ -241,8 +248,8 @@ jobs:
       run: echo "label=$(gh api repos/${{ github.repository }}/issues/${{ github.event.pull_request.number }}/labels --jq 'any(.[]; .name == "replay-accepted")')" >> "$GITHUB_OUTPUT"
     - name: Run replay
       timeout-minutes: ${{ contains(runner.name, 'nsc') && 2 || 20 }}
-      # BluePilot: a merge into the integration branch (or full BluePilot's work branch) publishes new refs whatever the diff
-      continue-on-error: ${{ github.ref == 'refs/heads/master' || github.ref == 'refs/heads/bp-sunnypilot' || (github.repository == 'BluePilotDev/bluepilot' && github.event_name == 'push' && (github.ref == 'refs/heads/bp-7.1-dev' || github.ref == 'refs/heads/bp-dev')) || steps.accepted.outputs.label == 'true' }}
+      # BluePilot: a merge into the integration branch (or full BluePilot's work or version branch) publishes new refs whatever the diff
+      continue-on-error: ${{ github.ref == 'refs/heads/master' || github.ref == 'refs/heads/bp-sunnypilot' || steps.refs-branch.outputs.name != '' || steps.accepted.outputs.label == 'true' }}
       env:  # BluePilot: bp_refs.py reads these (with GITHUB_HEAD_REF) to tell a sync PR and the source commit it merges
         BP_PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
         BP_PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
@@ -306,21 +313,21 @@ jobs:
     - name: Publish BluePilot refs  # BluePilot: test_processes.py compares against this branch (bp_refs.py)
       if: >-
         (github.repository == 'ford-op/bp-sunnypilot' && github.ref == 'refs/heads/bp-sunnypilot') ||
-        (github.repository == 'BluePilotDev/bluepilot' && github.event_name == 'push' &&
-         (github.ref == 'refs/heads/bp-7.1-dev' || github.ref == 'refs/heads/bp-dev'))
+        steps.refs-branch.outputs.name != ''
       env:
         GH_TOKEN: ${{ steps.publish-token.outputs.token || github.token }}
         SHA: ${{ github.sha }}
+        REFS_BRANCH: ${{ steps.refs-branch.outputs.name || 'process-replay' }}
       run: |
         fakedata=${{ github.workspace }}/openpilot/selfdrive/test/process_replay/fakedata
         repo="https://github.com/${{ github.repository }}.git"
         # a later merge publishes its own refs; this one's would overwrite them
         [ "$(git ls-remote "$repo" ${{ github.ref }} | cut -f1)" = "${{ github.sha }}" ] || { echo "not the branch head, skipping"; exit 0; }
-        mkdir "$RUNNER_TEMP/bp-refs" && cd "$RUNNER_TEMP/bp-refs" && git init -q -b process-replay
+        mkdir "$RUNNER_TEMP/bp-refs" && cd "$RUNNER_TEMP/bp-refs" && git init -q -b "$REFS_BRANCH"
         # keep the two previous refs too: a PR run that read an older ref_commit (or a cached one) still finds its
         # files when merges land minutes apart. ref_commits lists the kept refs, newest last.
         keep=""
-        if git fetch -q --depth=1 "$repo" process-replay; then
+        if git fetch -q --depth=1 "$repo" "$REFS_BRANCH"; then
           git checkout -q FETCH_HEAD -- .
           keep=$( { cat ref_commits 2>/dev/null || cat ref_commit; } | grep -vx "${{ github.sha }}" | tail -n 2)
           for f in *.zst; do
@@ -333,7 +340,7 @@ jobs:
         echo "${{ github.sha }}" > ref_commit
         git add -A
         git -c user.name="GitHub Actions Bot" -c user.email="<>" commit -qm "process-replay refs for ${{ github.repository }}@${{ github.sha }}"
-        git push --force "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" process-replay
+        git push --force "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" "$REFS_BRANCH"
 
   simulator_driving:
     name: simulator driving
