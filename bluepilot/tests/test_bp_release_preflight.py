@@ -1,8 +1,13 @@
 """The release preflight's rules (.github/bp_release_preflight.py, #334). Pure rules over gathered facts: no network."""
+import contextlib
 import importlib.util
+import io
+import os
+import subprocess
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from openpilot.common.basedir import BASEDIR
 
@@ -84,11 +89,13 @@ class TestSyncPullRequests(unittest.TestCase):
     prs = [{"number": 1, "headRefName": "bpx-sync/bp-dev", "labels": [], "isCrossRepository": False},
            {"number": 2, "headRefName": "feat/x", "labels": [{"name": "sync-hold"}], "isCrossRepository": False},
            {"number": 3, "headRefName": "bpx-sync/bp-dev", "labels": [], "isCrossRepository": True},  # a fork's branch
-           {"number": 4, "headRefName": "feat/y", "labels": [], "isCrossRepository": False}]
-    self.assertEqual(pre.sync_prs(prs), [{"number": 1, "held": False}, {"number": 2, "held": True}])
-    upstream = [{"number": 5, "headRefName": "sunnypilot-clean"}, {"number": 6, "headRefName": "sync/resolve-sunnypilot-clean-1d8788e9"},
-                {"number": 7, "headRefName": "feat/z"}]
-    self.assertEqual(pre.upstream_sync_prs(upstream), [5, 6])
+           {"number": 4, "headRefName": "feat/y", "labels": [], "isCrossRepository": False},
+           {"number": 5, "headRefName": "bpx-sync/resolve-bp-dev-8966c93c", "labels": [], "isCrossRepository": False},  # a hand resolve
+           {"number": 6, "headRefName": "feat/bpx-sync/x", "labels": [], "isCrossRepository": False}]
+    self.assertEqual(pre.sync_prs(prs), [{"number": 1, "held": False}, {"number": 2, "held": True}, {"number": 5, "held": False}])
+    upstream = [{"number": 7, "headRefName": "sunnypilot-clean"}, {"number": 8, "headRefName": "sync/resolve-sunnypilot-clean-1d8788e9"},
+                {"number": 9, "headRefName": "feat/z"}]
+    self.assertEqual(pre.upstream_sync_prs(upstream), [7, 8])
 
 
 README = """
@@ -108,6 +115,11 @@ class TestShortLinks(unittest.TestCase):
     self.assertEqual(pre.expected_links((8, 0, 0), README), {
       "bp-80": "installer.comma.ai/BluePilotDev/bp-8.0", "bp-current": "installer.comma.ai/BluePilotDev/bp-current",
       "bp-sp": "installer.comma.ai/BluePilotDev/bp-sunnypilot", "bp-dev": "installer.comma.ai/BluePilotDev/bp-dev"})
+
+  def test_another_name_for_the_version_link(self):
+    links = pre.expected_links((8, 0, 0), README, "bp-8-0")
+    self.assertEqual(links["bp-8-0"], "installer.comma.ai/BluePilotDev/bp-8.0")
+    self.assertNotIn("bp-80", links)
 
   def test_two_digit_minor(self):
     self.assertEqual(pre.expected_links((8, 10, 0), README)["bp-810"], "installer.comma.ai/BluePilotDev/bp-8.10")
@@ -180,18 +192,18 @@ class TestPatch(unittest.TestCase):
 class TestPreflight(unittest.TestCase):
   """Which checks run for which kind of release, and the exit status."""
   NEW = {"current_bpversion": "7.1.1", "branch_tip": None, "tip": A, "red": [], "ours": [], "upstream": [],
-         "expected": pre.expected_links((8, 0, 0), README), "links": GOOD, "milestone": [(1, "Open thing")]}
+         "expected": pre.expected_links((8, 0, 0), README), "links": GOOD, "milestone": [(1, "Open thing")], "tag": None}
   PATCH = {"branch_tip": A, "bpversion": "8.0.1", "changes": '{"versions": {"8.0.1": {"fixes": ["A fix"]}}}', "red": [], "tag": None}
 
   def test_a_clean_new_version_passes_with_open_milestone_items(self):
     lines = pre.new_version_lines((8, 0, 0), **self.NEW)
     self.assertFalse(pre.failed(lines))
     self.assertEqual({name for _, name, _ in lines},
-                     {"version", "version branch", "push checks", "sync PRs", "upstream sync PRs", "short link", "milestone"})
+                     {"version", "version branch", "tag", "push checks", "sync PRs", "upstream sync PRs", "short link", "milestone"})
 
   def test_any_failure_fails_the_new_version(self):
     for change in ({"red": ["unit tests"]}, {"ours": [{"number": 9, "held": True}]}, {"links": {**GOOD, "bp-80": None}},
-                   {"current_bpversion": "8.0.0"}, {"branch_tip": A}):
+                   {"current_bpversion": "8.0.0"}, {"branch_tip": A}, {"tag": A}):
       with self.subTest(change=change):
         self.assertTrue(pre.failed(pre.new_version_lines((8, 0, 0), **{**self.NEW, **change})))
 
@@ -205,9 +217,142 @@ class TestPreflight(unittest.TestCase):
       with self.subTest(change=change):
         self.assertTrue(pre.failed(pre.patch_lines((8, 0, 1), **{**self.PATCH, **change})))
 
+  def test_a_fact_that_couldnt_be_read_skips_its_checks(self):
+    unread = pre.Unread("x")
+    lines = pre.new_version_lines((8, 0, 0), **{**self.NEW, "red": unread, "ours": unread, "current_bpversion": unread})
+    names = [name for _, name, _ in lines]
+    self.assertNotIn("push checks", names)
+    self.assertNotIn("sync PRs", names)
+    self.assertNotIn("version", names)
+    self.assertIn("upstream sync PRs", names)
+
+  def test_a_link_or_readme_that_couldnt_be_read_gives_no_advice(self):
+    expected = pre.expected_links((8, 0, 0), pre.Unread("README.md on bp-dev"))
+    self.assertEqual(pre.check_links(expected, {**GOOD, "bp-80": pre.Unread("bit.ly/bp-80")}), [])
+
   def test_output_is_one_line_per_check(self):
     self.assertEqual(pre.render([("ok", "tag", "v8.0.1 doesn't exist yet"), ("FAIL", "push checks", "x")]),
                      "ok    tag: v8.0.1 doesn't exist yet\nFAIL  push checks: x")
+
+
+class FakeConnection:
+  status, location = 200, None
+
+  def __init__(self, host, timeout):
+    pass
+
+  def request(self, method, path):
+    pass
+
+  def getresponse(self):
+    return self
+
+  def getheader(self, name):
+    return self.location
+
+  def close(self):
+    pass
+
+
+class TestReading(unittest.TestCase):
+  def connection(self, status, location=None):
+    return mock.patch.object(pre.http.client, "HTTPSConnection", type("C", (FakeConnection,), {"status": status, "location": location}))
+
+  def test_redirect_reads_the_location(self):
+    with self.connection(301, "https://installer.comma.ai/BluePilotDev/bp-8.0"):
+      self.assertEqual(pre.redirect("bp-80"), "https://installer.comma.ai/BluePilotDev/bp-8.0")
+
+  def test_a_missing_link_is_none(self):
+    with self.connection(404):
+      self.assertIsNone(pre.redirect("bp-80"))
+
+  def test_a_200_is_not_a_redirect(self):
+    with self.connection(200), self.assertRaisesRegex(pre.ReadError, "HTTP 200"):
+      pre.redirect("bp-80")
+
+  def run_gh(self, code, stderr):
+    return mock.patch.object(pre.subprocess, "run", return_value=subprocess.CompletedProcess([], code, "", stderr))
+
+  def test_a_missing_file_is_none(self):
+    with self.run_gh(1, "gh: Not Found (HTTP 404)\n"):
+      self.assertIsNone(pre.content("t", A, "BPVERSION"))
+
+  def test_a_failed_read_is_an_error(self):
+    with self.run_gh(1, "error connecting to api.github.com\n"), self.assertRaisesRegex(pre.ReadError, "error connecting"):
+      pre.content("t", A, "BPVERSION")
+
+
+B = "b" * 40
+CHANGES = '{"versions": {"8.0.1": {"fixes": ["A fix"]}}}'
+
+
+class TestMain(unittest.TestCase):
+  """main() end to end over patched reads: what it reads, which path it takes, and the exit status."""
+  def run_main(self, *args, red=(), refs=None, files=None, prs=(), fail=None):
+    refs = {"refs/heads/bp-dev": A, "refs/heads/bp-current": B, "refs/heads/bp-8.0": A, **(refs or {})}
+    files = {(B, "BPVERSION"): "7.1.1\n", (A, "README.md"): README, (A, "BPVERSION"): "8.0.1\n", (A, "BP_CHANGES.json"): CHANGES,
+             **(files or {})}
+
+    def pr_list(token, repo, *rest):
+      if fail == "prs":
+        raise pre.ReadError("gh exited 1")
+      return list(prs) if repo == pre.REPO else []
+
+    links = {**GOOD, "bp-8-0": "https://installer.comma.ai/BluePilotDev/bp-8.0"}
+    out = io.StringIO()
+    with mock.patch.multiple(pre, ls_remote=lambda ref: refs.get(ref), content=lambda token, sha, path: files.get((sha, path)),
+                             push_not_green=lambda token, sha: list(red), pr_list=pr_list, redirect=lambda short: links.get(short),
+                             milestone_items=lambda token, version: [(385, "Prepare")]), \
+         mock.patch.dict(os.environ, {"GH_TOKEN": "t"}), contextlib.redirect_stdout(out):
+      code = pre.main(["bp_release_preflight.py", *args])
+    return code, out.getvalue()
+
+  def test_a_clean_new_version(self):
+    code, out = self.run_main("8.0.0", refs={"refs/heads/bp-8.0": None})
+    self.assertEqual(code, 0, out)
+    self.assertIn("ok    short link: bit.ly/bp-80", out)
+    self.assertIn("info  milestone: #385 Prepare", out)
+    self.assertNotIn("BPVERSION", out)  # the patch checks don't run
+
+  def test_a_red_push_check_fails_the_run(self):
+    code, out = self.run_main("8.0.0", refs={"refs/heads/bp-8.0": None}, red=["install smoke"])
+    self.assertEqual(code, 1)
+    self.assertIn("FAIL  push checks: bp-dev tip aaaaaaaa: not green: install smoke", out)
+
+  def test_the_short_link_option(self):
+    code, out = self.run_main("8.0.0", "--short-link", "bp-8-0", refs={"refs/heads/bp-8.0": None})
+    self.assertEqual(code, 0, out)
+    self.assertIn("ok    short link: bit.ly/bp-8-0 -> installer.comma.ai/BluePilotDev/bp-8.0", out)
+    self.assertNotIn("bp-80", out)
+
+  def test_an_existing_tag_fails_a_new_version(self):
+    code, out = self.run_main("8.0.0", refs={"refs/heads/bp-8.0": None, "refs/tags/v8.0.0": A})
+    self.assertEqual(code, 1)
+    self.assertIn("FAIL  tag: v8.0.0 already exists", out)
+
+  def test_a_read_that_fails_is_a_fail_line_not_a_traceback(self):
+    code, out = self.run_main("8.0.0", refs={"refs/heads/bp-8.0": None}, fail="prs")
+    self.assertEqual(code, 1)
+    self.assertIn("FAIL  read: could not read open PRs into bp-dev: gh exited 1", out)
+    self.assertNotIn("sync PRs: none open", out)
+
+  def test_a_clean_patch(self):
+    code, out = self.run_main("8.0.1")
+    self.assertEqual(code, 0, out)
+    self.assertIn("ok    BPVERSION: bp-8.0 tip has 8.0.1", out)
+    self.assertNotIn("short link", out)  # the new-version checks don't run
+
+  def test_a_red_patch_fails(self):
+    code, out = self.run_main("8.0.1", red=["unit tests"])
+    self.assertEqual(code, 1)
+    self.assertIn("FAIL  push checks: bp-8.0 tip aaaaaaaa: not green: unit tests", out)
+
+  def test_bad_arguments(self):
+    for args in (("8.0",), ("8.0.0", "--short-link", "../x"), ()):
+      with self.subTest(args=args):
+        code, out = self.run_main(*args)
+        self.assertEqual(code, 1)
+        self.assertTrue(out.startswith("FAIL  preflight: "), out)
 
 
 if __name__ == "__main__":
