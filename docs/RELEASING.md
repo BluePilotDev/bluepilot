@@ -133,6 +133,9 @@ into a version branch is a complete patch: the change, the new `BPVERSION` and i
 A pull request without the version and the entry is not ready to merge. To put several changes in one patch, collect
 them on one branch and open one pull request.
 
+The exception is a pull request that changes only CI, tests or docs. Nothing a device runs changes, so it merges
+without a new `BPVERSION` or `BP_CHANGES.json` entry and gets no tag. Its description says so.
+
 A patch carries fixes and small features. A change normally lands on `bp-dev` first, so the next version has it too.
 A change that is not on `bp-dev` (it only applies to the older version, or `bp-dev` no longer has it) may still go
 into a patch: open an issue that says so and what, if anything, the next version needs, and link it from the pull
