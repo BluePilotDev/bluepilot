@@ -38,6 +38,7 @@ VISION_OVERLAY_LATERAL_SMOOTHING_S = 0.2
 
 # BluePilot: Overlay size scale factors (Small=0, Medium=1, Large=2)
 OVERLAY_SCALE_FACTORS = {0: 0.6, 1: 1.0, 2: 1.5}
+FRAME_DT_MAX = 0.15       # s: a longer gap (a pause, the first frame onroad) moves the animations on by this at most
 LANE_LINE_WIDTH = 0.05
 MINIMAL_VIEW_LANE_LINE_WIDTH = 0.075
 MINIMAL_VIEW_OUTER_LANE_LINE_WIDTH = 0.09
@@ -282,7 +283,7 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
       # BluePilot: the rendered world draws the road, lines, path and leads itself
       v_ego = sm['carState'].vEgo if sm.valid['carState'] else 0.0
       yaw_rate = float(model.orientationRate.z[0]) if len(model.orientationRate.z) else 0.0
-      self._rendered_world.advance(v_ego, 1 / gui_app.target_fps, self._scene_opts.road_motion, yaw_rate)
+      self._rendered_world.advance(v_ego, self._frame_dt(), self._scene_opts.road_motion, yaw_rate)
       if self._scene_opts.scenery:
         self._sky.update(sm, ui_state.light_sensor)
         self._rendered_world.palette = self._sky.palette(self._scene_sky)
@@ -315,10 +316,18 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
         self.chevron_metrics.tag_boxes = None
       self.chevron_metrics.draw_lead_status(sm, radar_state, self._rect, self._lead_vehicles)
 
+  @staticmethod
+  def _frame_dt() -> float:
+    """s since the last frame, for the rendered world, map roads and lane change animation: the real time, so they
+    keep pace with the car when a frame comes late instead of slowing for it, which shows as a stutter. Within
+    FRAME_DT_MAX; the nominal frame time before raylib has measured one."""
+    dt = rl.get_frame_time()
+    return min(float(dt), FRAME_DT_MAX) if dt > 0 else 1 / gui_app.target_fps
+
   def _update_map_roads(self, v_ego: float, yaw_rate: float = 0.0) -> None:
     """The rendered world's side roads, while its map roads setting is on; the socket closes when it goes off."""
     if self._scene_opts.map_roads:
-      self._rendered_world.side_roads = self._map_roads.update(v_ego, 1 / gui_app.target_fps, time.monotonic(), yaw_rate)
+      self._rendered_world.side_roads = self._map_roads.update(v_ego, self._frame_dt(), time.monotonic(), yaw_rate)
       self._rendered_world.map_road = self._map_roads.road
     elif self._map_roads.active:
       self._stop_map_roads()
@@ -392,7 +401,7 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
     lines = [ln.raw_points for ln in self._lane_lines] if model_updated else None
     probs = list(self._lane_line_probs) if model_updated else None
     self._lane_change.update(meta.laneChangeState, meta.laneChangeDirection, cs.leftBlindspot, cs.rightBlindspot,
-                             lines, probs, 1 / gui_app.target_fps)
+                             lines, probs, self._frame_dt())
     return self._lane_change if self._lane_change.visible else None
 
   def _draw_lane_change(self, lane_change: LaneChangeOverlay) -> None:

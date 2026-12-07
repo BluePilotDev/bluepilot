@@ -27,7 +27,7 @@ def _child() -> None:
   from openpilot.system.ui.lib.application import gui_app
   from openpilot.system.ui.lib.polygon import draw_polygon
   from openpilot.selfdrive.ui.bp.lib.gradients import vertical_gradient
-  from openpilot.selfdrive.ui.bp.onroad.rendered_world import RenderedWorld, draw_ellipse, draw_strip
+  from openpilot.selfdrive.ui.bp.onroad.rendered_world import RenderedWorld, TriBatch, draw_ellipse, draw_strip
 
   rl.set_config_flags(rl.ConfigFlags.FLAG_WINDOW_HIDDEN)
   rl.init_window(gui_app.width, gui_app.height, "bp rendered world")
@@ -58,11 +58,20 @@ def _child() -> None:
     s = frame(lambda pts=pts: draw_strip(pts, white))
     out[name] = [px(s, 80, 60), px(s, 160, 140)]  # one point in each triangle
 
-  # a quad given as a loop, both ways round
+  # a quad given as a loop, both ways round: drawn at once, and through a batch (as the roadside pass draws)
   loop = np.array([[x0, y0], [x1, y0], [x1, y1], [x0, y1]], np.float32)
+  scene = RenderedWorld()
+
+  def batched(q):
+    batch = TriBatch()
+    batch.quad(q, white)
+    batch.draw()
+
   for name, q in (("quad", loop), ("quad_reversed", loop[::-1].copy())):
-    s = frame(lambda q=q: RenderedWorld._quad(q, white))
+    s = frame(lambda q=q: scene._quad(q, white))
     out[name] = [px(s, 80, 60), px(s, 160, 140)]
+    s = frame(lambda q=q: batched(q))
+    out[name + "_batched"] = [px(s, 80, 60), px(s, 160, 140)]
 
   # an ellipse 60 px wide and 100 px tall, half radii 30 and 50
   cx, cy = 400.0, 120.0
@@ -106,7 +115,7 @@ class TestRenderedWorldDraw(unittest.TestCase):
         self.assertEqual(color, [255, 255, 255], name)
 
   def test_quads_draw_whichever_way_they_loop(self):
-    for name in ("quad", "quad_reversed"):
+    for name in ("quad", "quad_reversed", "quad_batched", "quad_reversed_batched"):
       for color in self._r(name):
         self.assertEqual(color, [255, 255, 255], name)
 

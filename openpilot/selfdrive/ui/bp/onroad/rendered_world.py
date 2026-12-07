@@ -56,6 +56,7 @@ CENTER_FROM_PROB, CENTER_FULL_PROB = 0.3, 0.6  # your lane's lines start to set 
 REF_IDX = int(np.searchsorted(XS, 10.0))  # the depth sample a lane-center jump is judged at
 
 FOG_START, FOG_END, FOG_MAX = 30.0, 260.0, 0.85
+GRADIENT_CACHE_MAX = 64   # fog gradients kept; past this they are all dropped and built again as needed
 
 SEAM_SPACING, SEAM_DEPTH, SEAM_MAX_X = 15.0, 0.2, 150.0
 POST_SPACING, POST_OFFSET, POST_MAX_X = 40.0, 0.7, 180.0
@@ -161,13 +162,17 @@ SIDE_ROAD_BEHIND_FADE = 10.0  # its junction is this far behind, fading over the
                               # (it fades out) or puts it somewhere new, rather than it vanishing under you
 
 
-def fog_t(x, pal: Palette = RENDERED) -> np.ndarray:
-  """How far toward the fog color a point x meters ahead is drawn (0 near, the palette's fog_max far)."""
+def fog_t(x, pal: Palette = RENDERED):
+  """How far toward the fog color a point x meters ahead is drawn (0 near, the palette's fog_max far). A float for a
+  Python number (plain arithmetic: numpy on one value costs more than the drawing it is for), else an array."""
+  if isinstance(x, (float, int)):
+    t = (x - pal.fog_start) / (pal.fog_end - pal.fog_start)
+    return (0.0 if t < 0.0 else 1.0 if t > 1.0 else t) * pal.fog_max
   return np.clip((np.asarray(x, dtype=np.float32) - pal.fog_start) / (pal.fog_end - pal.fog_start), 0.0, 1.0) * pal.fog_max
 
 
 def fogged(color: tuple, x: float, alpha: int = 255, pal: Palette = RENDERED) -> rl.Color:
-  t, fog = float(fog_t(x, pal)), pal.fog
+  t, fog = float(fog_t(float(x), pal)), pal.fog
   return rl.Color(int(color[0] + (fog[0] - color[0]) * t), int(color[1] + (fog[1] - color[1]) * t),
                   int(color[2] + (fog[2] - color[2]) * t), int(alpha))
 
@@ -199,6 +204,55 @@ def draw_strip(points, color: rl.Color) -> None:
   rl.cpu.triangles(pts, _packed(color), rl.cpu.TRIANGLE_STRIP)
 
 
+_QUAD_TRIS = np.array([0, 1, 2, 0, 2, 3])   # a quad given as a loop of 4 points, as two triangles
+
+
+class TriBatch:
+  """Shapes collected over a pass and drawn in one call, in the order they were added (later over earlier). Each
+  draw call costs far more in Python than its pixels do to fill, and a pass draws dozens of small quads."""
+
+  def __init__(self):
+    self._points: list[np.ndarray] = []
+    self._colors: list[np.ndarray] = []
+
+  def quads(self, loops: np.ndarray, colors: np.ndarray) -> None:
+    """loops: (N, 4, 2) quads, each a loop of its corners; colors: (N,) packed colors."""
+    if len(loops):
+      self._points.append(np.asarray(loops)[:, _QUAD_TRIS].reshape(-1, 2))
+      self._colors.append(np.repeat(np.asarray(colors, dtype=np.uint32), 6))
+
+  def quad(self, loop: np.ndarray, color: rl.Color) -> None:
+    self.quads(np.asarray(loop)[None], _packed(color))
+
+  def ellipse(self, cx: float, cy: float, rx: float, ry: float, color: rl.Color) -> None:
+    """Drawn now, after what was added before it: a polygon fills a large ellipse faster than its triangles do."""
+    self.draw()
+    draw_ellipse(cx, cy, rx, ry, color)
+
+  def draw(self) -> None:
+    if not self._points:
+      return
+    rl.cpu.target_raylib()
+    rl.cpu.triangles(np.ascontiguousarray(np.concatenate(self._points), dtype=np.float32),
+                     np.ascontiguousarray(np.concatenate(self._colors)), rl.cpu.TRIANGLE_LIST)
+    self._points, self._colors = [], []
+
+
+def pack_colors(rgb: tuple, alphas) -> np.ndarray:
+  """One color at several alphas (truncated, as rl.Color(int(...)) does), packed as raylib's cpu drawing takes
+  colors: (N,)."""
+  a = np.asarray(alphas, dtype=np.float64).astype(np.int64).astype(np.uint32)
+  return np.uint32(int(rgb[0]) | int(rgb[1]) << 8 | int(rgb[2]) << 16) | a << 24
+
+
+def fogged_packed(color: tuple, xs: np.ndarray, alphas, pal: Palette = RENDERED) -> np.ndarray:
+  """fogged for many distances at once, packed as raylib's cpu drawing takes colors: (N,)."""
+  t = np.asarray(fog_t(np.asarray(xs, dtype=np.float32), pal), dtype=np.float64)
+  rgb = [(color[i] + (pal.fog[i] - color[i]) * t).astype(np.int64).astype(np.uint32) for i in range(3)]
+  a = np.broadcast_to(np.asarray(alphas, dtype=np.float64), t.shape).astype(np.int64).astype(np.uint32)
+  return rgb[0] | rgb[1] << 8 | rgb[2] << 16 | a << 24
+
+
 _UNIT_CIRCLE = np.stack([np.cos(_t := np.linspace(0.0, 2.0 * np.pi, 32, endpoint=False)), np.sin(_t)], axis=1)
 
 
@@ -223,15 +277,20 @@ class ChaseCamera:
     return self.x + self.width / 2
 
   def project(self, xf, yr, h=0.0) -> np.ndarray:
-    """(N, 2) screen points for forward distances xf, right offsets yr and heights h (scalars broadcast)."""
-    xf, yr, h = np.broadcast_arrays(np.asarray(xf, dtype=np.float32), np.asarray(yr, dtype=np.float32),
-                                    np.asarray(h, dtype=np.float32))
-    d = np.maximum(xf - CAM_X, 0.5)
-    return np.stack([self.center_x + self.focal * yr / d, self.horizon_y + self.focal * (CAM_HEIGHT - h) / d], axis=-1)
+    """(N, 2) screen points for forward distances xf, right offsets yr and heights h (scalars broadcast). Called
+    hundreds of times a frame on a few points each, so it broadcasts only when the two coordinates differ in shape."""
+    d = np.maximum(np.asarray(xf, dtype=np.float32) - CAM_X, 0.5)
+    focal = FOCAL * self.height
+    sx = (self.x + self.width / 2) + focal * np.asarray(yr, dtype=np.float32) / d
+    sy = (self.y + HORIZON * self.height) + focal * (CAM_HEIGHT - np.asarray(h, dtype=np.float32)) / d
+    if sx.shape != sy.shape:
+      sx, sy = np.broadcast_arrays(sx, sy)
+    return np.stack([sx, sy], axis=-1)
 
   def y_fraction(self, xf: float) -> float:
     """Screen height of the road x meters ahead, as a fraction of the view from its top."""
-    return float((self.project(xf, 0.0)[1] - self.y) / self.height)
+    d = max(float(xf) - CAM_X, 0.5)
+    return (HORIZON * self.height + FOCAL * self.height * CAM_HEIGHT / d) / self.height
 
 
 @dataclass
@@ -794,6 +853,8 @@ class RenderedWorld:
     self.map_road: MapRoad | None = None
     self._side_road_error = False
     self._end_x: float | None = None
+    self._gradients: dict[tuple, Gradient] = {}  # fog gradients by their arguments: most are the same every frame
+    self._batch: TriBatch | None = None          # open while _draw_roadside collects its shapes
     self.palette: Palette = RENDERED  # the colors drawn with; ModelRendererBP sets the scenic road's
 
   def advance(self, v_ego: float, dt: float, motion: bool, yaw_rate: float = 0.0) -> None:
@@ -895,8 +956,9 @@ class RenderedWorld:
     base = cam.horizon_y + 2.0
     for height, swing, k1, k2, ph, haze in HILLS:
       top = cam.horizon_y - s * (height + swing * np.sin(k1 * az + ph) + swing * 0.5 * np.sin(k2 * az + 2.0 * ph))
-      strip = [(float(x), float(min(t, base))) if j == 0 else (float(x), base)
-               for x, t in zip(px, top, strict=True) for j in (0, 1)]
+      strip = np.empty((2 * len(px), 2))   # the ridge and the horizon under it, in turn
+      strip[0::2, 0], strip[0::2, 1] = px, np.minimum(top, base)
+      strip[1::2, 0], strip[1::2, 1] = px, base
       draw_strip(strip, rl.Color(*mix(pal.hills, pal.fog, haze), 255))
 
   def _draw_grass(self, rect, cam: ChaseCamera, xs: np.ndarray, bounds: Edges | None, pal: Palette = RENDERED) -> None:
@@ -908,23 +970,35 @@ class RenderedWorld:
     rl.draw_rectangle_rec(rl.Rectangle(x, fog_top - 1.0, w, far_y - fog_top + 2.0), fogged(pal.grass, pal.fog_end, pal=pal))
     plane = np.array([[x, far_y], [x, cam.y + cam.height], [x + w, cam.y + cam.height], [x + w, far_y]], dtype=np.float32)
     draw_polygon(rect, plane, gradient=self._fog_gradient(cam, pal.grass, 1.0, 1.0, pal))
-    for x0 in repeating(self._phase, STRIPE_SPACING, 0.0, NEAR_X - STRIPE_LEN, STRIPE_MAX_X):
-      a, b = max(NEAR_X, float(x0)), float(x0) + STRIPE_LEN
-      if b <= a:
-        continue
-      fade = 1.0 - float(fog_t(a, pal)) / pal.fog_max
-      self._quad(cam.project([a, a, b, b], [-GROUND_HALF_W, GROUND_HALF_W, GROUND_HALF_W, -GROUND_HALF_W]),
-                 fogged(pal.grass_stripe, a, int(255 * fade), pal))
+    x0 = repeating(self._phase, STRIPE_SPACING, 0.0, NEAR_X - STRIPE_LEN, STRIPE_MAX_X)
+    a, b = np.maximum(NEAR_X, x0), x0 + np.float32(STRIPE_LEN)
+    a, b = a[b > a], b[b > a]
+    if a.size:   # every stripe in one projection and one draw
+      fade = 1.0 - np.asarray(fog_t(a, pal), dtype=np.float64) / pal.fog_max
+      g = GROUND_HALF_W
+      quads = cam.project(np.stack([a, a, b, b], axis=1), np.broadcast_to(np.array([-g, g, g, -g], dtype=np.float32), (a.size, 4)))
+      self._quads(quads, fogged_packed(pal.grass_stripe, a, 255 * fade, pal))
     if bounds is not None:
       for edge, out in ((bounds[0], -SHOULDER_W), (bounds[1], SHOULDER_W)):
         ribbon = np.vstack([cam.project(xs, np.minimum(edge, edge + out)), cam.project(xs, np.maximum(edge, edge + out))[::-1]])
         draw_polygon(rect, ribbon, gradient=self._fog_gradient(cam, pal.shoulder, 1.0, 1.0, pal, self._end_x))
 
-  @staticmethod
-  def _fog_gradient(cam: ChaseCamera, color: tuple, alpha_near: float, alpha_far: float, pal: Palette = RENDERED,
+  def _fog_gradient(self, cam: ChaseCamera, color: tuple, alpha_near: float, alpha_far: float, pal: Palette = RENDERED,
                     end_x: float | None = None) -> Gradient:
     """Vertical gradient that matches distance fog on the flat road: far (top) to near (bottom). With end_x, it
-    also fades out over the last END_FADE of a road that ends there."""
+    also fades out over the last END_FADE of a road that ends there. Kept by its arguments: the view, palette and
+    colors change rarely, so most frames build none."""
+    key = (cam, color, alpha_near, alpha_far, pal, end_x)
+    cached = self._gradients.get(key)
+    if cached is None:
+      if len(self._gradients) >= GRADIENT_CACHE_MAX:
+        self._gradients.clear()
+      cached = self._gradients[key] = self._build_fog_gradient(cam, color, alpha_near, alpha_far, pal, end_x)
+    return cached
+
+  @staticmethod
+  def _build_fog_gradient(cam: ChaseCamera, color: tuple, alpha_near: float, alpha_far: float, pal: Palette,
+                          end_x: float | None) -> Gradient:
     samples = [pal.fog_end] + [x for x in (120.0, 60.0) if pal.fog_start < x < pal.fog_end] + [pal.fog_start, NEAR_X]
     if end_x is not None:
       samples = sorted(set(samples) | {end_x, end_x * (1.0 - END_FADE)}, reverse=True)
@@ -989,14 +1063,18 @@ class RenderedWorld:
     draw_polygon(rect, ribbon, gradient=self._fog_gradient(cam, pal.road, 1.0, 1.0, pal, self._end_x))
 
   def _draw_seams(self, cam: ChaseCamera, model: SceneModel, pal: Palette = RENDERED) -> None:
-    for x in repeating(self._phase, SEAM_SPACING, 3.0, NEAR_X, min(SEAM_MAX_X, model.max_x)):
-      xx = np.array([x, x + SEAM_DEPTH], dtype=np.float32)
-      bounds = edge_bounds(model, xx)
-      if bounds is None:
-        continue
-      left, right = bounds
-      quad = cam.project([x, x, x + SEAM_DEPTH, x + SEAM_DEPTH], [left[0], right[0], right[1], left[1]])
-      self._quad(quad, rl.Color(*pal.seam, int(255 * pal.seam_alpha * (1.0 - float(fog_t(x, pal)) / pal.fog_max))))
+    x = repeating(self._phase, SEAM_SPACING, 3.0, NEAR_X, min(SEAM_MAX_X, model.max_x))
+    if x.size == 0:
+      return
+    if not has_road_edges(model):
+      return
+    x2 = (x + np.float32(SEAM_DEPTH)).astype(np.float32)
+    l0, r0 = line_y(model.road_edges[0], x), line_y(model.road_edges[1], x)    # every seam's near side...
+    l1, r1 = line_y(model.road_edges[0], x2), line_y(model.road_edges[1], x2)  # ...and far side, in one look-up
+    keep = (r0 - l0 > 1.0) & (r1 - l1 > 1.0)   # as edge_bounds, seam by seam
+    quads = cam.project(np.stack([x, x, x2, x2], axis=1), np.stack([l0, r0, r1, l1], axis=1))[keep]
+    alphas = 255 * pal.seam_alpha * (1.0 - np.asarray(fog_t(x[keep], pal), dtype=np.float64) / pal.fog_max)
+    self._quads(quads, pack_colors(pal.seam, alphas))   # the seam's color unfogged: the fog is in its alpha
 
   def _draw_headlights(self, rect, cam: ChaseCamera, model: SceneModel, max_x: float, pal: Palette) -> None:
     """Your headlights' light on the road ahead (dusk and night): it follows your path, widens and fades with
@@ -1067,16 +1145,18 @@ class RenderedWorld:
       if ln.shape[0] < 2 or fade <= 0.0:
         continue
       alpha = float(np.clip(prob * 1.1, 0.5, 0.95)) * (1.0 if i in (1, 2) else 0.7) * fade
-      if dashed[i]:
-        for a0 in repeating(self._phase, DASH_PERIOD, -2.0, NEAR_X - DASH_LEN, max_x):
-          a, b = max(NEAR_X, float(a0)), min(max_x, float(a0) + DASH_LEN)
-          if b <= a:
-            continue
-          seg = np.array([a, b], dtype=np.float32)
-          ys = line_y(ln, seg)
-          quad = cam.project([a, a, b, b], [ys[0] - LINE_HALF_W, ys[0] + LINE_HALF_W, ys[1] + LINE_HALF_W, ys[1] - LINE_HALF_W])
-          dash_alpha = alpha * float(end_fade((a + b) / 2, self._end_x))
-          self._quad(quad, fogged(pal.line, a, int(255 * dash_alpha), pal))
+      if dashed[i]:  # every dash of the line in one projection and one draw
+        a0 = repeating(self._phase, DASH_PERIOD, -2.0, NEAR_X - DASH_LEN, max_x)
+        a, b = np.maximum(NEAR_X, a0), np.minimum(max_x, a0 + DASH_LEN)
+        keep = b > a
+        a, b = a[keep], b[keep]
+        if a.size == 0:
+          continue
+        ya, yb = line_y(ln, a), line_y(ln, b)
+        w = np.float32(LINE_HALF_W)
+        quads = cam.project(np.stack([a, a, b, b], axis=1), np.stack([ya - w, ya + w, yb + w, yb - w], axis=1))
+        dash_alpha = alpha * np.asarray(end_fade((a + b) / 2, self._end_x), dtype=np.float64)
+        self._quads(quads, fogged_packed(pal.line, a, 255 * dash_alpha, pal))
       else:
         ys = line_y(ln, xs)
         ribbon = np.vstack([cam.project(xs, ys - LINE_HALF_W), cam.project(xs, ys + LINE_HALF_W)[::-1]])
@@ -1099,29 +1179,50 @@ class RenderedWorld:
       post_list = [p for p in post_list if not any(a.covers(p[0], p[1], SIDE_ROAD_CLEAR) for a in side_roads)]
     order = ([(p[0], 0, i) for i, p in enumerate(post_list)] + [(t.x, 1, i) for i, t in enumerate(trees)] +
              [(float(ld.d_rel), 2, i) for i, ld in enumerate(leads)])
-    for _, kind, i in sorted(order, key=lambda it: -it[0]):
-      if kind == 0:
-        self._draw_post(cam, *post_list[i], pal)
-      elif kind == 1:
-        self._draw_tree(cam, trees[i], pal)
-      else:
-        self.draw_lead_vehicle(cam, leads[i], pal)
+    posts_drawn = self._post_quads(cam, post_list, pal)
+    # everything goes into one batch, far to near, and is drawn in one call at the end
+    self._batch = TriBatch()
+    try:
+      for _, kind, i in sorted(order, key=lambda it: -it[0]):
+        if kind == 0:
+          self._quads(*posts_drawn[i])
+        elif kind == 1:
+          self._draw_tree(cam, trees[i], pal)
+        else:
+          self.draw_lead_vehicle(cam, leads[i], pal)
+      self._batch.draw()
+    finally:
+      self._batch = None
 
-  def _draw_post(self, cam: ChaseCamera, x: float, y: float, reflector: tuple, pal: Palette = RENDERED) -> None:
-    self._face(cam, x, y - 0.06, y + 0.06, 0.0, 1.05, fogged(pal.post, x, pal=pal))
-    refl = fogged(reflector, x, pal=pal)
-    if pal.night > 0.0:  # reflectors catch your headlights: they shine through the dark
-      refl = rl.Color(*mix((refl.r, refl.g, refl.b), reflector, pal.night), 255)
-    self._face(cam, x - 0.01, y - 0.05, y + 0.05, 0.82, 0.98, refl)
+  @staticmethod
+  def _post_quads(cam: ChaseCamera, posts: list[tuple[float, float, tuple]],
+                  pal: Palette = RENDERED) -> list[tuple[np.ndarray, np.ndarray]]:
+    """Each post's quads (its post, then its reflector) and their colors, every post projected in one call."""
+    if not posts:
+      return []
+    x = np.array([p[0] for p in posts], dtype=np.float32)
+    y = np.array([p[1] for p in posts], dtype=np.float32)
+    four = np.ones((1, 4), dtype=np.float32)
+    body = cam.project(x[:, None] * four, np.stack([y - 0.06, y + 0.06, y + 0.06, y - 0.06], axis=1),
+                       np.array([0.0, 0.0, 1.05, 1.05], dtype=np.float32))
+    refl = cam.project((x - np.float32(0.01))[:, None] * four, np.stack([y - 0.05, y + 0.05, y + 0.05, y - 0.05], axis=1),
+                       np.array([0.82, 0.82, 0.98, 0.98], dtype=np.float32))
+    out = []
+    for i, (px, _, reflector) in enumerate(posts):
+      rc = fogged(reflector, px, pal=pal)
+      if pal.night > 0.0:  # reflectors catch your headlights: they shine through the dark
+        rc = rl.Color(*mix((rc.r, rc.g, rc.b), reflector, pal.night), 255)
+      colors = np.concatenate([_packed(fogged(pal.post, px, pal=pal)), _packed(rc)])
+      out.append((np.stack([body[i], refl[i]]), colors))
+    return out
 
   def _draw_tree(self, cam: ChaseCamera, tree: SceneTree, pal: Palette) -> None:
     x, y, h, r = tree.x, tree.y, tree.height, tree.crown_r
     px = cam.focal / max(x - CAM_X, 0.5)  # screen px per meter at the tree's distance
     self._face(cam, x, y - 0.18, y + 0.18, 0.0, h * 0.45, fogged(pal.trunk, x, pal=pal))
-    c = cam.project(x, y, h * 0.62)
-    draw_ellipse(int(c[0]), int(c[1]), r * px, r * px * 1.25, fogged(pal.tree, x, pal=pal))
-    hi = cam.project(x, y - r * 0.25, h * 0.74)
-    draw_ellipse(int(hi[0]), int(hi[1]), r * px * 0.55, r * px * 0.6, fogged(mix(pal.tree, (255, 255, 255), 0.12), x, pal=pal))
+    c = cam.project([x, x], [y, y - r * 0.25], [h * 0.62, h * 0.74])   # the crown, and its highlight
+    self._ellipse(int(c[0, 0]), int(c[0, 1]), r * px, r * px * 1.25, fogged(pal.tree, x, pal=pal))
+    self._ellipse(int(c[1, 0]), int(c[1, 1]), r * px * 0.55, r * px * 0.6, fogged(mix(pal.tree, (255, 255, 255), 0.12), x, pal=pal))
 
   # --- lead car ------------------------------------------------------------------------------------------------
 
@@ -1157,12 +1258,30 @@ class RenderedWorld:
 
   # --- primitives --------------------------------------------------------------------------------------------
 
-  @staticmethod
-  def _quad(p: np.ndarray, color: rl.Color) -> None:
-    """Quad given as near-left, near-right, far-right, far-left (any consistent loop works)."""
-    draw_strip(p[[0, 1, 3, 2]], color)
+  def _quad(self, p: np.ndarray, color: rl.Color) -> None:
+    """Quad given as near-left, near-right, far-right, far-left (any consistent loop works). Into the open batch
+    while _draw_roadside fills one; else drawn now."""
+    if self._batch is not None:
+      self._batch.quad(p, color)
+    else:
+      draw_strip(p[[0, 1, 3, 2]], color)
 
   _poly4 = _quad
+
+  def _quads(self, loops: np.ndarray, colors: np.ndarray) -> None:
+    """Many quads, (N, 4, 2) loops and (N,) packed colors, in one draw; into the open batch while there is one."""
+    if self._batch is not None:
+      self._batch.quads(loops, colors)
+    else:
+      batch = TriBatch()
+      batch.quads(loops, colors)
+      batch.draw()
+
+  def _ellipse(self, cx: float, cy: float, rx: float, ry: float, color: rl.Color) -> None:
+    if self._batch is not None:
+      self._batch.ellipse(cx, cy, rx, ry, color)
+    else:
+      draw_ellipse(cx, cy, rx, ry, color)
 
   def _face(self, cam: ChaseCamera, x: float, y0: float, y1: float, h0: float, h1: float, color: rl.Color) -> None:
     """Upright rectangle facing you at distance x, from y0 to y1 and h0 to h1."""
