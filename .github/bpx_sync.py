@@ -247,13 +247,13 @@ def issue_body(*, step: int, target: str, t: str, p: str, q: str, reason: str, f
   ])
 
 
-def hold_body(*, target: str, pr: str, t: str, why: str, review: tuple[str, str] | None, overlap: list[str], held: bool) -> str:
+def hold_body(*, target: str, pr: str, t: str, integration: str, why: str, review: tuple[str, str] | None, overlap: list[str], held: bool) -> str:
   """The "needs a maintainer" issue for a held sync PR: why, where to look, and how to release or refuse it."""
-  up = f"bp-sunnypilot {commit_link(REPO, t)}"
+  up = f"bp-sunnypilot {commit_link(REPO, t)} on `{target}` {commit_link(REPO, integration)}"
   if review:
     seen = f"- Review of {up}: {first_line(review[0])} ([the review comment]({review[1]}))"
   else:
-    seen = f"- No review was posted for bp-sunnypilot `{t[:8]}`: the review job failed or posted nothing."
+    seen = f"- No review was posted for bp-sunnypilot `{t[:8]}` on `{target}` `{integration[:8]}`: the review job failed or posted nothing."
   return "\n".join([
     f"The BPx sync job (#225) is holding sync PR #{pr} (bp-sunnypilot into `{target}`): {why}. It won't merge it on its own.",
     "",
@@ -427,11 +427,13 @@ def close_issue(token: str, target: str, why: str) -> None:
     gh(token, "issue", "close", num, "-R", REPO, "--comment", why)
 
 
-def marker(up: str) -> str:
-  return f"<!-- bpx-sync-review {up} -->"
+def marker(up: str, integration: str) -> str:
+  """A review belongs to an upstream commit AND the integration commit it was read against: one for an older target is
+  not a review of what the PR would merge now."""
+  return f"<!-- bpx-sync-review {up} {integration} -->"
 
 
-GOOD, LOOK, STOP = "✅ Good to merge:", "⚠️ Needs a look:", "❌ Do not merge:"  # the review's verdicts, as its first line starts
+GOOD, LOOK, STOP = "✅ Good to merge", "⚠️ Needs a look:", "❌ Do not merge:"  # the review's verdicts, as its first line starts
 
 
 def first_line(text: str) -> str:
@@ -455,20 +457,21 @@ def hold_reason(overlap: bool, review: str | None, held: bool) -> str:
   return reason or ("it was held on an earlier upstream commit, and a hold stays until a person merges it" if held else "")
 
 
-def reviewed(token: str, on: str, up: str) -> bool:
-  return marker(up) in gh(token, "api", f"repos/{REPO}/issues/{on}/comments", "--paginate", "-q", ".[].body")
+def review_comment(token: str, on: str, up: str, integration: str) -> tuple[str, str] | None:
+  """The review posted for this pair and its link. Only the App's own comments count: anyone can comment on a PR, and a
+  forged one must neither stand in for the review nor stop it from being asked for."""
+  out = gh(token, "api", f"repos/{REPO}/issues/{on}/comments", "--paginate", "-q", ".[] | @json")
+  return next(((c["body"], c["html_url"]) for c in map(json.loads, out.splitlines())
+               if c["user"]["login"] == BOT_LOGIN and c["body"].startswith(marker(up, integration))), None)
 
 
-def review_comment(token: str, on: str, up: str) -> tuple[str, str] | None:
-  """The review posted for this upstream commit and its link. Only the App's own comments count: anyone can comment on a PR."""
-  out = gh(token, "api", f"repos/{REPO}/issues/{on}/comments", "--paginate",
-           "-q", f".[] | select(.user.login == {json.dumps(BOT_LOGIN)}) | [.body, .html_url] | @json")
-  return next(((body, url) for body, url in map(json.loads, out.splitlines()) if body.startswith(marker(up))), None)
+def reviewed(token: str, on: str, up: str, integration: str) -> bool:
+  return review_comment(token, on, up, integration) is not None
 
 
 def want_review(token: str, on: str, **inputs: object) -> None:
-  """Hand the review job its inputs, once per upstream commit. The review job holds no App token (bpx-sync.yml)."""
-  if not reviewed(token, on, str(inputs["up"])):
+  """Hand the review job its inputs, once per upstream and integration commit. The review job holds no App token (bpx-sync.yml)."""
+  if not reviewed(token, on, str(inputs["up"]), str(inputs["integration"])):
     output(review=json.dumps({"on": on, **inputs}))
 
 
@@ -585,7 +588,7 @@ def prepare(target: str) -> int:
     bp_full_pr=int(os.environ["BP_FULL_PR"]) if os.environ.get("BP_FULL_PR") else None)
   pr = upsert_pr(token, REPO, branch, target, f"sync: bp-sunnypilot {t[:8]} into {target}", pr_body(summary))
   print(f"#{pr} at {pl.commit}")
-  output(pr=pr, head=pl.commit, t=t, p=p, q=q, overlap=json.dumps(summary.overlap))
+  output(pr=pr, head=pl.commit, t=t, p=p, q=q, overlap=json.dumps(summary.overlap), integration=target_sha)
   if summary.overlap:
     want_review(token, pr, repo=REPO, base=base, up=t, integration=target_sha, q=q, files=summary.overlap, conflicts=[])
   return 0
@@ -604,16 +607,17 @@ def review_prompt(path: str) -> str:
 
 
 def post(path: str) -> int:
-  """Post the review job's text as a comment, once per upstream commit. Runs with the App token: it only reads the file."""
+  """Post the review job's text as a comment, once per upstream and integration commit. Runs with the App token: it only
+  reads the file."""
   token, r = os.environ["BP_TOKEN"], json.loads(os.environ["REVIEW"])
-  on, up = str(r["on"]), str(r["up"])
-  require(on.isdigit() and bool(SHA.fullmatch(up)), "malformed review inputs")
+  on, up, integration = str(r["on"]), str(r["up"]), str(r["integration"])
+  require(on.isdigit() and bool(SHA.fullmatch(up)) and bool(SHA.fullmatch(integration)), "malformed review inputs")
   text = Path(path).read_text().strip()
   require(bool(text), "the review came back empty")
-  if reviewed(token, on, up):
-    print(f"#{on} already has a review for {up}")
+  if reviewed(token, on, up, integration):
+    print(f"#{on} already has a review for {up} on {integration}")
     return 0
-  gh(token, "issue", "comment", on, "-R", REPO, "--body", f"{marker(up)}\n{text}")  # an issue or a PR: both take issue comments
+  gh(token, "issue", "comment", on, "-R", REPO, "--body", f"{marker(up, integration)}\n{text}")  # an issue or a PR: both take issue comments
   return 0
 
 
@@ -621,24 +625,26 @@ def merge(target: str) -> int:
   """Step 2, last part: merge the sync PR on green, delete the job branch, close the issue. A PR the review holds (#317)
   isn't merged: it gets the hold label, one comment, and the issue."""
   token, pr, head, t, p, q = os.environ["BP_TOKEN"], env_number("PR"), env_sha("HEAD"), env_sha("T"), env_sha("P"), env_sha("Q")
+  integration = env_sha("INTEGRATION")  # the target commit prepare built against, which the review was asked to read
   branch = job_branch(target)
   view = json.loads(gh(token, "pr", "view", pr, "-R", REPO, "--json", "headRefName,baseRefName,isCrossRepository,state,labels"))
   held = HOLD_LABEL in [label["name"] for label in view.pop("labels")]
   require(view == {"headRefName": branch, "baseRefName": target, "isCrossRepository": False, "state": "OPEN"},
           f"#{pr} isn't the job's open PR from {branch} into {target}: {view}")
   overlap = json.loads(os.environ["OVERLAP"])  # no default: without it the job can't tell whether a review was needed
-  review = review_comment(token, pr, t)
+  review = review_comment(token, pr, t, integration)
   why = hold_reason(bool(overlap), review and review[0], held)
   if why:
-    num, rc = stuck(token, target, hold_body(target=target, pr=pr, t=t, why=why, review=review, overlap=overlap, held=held),
+    num, rc = stuck(token, target, hold_body(target=target, pr=pr, t=t, integration=integration, why=why, review=review,
+                                             overlap=overlap, held=held),
                     f"#{pr} is held: {why}")
-    if not held:  # the label marks the hold, and its comment is posted once
-      gh(token, "label", "create", HOLD_LABEL, "-R", REPO, "--force", "--color", "D93F0B",
-         "--description", "A sync PR the BPx sync job won't merge on its own: a maintainer merges it by hand")
-      gh(token, "pr", "edit", pr, "-R", REPO, "--add-label", HOLD_LABEL)
+    if not held:  # the comment first: the label says it was posted, so a failed comment is tried again on the next run
       gh(token, "pr", "comment", pr, "-R", REPO, "--body",
          f"Held: {why}. The job won't merge this PR on its own; the checks still run. To release it, merge it by hand with a "
          + f"merge commit (never squash or rebase). Closing it is the no. What to look at: #{num}.")
+      gh(token, "label", "create", HOLD_LABEL, "-R", REPO, "--force", "--color", "D93F0B",
+         "--description", "A sync PR the BPx sync job won't merge on its own: a maintainer merges it by hand")
+      gh(token, "pr", "edit", pr, "-R", REPO, "--add-label", HOLD_LABEL)
     return rc
   result, links = wait_checks(token, REPO, pr, head, required_checks(target))
   if result == "pass":

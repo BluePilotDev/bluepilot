@@ -43,6 +43,7 @@ jobs:
       p: ${{ steps.prepare.outputs.p }}
       q: ${{ steps.prepare.outputs.q }}
       overlap: ${{ steps.prepare.outputs.overlap }}
+      integration: ${{ steps.prepare.outputs.integration }}
       review: ${{ steps.prepare.outputs.review || steps.bpfull.outputs.review }}
     steps:
     # GITHUB_TOKEN can't be used: pushes and PRs made with it don't start CI. One App token per org.
@@ -172,4 +173,5 @@ jobs:
         P: ${{ needs.sync.outputs.p }}
         Q: ${{ needs.sync.outputs.q }}
         OVERLAP: ${{ needs.sync.outputs.overlap }}
+        INTEGRATION: ${{ needs.sync.outputs.integration }}
       run: python3 .github/bpx_sync.py merge
