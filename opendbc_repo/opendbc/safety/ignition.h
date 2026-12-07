@@ -8,6 +8,8 @@
 
 bool ignition_can = false;
 uint32_t ignition_can_cnt = 0U;
+// set once a car is seen whose CAN ignition alone decides ignition, the harness line is then ignored
+bool ignition_can_only = false;
 
 void ignition_can_hook(const CANPacket_t *msg) {
   // GM exception
@@ -65,14 +67,13 @@ void ignition_can_hook(const CANPacket_t *msg) {
     prev_counter_vw_meb = counter;
   }
 
-  // BluePilot TRON test branch: CAN ignition from commaai/opendbc#4069 (e999885bb1, dropped upstream in 35dc5d5298),
-  // gated by the "Use CAN Ignition Signal" toggle via ALT_EXP_BP_CAN_IGNITION.
-  // Ford exception, TRON cars (2026 F-150) send a 16-byte frame with the DBC payload in bytes 0-7
-  if (((alternative_experience & ALT_EXP_BP_CAN_IGNITION) != 0) && msg_matches(msg, 0x3B3U, 0U, 16U)) {
+  // Ford exception, 2026 F-150 sends a 16-byte frame with the DBC payload in bytes 0-7
+  if (msg_matches(msg, 0x3B3U, 0U, 16U)) {
     // BodyInfo_3_FD1->Ignition_Status (1=Off, 2=Accessory, 4=Run, 8=Start)
     uint8_t ignition_status = msg->data[0] >> 4U;
     ignition_can = (ignition_status == 4U) || (ignition_status == 8U);
     ignition_can_cnt = 0U;
+    // the harness line stays high for 180 s after Ignition_Status goes Off on this truck
+    ignition_can_only = true;
   }
-  // End BluePilot
 }

@@ -159,7 +159,7 @@ static void tick_handler(void) {
       const bool recent_heartbeat = heartbeat_counter == 0U;
 
       // tick drivers at 1Hz
-      bool started = harness_check_ignition() || ignition_can;
+      bool started = (harness_check_ignition() && !ignition_can_only) || ignition_can;
       bootkick_tick(started, recent_heartbeat);
 
       // increase heartbeat counter and cap it at the uint32 limit
@@ -237,6 +237,9 @@ static void tick_handler(void) {
       check_registers();
 
       // set ignition_can to false after 2s of no CAN seen
+      // BluePilot: ignition_can_only (the 2025-26 F-150) is not cleared here: CAN alone decides ignition on that truck
+      // until the panda resets, through bus silence too. Its BCM can stop sending after Off while the harness line stays
+      // high for about 180 s, and the line must never count as ignition again then
       if (ignition_can_cnt > 2U) {
         ignition_can = false;
       }
