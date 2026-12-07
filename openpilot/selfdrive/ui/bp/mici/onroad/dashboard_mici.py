@@ -4,16 +4,17 @@ BluePilot: the Dashboard theme, comma four (MICI).
 An instrument panel in place of the road view (no camera, no model overlays), in three parts:
 
   - bottom 20%, longitudinal: a bar filled with |carState.aEgo|, blue while speeding up and red while slowing
-    down. Full scale is the larger of the Ford accel limits panda allows (+2.0 / -3.5 m/s^2,
-    opendbc safety/modes/ford.h, the same numbers as CarControllerParams). A green triangle rides the bar at
-    |carControl.actuators.accel| while openpilot controls the speed.
+    down. Full scale is half the larger of the Ford accel limits panda allows (+2.0 / -3.5 m/s^2,
+    opendbc safety/modes/ford.h, the same numbers as CarControllerParams), so 1.75: everyday driving moves the bar,
+    and anything harder pins it. A green triangle rides the bar at |carControl.actuators.accel| while openpilot
+    controls the speed.
   - top 80%, right half, lateral: Ford's cluster wheel (airbag hub with the oval badge, paddle spokes at 3 and 9, a
     slotted lower spoke; bluepilot/assets/icons_mici/dashboard_wheel.png, drawn by make_dashboard_wheel.py) turned to
-    carState.steeringAngleDeg. Its rim fills blue from the top (straight ahead) round to where the wheel's top now is,
-    like the accel bar on a circle, so the fill grows as the wheel turns away from center and shrinks as it comes back.
-    A green triangle outside the rim marks the wheel angle openpilot asks for while it steers (the controller's
-    curvature, carControl.actuators.curvature, turned into a wheel angle through the vehicle model with the live steer
-    ratio, stiffness and angle offset, as controlsd does in reverse).
+    carState.steeringAngleDeg, in Ford-cluster blue. Its rim is an orange steering error gauge while openpilot steers: empty at 12 o'clock when the
+    wheel is where openpilot wants it, filling counterclockwise toward 6 o'clock when understeering (the wheel short of
+    the requested angle) and clockwise when oversteering (past it); each half is ERROR_FULL_SCALE_DEG (8 deg), more
+    pins it. The requested angle is the controller's curvature, carControl.actuators.curvature, turned into a wheel
+    angle through the vehicle model with the live steer ratio, stiffness and angle offset, as controlsd does in reverse.
   - top 80%, left half, information, two by two: driver monitoring and the external GPU (chestnut / JetLink) on top,
     lead vehicle speed and lead vehicle time (distance / own speed) below. Without an external GPU, follow distance
     takes the GPU's place.
@@ -39,8 +40,9 @@ from openpilot.system.ui.lib.application import gui_app, FontWeight
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.widgets import Widget
 
-# the bar's full scale: the larger of panda's two Ford accel limits
-ACCEL_FULL_SCALE = max(abs(CarControllerParams.ACCEL_MAX), abs(CarControllerParams.ACCEL_MIN))
+# the bar's full scale: half the larger of panda's two Ford accel limits (the whole range hardly moved it)
+ACCEL_FULL_SCALE = max(abs(CarControllerParams.ACCEL_MAX), abs(CarControllerParams.ACCEL_MIN)) / 2
+ACCEL_TICK = 0.5
 
 LONG_FRACTION = 0.20  # the bottom 20% is the longitudinal strip
 
@@ -51,10 +53,11 @@ TICK = rl.Color(255, 255, 255, 70)
 ACCEL_BLUE = rl.Color(45, 125, 255, 255)
 DECEL_RED = rl.Color(235, 55, 55, 255)
 TARGET_GREEN = rl.Color(40, 220, 90, 255)
-RIM_BLUE = rl.Color(45, 125, 255, 255)
-# medium grey, easy on the eyes at night; dimmer while openpilot isn't steering
-WHEEL_ACTIVE = rl.Color(128, 128, 134, 255)
-WHEEL_INACTIVE = rl.Color(62, 62, 66, 255)
+# the wheel is Ford-cluster blue, a deeper blue than the accel bar's and kept moderate for night driving; dim while
+# openpilot isn't steering. The error fill is orange, so blue keeps meaning "actual" on the accel bar.
+WHEEL_ACTIVE = rl.Color(40, 95, 210, 255)
+WHEEL_INACTIVE = rl.Color(30, 44, 82, 255)
+ERROR_ORANGE = rl.Color(255, 145, 20, 255)
 LEAD_GREEN = rl.Color(60, 235, 100, 255)  # the Ford cluster's lead readouts
 TEXT_DIM = rl.Color(255, 255, 255, 70)
 CAPTION = rl.Color(255, 255, 255, 120)
@@ -73,9 +76,11 @@ TARGET_TRI_W = 9       # half width
 # steering wheel: the image's rim runs from RIM_INNER of its radius to its edge (make_dashboard_wheel.py)
 WHEEL_TEXTURE = "../../../bluepilot/assets/icons_mici/dashboard_wheel.png"
 RIM_INNER = 0.84
-WHEEL_TRI_H = 14
-WHEEL_TRI_W = 9        # half width
-WHEEL_TRI_GAP = 3      # rim to triangle tip
+WHEEL_MARGIN = 4
+# the rim's error gauge: each half (12 to 6 o'clock, either way) is this much steering error
+ERROR_FULL_SCALE_DEG = 8.0
+# which way the requested turn goes only changes once the request is this far off center (no flicker straight ahead)
+TURN_DEADBAND_DEG = 0.5
 
 # information panel
 CAPTION_SIZE = 17
@@ -100,10 +105,26 @@ def bar_fraction(accel: float) -> float:
   return min(abs(accel) / ACCEL_FULL_SCALE, 1.0)
 
 
-def rim_fill(wheel_deg: float) -> tuple[float, float]:
-  """The blue arc on the rim, as raylib start and end angles: from the top round to the wheel's top, a full ring at most."""
+def turn_sign(desired_deg: float, last: float) -> float:
+  """+1 for a left turn requested, -1 for right; near center, whichever it was."""
+  if desired_deg > TURN_DEADBAND_DEG:
+    return 1.0
+  if desired_deg < -TURN_DEADBAND_DEG:
+    return -1.0
+  return last
+
+
+def steer_error(desired_deg: float, actual_deg: float, sign: float) -> float:
+  """Understeer (+) or oversteer (-) as a fraction of full scale, -1..1: how far the wheel is short of (+) or past (-)
+  the requested angle, measured in the requested turn's direction."""
+  return float(np.clip(sign * (desired_deg - actual_deg) / ERROR_FULL_SCALE_DEG, -1.0, 1.0))
+
+
+def error_fill(error: float) -> tuple[float, float]:
+  """The rim's arc as raylib start and end angles (clockwise positive): from 12 o'clock, counterclockwise for understeer,
+  clockwise for oversteer, half the rim at full scale. Fixed to the screen, not the turning wheel."""
   top = screen_angle(0.0)
-  return top, top - float(np.clip(wheel_deg, -360.0, 360.0))
+  return top, top - 180.0 * error
 
 
 class TargetWheelAngle:
@@ -145,6 +166,7 @@ class DashboardMici(Widget):
     self._target_angle = TargetWheelAngle()
     self._driver_state = DriverStateRendererBP(DMIconStyle.COMMA_4)
     self._egpu_badge = EgpuBadgeBP(BADGE_SCALE)
+    self._turn_sign = 1.0
     self._wheel_size = 0
     self._wheel_txt: rl.Texture | None = None
     self._car_txt = self._long_texture('car', 35, 27)
@@ -190,9 +212,9 @@ class DashboardMici(Widget):
     if fill_w >= 1:
       rl.draw_rectangle_rounded(rl.Rectangle(x0, bar_y, fill_w, BAR_HEIGHT), 0.5, 8, ACCEL_BLUE if a_ego >= 0 else DECEL_RED)
 
-    # a tick at each whole m/s^2
-    for i in range(1, int(ACCEL_FULL_SCALE) + 1):
-      x = x0 + width * i / ACCEL_FULL_SCALE
+    # a tick every ACCEL_TICK m/s^2
+    for i in range(1, int(ACCEL_FULL_SCALE / ACCEL_TICK) + 1):
+      x = x0 + width * i * ACCEL_TICK / ACCEL_FULL_SCALE
       if x < x0 + width - 1:
         rl.draw_line_ex(rl.Vector2(x, bar_y - 2), rl.Vector2(x, bar_y + BAR_HEIGHT + 2), 1, TICK)
 
@@ -204,7 +226,7 @@ class DashboardMici(Widget):
   # ---------------- lateral
   def _draw_wheel(self, rect: rl.Rectangle) -> None:
     sm = ui_state.sm
-    radius = int(min(rect.width, rect.height) / 2 - WHEEL_TRI_GAP - WHEEL_TRI_H - 4)
+    radius = int(min(rect.width, rect.height) / 2 - WHEEL_MARGIN)
     size = radius * 2
     if size != self._wheel_size:
       self._wheel_size = size
@@ -220,22 +242,15 @@ class DashboardMici(Widget):
     rl.draw_texture_pro(wheel, rl.Rectangle(0, 0, wheel.width, wheel.height), rl.Rectangle(cx, cy, size, size),
                         rl.Vector2(size / 2, size / 2), -angle, WHEEL_ACTIVE if lat_active else WHEEL_INACTIVE)
 
-    # the rim fills blue from straight ahead round to the wheel's top
-    rim_in = radius * RIM_INNER
-    start, end = rim_fill(angle)
-    if abs(end - start) >= 0.5:
-      rl.draw_ring(center, rim_in, radius, min(start, end), max(start, end), max(4, int(abs(end - start) / 4)), RIM_BLUE)
-
+    # the rim shows the steering error while openpilot steers
     target = self._target_angle.update()
-    if target is not None:
-      t = math.radians(screen_angle(target))
-      ux, uy = math.cos(t), math.sin(t)
-      tip_r = radius + WHEEL_TRI_GAP
-      base_r = tip_r + WHEEL_TRI_H
-      fill_triangle((cx + ux * tip_r, cy + uy * tip_r),
-                    (cx + ux * base_r - uy * WHEEL_TRI_W, cy + uy * base_r + ux * WHEEL_TRI_W),
-                    (cx + ux * base_r + uy * WHEEL_TRI_W, cy + uy * base_r - ux * WHEEL_TRI_W),
-                    TARGET_GREEN)
+    if target is None:
+      return
+    self._turn_sign = turn_sign(target, self._turn_sign)
+    start, end = error_fill(steer_error(target, angle, self._turn_sign))
+    if abs(end - start) >= 0.5:
+      rl.draw_ring(center, radius * RIM_INNER, radius, min(start, end), max(start, end), max(4, int(abs(end - start) / 4)),
+                   ERROR_ORANGE)
 
   # ---------------- information
   def _draw_info(self, rect: rl.Rectangle) -> None:
