@@ -198,6 +198,7 @@ class AugmentedRoadViewBP(CameraViewBP, AugmentedRoadView, BlindspotRendererMixi
 
     # BluePilot: Render HUD, driver state before gauges and alerts
     self._hud_renderer.set_gradient_rect(self._content_rect)
+    self._hud_renderer.map_status = getattr(self.model_renderer, "map_status", None)
     self._hud_renderer.render(ui_rect)
 
     bp_ui_log.scissor("AugRoadView", "reset (defensive)")

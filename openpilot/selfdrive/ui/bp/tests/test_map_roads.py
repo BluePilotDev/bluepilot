@@ -1,4 +1,5 @@
 import unittest
+from unittest import mock
 
 import numpy as np
 
@@ -334,6 +335,46 @@ class TestMapRoads(unittest.TestCase):
     self.assertEqual(alphas[9], 1.0)
     self.assertTrue(0.0 < alphas[11] < 1.0)                          # ...and goes out over FADE_S, still moving on
     self.assertEqual(alphas[-1], 0.0)
+
+
+class TestMapStatus(unittest.TestCase):
+  """Why nothing from the map is drawn, shown once it has lasted STATUS_DELAY_S."""
+
+  def status_after(self, msgs, seconds: float, maps: bool = True, every: int = 10) -> str | None:
+    mr = map_roads_bp.MapRoads()
+    queue = list(msgs)
+    i = [0]
+
+    def poll():   # a message every `every` frames (2 Hz at 20 fps), the last one repeated
+      i[0] += 1
+      if not queue or (i[0] - 1) % every:
+        return None
+      return queue.pop(0) if len(queue) > 1 else queue[0]
+    mr.poll = poll
+    with mock.patch.object(map_roads_bp, "maps_downloaded", return_value=maps):
+      for f in range(int(round(seconds / 0.05))):
+        mr.update(10.0, 0.05, f * 0.05)
+    return mr.status
+
+  def test_nothing_while_matched(self):
+    self.assertIsNone(self.status_after([message()], 10.0))
+
+  def test_each_reason_the_daemon_sends(self):
+    for status, text in map_roads_bp.STATUS_TEXT.items():
+      with self.subTest(status=status):
+        self.assertEqual(self.status_after([message(status=status)], 10.0), text)
+
+  def test_not_before_it_has_lasted(self):
+    self.assertIsNone(self.status_after([message(status="noFix")], map_roads_bp.STATUS_DELAY_S - 0.5))
+
+  def test_no_messages_without_downloaded_maps(self):
+    self.assertEqual(self.status_after([], 10.0, maps=False), map_roads_bp.NO_MAPS)
+
+  def test_no_messages_with_maps_downloaded(self):
+    self.assertEqual(self.status_after([], 10.0, maps=True), map_roads_bp.NOT_RUNNING)
+
+  def test_off_the_mapped_road(self):
+    self.assertEqual(self.status_after([message(offset=30.0)], 10.0), map_roads_bp.OFF_ROAD)
 
 
 if __name__ == "__main__":

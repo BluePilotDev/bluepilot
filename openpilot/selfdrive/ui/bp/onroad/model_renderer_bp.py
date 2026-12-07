@@ -109,6 +109,7 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
     # BluePilot: rendered world, the drawn road scene for the Minimal Driving View (BPDrivingScene)
     self._rendered_world = RenderedWorld()
     self._map_roads = MapRoads()
+    self.map_status: str | None = None   # why no map roads show, this frame
     self._sky = SkyClock(self._bp_params)
     self._scene_sky = SKY_AUTO
     self._path_half_w = PATH_HALF_W
@@ -251,6 +252,7 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
     render_lead_indicator = (self._longitudinal_control or self.ford_overlay_enabled) and radar_state is not None
     bp_ui_log.state("ModelRenderer", "render_lead", render_lead_indicator)
     rendered_world = self.rendered_world_active
+    self.map_status = None  # set below while the rendered world draws; the HUD shows it
     # BluePilot: the rendered world draws the lead as a car whenever its lead vehicle option is on
     track_leads = render_lead_indicator or (rendered_world and self._scene_opts.lead_vehicle and radar_state is not None)
 
@@ -291,6 +293,8 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
       self._update_map_roads(v_ego, yaw_rate)
       self._rendered_world.draw(self._rect, self._scene_model, self._scene_leads(radar_state), self._scene_opts,
                                 self._paint_scene_path, self._path_half_w, lane_change=lane_change)
+      # why no map roads show: the HUD draws it in the road name's place (HudRendererBP)
+      self.map_status = self._map_roads.status if self._scene_opts.map_roads else None
     else:
       if self._map_roads.active:
         self._stop_map_roads()
