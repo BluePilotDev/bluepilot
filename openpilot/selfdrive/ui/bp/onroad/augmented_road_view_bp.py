@@ -52,6 +52,7 @@ TORQUE_STRIP_GAP = 3       # Gap between strip bottom and gauge content top
 # BluePilot: the external GPU badge's distance from the road view's corner
 EGPU_BADGE_MARGIN = 20
 DEV_UI_RIGHT_W = 230.0  # the developer UI's right column (184 px plus its margins)
+EGPU_BADGE_SCALE = 0.6  # of egpu_badge_bp's sizes: 1 is too big beside the speed and alerts
 
 # Full screen reference for sidebar detection
 FULL_CONTENT_WIDTH = 2100.0
@@ -100,7 +101,7 @@ class AugmentedRoadViewBP(CameraViewBP, AugmentedRoadView, BlindspotRendererMixi
     self._park_sensors = ParkSensorsOverlay(self._bp_params)
 
     # BluePilot: external GPU badge (chestnut, JetLink), lower right (BPEgpuBadge)
-    self._egpu_badge = EgpuBadgeBP()
+    self._egpu_badge = EgpuBadgeBP(EGPU_BADGE_SCALE)
 
   def update_fade_out_bottom_overlay(self, _content_rect):
     """BluePilot: Skip sunnypilot's 3X fade overlay (its texture is the comma four's) — causes unwanted black gradient at bottom."""
