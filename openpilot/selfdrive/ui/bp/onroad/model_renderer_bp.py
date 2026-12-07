@@ -38,6 +38,7 @@ VISION_OVERLAY_LATERAL_SMOOTHING_S = 0.2
 
 # BluePilot: Overlay size scale factors (Small=0, Medium=1, Large=2)
 OVERLAY_SCALE_FACTORS = {0: 0.6, 1: 1.0, 2: 1.5}
+LANE_CHANGE_NEAR_X = 2.0  # m: the camera view's lane change animation starts here (nearer is below the view)
 FRAME_DT_MAX = 0.15       # s: a longer gap (a pause, the first frame onroad) moves the animations on by this at most
 LANE_LINE_WIDTH = 0.05
 MINIMAL_VIEW_LANE_LINE_WIDTH = 0.075
@@ -294,9 +295,12 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
       if self._map_roads.active:
         self._stop_map_roads()
       self._draw_lane_lines()
-      if lane_change is not None:
-        self._draw_lane_change(lane_change)
+      lane_change_shapes = self._lane_change_shapes(lane_change) if lane_change is not None else []
+      if lane_change_shapes:
+        self._draw_lane_change([s for s in lane_change_shapes if not s.over_path])
       self._draw_path()
+      if lane_change_shapes:  # the curve over the path
+        self._draw_lane_change([s for s in lane_change_shapes if s.over_path])
       self.blendful.draw(self._rect)  # sunnypilot's lane-center line, as upstream's _render draws it
 
     # BluePilot: In Rad Racer theme, leads are drawn as sprites by RadRacerTheme
@@ -400,11 +404,19 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
     cs = sm['carState']
     lines = [ln.raw_points for ln in self._lane_lines] if model_updated else None
     probs = list(self._lane_line_probs) if model_updated else None
+    path = self._path.raw_points if model_updated else None
+    v_ego = float(cs.vEgo) if sm.valid['carState'] else 0.0
     self._lane_change.update(meta.laneChangeState, meta.laneChangeDirection, cs.leftBlindspot, cs.rightBlindspot,
-                             lines, probs, self._frame_dt())
+                             lines, probs, self._frame_dt(), path=path, v_ego=v_ego)
     return self._lane_change if self._lane_change.visible else None
 
-  def _draw_lane_change(self, lane_change: LaneChangeOverlay) -> None:
+  def _lane_change_shapes(self, lane_change: LaneChangeOverlay) -> list:
+    """The lane change animation's shapes for the camera view, the curve starting at the path's start."""
+    path = self._path.raw_points
+    start_y = float(np.interp(LANE_CHANGE_NEAR_X, path[:, 0], path[:, 1])) if path.shape[0] >= 2 else 0.0
+    return lane_change.shapes(near_x=LANE_CHANGE_NEAR_X, start_y=start_y)
+
+  def _draw_lane_change(self, shapes: list) -> None:
     """The lane change animation in the camera view, projected through the road camera like the lane lines."""
     clip = self._clip_region
 
@@ -418,7 +430,7 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
       out[~inside] = np.nan
       return out
 
-    draw_ribbons(self._rect, lane_change.shapes(near_x=2.0), project)
+    draw_ribbons(self._rect, shapes, project)
 
   def _update_lead_radar_status(self, radar_state):
     """Track whether each lead is radar-sourced for coloring."""

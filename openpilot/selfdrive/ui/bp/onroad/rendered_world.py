@@ -912,9 +912,12 @@ class RenderedWorld:
       self._draw_seams(cam, model, pal)
     if opts.scenery and pal.night > 0.0:
       self._draw_headlights(rect, cam, model, max_x, pal)
+    lane_change_shapes = []
     if lane_change is not None:
-      draw_ribbons(rect, lane_change.shapes(near_x=NEAR_X, far_x=max_x),
-                   lambda points: cam.project(points[:, 0], points[:, 1]).astype(np.float32))
+      # the curve starts where you are: the path's start
+      start_y = float(np.interp(NEAR_X, model.path[:, 0], model.path[:, 1])) if model.path.shape[0] >= 2 else 0.0
+      lane_change_shapes = lane_change.shapes(near_x=NEAR_X, far_x=max_x, start_y=start_y)
+      draw_ribbons(rect, [s for s in lane_change_shapes if not s.over_path], lambda points: cam.project(points[:, 0], points[:, 1]))
     lead_d = min((ld.d_rel for ld in leads), default=None) if opts.lead_vehicle else None
     drawn_path = self.path_ribbon_at(cam, model, max_x, lead_d, path_half_w)
     if drawn_path is not None:
@@ -924,6 +927,8 @@ class RenderedWorld:
       else:
         draw_polygon(rect, ribbon, rl.Color(255, 255, 255, 40))
     self._draw_lane_lines(rect, cam, model, xs, max_x, opts.dashed_lines, pal)
+    if lane_change_shapes:  # the curve over the path and the line it crosses
+      draw_ribbons(rect, [s for s in lane_change_shapes if s.over_path], lambda points: cam.project(points[:, 0], points[:, 1]))
     trees = scene_trees(self._phase, lambda x: edge_bounds(model, x), max_x) if opts.scenery and bounds is not None else []
     if axes:
       trees = [tree for tree in trees if not any(a.covers(tree.x, tree.y, tree.crown_r + SIDE_ROAD_CLEAR) for a in axes)]
