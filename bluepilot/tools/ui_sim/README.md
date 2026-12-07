@@ -7,7 +7,8 @@ for coding agents. Agents: read [Pitfalls](#pitfalls) before you start.
 | File | Runs on | What it does |
 |---|---|---|
 | `sim.sh` | device | Stops openpilot, starts the UI alone the way a drive runs it, and replays a drive into it |
-| `replay.py` | device | Sends a route's logged messages at real time, optionally with fake lane changes |
+| `replay.py` | device | Sends a route's logged messages at real time, with driving scenarios staged over them |
+| `scenarios.py` | device | The driving scenarios: each edits the drive's messages for a few seconds |
 | `ui_stats.py` | device | fps and CPU ms per frame, from the `uiDebug` message the UI sends each frame |
 | `bench_rendered_world.py` | computer | Draws `RenderedWorld` into a buffer: time it, or save a PNG |
 
@@ -18,12 +19,12 @@ comma normally does; stop it when you are done.
 ## What it can show
 
 - **Shows:** everything the UI draws from messages: the rendered road (`BPHideCameraView`), HUD, alerts, lane lines,
-  path, leads, badges, the lane change animation (with `--lc-period`).
+  path, leads, badges, and the [driving scenarios](#driving-scenarios) staged over the drive.
 - **Doesn't show:** the camera image (no frames are sent, so the camera view stays empty), and anything a process
   would compute live: the replay sends what was logged. `mapAheadBP` is replayed as logged, so map roads show only if
   that drive matched a map road.
-- **Fake lane changes** edit `modelV2.meta` only: the animation plays, but the logged path does not move into the new
-  lane, so the car does not move over.
+- **Scenarios are staged, not driven:** they set the fields the UI reads, not what openpilot would compute. A lead
+  that brakes doesn't slow the car; the model's path doesn't react to a cut-in.
 
 ## On the device
 
@@ -38,7 +39,8 @@ to the device (for example to `/data/ui_sim/`) and run it from there.
    bash /data/openpilot/bluepilot/tools/ui_sim/sim.sh start <route> 2 4 --loop
    ```
 
-   `--lc-period 15` (the default) fakes a lane change every 15 s, left then right; `--lc-period 0` turns it off.
+   It stages every [driving scenario](#driving-scenarios) in turn. `--scenarios follow,cut_in` picks some,
+   `--scenarios none` plays the drive alone.
 3. Look at the screen, or time it:
 
    ```bash
@@ -46,7 +48,8 @@ to the device (for example to `/data/ui_sim/`) and run it from there.
    ```
 
 4. Try a change: copy the changed UI files into `/data/openpilot` (back up the originals first), then
-   `sim.sh restart-ui`. The replay keeps going.
+   `sim.sh restart-ui`. The replay keeps going. To change the replay's options or scenarios without restarting the
+   UI: `sim.sh restart-replay <route> <first> <last> [options]`.
 5. Stop: `sim.sh stop` ends it and starts openpilot again, which puts power saving back.
 
 Logs: `/tmp/uisim_ui.log` and `/tmp/uisim_replay.log`.
@@ -62,6 +65,36 @@ git diff --stat <device commit> HEAD -- <the files you changed>   # empty: they 
 
 Back up each original before overwriting it (`/data/bp_ui_backup/` is a good place), and keep a note of what you
 copied. Restoring is copying the backups back, then `sim.sh restart-ui` or `sim.sh stop`.
+
+## Driving scenarios
+
+`scenarios.py` stages situations the drive may not have had, one after another, with 3 s of the drive as logged
+between them, by editing the messages the replay sends. `replay.py --list` lists them:
+
+| Scenario | What the UI gets |
+|---|---|
+| `lane_change_left`, `lane_change_right` | Blinker, waiting, moving over a lane (the lines and road edges move, the path bends into the new lane), finishing; openpilot's alerts for each |
+| `lane_change_blocked` | Left blinker with a car in the left blind spot; the blocked alert |
+| `blind_spots` | A car in the right blind spot, then the left |
+| `follow` | A lead easing closer and back, radar first, then vision only |
+| `hard_brake` | The lead brakes hard, the gap closes to 6 m; forward collision warning |
+| `cut_in` | A car beside, ahead, moves into the lane close in front |
+| `stop_and_go` | Slowing behind a lead to a stop, waiting, pulling away |
+| `curves` | An S bend of 150 m radius; the steering limit alert at its tightest |
+| `speeds` | The set speed steps up; the speed limit changes from 45 to 55 mph (the sign shows if its setting is on) |
+| `gas_override`, `steer_override` | The driver presses the gas, or steers |
+| `disengage` | The brake disengages openpilot; engaged again 5 s later |
+| `distracted` | The three driver distraction alerts, in turn |
+| `take_control` | Steering assist unavailable: the full-screen take control alert, then disengaged |
+| `faded_lines` | The model loses confidence in the lane lines and they fade |
+
+- The alerts come from openpilot's events table (`openpilot/selfdrive/selfdrived/events.py`), so their text and style
+  match a drive.
+- The drive is shown engaged throughout, as the scenarios assume; `--as-logged` shows its engagement as logged.
+- While no alert is up, a small alert names the running scenario; `--no-label` turns it off. The replay's log names
+  each one as it starts.
+- To add one, write a function that edits an `Edit` (the service name, its message, the s into the scenario) and add a
+  `Scenario` to `SCENARIOS`. Frames: in `modelV2`, y is right; in `radarState`, `yRel` is left.
 
 ## On a computer
 

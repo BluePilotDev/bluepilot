@@ -4,6 +4,7 @@
 #
 #   sim.sh start <route> <first seg> <last seg> [replay.py options]   e.g. start <route> 2 4 --loop
 #   sim.sh restart-ui        after copying changed UI files over; the replay keeps going
+#   sim.sh restart-replay <route> <first seg> <last seg> [replay options]   a new replay, the UI keeps running
 #   sim.sh stats [seconds]   fps and CPU ms per frame, from uiDebug (default 60 s)
 #   sim.sh stop              ends it and starts openpilot again
 set -e
@@ -42,6 +43,16 @@ case "$1" in
     tmux new-window -t "$SESSION" "bash '$HERE/sim.sh' _replay $(printf '%q ' "$@")"
     echo "running. logs: /tmp/uisim_ui.log /tmp/uisim_replay.log"
     ;;
+  restart-replay)
+    shift
+    if [ "$#" -lt 3 ]; then
+      echo "usage: sim.sh restart-replay <route> <first seg> <last seg> [replay options]" >&2
+      exit 1
+    fi
+    pkill -f "^$PY $HERE/replay.py" || true  # anchored, as in restart-ui
+    sleep 1
+    tmux new-window -t "$SESSION" "bash '$HERE/sim.sh' _replay $(printf '%q ' "$@")"
+    ;;
   restart-ui)
     pkill -f "^$PY -m openpilot.selfdrive.ui.ui" || true  # anchored: unanchored, it matches the shell running it
     sleep 2
@@ -66,7 +77,7 @@ case "$1" in
     exec "$PY" "$HERE/replay.py" "$@" > /tmp/uisim_replay.log 2>&1
     ;;
   *)
-    sed -n '2,9p' "$0"
+    sed -n '2,10p' "$0"
     exit 1
     ;;
 esac
