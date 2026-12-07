@@ -70,7 +70,9 @@ Everything from here runs without asking, and stops at the first failure.
 3. Commit (subject `[BP 8.0] [Release] BluePilot 8.0.0`), push the branch, and open the pull request into `bp-dev`, filling in the
    [template](../.github/pull_request_template.md). Link the release tracking issue
    (`[BP 8.0] [Release] Prepare BluePilot 8.0.0 version and release notes`) with `Closes #N` if it exists.
-4. Wait for its six checks: `gh pr checks N -R $R --required --watch`. Any red: stop.
+4. Wait for its six required checks (`build release`, `static analysis`, `unit tests`, `process replay`,
+   `install smoke`, `bluepilot-hooks`): `gh pr checks N -R $R --watch`, then read each of the six by name. Don't use
+   `--required`: it reports no required checks in this repo. Any of the six red: stop.
 5. Squash-merge it, pinned to the head that was checked:
    ```bash
    gh pr merge N -R $R --squash --delete-branch --match-head-commit <full 40-character head SHA>
