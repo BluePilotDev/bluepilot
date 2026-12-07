@@ -1,7 +1,7 @@
 # BluePilot: the BPx sync job (spec: #225). Merges this repo's bp-sunnypilot mirror into full BluePilot's work branch,
 # with opendbc_repo at the ford-op/opendbc bp-full commit that has bp-sunnypilot's opendbc pin (merging that pin into
-# bp-full first when it isn't there). Both PRs merge with merge commits on green; a conflict or a red check goes into
-# one issue. The logic is in .github/bpx_sync.py. Full BluePilot only: this file doesn't exist in ford-op/bp-sunnypilot.
+# bp-full first when it isn't there). Both PRs merge with merge commits on green; a conflict, a red check or a sync PR
+# the review holds (#317) goes into one issue. The logic is in .github/bpx_sync.py. Full BluePilot only: this file doesn't exist in ford-op/bp-sunnypilot.
 #
 # Three jobs, so the review (a model reading upstream diffs) never shares a runner with the App's write token:
 #   sync   - App tokens: step 1 (bp-full), then the sync PR. Never runs the model.
@@ -42,6 +42,7 @@ jobs:
       t: ${{ steps.prepare.outputs.t }}
       p: ${{ steps.prepare.outputs.p }}
       q: ${{ steps.prepare.outputs.q }}
+      overlap: ${{ steps.prepare.outputs.overlap }}
       review: ${{ steps.prepare.outputs.review || steps.bpfull.outputs.review }}
     steps:
     # GITHUB_TOKEN can't be used: pushes and PRs made with it don't start CI. One App token per org.
@@ -147,7 +148,7 @@ jobs:
       with:
         sparse-checkout: .github
         persist-credentials: false
-    # the review is advice: a failure to post it never stops the merge
+    # a failure to post the review never fails the job: the merge step then finds no review and holds a PR with overlap
     - uses: actions/download-artifact@v7
       if: needs.review.result == 'success'
       continue-on-error: true
@@ -170,4 +171,5 @@ jobs:
         T: ${{ needs.sync.outputs.t }}
         P: ${{ needs.sync.outputs.p }}
         Q: ${{ needs.sync.outputs.q }}
+        OVERLAP: ${{ needs.sync.outputs.overlap }}
       run: python3 .github/bpx_sync.py merge

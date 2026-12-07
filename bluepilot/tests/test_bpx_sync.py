@@ -206,6 +206,12 @@ class TestPrBody(SyncRepo):
     self.assertTrue(body.split("### Files upstream changed that BluePilot also changes\n")[1].startswith("- `shared.py`\n"))
     self.assertTrue(body.split("### Conflicts\n")[1].startswith("- `opendbc_repo`"))
 
+  def test_says_what_holds_the_merge(self):
+    body = bpx.pr_body(self.summary())
+    self.assertEqual(body.count("the rows below inform, they don't block"), 0)
+    self.assertTrue(body.count("`sync-hold`"))
+    self.assertTrue(body.count("merges it by hand with a merge commit"))
+
   def test_clean_sync_rows(self):
     body = bpx.pr_body(self.summary(overlap=[], pin_conflicted=False))
     self.assertEqual(self.row(body, "Overlap"), "| ✅ | Overlap | none |")
@@ -444,10 +450,11 @@ class TestReport(unittest.TestCase):
 
 class TestMergeGuards(unittest.TestCase):
   def env(self, **kw):
-    return {"BP_TOKEN": "tok", "PR": "7", "HEAD": "d" * 40, "T": "b" * 40, "P": "c" * 40, "Q": Q, "TARGET": "bp-7.1-dev", **kw}
+    return {"BP_TOKEN": "tok", "PR": "7", "HEAD": "d" * 40, "T": "b" * 40, "P": "c" * 40, "Q": Q, "TARGET": "bp-7.1-dev",
+            "OVERLAP": "[]", **kw}
 
   def merge(self, pr_view, **env):
-    gh = FakeGh({("pr", "view"): json.dumps(pr_view)})
+    gh = FakeGh({("pr", "view"): json.dumps({**pr_view, "labels": []})})
     with mock.patch.object(bpx, "gh", gh), mock.patch.dict(os.environ, self.env(**env)), \
          mock.patch.object(bpx, "wait_checks", return_value=("timeout", "")):
       return bpx.merge("bp-7.1-dev")
@@ -466,6 +473,100 @@ class TestMergeGuards(unittest.TestCase):
     for env in ({"PR": "7\nx"}, {"HEAD": "abc"}, {"T": "b" * 39}):
       with self.subTest(env=env), self.assertRaises(SystemExit):
         self.merge(self.GOOD, **env)
+
+
+class TestMergeHold(unittest.TestCase):
+  """The merge step reads the review posted for this upstream commit and holds the PR instead of merging when it should."""
+  T = "b" * 40
+  VIEW = {"headRefName": "bpx-sync/bp-dev", "baseRefName": "bp-dev", "isCrossRepository": False, "state": "OPEN"}
+  URL = "https://github.com/BluePilotDev/bluepilot/pull/7#issuecomment-1"
+
+  def merge(self, review=None, overlap=("settings_ui.json",), labels=(), issue=""):
+    comments = [json.dumps([f"<!-- bpx-sync-review {'e' * 40} -->\n✅ Good to merge: older commit.", self.URL + "0"])]
+    if review is not None:
+      comments.append(json.dumps([f"<!-- bpx-sync-review {self.T} -->\n{review}\n\n| table |", self.URL]))
+    gh = FakeGh({("pr", "view"): json.dumps({**self.VIEW, "labels": [{"name": n} for n in labels]}), ("api",): "\n".join(comments),
+                 ("issue", "list"): issue, ("issue", "view"): "", ("issue", "create"): "https://github.com/o/r/issues/31"})
+    env = {"BP_TOKEN": "tok", "PR": "7", "HEAD": "d" * 40, "T": self.T, "P": "c" * 40, "Q": Q}
+    if overlap is not None:
+      env["OVERLAP"] = json.dumps(list(overlap))
+    with mock.patch.object(bpx, "gh", gh), mock.patch.dict(os.environ, env), \
+         mock.patch.object(bpx, "wait_checks", return_value=("pass", "")), mock.patch.object(bpx, "merge_pr") as merge_pr:
+      if overlap is None:
+        os.environ.pop("OVERLAP", None)
+      self.gh, self.merge_pr = gh, merge_pr
+      rc = bpx.merge("bp-dev")
+    self.merged = merge_pr.called
+    return rc
+
+  def calls(self, *prefix):
+    return [c for c in self.gh.calls if c[:len(prefix)] == prefix]
+
+  def issue_text(self):
+    return next(c[c.index("--body") + 1] for c in self.gh.calls if c[:2] in (("issue", "create"), ("issue", "edit")))
+
+  def test_a_good_review_merges_and_closes_the_issue(self):
+    self.assertEqual(self.merge("✅ Good to merge: covered by unit tests.", issue="31"), 0)
+    self.assertTrue(self.merged)
+    self.assertEqual(len(self.calls("issue", "close", "31")), 1)
+    self.assertEqual(self.calls("pr", "edit"), [])
+
+  def test_no_overlap_merges_without_a_review(self):
+    self.merge(None, overlap=())
+    self.assertTrue(self.merged)
+
+  def test_a_missing_overlap_input_never_merges(self):
+    with self.assertRaises(KeyError):
+      self.merge(None, overlap=None)
+    self.assertFalse(self.merge_pr.called)
+
+  def test_needs_a_look_holds(self):
+    self.assertEqual(self.merge("⚠️ Needs a look: `settings_ui.json` lost the BluePilot section."), 1)
+    self.assertFalse(self.merged)
+    self.assertEqual(self.calls("issue", "close"), [])
+    self.assertEqual(len(self.calls("label", "create", "sync-hold")), 1)
+    self.assertEqual(self.calls("pr", "edit"), [("pr", "edit", "7", "-R", bpx.REPO, "--add-label", "sync-hold")])
+    comment = self.calls("pr", "comment", "7")
+    self.assertEqual(len(comment), 1)
+    self.assertTrue(comment[0][-1].count("#31"))
+    self.assertTrue(comment[0][-1].count("merge commit"))
+    text = self.issue_text()
+    for part in ("#7", self.URL, "⚠️ Needs a look: `settings_ui.json` lost the BluePilot section.", "- `settings_ui.json`",
+                 "merge commit", "close #7"):
+      self.assertTrue(text.count(part))
+
+  def test_do_not_merge_and_an_unreadable_review_hold(self):
+    for review in ("❌ Do not merge: `a.py` lost its block.", "I think this is fine."):
+      with self.subTest(review=review):
+        self.merge(review)
+        self.assertFalse(self.merged)
+        self.assertTrue(self.issue_text().count(review))
+
+  def test_a_missing_review_with_overlap_holds_and_says_so(self):
+    self.merge(None)
+    self.assertFalse(self.merged)
+    self.assertTrue(self.issue_text().count(f"No review was posted for bp-sunnypilot `{self.T[:8]}`"))
+
+  def test_a_held_pr_stays_held_after_a_good_review_and_is_not_commented_again(self):
+    self.assertEqual(self.merge("✅ Good to merge: fine.", labels=("sync-hold",)), 1)
+    self.assertFalse(self.merged)
+    self.assertEqual(self.calls("pr", "comment") + self.calls("pr", "edit") + self.calls("label"), [])
+    self.assertTrue(self.issue_text().count("earlier upstream commit"))
+
+
+class TestHandMergeClosesTheIssue(SyncRepo):
+  def test_the_next_run_after_a_hand_merge_closes_the_issue(self):
+    head = self.plan().commit
+    self.r.checkout("main")
+    self.r.run("merge", "-q", "--no-ff", "-m", "hand merge of the held PR", head)
+    merged = self.r.run("rev-parse", "HEAD")
+    gh = FakeGh({("issue", "list"): "31"})
+    with mock.patch.object(bpx, "gh", gh), mock.patch.dict(os.environ, {"BP_TOKEN": "tok"}), \
+         mock.patch.object(bpx, "Git", return_value=self.r.git), mock.patch.object(bpx, "mirror", return_value=(self.t, "a" * 40)), \
+         mock.patch.object(bpx, "remote_branch", side_effect={"main": merged, "bpx-sync/main": head}.get), \
+         mock.patch.object(bpx, "opendbc"), mock.patch.object(bpx, "ensure"), mock.patch.object(bpx, "pick_q", return_value=Q):
+      self.assertEqual(bpx.prepare("main"), 0)
+    self.assertEqual([c[:3] for c in gh.calls if c[:2] == ("issue", "close")], [("issue", "close", "31")])
 
 
 class TestOutput(unittest.TestCase):
@@ -532,6 +633,45 @@ class TestReviewHandOff(unittest.TestCase):
   def test_the_review_job_is_asked_once_per_upstream_commit(self):
     self.assertTrue(self.want("").startswith("review<<"))
     self.assertEqual(self.want(f"<!-- bpx-sync-review {self.UP} -->"), "")
+
+
+class TestVerdict(unittest.TestCase):
+  """The review's first line (after the job's marker) is its verdict; anything else reads as no verdict."""
+  MARK = f"<!-- bpx-sync-review {'b' * 40} -->"
+
+  def test_the_three_verdicts(self):
+    self.assertEqual(bpx.verdict(f"{self.MARK}\n✅ Good to merge: only the generated settings file.\n\n| table |"), bpx.GOOD)
+    self.assertEqual(bpx.verdict(f"{self.MARK}\n⚠️ Needs a look: `a.py` lost its BluePilot block."), bpx.LOOK)
+    self.assertEqual(bpx.verdict("❌ Do not merge: `a.py` contradicts `b.py`."), bpx.STOP)
+
+  def test_an_unreadable_first_line_is_no_verdict(self):
+    for text in ("**✅ Good to merge:** fine", "Looks fine.\n✅ Good to merge: fine", "✅ Safe to merge as is.",
+                 "❌ Needs a hand resolve: x", f"{self.MARK}\n", ""):
+      with self.subTest(text=text):
+        self.assertEqual(bpx.verdict(text), "")
+
+
+class TestHoldReason(unittest.TestCase):
+  """hold_reason(overlap files?, review text or None, PR already held?): "" merges on green, anything else holds."""
+  def test_good_merges(self):
+    self.assertEqual(bpx.hold_reason(True, "✅ Good to merge: covered by unit tests.", False), "")
+
+  def test_needs_a_look_and_do_not_merge_hold(self):
+    self.assertTrue(bpx.hold_reason(True, "⚠️ Needs a look: `a.py`.", False).count("needs a look"))
+    self.assertTrue(bpx.hold_reason(True, "❌ Do not merge: `a.py` lost its block.", False).count("do not merge"))
+
+  def test_an_unreadable_review_holds(self):
+    self.assertTrue(bpx.hold_reason(True, "Looks fine to me.", False).count("first line"))
+
+  def test_a_missing_review_holds_only_with_overlap(self):
+    self.assertTrue(bpx.hold_reason(True, None, False).count("missing"))
+    self.assertEqual(bpx.hold_reason(False, None, False), "")
+
+  def test_a_hold_sticks_after_a_later_good_review(self):
+    self.assertTrue(bpx.hold_reason(True, "✅ Good to merge: fine.", True).count("earlier upstream commit"))
+
+  def test_a_later_concern_on_a_held_pr_is_named(self):
+    self.assertTrue(bpx.hold_reason(True, "⚠️ Needs a look: `b.py`.", True).count("needs a look"))
 
 
 class TestRemoteBranch(unittest.TestCase):
