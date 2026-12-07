@@ -29,8 +29,20 @@ jobs:
         persist-credentials: false
     - run: git fetch --no-tags origin +refs/heads/bp-sunnypilot:refs/remotes/origin/bp-sunnypilot
     - run: python3 .github/bluepilot_hooks.py origin/bp-sunnypilot
-    # opendbc_repo must be on ford-op/opendbc bp-full and its library pointer on the library's main (#520); read from the
-    # tree, no submodule checkout. --report-only: prints the result and passes; delete the flag to make it fail the PR.
-    - run: python3 .github/bp_pin_check.py --report-only
+
+  # opendbc_repo must be on ford-op/opendbc bp-full and its library pointer on the library's main (#520). Its own job so
+  # a failure shows on the PR by name. Not a required check yet: add `submodule pins` to the required checks to enforce it.
+  submodule-pins:
+    name: submodule pins
+    if: github.repository == 'BluePilotDev/bluepilot'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        filter: blob:none  # the gitlink is read from the tree: no blobs, no submodule checkout
+        sparse-checkout: .github
+        persist-credentials: false
+    - run: python3 .github/bp_pin_check.py
       env:
         GITHUB_TOKEN: ${{ github.token }}  # read-only; raises the API rate limit for the compare calls

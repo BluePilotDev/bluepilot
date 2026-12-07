@@ -5,9 +5,7 @@ the nested library at a commit that isn't on BluePilotDev/bluepilot-lateral main
 A pin on an open PR branch can vanish when that branch is rebased or deleted, and it skips that repo's own review and
 checks. GitHub's compare API answers reachability without a clone: compare/<branch>...<pin> is `behind` or `identical`
 when the pin is the branch tip or one of its ancestors. Anything else, or no answer, fails.
-usage: bp_pin_check.py [--report-only] [<merge result ref>, default HEAD]   (env: GITHUB_TOKEN, optional)
---report-only prints the same result, as warnings, and exits 0."""
-import argparse
+usage: bp_pin_check.py [<merge result ref>, default HEAD]   (env: GITHUB_TOKEN, optional)"""
 import json
 import os
 import subprocess
@@ -52,12 +50,7 @@ def gitlink(ref: str, path: str) -> str:
 
 
 def main(argv: list[str]) -> int:
-  parser = argparse.ArgumentParser()
-  parser.add_argument("--report-only", action="store_true")
-  parser.add_argument("head", nargs="?", default="HEAD")
-  args = parser.parse_args(argv)
-
-  odbc_pin = gitlink(args.head, "opendbc_repo")
+  odbc_pin = gitlink(argv[0] if argv else "HEAD", "opendbc_repo")
   results = [("opendbc_repo", odbc_pin, ODBC, ODBC_BRANCH, check("opendbc_repo", odbc_pin, ODBC, ODBC_BRANCH))]
   try:
     lib_pin = library_pin(odbc_pin)
@@ -65,13 +58,9 @@ def main(argv: list[str]) -> int:
   except Exception as e:
     results.append(("library", "", LIBRARY, LIBRARY_BRANCH, f"library pin in {ODBC} {odbc_pin[:9]} could not be read ({e!r}): {FIX}"))
 
-  level = "warning" if args.report_only else "error"
   for name, pin, repo, branch, error in results:
-    print(f"::{level} file=opendbc_repo::{error}" if error else f"ok: {name} pin {pin[:9]} is on {repo} {branch}")
-  failed = any(error for *_, error in results)
-  if failed and args.report_only:
-    print("report-only: this check would fail")
-  return 1 if failed and not args.report_only else 0
+    print(f"::error file=opendbc_repo::{error}" if error else f"ok: {name} pin {pin[:9]} is on {repo} {branch}")
+  return 1 if any(error for *_, error in results) else 0
 
 
 if __name__ == "__main__":

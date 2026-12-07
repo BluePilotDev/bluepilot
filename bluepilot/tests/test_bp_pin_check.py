@@ -104,13 +104,6 @@ class TestMain(unittest.TestCase):
     self.assertEqual(out[0], "ok: opendbc_repo pin 123456789 is on ford-op/opendbc bp-full")
     self.assertRegex(out[1], rf"^::error file=opendbc_repo::library pin in ford-op/opendbc 123456789 could not be read \(.+\): {FIX}$")
 
-  def test_report_only_prints_the_same_result_as_warnings_and_passes(self):
-    code, out = self.run_main(["--report-only"], answers(odbc="ahead"))
-    self.assertEqual(code, 0)
-    self.assertEqual(out, [f"::warning file=opendbc_repo::opendbc_repo pin 123456789 is not on ford-op/opendbc bp-full (compare status: ahead): {FIX}",
-                           "ok: library pin abcdef123 is on BluePilotDev/bluepilot-lateral main",
-                           "report-only: this check would fail"])
-
 
 if __name__ == "__main__":
   unittest.main()
