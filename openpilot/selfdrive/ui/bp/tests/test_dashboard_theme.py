@@ -63,11 +63,12 @@ class TestDashboardNumbers(unittest.TestCase):
       raise unittest.SkipTest(f"UI modules don't import here: {e}") from e
     cls.dm = dashboard_mici
 
-  def test_full_scale_is_the_larger_panda_limit(self):
-    assert self.dm.ACCEL_FULL_SCALE == 3.5
-    assert self.dm.bar_fraction(-3.5) == 1.0
-    assert self.dm.bar_fraction(2.0) == 2.0 / 3.5
-    assert self.dm.bar_fraction(-9.0) == 1.0
+  def test_full_scale_is_half_the_larger_panda_limit(self):
+    assert self.dm.ACCEL_FULL_SCALE == 1.75
+    assert self.dm.bar_fraction(-1.75) == 1.0
+    assert self.dm.bar_fraction(1.0) == 1.0 / 1.75
+    assert self.dm.bar_fraction(-3.5) == 1.0  # past full scale: pinned
+    assert self.dm.bar_fraction(2.0) == 1.0
     assert self.dm.bar_fraction(0.0) == 0.0
 
   def test_wheel_top_angle(self):
@@ -89,13 +90,24 @@ class TestDashboardNumbers(unittest.TestCase):
     assert os.path.isfile(os.path.join(folder, "dashboard_wheel.png"))
     assert os.path.isfile(os.path.normpath(os.path.join(BASEDIR, "openpilot", "selfdrive", "assets", self.dm.WHEEL_TEXTURE)))
 
-  def test_rim_fills_from_the_top_to_the_wheels_top(self):
-    start, end = self.dm.rim_fill(0.0)
-    assert start == end == -90.0                       # straight ahead: nothing filled
-    assert self.dm.rim_fill(35.0) == (-90.0, -125.0)   # left: the fill runs counterclockwise to the wheel's top
-    assert self.dm.rim_fill(35.0)[1] == self.dm.screen_angle(35.0)
-    assert self.dm.rim_fill(-90.0) == (-90.0, 0.0)     # right a quarter turn: round to 3 o'clock
-    assert self.dm.rim_fill(540.0) == (-90.0, -450.0)  # past a full turn: a full ring
+  def test_rim_shows_understeer_counterclockwise_and_oversteer_clockwise(self):
+    err, fill = self.dm.steer_error, self.dm.error_fill
+    assert fill(err(10.0, 10.0, 1.0)) == (-90.0, -90.0)   # on target: empty at 12 o'clock
+    # left turn asked for 10 deg: at 6 the wheel is short (understeer), at 14 it is past (oversteer)
+    assert err(10.0, 6.0, 1.0) == 0.5 and fill(0.5) == (-90.0, -180.0)   # counterclockwise, to 9 o'clock
+    assert err(10.0, 14.0, 1.0) == -0.5 and fill(-0.5) == (-90.0, 0.0)  # clockwise, to 3 o'clock
+    # the same for a right turn
+    assert err(-10.0, -6.0, -1.0) == 0.5
+    assert err(-10.0, -14.0, -1.0) == -0.5
+    # 8 deg is half the rim, to 6 o'clock; more stays there
+    assert fill(err(10.0, 2.0, 1.0)) == (-90.0, -270.0)
+    assert err(10.0, -20.0, 1.0) == 1.0 and err(10.0, 40.0, 1.0) == -1.0
+
+  def test_turn_direction_holds_near_center(self):
+    assert self.dm.turn_sign(3.0, -1.0) == 1.0
+    assert self.dm.turn_sign(-3.0, 1.0) == -1.0
+    assert self.dm.turn_sign(0.2, -1.0) == -1.0  # inside the deadband: the last direction stays
+    assert self.dm.turn_sign(-0.2, 1.0) == 1.0
 
   def test_target_angle_inverts_controlsd(self):
     """A curvature turned into a wheel angle and back through controlsd's formula gives the curvature again."""
