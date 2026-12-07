@@ -1,9 +1,10 @@
+import threading
 
 from openpilot.common.params import Params
 from openpilot.common.params import UnknownKeyName
 from openpilot.common.swaglog import cloudlog
 from openpilot.system.ui.widgets import Widget, DialogResult
-from openpilot.system.ui.widgets.confirm_dialog import ConfirmDialog
+from openpilot.system.ui.widgets.confirm_dialog import ConfirmDialog, alert_dialog
 from openpilot.system.ui.widgets.list_view import toggle_item, multiple_button_item, button_item, ButtonAction, ListItem
 from openpilot.system.ui.widgets.option_dialog import MultiOptionDialog
 from openpilot.system.ui.lib.application import gui_app
@@ -32,6 +33,7 @@ from opendbc.bluepilot_lateral.core.lateral_curv_ext import PrimaryLateralContro
 from openpilot.selfdrive.ui.bp.onroad.augmented_road_view_bp import GaugeStyle
 from openpilot.selfdrive.ui.bp.lib import jetlink_settings, jetlink_status
 from openpilot.selfdrive.ui.bp.widgets.live_description_item import live_text_item
+from openpilot.bluepilot.system.fw_status import report as fw_status_report
 
 
 class BluePilotLayout(Widget):
@@ -709,6 +711,22 @@ class BluePilotLayout(Widget):
       description=lambda: "<br>".join(tr(line) for line in jetlink_status.detail_lines(self._jetlink_status_reader.get())),
     )
 
+    # Report Firmware Status: the steering module's part numbers to the BluePilot developers (fw_status/report.py).
+    # Shown for Fords only (_update_toggles); the send runs on its own thread and its outcome opens a dialog.
+    self._fw_report_thread: threading.Thread | None = None
+    self._fw_report_result: tuple[bool, str] | None = None
+    self._fw_report_action = ButtonAction(lambda: tr("REPORT"), enabled=lambda: self._fw_report_thread is None)
+    self._fw_report_action.set_value(lambda: tr("Sending...") if self._fw_report_thread is not None else "")
+    self._fw_report_btn = ListItem(
+      lambda: tr("Report Firmware Status"),
+      description=lambda: tr("Sends this car's steering module part numbers, the other modules' software numbers, the " +
+                             "fingerprint, the first 12 characters of the VIN and this device's dongle ID to the BluePilot " +
+                             "developers, to check them against BluePilot's firmware tuning tables. The car must have been " +
+                             "turned on since this device started."),
+      action_item=self._fw_report_action,
+      callback=self._report_fw_status
+    )
+
     # BluePilot: reset menu layout — collapses all sections, fixing overlap glitch without reboot.
     self._reset_menu_btn = button_item(
       lambda: tr("Reset Menu Layout"),
@@ -779,6 +797,14 @@ class BluePilotLayout(Widget):
 
     lateral_section = [lateral_header] + lateral_items + [angle_header] + angle_items + [curv_header] + curv_items
 
+    vehicle_section = _section(tr("Vehicle"), tr("Cluster display, 12V battery"), sp_icons + "icon_vehicle.png", [
+      self._show_hands_free_ui,
+      self._steer_angle_curvature,
+      self._vbatt_pause_charging,
+      self._fw_report_btn,
+    ])
+    self._vehicle_header = vehicle_section[0]
+
     return (
       _section(tr("System"), tr("Wi-Fi, connect backend, model cache"), "icons/settings.png", [
         self._preferred_network_btn,
@@ -788,11 +814,7 @@ class BluePilotLayout(Widget):
         self._restore_dongle_btn,
         self._reset_menu_btn,
       ]) +
-      _section(tr("Vehicle"), tr("Cluster display, 12V battery"), sp_icons + "icon_vehicle.png", [
-        self._show_hands_free_ui,
-        self._steer_angle_curvature,
-        self._vbatt_pause_charging,
-      ]) +
+      vehicle_section +
       _section(tr("Audio"), tr("Engage and disengage sounds"), "icons/microphone.png", [
         self._use_custom_sounds,
         self._custom_sound_selection_btn,
@@ -954,6 +976,8 @@ class BluePilotLayout(Widget):
     """Update toggle states from params. just_toggled: {param: value} for params we just wrote (avoids refresh race)."""
     ui_state.update_params()
     fresh = just_toggled or {}
+    # Report Firmware Status: Fords only (the car last fingerprinted)
+    self._vehicle_header.set_item_visible(self._fw_report_btn, ui_state.CP is not None and str(ui_state.CP.brand) == "ford")
 
     # Refresh toggles from params to mirror external changes (use fresh for params we just wrote)
     for key, item in self._refresh_toggles:
@@ -1253,7 +1277,41 @@ class BluePilotLayout(Widget):
       pass
     self._update_toggles()
 
+  def _report_fw_status(self):
+    """Report Firmware Status: confirm, then send on a thread; _render opens the outcome's dialog."""
+    if self._fw_report_thread is not None:
+      return
+
+    def run():
+      self._fw_report_result = fw_status_report.report_now()
+
+    def handle_confirm(result: DialogResult):
+      if result == DialogResult.CONFIRM and self._fw_report_thread is None:
+        self._fw_report_result = None
+        self._fw_report_thread = threading.Thread(target=run, name="bp_fw_status_report", daemon=True)
+        self._fw_report_thread.start()
+
+    dialog = ConfirmDialog(
+      tr("Send this car's firmware status to the BluePilot developers? It holds the steering module's part numbers, " +
+         "the other modules' software numbers, the fingerprint, the first 12 characters of the VIN (not the serial " +
+         "number) and this device's dongle ID."),
+      tr("Send"),
+      callback=handle_confirm,
+    )
+    gui_app.push_widget(dialog)
+
+  def _check_fw_report_done(self):
+    """On the UI thread: when the send has finished, show what happened."""
+    thread = self._fw_report_thread
+    if thread is None or thread.is_alive():
+      return
+    self._fw_report_thread = None
+    _, message = self._fw_report_result or (False, "Not sent. Press Report again later.")
+    self._fw_report_result = None
+    gui_app.push_widget(alert_dialog(tr(message)))
+
   def _render(self, rect):
+    self._check_fw_report_done()
     # Process WiFi manager callbacks
     self._wifi_manager.process_callbacks()
     self._scroller.render(rect)
