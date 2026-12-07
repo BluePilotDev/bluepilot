@@ -133,8 +133,9 @@ Follow the [car code and openpilot integration rules](CODING_STANDARDS.md#car-co
 
 - `bp-dev` is the default public integration branch and the source for new major and minor releases.
   Start routine work from `bp-dev` and open a PR back into it.
-- `bp-X.Y` branches, such as `bp-7.1`, are created by the release job. They take patch PRs that cherry-pick
-  fixes already on `bp-dev`. Follow the [patch release guide](RELEASING.md#releasing-a-patch-721).
+- `bp-X.Y` branches, such as `bp-7.1`, are created by the release job. A merge into one reaches its devices
+  right away, so they take only complete patch PRs (the change, the version and its changes entry): fixes and small
+  features, normally cherry-picked from `bp-dev`. Follow the [patch release guide](RELEASING.md#releasing-a-patch-721).
 - `bp-current` tracks the newest stable release and is moved by the release job.
 - `bp-sunnypilot` is an exact copy of ford-op/bp-sunnypilot's `bp-sunnypilot`, written only by the
   [public-sync job](#how-code-reaches-each-branch). The bpx sync job merges it into `bp-dev`. It is also the upstream
@@ -154,7 +155,7 @@ Use a topic branch or fork and a PR to update protected branches. Name topic bra
 | `refactor/` | Internal restructuring |
 | `perf/` | Performance work |
 | `chore/` | Maintenance and tooling |
-| `backport/<version>/` | A fix for a supported version branch, such as `backport/7.1/fix-startup` |
+| `backport/<version>/` | A patch for a supported version branch, such as `backport/7.1/fix-startup` |
 
 Use the existing branch names for automated sync and release rehearsals.
 
