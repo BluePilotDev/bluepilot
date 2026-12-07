@@ -183,6 +183,13 @@ class TestHighlights(unittest.TestCase):
     from openpilot.selfdrive.ui.bp.lib.update_notes import BP_CATEGORIES
     self.assertEqual(rel.SECTIONS, tuple((key, title) for key, title, _ in BP_CATEGORIES))
 
+  def test_wrong_shapes_are_skipped_as_the_dialog_skips_them(self):
+    entry = {"agnos_version": "20.6", "changes": "not a list", "fixes": [1, None, "", "  ", ["x"], "A fix"], "removals": [3]}
+    self.assertEqual(rel.highlights({"versions": {"7.2.0": entry}}, "7.2.0"), "## Highlights\n\nAGNOS 20.6\n\n### Fixes\n- A fix\n")
+    for changes in ([], {"versions": []}, {"versions": {"7.2.0": ["x"]}}, {"versions": {"7.2.0": "x"}}):
+      with self.subTest(changes=changes):
+        self.assertEqual(rel.highlights(changes, "7.2.0"), "")
+
   def test_no_entry_gives_no_text(self):
     self.assertEqual(rel.highlights({"versions": {"7.1.0": {"changes": ["x"]}}}, "7.2.0"), "")
     self.assertEqual(rel.highlights({}, "7.2.0"), "")
@@ -265,7 +272,8 @@ class Origin:
                           capture_output=True, text=True, env={**os.environ, **GIT_ENV}).stdout.strip()
 
   def commit(self, bpversion, branch="bp-dev", changes=None):
-    """A commit on the branch's own tip; a new branch starts where the work clone is. changes: its BP_CHANGES.json."""
+    """A commit on the branch's own tip; a new branch starts where the work clone is. changes: its BP_CHANGES.json (a
+    str is written as it is)."""
     if self.git("symbolic-ref", "--short", "HEAD") != branch:
       exists = subprocess.run(["git", "rev-parse", "-q", "--verify", f"refs/heads/{branch}"], cwd=self.work, capture_output=True).returncode == 0
       unborn = subprocess.run(["git", "rev-parse", "-q", "--verify", "HEAD"], cwd=self.work, capture_output=True).returncode != 0
@@ -273,7 +281,7 @@ class Origin:
     (self.work / "BPVERSION").write_text(bpversion + "\n")
     self.git("add", "BPVERSION")
     if changes is not None:
-      (self.work / "BP_CHANGES.json").write_text(json.dumps(changes))
+      (self.work / "BP_CHANGES.json").write_text(changes if isinstance(changes, str) else json.dumps(changes))
       self.git("add", "BP_CHANGES.json")
     self.git("commit", "-q", "--allow-empty", "-m", bpversion)
     self.git("push", "-q", "origin", branch)
@@ -437,7 +445,7 @@ class TestRelease(unittest.TestCase):
   def test_a_new_version_is_published_as_latest_with_its_highlights(self):
     a = self.o.commit("7.1.0", changes={"versions": {"7.1.0": {"changes": ["New thing"]}}})
     self.o.tag("v7.1.0", a)
-    self.assertEqual(self.published("v7.1.0"), ("## Highlights\n\n### New and changed\n- New thing\n", ["latest=true"]))
+    self.assertEqual(self.published("v7.1.0"), ("## Highlights\n\n### New and changed\n- New thing\n", ["latest=true", "draft=false"]))
 
   def test_a_patch_on_an_older_version_is_not_latest_and_reads_the_tagged_commits_notes(self):
     a = self.o.commit("7.1.0")
@@ -450,19 +458,40 @@ class TestRelease(unittest.TestCase):
     fix = self.o.commit("7.1.1", branch="bp-7.1", changes={"versions": {"7.1.1": {"fixes": ["A fix"]}}})
     self.o.tag("v7.1.1", fix)
     self.o.job = self.o.job.with_name("job3")
-    self.assertEqual(self.published("v7.1.1"), ("## Highlights\n\n### Fixes\n- A fix\n", ["latest=false"]))
+    self.assertEqual(self.published("v7.1.1"), ("## Highlights\n\n### Fixes\n- A fix\n", ["latest=false", "draft=false"]))
 
   def test_no_bp_changes_json_publishes_the_generated_list_only(self):
     a = self.o.commit("7.1.0")
     self.o.tag("v7.1.0", a)
-    self.assertEqual(self.published("v7.1.0"), ("", ["latest=true"]))
+    self.assertEqual(self.published("v7.1.0"), ("", ["latest=true", "draft=false"]))
 
   def test_a_repeated_run_gives_the_same_answer(self):
     a = self.o.commit("7.1.0")
     self.o.tag("v7.1.0", a)
     self.release("v7.1.0")
     self.o.job = self.o.job.with_name("job2")
-    self.assertEqual(self.published("v7.1.0"), ("", ["latest=true"]))
+    self.assertEqual(self.published("v7.1.0"), ("", ["latest=true", "draft=false"]))
+
+  def test_test_names_always_leave_a_draft(self):
+    # the draft comes from the names, not the tag's shape: test branch names with the real tag prefix still draft
+    a = self.o.commit("7.1.0")
+    self.o.tag("v7.1.0", a)
+    test_branches = {"CURRENT_BRANCH": "bpx-test/current", "BRANCH_PREFIX": "bpx-test/bp-"}
+    self.assertEqual(self.published("v7.1.0", **test_branches)[1], ["latest=true", "draft=true"])
+    b = self.o.commit("7.2.0", branch="bpx-test/dev")
+    self.o.tag("bpx-test/v7.2.0", b)
+    self.o.job = self.o.job.with_name("job2")
+    self.assertEqual(self.published("bpx-test/v7.2.0", **TEST_ENV)[1], ["latest=true", "draft=true"])
+
+  def test_an_unreadable_bp_changes_json_still_releases_with_the_generated_list_only(self):
+    a = self.o.commit("7.1.0", changes='{"versions": {"7.1.0": ')
+    self.o.tag("v7.1.0", a)
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+      self.assertEqual(self.published("v7.1.0"), ("", ["latest=true", "draft=false"]))
+    self.assertEqual(self.o.heads(), {"bp-dev": a, "bp-7.1": a, "bp-current": a})
+    self.assertTrue(f"BP_CHANGES.json in {a[:8]} isn't valid JSON: the notes are the generated list only." in out.getvalue(),
+                    out.getvalue())
 
   def test_throwaway_names_with_no_current_branch_yet(self):
     a = self.o.commit("7.1.0", branch="bpx-test/dev")
@@ -501,10 +530,20 @@ class TestWorkflow(unittest.TestCase):
       ok = subprocess.run(["bash", "-e", "-c", step["run"]], env=env, capture_output=True).returncode == 0
       return log.read_text().splitlines() if ok else None
 
-  def publish(self, tag, latest="true", existing=""):
+  def step(self, name):
+    return next(s for s in self.jobs["release"]["steps"] if s.get("name") == name)
+
+  def test_the_publish_step_reads_the_release_steps_outputs(self):
+    release, publish = self.step("Release"), self.step("Publish the GitHub release")
+    self.assertEqual(release["id"], "release")
+    self.assertEqual(publish["env"]["LATEST"], "${{ steps.release.outputs.latest }}")
+    self.assertEqual(publish["env"]["DRAFT"], "${{ steps.release.outputs.draft }}")
+    self.assertEqual(release["env"]["NOTES_FILE"], publish["env"]["NOTES_FILE"])
+
+  def publish(self, tag, latest="true", draft="false", existing=""):
     """Run the publish step's script with a fake gh (existing: its release list) and git (the earlier tag is v7.0.0); the
     `gh release create` arguments, or None when it created nothing."""
-    step = next(s for s in self.jobs["release"]["steps"] if s.get("name") == "Publish the GitHub release")
+    step = self.step("Publish the GitHub release")
     with tempfile.TemporaryDirectory() as tmp:
       log = Path(tmp) / "gh.log"
       (Path(tmp) / "releases").write_text(existing)
@@ -513,7 +552,7 @@ class TestWorkflow(unittest.TestCase):
       for f in ("gh", "git"):
         (Path(tmp) / f).chmod(0o755)
       env = {**os.environ, "TAG": tag, "TAG_PREFIX": "bpx-test/v" if tag.startswith("bpx-test/") else "v", "LATEST": latest,
-             "NOTES_FILE": "/notes.md", "GITHUB_REPOSITORY": "o/r", "PATH": f"{tmp}:{os.environ['PATH']}"}
+             "DRAFT": draft, "NOTES_FILE": "/notes.md", "GITHUB_REPOSITORY": "o/r", "PATH": f"{tmp}:{os.environ['PATH']}"}
       subprocess.run(["bash", "-e", "-c", step["run"]], env=env, check=True, capture_output=True)
       return log.read_text().splitlines() if log.exists() else None
 
@@ -524,10 +563,14 @@ class TestWorkflow(unittest.TestCase):
     self.assertEqual(self.publish("v7.1.0", latest="false"), [*common, "--latest=false"])
 
   def test_a_test_run_leaves_a_draft_titled_test(self):
-    self.assertEqual(self.publish("bpx-test/v7.1.0"),
-                     ["release", "create", "bpx-test/v7.1.0", "-R", "o/r", "--verify-tag", "--title",
-                      "TEST bpx-test/v7.1.0: not a release, delete this draft", "--notes-file", "/notes.md", "--generate-notes",
-                      "--notes-start-tag", "v7.0.0", "--draft"])
+    # anything but an explicit false is a draft: a missing output must never publish
+    for tag in ("bpx-test/v7.1.0", "v7.1.0"):
+      for draft in ("true", "", "False"):
+        with self.subTest(tag=tag, draft=draft):
+          self.assertEqual(self.publish(tag, draft=draft),
+                           ["release", "create", tag, "-R", "o/r", "--verify-tag", "--title",
+                            f"TEST {tag}: not a release, delete this draft", "--notes-file", "/notes.md", "--generate-notes",
+                            "--notes-start-tag", "v7.0.0", "--draft"])
 
   def test_an_existing_release_is_left_alone(self):
     self.assertIsNone(self.publish("v7.1.0", existing="v7.0.0\nv7.1.0\n"))

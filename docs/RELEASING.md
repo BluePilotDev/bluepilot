@@ -97,10 +97,10 @@ workflow in ford-op/bp-sunnypilot, and turn it back on after the tag.
    git tag v7.2.0 <commit> && git push origin v7.2.0
    ```
 4. **Watch the `bpx release` run** in the Actions tab. It creates `bp-7.2` at the tagged commit, moves
-   `bp-current` to it, then publishes the GitHub release for the tag, marked latest. If the run goes red at the
-   publish step, the branches have already moved: run it again. It leaves them alone and publishes the release. It
-   doesn't wait for the new version branch's own checks while they run, but it is refused if one of them has
-   failed: rerun that check first.
+   `bp-current` to it, then publishes the GitHub release for the tag, marked latest as the highest release. If the
+   run goes red at the publish step, the branches have already moved: run it again. It leaves them alone and
+   publishes the release. It doesn't wait for the new version branch's own checks while they run, but it is refused
+   if one of them has failed: rerun that check first.
 
    The notes are a Highlights section built from the tagged commit's `BP_CHANGES.json` entry, followed by GitHub's
    list of the pull requests merged since the nearest earlier tag in the tag's history (for a new version, the
@@ -145,7 +145,7 @@ request, so the difference between the versions stays tracked.
    git tag v7.2.1 <tip of bp-7.2> && git push origin v7.2.1
    ```
    `bp-current` follows only if 7.2 is still the highest version. A patch to an older version leaves it alone.
-5. The job publishes the release, as for a new version. It is marked latest only when `bp-current` moved to it.
+5. The job publishes the release, as for a new version. It is marked latest only when `bp-current` is on it.
    Its list covers what was merged into `bp-7.2` since `v7.2.0`.
 
 ## What the job refuses
@@ -208,8 +208,9 @@ t=bpx-test/v$(git show origin/bp-dev:BPVERSION); git tag $t origin/bp-dev && git
 
 Run it with `dry_run` on, then off. Push CI runs on `bpx-test/**` branches, so the two branches a real run creates
 start their own checks on that commit; running the job again meanwhile is fine. Delete the test branches and tags
-afterward, and the draft release a real (not dry) test run leaves. A test run never publishes: its release is a
-draft titled "TEST ...", which notifies nobody. It carries the real notes, since test tags are never a starting point.
+afterward, and the draft release a real (not dry) test run leaves. A run with any name changed never publishes,
+whatever the tag looks like: its release is a draft titled "TEST ...", which notifies nobody. It carries the real
+notes, since test tags are never a starting point.
 
 Test the job this way after any change to `.github/bp_release.py` or `bp-release.yml`, before the next real tag: the
 workflow only runs from the default branch's copy, so a pull request's checks never exercise it.

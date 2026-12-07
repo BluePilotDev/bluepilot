@@ -108,7 +108,7 @@ jobs:
         TAG_PREFIX: ${{ inputs.tag_prefix }}
         GH_TOKEN: ${{ github.token }}
         BP_TOKEN: ${{ steps.bp.outputs.token }}  # empty on a dry run
-        NOTES_FILE: ${{ runner.temp }}/highlights.md  # the tagged commit's BP_CHANGES.json entry; also sets the latest output
+        NOTES_FILE: ${{ runner.temp }}/highlights.md  # the tagged commit's BP_CHANGES.json entry; also sets the latest and draft outputs
       run: python3 .github/bp_release.py
     # The GitHub release for the tag: the Highlights from bp_release.py above GitHub's list of the pull requests merged since
     # the nearest earlier tag in its history. Marked latest only when bp-current is on it (a patch on an older version line
@@ -121,6 +121,7 @@ jobs:
         TAG: ${{ inputs.tag }}  # checked by bp_release.py in the step above
         TAG_PREFIX: ${{ inputs.tag_prefix }}
         LATEST: ${{ steps.release.outputs.latest }}
+        DRAFT: ${{ steps.release.outputs.draft }}  # true for any run with test names
         NOTES_FILE: ${{ runner.temp }}/highlights.md
         GH_TOKEN: ${{ steps.bp.outputs.token }}
       run: |
@@ -141,9 +142,10 @@ jobs:
         mark=(--latest)
         [ "$LATEST" = true ] || mark=(--latest=false)
         # a test run (docs/RELEASING.md, "Testing the release job") leaves a draft: it notifies nobody and must not read as
-        # the real one. A draft can't be marked latest
-        case "$TAG" in
-          bpx-test/*) title="TEST $TAG: not a release, delete this draft"; mark=(--draft) ;;
-        esac
+        # the real one. Only an explicit false publishes: a missing output drafts. A draft can't be marked latest
+        if [ "$DRAFT" != false ]; then
+          title="TEST $TAG: not a release, delete this draft"
+          mark=(--draft)
+        fi
         gh release create "$TAG" -R "$GITHUB_REPOSITORY" --verify-tag --title "$title" --notes-file "$NOTES_FILE" \
           --generate-notes "${since[@]}" "${mark[@]}"

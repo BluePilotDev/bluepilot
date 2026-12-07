@@ -161,16 +161,20 @@ DEVICES = {"C3X": "comma 3X", "C4": "comma four"}  # an item's "|C4" device tags
 
 def highlights(changes: dict, version: str) -> str:
   """The top of the release notes: the version's BP_CHANGES.json entry in markdown. No entry: no text (the notes are then
-  GitHub's generated list only)."""
-  entry = changes.get("versions", {}).get(version)
-  if not entry:
+  GitHub's generated list only). Anything of the wrong shape is skipped, as the device dialog skips it."""
+  versions = changes.get("versions") if isinstance(changes, dict) else None
+  entry = versions.get(version) if isinstance(versions, dict) else None
+  if not isinstance(entry, dict) or not entry:
     return ""
   lines = ["## Highlights", ""]
   if entry.get("agnos_version"):
     lines += [f"AGNOS {entry['agnos_version']}", ""]
   for key, title in SECTIONS:
     items = []
-    for item in entry.get(key) or []:
+    raw = entry.get(key)
+    for item in raw if isinstance(raw, list) else []:
+      if not isinstance(item, str) or not item.strip():
+        continue
       text, *tags = item.split("|")
       devices = ", ".join(DEVICES.get(t.strip(), t.strip()) for t in tags if t.strip())
       items.append(f"- {text.strip()}" + (f" ({devices})" if devices else ""))
@@ -230,15 +234,20 @@ def release(environ, git: Git) -> int:
   if stays:
     print(stays)
   # for the publish step: the notes from the tagged commit (a patch's BP_CHANGES.json is on its version branch, not in this
-  # checkout), and the latest mark only when bp-current is on this release
-  path = f"{facts.commit}:BP_CHANGES.json"
-  notes = highlights(json.loads(git("show", path)), ".".join(map(str, version))) if git.ok("cat-file", "-e", path) else ""
+  # checkout), the latest mark only when bp-current is on this release, and a draft for any run with test names (whatever
+  # the tag looks like: a draft notifies nobody)
+  path, notes = f"{facts.commit}:BP_CHANGES.json", ""
+  if git.ok("cat-file", "-e", path):
+    try:  # the notes never stop a release: unreadable, they are the generated list only
+      notes = highlights(json.loads(git("show", path)), ".".join(map(str, version)))
+    except ValueError:
+      print(f"BP_CHANGES.json in {facts.commit[:8]} isn't valid JSON: the notes are the generated list only.")
   if environ.get("NOTES_FILE"):
     with open(environ["NOTES_FILE"], "w") as f:
       f.write(notes)
   if environ.get("GITHUB_OUTPUT"):
     with open(environ["GITHUB_OUTPUT"], "a") as f:
-      f.write(f"latest={'false' if stays else 'true'}\n")
+      f.write(f"latest={'false' if stays else 'true'}\ndraft={'false' if cfg == Config() else 'true'}\n")
   if not updates:
     print(f"Nothing to do: the branches are already where {tag} puts them.")
   for u in updates:
