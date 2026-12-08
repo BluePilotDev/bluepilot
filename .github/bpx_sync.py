@@ -67,8 +67,10 @@ def merge_tree(git: Git, ours: str, theirs: str) -> tuple[str, list[str]]:
 
 
 def bp_full_head(git: Git, full: str, p: str, branch: str | None) -> tuple[str, list[str]]:
-  """Step 1's PR head and the conflicts with bp-full. P itself, unless the job branch carries someone's commits: then
-  P merged on top of them, so the branch only fast-forwards. ("", conflicts) when it can't be built."""
+  """Step 1's PR head and the conflicts in building it. P, or the job branch when it carries someone's commits (with P
+  merged on top if it lacks P), and then bp-full merged on top of that: ford-op/opendbc only merges a PR whose head
+  contains its base. Every merge has the branch as first parent, so the branch only fast-forwards.
+  ("", conflicts) when it can't be built."""
   head = p
   if branch and not git.is_ancestor(branch, full) and not git.is_ancestor(branch, p):
     if git.is_ancestor(p, branch):
@@ -78,8 +80,12 @@ def bp_full_head(git: Git, full: str, p: str, branch: str | None) -> tuple[str, 
       if conflicts:
         return "", conflicts
       head = git(*BOT, "commit-tree", tree, "-p", branch, "-p", p, "-m", f"Merge {p[:8]} into {BP_FULL_BRANCH}")
-  _, conflicts = merge_tree(git, full, head)
-  return ("", conflicts) if conflicts else (head, [])
+  if not git.is_ancestor(full, head):
+    tree, conflicts = merge_tree(git, head, full)
+    if conflicts:
+      return "", conflicts
+    head = git(*BOT, "commit-tree", tree, "-p", head, "-p", full, "-m", f"Merge bp-full {full[:8]} into {BP_FULL_BRANCH}")
+  return head, []
 
 
 @dataclass
