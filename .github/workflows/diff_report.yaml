@@ -93,14 +93,17 @@ jobs:
           try:
             payload = api(f'{repo}/actions/artifacts/{artifact["id"]}/zip')
             with zipfile.ZipFile(io.BytesIO(payload)) as archive:
-              info = archive.getinfo("diff_report.txt")
+              # the replay writes diff_report.json (a pr_comment.py section); the comment is its summary line and body
+              info = archive.getinfo("diff_report.json")
               if info.file_size <= 4 * max_chars:
-                text = archive.read(info).decode("utf-8").strip().replace("@", "@\u200b")
+                section = json.loads(archive.read(info).decode("utf-8"))
+                text = "\n\n".join(part.strip() for part in (section["summary"], section.get("body", "")) if part.strip())
+                text = text.replace("@", "@\u200b")
                 if not text:
                   raise SystemExit(0)
                 if len(text) <= max_chars:
                   report = text
-          except (KeyError, RuntimeError, UnicodeError, zipfile.BadZipFile):
+          except (AttributeError, KeyError, RuntimeError, TypeError, ValueError, zipfile.BadZipFile):
             raise SystemExit(0)
 
         comments_api = f"{repo}/issues/{number}/comments"
