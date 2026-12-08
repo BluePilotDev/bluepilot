@@ -317,7 +317,7 @@ class TestIssueBody(unittest.TestCase):
 
 
 class TestBpFullHead(unittest.TestCase):
-  """Step 1's PR head: P, or the job branch with P merged in when someone pushed to it."""
+  """Step 1's PR head: P, or the job branch (with P merged in) when someone pushed to it, always with bp-full merged on top."""
   def setUp(self):
     self.r = Repo(self)
     self.r.commit("root", {"car.py": "x = 1\n", "safety.h": "s = 1\n"})
@@ -330,31 +330,63 @@ class TestBpFullHead(unittest.TestCase):
   def head(self, branch=None, full=None):
     return bpx.bp_full_head(self.r.git, full or self.full, self.p, branch)
 
-  def test_no_branch_is_p(self):
-    self.assertEqual(self.head(), (self.p, []))
+  def parents(self, commit):
+    return self.r.run("rev-list", "--parents", "-n1", commit).split()[1:]
+
+  def built(self, branch=None, full=None):
+    head, conflicts = self.head(branch, full)
+    self.assertEqual(conflicts, [])
+    return head
+
+  def test_no_branch_is_p_with_bp_full_merged_in(self):
+    head = self.built()
+    self.assertEqual(self.parents(head), [self.p, self.full])
+    self.assertEqual(self.r.run("show", f"{head}:car.py"), "x = 3")
+    self.assertEqual(self.r.run("show", f"{head}:ford.py"), "y = 1")
+
+  def test_the_head_contains_bp_full(self):
+    # ford-op/opendbc's ruleset: a PR merges only when its head is up to date with the base
+    self.assertTrue(self.r.git.is_ancestor(self.full, self.built()))
 
   def test_a_branch_at_an_older_p_moves_to_p(self):
-    self.assertEqual(self.head(self.p_old), (self.p, []))
+    self.assertEqual(self.parents(self.built(self.p_old)), [self.p, self.full])
 
-  def test_a_branch_that_has_p_is_kept(self):
+  def test_a_branch_that_has_p_and_bp_full_is_kept(self):
+    first = self.built()
+    self.assertEqual(self.head(first), (first, []))
+
+  def test_a_branch_that_has_p_gets_bp_full_merged_on_top(self):
     self.r.branch("hand", self.p)
     fixed = self.r.commit("hand fix", {"fix.py": "f = 1\n"})
-    self.assertEqual(self.head(fixed), (fixed, []))
+    self.assertEqual(self.parents(self.built(fixed)), [fixed, self.full])
 
-  def test_a_fix_pushed_onto_an_older_p_gets_p_merged_on_top(self):
+  def test_bp_full_moving_after_the_branch_was_built_is_merged_on_top(self):
+    first = self.built()
+    moved = self.r.commit("later bp-full work", {"ford.py": "y = 2\n"})
+    head = self.built(first, full=moved)
+    self.assertEqual(self.parents(head), [first, moved])
+    self.assertEqual(self.r.run("show", f"{head}:ford.py"), "y = 2")
+
+  def test_a_fix_pushed_onto_an_older_p_gets_p_then_bp_full_merged_on_top(self):
     self.r.branch("hand", self.p_old)
     fixed = self.r.commit("hand fix", {"fix.py": "f = 1\n"})
-    head, conflicts = self.head(fixed)
-    self.assertEqual(conflicts, [])
-    self.assertEqual(self.r.run("rev-list", "--parents", "-n1", head).split()[1:], [fixed, self.p])
+    with_p, full = self.parents(self.built(fixed))
+    self.assertEqual(full, self.full)
+    self.assertEqual(self.parents(with_p), [fixed, self.p])
 
   def test_a_branch_already_in_bp_full_is_not_built_on(self):
     self.r.run("merge", "-q", "--no-ff", "-m", "merged", self.p_old)
-    self.assertEqual(self.head(self.p_old, full=self.r.run("rev-parse", "HEAD")), (self.p, []))
+    full = self.r.run("rev-parse", "HEAD")
+    self.assertEqual(self.parents(self.built(self.p_old, full=full)), [self.p, full])
 
   def test_p_conflicting_with_bp_full_is_reported(self):
     full = self.r.commit("bp-full edits car.py", {"car.py": "x = 9\n"})
     self.assertEqual(self.head(full=full), ("", ["car.py"]))
+
+  def test_a_hand_fix_conflicting_with_bp_full_is_reported(self):
+    self.r.branch("hand", self.p)
+    fixed = self.r.commit("hand fix", {"ford.py": "y = 7\n"})
+    self.assertEqual(self.head(fixed), ("", ["ford.py"]))
 
 
 class FakeGh:
