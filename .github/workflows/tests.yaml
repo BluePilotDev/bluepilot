@@ -108,6 +108,7 @@ jobs:
       timeout-minutes: 3
       run: TARGET_DIR=$STRIPPED_DIR tools/release/build_stripped.sh
     - run: ./tools/op.sh setup
+      timeout-minutes: 10  # bp-sunnypilot: setup takes one to two minutes; a stalled apt mirror once held a job for six hours
     - name: Restore scons cache
       uses: actions/cache@v6
       with:
@@ -155,6 +156,7 @@ jobs:
         FILTERED=$(echo "$PATH" | tr ':' '\n' | grep -v '/opt/homebrew' | tr '\n' ':')
         echo "PATH=${FILTERED}/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin" >> $GITHUB_ENV
     - run: ./tools/op.sh setup
+      timeout-minutes: 10  # bp-sunnypilot
     - name: Restore scons cache
       uses: actions/cache@v6
       with:
@@ -175,6 +177,7 @@ jobs:
     steps:
     - uses: actions/checkout@v7
     - run: ./tools/op.sh setup
+      timeout-minutes: 10  # bp-sunnypilot
     - name: Static analysis
       timeout-minutes: 1
       run: scripts/lint/lint.sh
@@ -190,6 +193,7 @@ jobs:
     steps:
     - uses: actions/checkout@v7
     - run: ./tools/op.sh setup
+      timeout-minutes: 10  # bp-sunnypilot
     - name: Install raylib headless dependencies
       if: ${{ !contains(runner.name, 'nsc') }}
       run: sudo apt-get install -y --no-install-recommends libgles2 libegl1
@@ -225,6 +229,7 @@ jobs:
     steps:
     - uses: actions/checkout@v7
     - run: ./tools/op.sh setup
+      timeout-minutes: 10  # bp-sunnypilot
     - name: Restore scons cache
       uses: actions/cache@v6
       with:
@@ -354,6 +359,7 @@ jobs:
     steps:
     - uses: actions/checkout@v7
     - run: ./tools/op.sh setup
+      timeout-minutes: 10  # bp-sunnypilot
     - name: Build openpilot
       run: scons
     - name: Driving test
@@ -376,6 +382,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: ./tools/op.sh setup
+        timeout-minutes: 10  # bp-sunnypilot
       - name: Install raylib headless dependencies
         if: ${{ !contains(runner.name, 'nsc') }}
         run: sudo apt-get install -y --no-install-recommends libgles2 libegl1
