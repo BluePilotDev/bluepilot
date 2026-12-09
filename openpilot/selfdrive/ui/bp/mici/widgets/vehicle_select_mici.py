@@ -22,6 +22,7 @@ from openpilot.system.ui.widgets.scroller import NavScroller
 
 CAR_LIST_JSON = os.path.join(BASEDIR, "openpilot", "sunnypilot", "selfdrive", "car", "car_list.json")
 VEHICLE_ICON = "../../sunnypilot/selfdrive/assets/offroad/icon_vehicle.png"
+VEHICLE_ICON_SIZE = 80  # the image is 512 px; drawn at that size it covers the button
 STATUS_MAX_LEN = 36
 
 
@@ -86,6 +87,7 @@ class VehicleMakeSelectMici(NavScroller):
         display_label.lower(),
         "",
         VEHICLE_ICON,
+        icon_size=VEHICLE_ICON_SIZE,
       )
       btn.set_click_callback(lambda mk=make_key: self._open_models(mk))
       self._scroller.add_widget(btn)
@@ -134,7 +136,7 @@ class VehicleModelSelectMici(NavScroller):
         display = display[:39] + "..."
       # scroll=False: TICI ConfirmDialog uses margins that break Label wrapping on narrow MICI screens
       # (near-zero width → one character per line, "eff" column from "...effect...").
-      btn = BigButtonBP(display, "", VEHICLE_ICON, scroll=False)
+      btn = BigButtonBP(display, "", VEHICLE_ICON, scroll=False, icon_size=VEHICLE_ICON_SIZE)
       btn.set_click_callback(lambda n=name: self._ask_confirm(n))
       self._scroller.add_widget(btn)
 
