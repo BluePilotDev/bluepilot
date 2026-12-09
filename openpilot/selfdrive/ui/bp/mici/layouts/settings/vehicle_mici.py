@@ -1,13 +1,17 @@
-"""BluePilot MICI: Vehicle settings panel — cluster UI, lane changes on the cluster, car GPS, 12V battery limit."""
+"""BluePilot MICI: Vehicle settings panel — vehicle picker, cluster UI, lane changes on the cluster, car GPS, 12V battery limit."""
 
 from collections.abc import Callable
 
 from openpilot.bluepilot.system.car_gps_bp import car_gps_supported
 from openpilot.common.params import Params
+from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.ui.bp.lib.vehicle_support import cluster_display_supported
-from openpilot.selfdrive.ui.bp.mici.widgets.button_bp import BigParamControlBP
+from openpilot.selfdrive.ui.bp.mici.widgets.button_bp import BigButtonBP, BigParamControlBP
 from openpilot.selfdrive.ui.bp.mici.widgets.floatbutton import BigParamFloatControl
+from openpilot.selfdrive.ui.bp.mici.widgets.vehicle_select_mici import (VEHICLE_ICON, VehicleMakeSelectMici, load_car_platforms,
+                                                                         vehicle_status_text)
 from openpilot.selfdrive.ui.ui_state import ui_state
+from openpilot.system.ui.lib.application import gui_app
 from openpilot.system.ui.lib.multilang import tr
 from openpilot.bluepilot.selfdrive.car.ford_lateral_support import tuning_grayed
 from openpilot.selfdrive.ui.bp.mici.layouts.settings.lateral_mici import show_restart_notice
@@ -20,6 +24,21 @@ class VehicleLayoutMici(NavScroller):
     if back_callback is not None:
       self.set_back_callback(back_callback)
     self._params = Params()
+
+    # Vehicle picker: forces the platform (CarPlatformBundle) when fingerprinting gets it wrong or can't tell, as the
+    # comma 3X's Vehicle panel does. card.py reads it at car start, so a change made while driving applies offroad.
+    self._platforms: dict = {}
+    try:
+      self._platforms = load_car_platforms()
+    except (OSError, ValueError) as e:
+      cloudlog.error(f"MICI vehicle: could not load the car list: {e}")
+    self._has_manual_vehicle = False
+    self.select_vehicle_btn = BigButtonBP(tr("select vehicle"), "", VEHICLE_ICON)
+    self.select_vehicle_btn.set_click_callback(self._select_vehicle)
+    self.select_vehicle_btn.set_enabled(lambda: bool(self._platforms))
+    self.clear_vehicle_btn = BigButtonBP(tr("clear vehicle"), tr("back to auto fingerprint"), VEHICLE_ICON)
+    self.clear_vehicle_btn.set_click_callback(self._clear_vehicle)
+    self.clear_vehicle_btn.set_visible(lambda: self._has_manual_vehicle)
 
     self.show_hands_free_ui = BigParamControlBP("Show BlueCruise UI on Cluster", "send_hands_free_cluster_msg")
     self.lane_change_cluster = BigParamControlBP("Show Lane Changes on Cluster", "BPLaneChangeCluster")
@@ -40,6 +59,8 @@ class VehicleLayoutMici(NavScroller):
     self.vbatt_pause_charging = BigParamFloatControl("12V Battery Limit", "vbatt_pause_charging", min=11.0, max=14.0, step=0.1)
 
     self._scroller.add_widgets([
+      self.select_vehicle_btn,
+      self.clear_vehicle_btn,
       self.show_hands_free_ui,
       self.lane_change_cluster,
       self.steer_angle_curvature,
@@ -72,3 +93,17 @@ class VehicleLayoutMici(NavScroller):
     self.lane_change_cluster.set_value(note)
     for key, item in self._refresh_toggles:
       item.set_checked(ui_state.params.get_bool(key))
+    self._refresh_vehicle()
+
+  def _refresh_vehicle(self):
+    self._has_manual_vehicle = bool(ui_state.params.get("CarPlatformBundle"))
+    self.select_vehicle_btn.set_value(vehicle_status_text())
+
+  def _select_vehicle(self):
+    if self._platforms:
+      gui_app.push_widget(VehicleMakeSelectMici(self._platforms, on_stack_done=self._refresh_vehicle))
+
+  def _clear_vehicle(self):
+    ui_state.params.remove("CarPlatformBundle")
+    cloudlog.info("MICI vehicle: cleared CarPlatformBundle")
+    self._refresh_vehicle()
