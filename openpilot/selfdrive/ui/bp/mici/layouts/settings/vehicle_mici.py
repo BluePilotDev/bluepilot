@@ -8,8 +8,8 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.ui.bp.lib.vehicle_support import cluster_display_supported
 from openpilot.selfdrive.ui.bp.mici.widgets.button_bp import BigButtonBP, BigParamControlBP
 from openpilot.selfdrive.ui.bp.mici.widgets.floatbutton import BigParamFloatControl
-from openpilot.selfdrive.ui.bp.mici.widgets.vehicle_select_mici import (VEHICLE_ICON, VehicleMakeSelectMici, load_car_platforms,
-                                                                         vehicle_status_text)
+from openpilot.selfdrive.ui.bp.mici.widgets.vehicle_select_mici import (VEHICLE_ICON, VEHICLE_ICON_SIZE, VehicleMakeSelectMici,
+                                                                         load_car_platforms, vehicle_status_text)
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.system.ui.lib.multilang import tr
@@ -33,10 +33,11 @@ class VehicleLayoutMici(NavScroller):
     except (OSError, ValueError) as e:
       cloudlog.error(f"MICI vehicle: could not load the car list: {e}")
     self._has_manual_vehicle = False
-    self.select_vehicle_btn = BigButtonBP(tr("select vehicle"), "", VEHICLE_ICON)
+    self.select_vehicle_btn = BigButtonBP(tr("select vehicle"), "", VEHICLE_ICON, icon_size=VEHICLE_ICON_SIZE)
     self.select_vehicle_btn.set_click_callback(self._select_vehicle)
     self.select_vehicle_btn.set_enabled(lambda: bool(self._platforms))
-    self.clear_vehicle_btn = BigButtonBP(tr("clear vehicle"), tr("back to auto fingerprint"), VEHICLE_ICON)
+    self.clear_vehicle_btn = BigButtonBP(tr("clear vehicle"), tr("back to auto fingerprint"), VEHICLE_ICON,
+                                         icon_size=VEHICLE_ICON_SIZE)
     self.clear_vehicle_btn.set_click_callback(self._clear_vehicle)
     self.clear_vehicle_btn.set_visible(lambda: self._has_manual_vehicle)
 
