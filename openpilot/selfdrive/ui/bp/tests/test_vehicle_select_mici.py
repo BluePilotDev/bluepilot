@@ -4,6 +4,7 @@ from unittest import mock
 
 import pyray as rl
 
+from openpilot.common.params import Params
 from openpilot.common.test import OpenpilotTestCase
 from openpilot.system.ui.lib.application import gui_app
 
@@ -30,12 +31,12 @@ class TestVehicleSelectMici(OpenpilotTestCase):
   def _status(self, bundle: dict | None = None, fingerprint: str | None = None, by_vin: bool = False) -> str:
     from openpilot.selfdrive.ui.ui_state import ui_state
     from openpilot.selfdrive.ui.bp.mici.widgets import vehicle_select_mici as mod
-    if bundle is None:
-      ui_state.params.remove("CarPlatformBundle")
-    else:
-      ui_state.params.put("CarPlatformBundle", bundle)
+    params = Params()  # this test's own: ui_state's was opened in the first test's params prefix
+    if bundle is not None:
+      params.put("CarPlatformBundle", bundle, block=True)
     CP = None if fingerprint is None else mock.Mock(carFingerprint=fingerprint)
-    with mock.patch.object(ui_state, "CP", CP), mock.patch.object(mod, "_fingerprinted_by_vin", return_value=by_vin):
+    with mock.patch.object(ui_state, "params", params), mock.patch.object(ui_state, "CP", CP), \
+         mock.patch.object(mod, "_fingerprinted_by_vin", return_value=by_vin):
       return mod.vehicle_status_text()
 
   def test_status_manual_selection_wins(self):
