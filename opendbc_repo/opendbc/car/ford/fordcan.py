@@ -322,6 +322,21 @@ def create_button_msg(packer, bus: int, stock_values: dict, cancel=False, resume
   return packer.make_can_msg("Steering_Data_FD1", bus, values)
 
 
+# ---- plain-English guide ----
+# Build a Personality_Data_FD1 (0x3E0) menu request on the camera bus (bus 2) for feature 0x81F (adaptive cruise
+# enable): mode=0 asks the camera to cancel ACC cleanly, then mode=1 (Adaptive) or mode=2 (Intelligent ACC)
+# restores the driver's chosen mode once PCM drops out of cruise.
+# ---------------------------------
+def create_acc_mode_msg(packer, CAN: CanBus, mode: int, pers_index: int):
+  values = {
+    "MsgCntrFeatNoRq": 0x81F,        # feature ID: adaptive cruise mode switch in IPMA settings manager
+    "MsgCntrFeatConfigRq": mode,     # 0=off (triggers AccCancl_B_Rq), 1=Adaptive, 2=Intelligent ACC
+    "MsgCntrDsplyOp_D_Rq": 2,        # 2=set configuration value
+    "MsgCntrPersIndex_D_Rq": pers_index,  # active driver profile index (0..7)
+  }
+  return packer.make_can_msg("Personality_Data_FD1", CAN.camera, values)
+
+
 FORD_CHECKSUM_FIELDS = {
   0x7d: ("BrkTot_Tq_RqArb", "BrkTotTqRqArb_No_Cnt"),
   0x91: ("VehRol_W_Actl", "VehYaw_W_Actl", "VehRollYaw_No_Cnt", "VehRolWActl_D_Qf", "VehYawWActl_D_Qf"),

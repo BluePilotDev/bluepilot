@@ -113,5 +113,5 @@ class CarInterface(CarInterfaceBase):
   @staticmethod
   def _get_params_sp(stock_cp: structs.CarParams, ret: structs.CarParamsSP, candidate, fingerprint: dict[int, dict[int, int]],
                      car_fw: list[structs.CarParams.CarFw], alpha_long: bool, is_release_sp: bool, docs: bool) -> structs.CarParamsSP:
-    apply_ford_ext_params_sp(ret)  # BluePilot (bp-full): every Ford ICBM-available
+    apply_ford_ext_params_sp(stock_cp, ret)  # BluePilot (bp-full): ICBM on non-TRON Fords
     return ret
