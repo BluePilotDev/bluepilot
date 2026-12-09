@@ -45,6 +45,42 @@ class TestFordFW(unittest.TestCase):
       assert addr == ECU_ADDRESSES[ecu], "ECU address mismatch"
       assert subaddr is None, "Unexpected ECU subaddress"
 
+  def test_the_steering_modules_part_numbers_are_asked_last(self):  # BluePilot
+    # F188, F10A and F124 from the steering module, after the as-built blocks: the key of the firmware tuning table
+    from opendbc.car.ford.values import ASBUILT_BLOCKS, ford_asbuilt_block_request
+    asked = [bytes(r.request[-1]) for r in FW_QUERY_CONFIG.requests]
+    last_asbuilt = max(asked.index(ford_asbuilt_block_request(block_id)) for block_id, _ in ASBUILT_BLOCKS)
+    late = FW_QUERY_CONFIG.requests[last_asbuilt + 1:]
+    self.assertEqual([bytes(r.request[-1]) for r in late], [b"\x22\xf1\x88", b"\x22\xf1\x0a", b"\x22\xf1\x24"])
+    for r in late:
+      self.assertEqual((r.whitelist_ecus, r.bus, r.logging), ([Ecu.eps], 0, True))
+
+  def test_ford_is_asked_even_when_mazdas_answers_already_match(self):  # BluePilot
+    # A 2023 F-150 Lightning on a comma 4: four modules answered the presence probe, so Mazda (4 of 6) was asked before
+    # Ford (4 of 7). Mazda's F188 answers alone fuzzy-match the Lightning; Ford must still be asked.
+    from unittest import mock
+    from opendbc.car import fw_versions
+
+    answers = {0x7E0: (Ecu.engine, b"PL3A-14C204-FY"), 0x764: (Ecu.fwdRadar, b"ML3T-14D049-AL"),
+               0x706: (Ecu.fwdCamera, b"RJ6T-14H102-BBC"), 0x730: (Ecu.eps, b"RL38-14D003-AA"),
+               0x760: (Ecu.abs, b"RL38-2D053-BD")}
+
+    def query(*_, query_brand, **__):
+      asked.append(query_brand)
+      if query_brand not in ("mazda", "ford"):
+        return []
+      return [CarParams.CarFw(ecu=ecu, fwVersion=fw.ljust(24, b"\x00"), address=addr, brand=query_brand,
+                              request=[b"\x22\xf1\x88"]) for addr, (ecu, fw) in answers.items()]
+
+    VIN = "1FTVW1EL0PWA00000"  # made up: a 2023 Lightning model code, not a real car
+    present = {(0x70E, None, 0), (0x768, None, 0), (0x76C, None, 0), (0x7CC, None, 0), (0x7CE, None, 0), (0x7E8, None, 0)}
+    asked: list[str] = []
+    with mock.patch.object(fw_versions, "get_fw_versions", side_effect=query):
+      car_fw = fw_versions.get_fw_versions_ordered(None, None, None, VIN, present)
+
+    self.assertEqual(asked, ["mazda", "ford"])
+    self.assertEqual(fw_versions.match_fw_to_car(car_fw, VIN, log=False)[1], {CAR.FORD_F_150_LIGHTNING_MK1})
+
   @parameterized("car_model, fw_versions", FW_VERSIONS.items())
   def test_fw_versions(self, car_model, fw_versions):
     for (ecu, addr, subaddr), fws in fw_versions.items():

@@ -243,6 +243,12 @@ def get_fw_versions_ordered(can_recv: CanRecvCallable, can_send: CanSendCallable
 
     # If there is a match using this brand's FW alone, finish querying early
     _, matches = match_fw_to_car(car_fw, vin, log=False)
+    # BluePilot: Mazda's F188 query reaches Ford modules too (same addresses and identifier), and its answers alone can
+    # fuzzy-match a Ford. Stopping there skipped Ford's own queries, including the steering module's logged strategy,
+    # data file and calibration reads. When the match is a Ford, keep going until Ford itself has been asked.
+    if len(matches) == 1 and brand != "ford" and MODEL_TO_BRAND.get(next(iter(matches))) == "ford":
+      continue
+    # End BluePilot
     if len(matches) == 1:
       break
 
