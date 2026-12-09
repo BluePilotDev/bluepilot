@@ -1,4 +1,4 @@
-"""BluePilot's comma four vehicle selector: the confirmation says when the choice applies."""
+"""BluePilot's comma four vehicle selector: the confirmation says when the choice applies, and the panel shows the vehicle."""
 import unittest
 from unittest import mock
 
@@ -26,6 +26,37 @@ class TestVehicleSelectMici(OpenpilotTestCase):
 
   def test_onroad_applies_when_offroad(self):
     self.assertEqual(self._confirm_title(started=True), "slide to\napply when offroad")
+
+  def _status(self, bundle: dict | None = None, fingerprint: str | None = None, by_vin: bool = False) -> str:
+    from openpilot.selfdrive.ui.ui_state import ui_state
+    from openpilot.selfdrive.ui.bp.mici.widgets import vehicle_select_mici as mod
+    if bundle is None:
+      ui_state.params.remove("CarPlatformBundle")
+    else:
+      ui_state.params.put("CarPlatformBundle", bundle)
+    CP = None if fingerprint is None else mock.Mock(carFingerprint=fingerprint)
+    with mock.patch.object(ui_state, "CP", CP), mock.patch.object(mod, "_fingerprinted_by_vin", return_value=by_vin):
+      return mod.vehicle_status_text()
+
+  def test_status_manual_selection_wins(self):
+    self.assertEqual(self._status({"platform": "FORD_MAVERICK_MK1", "name": "Ford Maverick 2022-24"}, "FORD_F_150_MK14"),
+                     "manual: Ford Maverick 2022-24")
+
+  def test_status_fingerprinted(self):
+    self.assertEqual(self._status(fingerprint="FORD_F_150_MK14"), "auto: FORD_F_150_MK14")
+
+  def test_status_fingerprinted_by_vin(self):
+    self.assertEqual(self._status(fingerprint="FORD_F_150_MK14", by_vin=True), "auto: FORD_F_150_MK14 (by VIN)")
+
+  def test_status_long_name_truncated(self):
+    from openpilot.selfdrive.ui.bp.mici.widgets.vehicle_select_mici import STATUS_MAX_LEN
+    status = self._status({"name": "Lincoln Aviator Plug-in Hybrid 2020-24 extra"})
+    self.assertEqual(len(status), STATUS_MAX_LEN)
+    self.assertTrue(status.endswith("..."))
+
+  def test_status_not_recognized(self):
+    self.assertEqual(self._status(), "not recognized")
+    self.assertEqual(self._status(fingerprint="MOCK"), "not recognized")
 
 
 if __name__ == "__main__":
