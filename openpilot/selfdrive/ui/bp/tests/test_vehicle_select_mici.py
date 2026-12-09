@@ -34,7 +34,8 @@ class TestVehicleSelectMici(OpenpilotTestCase):
     with mock.patch.object(gui_app, "font", return_value=rl.Font()), \
          mock.patch.object(gui_app, "texture", return_value=rl.Texture()):
       panel = mod.VehicleModelSelectMici({}, ["Ford F-150 2021-23", long_name])
-    buttons = panel._scroller._items
+    buttons = [b for b in panel._scroller._items if isinstance(b, mod.VehicleNameButton)]
+    self.assertEqual(len(buttons), len(panel._scroller._items))
     self.assertEqual([b.text for b in buttons], ["ford f-150 2021-23", long_name.lower()])
     for b in buttons:
       self.assertEqual(b._label.font_size, mod.VEHICLE_NAME_FONT_SIZE)
