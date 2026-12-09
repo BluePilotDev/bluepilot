@@ -1,5 +1,12 @@
 {
   "versions": {
+    "7.1.2": {
+      "agnos_version": "19.9",
+      "changes": [],
+      "fixes": [
+        "Vehicle picker is back: choose your vehicle by hand from BluePilot > Vehicle when it isn't recognized|C4"
+      ]
+    },
     "7.1.1": {
       "agnos_version": "19.9",
       "changes": [

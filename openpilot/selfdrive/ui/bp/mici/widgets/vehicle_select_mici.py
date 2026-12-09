@@ -21,6 +21,34 @@ from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.widgets.scroller import NavScroller
 
 CAR_LIST_JSON = os.path.join(BASEDIR, "openpilot", "sunnypilot", "selfdrive", "car", "car_list.json")
+VEHICLE_ICON = "../../sunnypilot/selfdrive/assets/offroad/icon_vehicle.png"
+VEHICLE_ICON_SIZE = 80  # the image is 512 px; drawn at that size it covers the button
+VEHICLE_NAME_FONT_SIZE = 30
+STATUS_MAX_LEN = 36
+
+
+def _truncate(s: str, max_len: int = STATUS_MAX_LEN) -> str:
+  s = s.strip()
+  return s if len(s) <= max_len else s[:max_len - 3] + "..."
+
+
+def _fingerprinted_by_vin() -> bool:
+  # imported here: the comma 3X settings module it lives in pulls in that device's widgets
+  from openpilot.selfdrive.ui.bp.widgets.platform_selector_bp import fingerprinted_by_vin
+  return fingerprinted_by_vin()
+
+
+def vehicle_status_text() -> str:
+  """The vehicle openpilot will use, as the comma 3X PlatformSelector shows it: chosen by hand, fingerprinted, or none."""
+  if bundle := ui_state.params.get("CarPlatformBundle"):
+    return _truncate(tr("manual: {}").format(bundle.get("name", "")))
+  CP = ui_state.CP
+  if CP is not None and CP.carFingerprint != "MOCK":
+    text = tr("auto: {}").format(CP.carFingerprint)
+    if _fingerprinted_by_vin():
+      text = tr("{} (by VIN)").format(text)
+    return _truncate(text)
+  return tr("not recognized")
 
 
 def load_car_platforms() -> dict:
@@ -59,7 +87,8 @@ class VehicleMakeSelectMici(NavScroller):
       btn = BigButtonBP(
         display_label.lower(),
         "",
-        "../../sunnypilot/selfdrive/assets/offroad/icon_vehicle.png",
+        VEHICLE_ICON,
+        icon_size=VEHICLE_ICON_SIZE,
       )
       btn.set_click_callback(lambda mk=make_key: self._open_models(mk))
       self._scroller.add_widget(btn)
@@ -88,6 +117,14 @@ class VehicleMakeSelectMici(NavScroller):
       self._on_stack_done()
 
 
+class VehicleNameButton(BigButtonBP):
+  """A model button: the whole name in small type, with no icon, so names that differ only at the end (the
+  F-150 2021-23 and 2024-26) can be told apart. car_list's longest name, 56 characters, takes 3 to 4 lines."""
+
+  def _get_label_font_size(self) -> int:
+    return VEHICLE_NAME_FONT_SIZE
+
+
 class VehicleModelSelectMici(NavScroller):
   """Horizontal list of vehicle (platform) names; confirm then write CarPlatformBundle."""
 
@@ -103,12 +140,9 @@ class VehicleModelSelectMici(NavScroller):
     self._on_vehicle_set = on_vehicle_set
 
     for name in platform_names:
-      display = name.lower()
-      if len(display) > 42:
-        display = display[:39] + "..."
       # scroll=False: TICI ConfirmDialog uses margins that break Label wrapping on narrow MICI screens
       # (near-zero width → one character per line, "eff" column from "...effect...").
-      btn = BigButtonBP(display, "", "../../sunnypilot/selfdrive/assets/offroad/icon_vehicle.png", scroll=False)
+      btn = VehicleNameButton(name.lower(), scroll=False)
       btn.set_click_callback(lambda n=name: self._ask_confirm(n))
       self._scroller.add_widget(btn)
 
@@ -124,7 +158,7 @@ class VehicleModelSelectMici(NavScroller):
     )
     dlg = BigConfirmationDialog(
       title,
-      "../../../bluepilot/assets/icons_mici/settings/car_icon.png",
+      gui_app.texture("../../../bluepilot/assets/icons_mici/settings/car_icon.png", 64, 64),
       red=False,
       confirm_callback=on_confirmed,
     )
