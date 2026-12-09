@@ -91,7 +91,9 @@ class TestUiFrames(unittest.TestCase):
     # the Lateral page's three sunnypilot lane change rows add a press each; the Ford lateral adds four: presses on
     # Steering Support and Hold Blinker Through Lane Change, and the restart notice on the Lateral and Vehicle pages
     # (Database Tuning is listed on a private build only, and the frames run as a public one)
-    self._check("mici", "settings/", 102 + 3 + 4 + 9 + 1 + UPDATER_STATES + COMMA_UTILITY_STATES)
+    # the vehicle picker on the Vehicle page adds 7: presses on select and clear vehicle, the make and model pages, the
+    # first make and first model pressed (the rest of each list is skipped), and the model's confirmation slider
+    self._check("mici", "settings/", 102 + 3 + 4 + 9 + 1 + 7 + UPDATER_STATES + COMMA_UTILITY_STATES)
 
   def test_comma_utility_drawn_in_each_download_state(self):
     for family in ("tici", "mici"):
