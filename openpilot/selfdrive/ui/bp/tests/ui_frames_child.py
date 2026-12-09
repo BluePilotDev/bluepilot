@@ -546,7 +546,12 @@ def draw_mici_settings(layout, draw, attempt) -> None:
         for x in range(0, 6000, 400):
           draw(widget, 1, lambda x=x: panel.set_offset(-x))
     attempt(f"settings{path}", run)
-    for item in scroll_items(widget):
+    items = scroll_items(widget)
+    if type(widget).__name__ in ("VehicleMakeSelectMici", "VehicleModelSelectMici"):
+      # the vehicle picker's lists: one button per car_list entry, all the same widget. Press the first only, or every
+      # make and model (about 450) is a case, and the count moves whenever sunnypilot's car list does.
+      items = items[:1]
+    for item in items:
       # the settings root: follow the buttons that open a page; BluePilot's pages: press everything;
       # stock pages are drawn, not pressed
       if not press_all and (depth > 0 or type(item).__name__ not in ("SettingsBigButton", "BigButton", "BigButtonBP")):

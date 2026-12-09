@@ -65,7 +65,9 @@ class TestUiFrames(unittest.TestCase):
     self._check("mici", "onroad/", 25)
 
   def test_mici_settings(self):
-    self._check("mici", "settings/", 50)
+    # the vehicle picker on the Vehicle page adds 7: presses on select and clear vehicle, the make and model pages, the
+    # first make and first model pressed (the rest of each list is skipped), and the model's confirmation slider
+    self._check("mici", "settings/", 50 + 7)
 
   def test_tici_bluepilot_settings_page_drawn_with_sections_open(self):
     calls = self._results("tici")["settings/BLUEPILOT"]["calls"]
