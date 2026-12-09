@@ -28,6 +28,18 @@ class TestVehicleSelectMici(OpenpilotTestCase):
   def test_onroad_applies_when_offroad(self):
     self.assertEqual(self._confirm_title(started=True), "slide to\napply when offroad")
 
+  def test_model_buttons_show_the_whole_name_small(self):
+    from openpilot.selfdrive.ui.bp.mici.widgets import vehicle_select_mici as mod
+    long_name = "Hyundai Ioniq 5 (Southeast Asia and Europe only) 2022-24"
+    with mock.patch.object(gui_app, "font", return_value=rl.Font()), \
+         mock.patch.object(gui_app, "texture", return_value=rl.Texture()):
+      panel = mod.VehicleModelSelectMici({}, ["Ford F-150 2021-23", long_name])
+    buttons = panel._scroller._items
+    self.assertEqual([b.text for b in buttons], ["ford f-150 2021-23", long_name.lower()])
+    for b in buttons:
+      self.assertEqual(b._label.font_size, mod.VEHICLE_NAME_FONT_SIZE)
+      self.assertIsNone(b._txt_icon)
+
   def _status(self, bundle: dict | None = None, fingerprint: str | None = None, by_vin: bool = False) -> str:
     from openpilot.selfdrive.ui.ui_state import ui_state
     from openpilot.selfdrive.ui.bp.mici.widgets import vehicle_select_mici as mod

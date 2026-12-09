@@ -23,6 +23,7 @@ from openpilot.system.ui.widgets.scroller import NavScroller
 CAR_LIST_JSON = os.path.join(BASEDIR, "openpilot", "sunnypilot", "selfdrive", "car", "car_list.json")
 VEHICLE_ICON = "../../sunnypilot/selfdrive/assets/offroad/icon_vehicle.png"
 VEHICLE_ICON_SIZE = 80  # the image is 512 px; drawn at that size it covers the button
+VEHICLE_NAME_FONT_SIZE = 30
 STATUS_MAX_LEN = 36
 
 
@@ -116,6 +117,14 @@ class VehicleMakeSelectMici(NavScroller):
       self._on_stack_done()
 
 
+class VehicleNameButton(BigButtonBP):
+  """A model button: the whole name in small type, with no icon, so names that differ only at the end (the
+  F-150 2021-23 and 2024-26) can be told apart. car_list's longest name, 56 characters, takes 3 to 4 lines."""
+
+  def _get_label_font_size(self) -> int:
+    return VEHICLE_NAME_FONT_SIZE
+
+
 class VehicleModelSelectMici(NavScroller):
   """Horizontal list of vehicle (platform) names; confirm then write CarPlatformBundle."""
 
@@ -131,12 +140,9 @@ class VehicleModelSelectMici(NavScroller):
     self._on_vehicle_set = on_vehicle_set
 
     for name in platform_names:
-      display = name.lower()
-      if len(display) > 42:
-        display = display[:39] + "..."
       # scroll=False: TICI ConfirmDialog uses margins that break Label wrapping on narrow MICI screens
       # (near-zero width → one character per line, "eff" column from "...effect...").
-      btn = BigButtonBP(display, "", VEHICLE_ICON, scroll=False, icon_size=VEHICLE_ICON_SIZE)
+      btn = VehicleNameButton(name.lower(), scroll=False)
       btn.set_click_callback(lambda n=name: self._ask_confirm(n))
       self._scroller.add_widget(btn)
 
