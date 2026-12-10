@@ -98,6 +98,45 @@ links and references to private repositories, branches, issues and routes.
 The [private twin sync proposal](proposals/private-twin-sync.md) describes how the private repositories would track
 their public sources nightly. It is not active yet.
 
+## Submodule pins
+
+A pin is the exact commit a submodule points at. Two pins are BluePilot's to move, and each must point at a commit
+that is **already merged** into the branch below it:
+
+| Pin | Set in | Must be a commit on |
+|---|---|---|
+| `opendbc_repo` | this repo: `bp-dev` and the `bp-X.Y` version branches | ford-op/opendbc `bp-full` |
+| `opendbc/bluepilot_lateral` (the library, inside opendbc) | ford-op/opendbc: `bp-full` and `bp-opendbc` | BluePilotDev/bluepilot-lateral `main` |
+
+"On" means the branch tip or an earlier commit of that branch. The `opendbc_repo` rule covers both levels: the opendbc
+commit you pin must be on `bp-full`, and the library commit inside it must be on the library's `main`.
+
+**The rules:**
+
+- **Merge from the bottom up:** the library PR, then the car-code PR, then the PR here. A pin moves only after the
+  PR below it has merged.
+- **Pin the merged commit, not the PR's head.** A squash merge makes a new commit, so the commit your branch was
+  tested on is not the one on `bp-full`. After the merge, move the pin to the merge commit and push again.
+- **Never merge a pin to a PR branch, a fork or a local commit.** That code has not passed its own repo's review and
+  checks, the commit can disappear when the branch is rebased or deleted (installs and updates then fail), and a
+  later sync can move the pin to the `bp-full` tip and silently remove the feature.
+- **A test pin is fine in a draft PR.** That is how both halves are tested together. The PR leaves draft only after
+  the pin is on a merged commit.
+- **Don't move a pin your change doesn't need,** and never move one backward. A stale pin in your branch means your
+  branch is behind: merge `bp-dev` in.
+- **Every other submodule** (`panda`, `msgq_repo`, `rednose_repo`, `teleoprtc_repo`, `tinygrad_repo`) is set by
+  upstream and arrives through the sync. `jetlink_repo` moves only in its own bump PR.
+
+**Check before you ask for review:**
+
+```bash
+git -C opendbc_repo fetch origin bp-full
+git -C opendbc_repo merge-base --is-ancestor HEAD FETCH_HEAD && echo "pin is on bp-full"
+```
+
+CI runs the same check on every PR as the `submodule pins` job, for both levels. Red means a pin is not on its
+branch yet; the message names the pin and the branch.
+
 ## A Ford feature in two repos
 
 Most Ford features have two halves: car code (reading or sending CAN) in ford-op/opendbc, and an openpilot half here
