@@ -309,6 +309,8 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"FordPrefLateralControl", {PERSISTENT | BACKUP, INT, "0"}},
     {"FordPrefSteerAngleCurvature", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"disable_BP_lat_UI", {PERSISTENT | BACKUP, BOOL, "0"}},
+    // BluePilot: firmware control (the steering module's own numbers, where its software has a row), off by default
+    {"FordPrefFirmwareLateral", {PERSISTENT | BACKUP, BOOL, "0"}},
     // curvature-primary mode
     {"enable_human_turn_detection_curv", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"lane_change_factor_high_curv", {PERSISTENT | BACKUP, FLOAT, "0.85"}},

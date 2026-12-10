@@ -14,19 +14,21 @@ from openpilot.common.basedir import BASEDIR
 
 SETTINGS_UI = Path(__file__).resolve().parents[1] / "settings_ui.json"
 OFFROAD_ONLY = ("FordPrefLateralControl", "FordPrefSteerAngleCurvature")
+NOT_IN_BP_SUNNYPILOT = ("disable_BP_lat_UI", "FordPrefFirmwareLateral")
 FULL_BLUEPILOT = os.path.isfile(os.path.join(BASEDIR, "BPVERSION"))  # the tree decides, as in process_replay/bp_refs.py
 
 
 class TestFordSettingsMatchManifest(unittest.TestCase):
   """BluePilot: sunnylink's Ford section holds every setting the lateral library reads (bp-sunnypilot #12),
   with the manifest's limits. In bp-sunnypilot the section is exactly the manifest without the disable toggle
-  (BluePilot is always on there). Full BluePilot also lists the toggle and its own settings (UI, longitudinal,
-  hybrid gauges), so there the section is a superset of the manifest."""
+  (BluePilot is always on there) and without Database Tuning (never offered there). Full BluePilot also lists
+  the toggle and its own settings (UI, longitudinal, hybrid gauges), so there the section is a superset of the
+  manifest."""
 
   @classmethod
   def setUpClass(cls):
     cls.items = {i["key"]: i for i in json.loads(SETTINGS_UI.read_text())["vehicle_settings"]["ford"]["items"]}
-    cls.manifest = {s.key: s for s in SETTINGS if FULL_BLUEPILOT or s.key != "disable_BP_lat_UI"}
+    cls.manifest = {s.key: s for s in SETTINGS if FULL_BLUEPILOT or s.key not in NOT_IN_BP_SUNNYPILOT}
 
   def test_same_keys(self):
     self.assertEqual(set(self.manifest) - set(self.items), set())

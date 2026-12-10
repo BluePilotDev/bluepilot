@@ -9,7 +9,7 @@ from pathlib import Path
 from openpilot.common.params import Params
 from openpilot.common.test import OpenpilotTestCase
 from openpilot.sunnypilot.selfdrive.controls.controlsd_ext import ControlsExt
-from opendbc.bluepilot_lateral.core.values_ext import BP_LATERAL_PARAMS
+from opendbc.bluepilot_lateral.classic.values import BP_LATERAL_PARAMS
 from opendbc.bluepilot_lateral.params.manifest import params_keys_lines
 
 PARAMS_KEYS_H = Path(__file__).resolve().parents[4] / "common" / "params_keys.h"
