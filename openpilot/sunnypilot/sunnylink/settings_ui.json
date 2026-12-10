@@ -3475,13 +3475,6 @@
           "description": "Disable pitch-based brake/gas compensation when going downhill."
         },
         {
-          "key": "disable_ford_radar_UI",
-          "widget": "toggle",
-          "needs_onroad_cycle": true,
-          "title": "[Longitudinal Tuning] Disable Ford Radar (Vision-Only Leads)",
-          "description": "Ignore the vehicle radar and drive leads exclusively from the vision model. Requires reboot."
-        },
-        {
           "key": "BlinkerPauseLaneChange",
           "widget": "toggle",
           "title": "[Lateral Tuning] Disable Lane Change Under Speed",

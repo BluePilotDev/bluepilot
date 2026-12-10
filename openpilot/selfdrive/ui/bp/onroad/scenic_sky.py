@@ -72,21 +72,21 @@ class Palette:
 DAY = Palette(
   sky_top=(74, 126, 196), sky_bottom=(190, 214, 236), fog=(196, 214, 230), fog_start=25.0, fog_end=260.0, fog_max=0.8,
   ground=(82, 122, 60), grass=(78, 118, 58), grass_stripe=(90, 132, 66), shoulder=(150, 144, 130),
-  road=(82, 84, 90), line=(242, 242, 238), seam=(0, 0, 0), seam_alpha=0.16,
+  road=(82, 84, 90), line=(242, 242, 238), seam=(0, 0, 0), seam_alpha=0.06,
   post=(236, 236, 232), car=(176, 182, 190), glass=(40, 50, 62),
   hills=(92, 124, 104), trunk=(92, 70, 50), tree=(46, 88, 50), stars=0.0, night=0.0,
 )
 DUSK = Palette(
   sky_top=(40, 44, 92), sky_bottom=(238, 150, 102), fog=(176, 128, 118), fog_start=20.0, fog_end=240.0, fog_max=0.85,
   ground=(54, 74, 46), grass=(52, 72, 44), grass_stripe=(60, 82, 50), shoulder=(110, 100, 94),
-  road=(62, 62, 70), line=(236, 230, 224), seam=(0, 0, 0), seam_alpha=0.18,
+  road=(62, 62, 70), line=(236, 230, 224), seam=(0, 0, 0), seam_alpha=0.07,
   post=(214, 210, 206), car=(150, 146, 152), glass=(34, 36, 48),
   hills=(72, 66, 92), trunk=(60, 46, 40), tree=(34, 52, 40), stars=0.15, night=0.35,
 )
 NIGHT = Palette(
   sky_top=(3, 5, 12), sky_bottom=(16, 24, 42), fog=(10, 14, 24), fog_start=12.0, fog_end=170.0, fog_max=0.92,
   ground=(22, 30, 24), grass=(22, 32, 24), grass_stripe=(26, 38, 28), shoulder=(44, 44, 46),
-  road=(64, 66, 72), line=(214, 218, 224), seam=(0, 0, 0), seam_alpha=0.2,
+  road=(64, 66, 72), line=(214, 218, 224), seam=(0, 0, 0), seam_alpha=0.08,
   post=(200, 202, 206), car=(96, 98, 106), glass=(14, 16, 22),
   hills=(16, 22, 32), trunk=(30, 26, 22), tree=(18, 28, 22), stars=1.0, night=1.0,
 )

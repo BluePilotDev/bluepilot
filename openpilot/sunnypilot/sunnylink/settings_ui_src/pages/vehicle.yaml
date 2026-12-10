@@ -651,11 +651,6 @@ sections:
     widget: toggle
     title: '[Longitudinal Tuning] Disable Downhill Compensation'
     description: Disable pitch-based brake/gas compensation when going downhill.
-  - key: disable_ford_radar_UI
-    widget: toggle
-    title: '[Longitudinal Tuning] Disable Ford Radar (Vision-Only Leads)'
-    description: Ignore the vehicle radar and drive leads exclusively from the vision model. Requires reboot.
-    needs_onroad_cycle: true
   # --- Lateral Tuning ---
   # Mirrors the on-device BluePilot menu: disable toggle and mode selector up top, mode-agnostic
   # items next, then the angle-only and curvature-only groups (hidden when the other control

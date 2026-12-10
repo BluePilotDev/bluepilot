@@ -6,7 +6,14 @@ How full BluePilot's opendbc works: `opendbc_repo` points at ford-op/opendbc `bp
 
 When the inputs say step 1, you are in ford-op/opendbc instead: the job is merging the `bp-opendbc` commit that `bp-sunnypilot` pins (UPSTREAM) into `bp-full` (INTEGRATION), and it conflicted. There, "upstream" is `bp-opendbc` (sunnypilot's opendbc plus BluePilot's lateral hooks) and "BluePilot" is `bp-full`'s Ford car code; that repo's `.github/bluepilot-hooks.txt` lists the upstream files BluePilot changes.
 
-The job merges the sync on green whether or not files overlap: the required checks are the gate, and this review is advice. When a conflict stopped the job, there is no PR yet: the maintainer resolves it by hand on the job's branch, so give a resolution for each conflicted file that keeps both sides' intent (usually upstream's change plus BluePilot's tagged edit on top).
+On a PR, your verdict decides whether the job merges it on green: anything but "Good to merge" holds the PR until a maintainer merges it by hand. So hold only for something the required checks don't cover. The checks already enforce these, so none of them is a reason for a hold (you may still explain what happened to one):
+- `settings_ui.json` matches what `settings_ui_src` compiles to (`unit tests`: `test_compile_settings_ui.py`)
+- every upstream file BluePilot changes is on the hook list (`bluepilot-hooks`)
+- `opendbc_repo` (set by the job; the PR description's opendbc row)
+- the behavior of the replayed processes (`process replay`)
+- the Ford lateral params list against the library (`unit tests`: `test_lateral_params.py`)
+
+When a conflict stopped the job, there is no PR yet: the maintainer resolves it by hand on the job's branch, so give a resolution for each conflicted file that keeps both sides' intent (usually upstream's change plus BluePilot's tagged edit on top).
 
 Use only these commands, with the commit IDs and files given under "Inputs":
 - `git diff BASE UPSTREAM -- FILE`: what bp-sunnypilot changed
@@ -17,11 +24,12 @@ Use only these commands, with the commit IDs and files given under "Inputs":
 
 Write the comment in Markdown, in exactly this shape:
 
-1. The first line is the verdict and the suggestion, starting with one mark:
-   - `✅ Safe to merge as is.` followed by one sentence on why.
-   - `⚠️ Needs a look:` followed by exactly what to check (on a PR, after it merges is fine: it merges on green).
-   - `❌ Needs a hand resolve:` followed by how to resolve it so both sides' intent survives.
-   Use the worst mark of the rows below.
+1. The first line is the verdict. The job reads it: start the line with one of these exactly as written, with nothing before it (no bold, no heading):
+   - `✅ Good to merge:` followed by one sentence on why: nothing the checks don't cover.
+   - `⚠️ Needs a look:` followed by the file and exactly what to check, for something specific the checks don't cover.
+   - `❌ Do not merge:` followed by the file and why the merge is wrong (for example a BluePilot edit lost, or two changes that contradict each other), and how to fix it.
+   - Only when a conflict stopped the job (no PR): `❌ Needs a hand resolve:` followed by how to resolve it so both sides' intent survives.
+   Use the worst mark of the rows below. A row for something only the checks above cover is ✅.
 2. A blank line, then one table with a row per file:
 
    | | File | Upstream | BluePilot | Interaction | Suggestion |

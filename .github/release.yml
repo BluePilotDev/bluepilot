@@ -1,0 +1,8 @@
+# GitHub's generated release notes (the release job's `gh release create --generate-notes`): leave the sync job's pull
+# requests out of the list. Both spellings of the App's login are listed: GitHub's docs say "bot login handles" without
+# showing whether the [bot] suffix is part of it.
+changelog:
+  exclude:
+    authors:
+      - bluepilot-sync[bot]
+      - bluepilot-sync

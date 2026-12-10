@@ -6,6 +6,7 @@ from openpilot.cereal import custom
 from openpilot.selfdrive.ui.onroad.hud_renderer import UI_CONFIG, FONT_SIZES, COLORS
 from openpilot.selfdrive.ui.sunnypilot.onroad.hud_renderer import HudRendererSP
 from openpilot.selfdrive.ui.bp.onroad.steering_wheel_bp import SteeringWheelBP
+from openpilot.selfdrive.ui.bp.onroad.map_roads_bp import draw_map_status
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.selfdrive.ui.bp.lib.ui_debug_logger import bp_ui_log
@@ -41,6 +42,7 @@ class HudRendererBP(HudRendererSP):
     self._brakes_on = False
     self.speed_right = 0
     self._gradient_rect = None  # BluePilot: Full-width rect for header gradient
+    self.map_status: str | None = None  # BluePilot: set each frame by AugmentedRoadViewBP from ModelRendererBP
 
     # BluePilot: Cache params to avoid per-frame disk I/O (refresh every ~60 frames)
     self._param_counter = 0
@@ -115,6 +117,9 @@ class HudRendererBP(HudRendererSP):
     # SP additions (dev UI, road name, speed limit, SCC, turn signals, circular alerts, rocket fuel)
     self.developer_ui.render(rect)
     self.road_name_renderer.render(rect)
+    if self.map_status:  # BluePilot: why the rendered world's map roads don't show, in the road name's place
+      draw_map_status(rect, self.map_status,
+                      below_road_name=bool(self.road_name_renderer.road_name and ui_state.road_name_toggle))
     self.speed_limit_renderer.render(rect)
     self.smart_cruise_control_renderer.render(rect)
     self.turn_signal_controller.render(rect)

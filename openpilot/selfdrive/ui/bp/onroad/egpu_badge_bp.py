@@ -54,9 +54,16 @@ class EgpuBadgeBP:
     badge = self.badge
     if badge is None:
       return 0.0, 0.0
+    box_w, label_w = self._widths(badge)
     s = self._s
-    width = max(WIDTH * s, measure_text_cached(self._font, badge.text, int(TEXT_SIZE * s)).x + 2 * PAD * s)
-    return width, HEIGHT * s + ((LABEL_SIZE + LABEL_GAP) * s if badge.label else 0.0)
+    return max(box_w, label_w), HEIGHT * s + ((LABEL_SIZE + LABEL_GAP) * s if badge.label else 0.0)
+
+  def _widths(self, badge: Badge) -> tuple[float, float]:
+    """The box's width and its label's (0 without one)."""
+    s = self._s
+    box_w = max(WIDTH * s, measure_text_cached(self._font, badge.text, int(TEXT_SIZE * s)).x + 2 * PAD * s)
+    label_w = measure_text_cached(self._font, badge.label, int(LABEL_SIZE * s)).x if badge.label else 0.0
+    return box_w, label_w
 
   def draw(self, right: float, bottom: float) -> None:
     badge = self.badge
@@ -65,7 +72,9 @@ class EgpuBadgeBP:
     s = self._s
     fill_color, text_color, label_color = COLORS[badge.level]
     width, total = self.size()
-    rect = rl.Rectangle(right - width, bottom - total, width, HEIGHT * s)
+    box_w, _ = self._widths(badge)
+    center_x = right - width / 2   # the box and its label share a center; the wider of them meets the corner
+    rect = rl.Rectangle(center_x - box_w / 2, bottom - total, box_w, HEIGHT * s)
 
     if badge.outline:
       rl.draw_rectangle_rounded(rect, ROUNDNESS, 10, OUTLINE_BACKING)
@@ -93,8 +102,7 @@ class EgpuBadgeBP:
     if badge.label:
       label_size = int(LABEL_SIZE * s)
       lw = measure_text_cached(self._font, badge.label, label_size)
-      # centered under the badge, but never past the corner: a long label grows to the left
-      x = min(rect.x + (rect.width - lw.x) / 2, right - lw.x)
+      x = center_x - lw.x / 2   # centered under the box
       y = rect.y + rect.height + LABEL_GAP * s
       rl.draw_text_ex(self._font, badge.label, rl.Vector2(x + SHADOW * s, y + SHADOW * s), label_size, 0, SHADOW_COLOR)
       rl.draw_text_ex(self._font, badge.label, rl.Vector2(x, y), label_size, 0, label_color)
