@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import struct
 import numpy as np
 import random
 import unittest
@@ -18,6 +19,7 @@ MSG_Lane_Assist_Data1 = 0x3CA      # TX by OP, Lane Keep Assist
 MSG_LateralMotionControl = 0x3D3   # TX by OP, Lateral Control message
 MSG_LateralMotionControl2 = 0x3D6  # TX by OP, alternate Lateral Control message
 MSG_IPMA_Data = 0x3D8              # TX by OP, IPMA and LKAS user interface
+MSG_Personality_Data_FD1 = 0x3E0   # TX by OP on bus 2, TRON camera ACC cancel/restore
 MSG_BodyInfo_3_FD1 = 0x3B3         # RX from GWM, for CAN ignition on 16-byte (2026 F-150) cars
 class Buttons:
   CANCEL = 0
@@ -449,9 +451,10 @@ class TestFordCANFDTronSafety(TestFordCANFDStockSafety):
   DBC = "ford_lincoln_base_pt_tron_generated"
   SAFETY_PARAM = FordSafetyFlags.CANFD | FordSafetyFlags.TRON
 
-  # ACCDATA_3 and IPMA_Data stay the camera's
+  # ACCDATA_3 and IPMA_Data stay the camera's; Personality_Data_FD1 on bus 2 cancels ACC via camera
   TX_MSGS = [
     [MSG_Steering_Data_FD1, 0], [MSG_Steering_Data_FD1, 2], [MSG_Lane_Assist_Data1, 0], [MSG_LateralMotionControl2, 0],
+    [MSG_Personality_Data_FD1, 2],
   ]
   RELAY_MALFUNCTION_ADDRS = {0: (MSG_Lane_Assist_Data1, MSG_LateralMotionControl2)}
 
@@ -463,6 +466,58 @@ class TestFordCANFDTronSafety(TestFordCANFDStockSafety):
       self.assertTrue(self._tx(msg))
       msg[0].data[8] = 1
       self.assertFalse(self._tx(msg))
+
+  def _acc_mode_msg(self, config: int, op: int = 2, feature: int = 0x81F, pers_index: int = 4,
+                    tail: int = 0, bus: int = 2, low_bits: int = 0):
+    byte4 = ((pers_index & 0x7) << 5) | ((op & 0x7) << 2) | (low_bits & 0x3)
+    return common.make_msg(bus, MSG_Personality_Data_FD1, dat=struct.pack(">HHB", feature, config, byte4) + tail.to_bytes(3, "big"))
+
+  def test_acc_mode_cancel(self):
+    # adaptive cruise (0x81F) off is allowed only while cruise is engaged; back on (1 adaptive, 2 intelligent) only
+    # after off was sent and cruise has dropped, until the next engagement
+    self._rx(self._pcm_status_msg(False))
+    for cfg in (0, 1, 2):
+      self.assertFalse(self._tx(self._acc_mode_msg(cfg)))
+
+    self._rx(self._pcm_status_msg(True))
+    self.assertFalse(self._tx(self._acc_mode_msg(1)))
+    self.assertFalse(self._tx(self._acc_mode_msg(2)))
+    for pers_index in range(8):
+      self.assertTrue(self._tx(self._acc_mode_msg(0, pers_index=pers_index)))
+    self.assertFalse(self._tx(self._acc_mode_msg(1)))
+    self.assertFalse(self._tx(self._acc_mode_msg(2)))
+
+    for kwargs in ({"feature": 0x81E}, {"feature": 0x840}, {"op": 0}, {"op": 1}, {"low_bits": 1}, {"low_bits": 2},
+                   {"tail": 0x010000}, {"tail": 0x000100}, {"tail": 0x000001}, {"bus": 0}, {"bus": 1}):
+      self.assertFalse(self._tx(self._acc_mode_msg(0, **kwargs)), kwargs)
+
+    # continued engaged EngBrakeData frames before PCM drops cruise must not clear restore permission
+    self._rx(self._pcm_status_msg(True))
+    self._rx(self._pcm_status_msg(False))
+    self.assertFalse(self._tx(self._acc_mode_msg(0)))
+    for cfg in (1, 2):
+      for pers_index in range(8):
+        self.assertTrue(self._tx(self._acc_mode_msg(cfg, pers_index=pers_index)))
+    for kwargs in ({"config": 3}, {"feature": 0x81E}, {"op": 0}, {"low_bits": 1}, {"tail": 0x000001}):
+      self.assertFalse(self._tx(self._acc_mode_msg(**{"config": 1, **kwargs})), kwargs)
+
+    self._rx(self._pcm_status_msg(True))
+    self._rx(self._pcm_status_msg(False))
+    self.assertFalse(self._tx(self._acc_mode_msg(1)))
+    self.assertFalse(self._tx(self._acc_mode_msg(2)))
+
+    self._rx(self._pcm_status_msg(True))
+    msg_off = self.packer.make_can_msg_safety("Personality_Data_FD1", 2, {
+      "MsgCntrDsplyOp_D_Rq": 2, "MsgCntrFeatNoRq": 0x81F, "MsgCntrFeatConfigRq": 0, "MsgCntrPersIndex_D_Rq": 4,
+    })
+    msg_off[0].data[8] = 1
+    self.assertTrue(self._tx(msg_off))
+    self._rx(self._pcm_status_msg(False))
+    msg_on = self.packer.make_can_msg_safety("Personality_Data_FD1", 2, {
+      "MsgCntrDsplyOp_D_Rq": 2, "MsgCntrFeatNoRq": 0x81F, "MsgCntrFeatConfigRq": 1, "MsgCntrPersIndex_D_Rq": 4,
+    })
+    msg_on[0].data[8] = 1
+    self.assertTrue(self._tx(msg_on))
 
 
 class TestFordLongitudinalSafetyBase(TestFordSafetyBase):
