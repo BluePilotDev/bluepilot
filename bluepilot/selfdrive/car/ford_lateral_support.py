@@ -38,6 +38,9 @@ LEVEL_NAMES = {SupportLevel.fallback: "Fallback", SupportLevel.curvature: "Curva
 MATCHED_BY = {"can": "CAN messages", "fw": "module software", "fixed": "your selection"}
 FALLBACK_NOTICE_STARTS = 3  # starts on which one fallback notice is shown
 READ_AGAIN_HINT = "The steering module is read again at the next start"
+# the row with "Database Tuning" off, for a module the database has
+DATABASE_HAS_MODULE = ("BluePilot's database has this steering module: Database Tuning (Alpha) can be turned on in the " +
+                       "lateral settings, offroad, and applies at the next start.")
 
 _stored: dict | None = None  # this start's record as record_start stored it, for record_degraded
 
@@ -208,6 +211,8 @@ def support_row(record: dict | None) -> tuple[str, str]:
     level = LEVEL_NAMES.get(record["level"], "Fallback")
     lines = ["Database Tuning is off: BluePilot's own lateral steers, with its tuning.",
              f"Database: {level} ({record['reason']})."]
+    if record["level"] in (SupportLevel.curvature, SupportLevel.full):
+      lines.append(DATABASE_HAS_MODULE)
   elif record["level"] == SupportLevel.fallback or record.get("controller") == LateralController.classic:
     # firmware control on, and no row of its own: BluePilot's own lateral steers, with its tuning
     value = LEVEL_NAMES[SupportLevel.fallback]

@@ -375,6 +375,25 @@ class TestSupportRow(OpenpilotTestCase):
     ci = _ci(parts=F150, active=False)
     self.assertEqual(support.support_row(support.start_record(ci.CP, ci.CC.bp.status()))[0], "Off")
 
+  @staticmethod
+  def _setting_off(parts):
+    """The row with "Database Tuning" off: BluePilot's own lateral steers, whatever the database holds."""
+    ci = _ci(parts=parts)
+    status = ci.CC.bp.status()
+    status.controller = int(LateralController.classic)
+    return support.support_row(support.start_record(ci.CP, status, firmware_setting=False))
+
+  def test_setting_off_with_the_module_in_the_database_says_it_can_be_turned_on(self):
+    value, text = self._setting_off(F150)
+    self.assertEqual(value, "BluePilot lateral")
+    self.assertIn("BluePilot's database has this steering module: Database Tuning (Alpha) can be turned on in the " +
+                  "lateral settings, offroad, and applies at the next start.", text)
+
+  def test_setting_off_without_the_module_in_the_database_says_nothing_more(self):
+    value, text = self._setting_off(UNKNOWN)
+    self.assertEqual(value, "BluePilot lateral")
+    self.assertNotIn("can be turned on", text)
+
 
 class TestRestartNotice(OpenpilotTestCase):
   """The popup the settings pages show when a setting read only at car start changes (the panda is told then)."""
