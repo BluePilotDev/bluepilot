@@ -14,6 +14,10 @@ def get_accel_boost(personality=log.LongitudinalPersonality.standard):
     return 0.15, 0.1
   elif personality==log.LongitudinalPersonality.aggressive:
     return 0.3, 0.2
+  # BluePilot: YOLO and Texas take aggressive's boost (#572)
+  elif personality in (log.LongitudinalPersonality.yolo, log.LongitudinalPersonality.texas):
+    return 0.3, 0.2
+  # End BluePilot
   else:
     raise NotImplementedError("Longitudinal personality not supported")
 

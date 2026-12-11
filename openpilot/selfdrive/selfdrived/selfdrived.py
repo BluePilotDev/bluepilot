@@ -35,6 +35,7 @@ from openpilot.sunnypilot.selfdrive.selfdrived.events import EventsSP
 # BluePilot: BluePilot's onroad events, JetLink's swap events among them
 from openpilot.bluepilot.selfdrive.selfdrived.events_bp import EventsBP
 from openpilot.bluepilot.selfdrive.selfdrived.jetlink_events import JetlinkEvents
+from openpilot.bluepilot.selfdrive.controls.personality_bp import next_closer  # the distance button's cycle (#572)
 # End BluePilot
 
 REPLAY = "REPLAY" in os.environ
@@ -595,7 +596,9 @@ class SelfdriveD:
     # Decrement personality on distance button press
     if self.CP.openpilotLongitudinalControl:
       if any(not be.pressed and be.type == ButtonType.gapAdjustCruise for be in CS.buttonEvents):
-        self.personality = (self.personality - 1) % 3
+        # BluePilot: step to the next closer gap through all five, relaxed after texas (#572)
+        self.personality = next_closer(self.personality)
+        # End BluePilot
         self.params.put('LongitudinalPersonality', self.personality)
         self.events.add(EventName.personalityChanged)
 

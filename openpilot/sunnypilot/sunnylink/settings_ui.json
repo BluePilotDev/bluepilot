@@ -591,8 +591,16 @@
               "key": "LongitudinalPersonality",
               "widget": "multiple_button",
               "title": "Driving Personality",
-              "description": "Standard is recommended. In aggressive mode, sunnypilot will follow lead cars closer and be more aggressive with the gas and brake. In relaxed mode sunnypilot will stay further away from lead cars. On supported cars, you can cycle through these personalities with your steering wheel distance button.",
+              "description": "Standard is recommended. In aggressive mode, sunnypilot will follow lead cars closer and be more aggressive with the gas and brake. In relaxed mode sunnypilot will stay further away from lead cars. YOLO (1.0 s) and Texas (0.75 s) follow closer still. On supported cars, you can cycle through these personalities with your steering wheel distance button.",
               "options": [
+                {
+                  "value": 4,
+                  "label": "Texas"
+                },
+                {
+                  "value": 3,
+                  "label": "YOLO"
+                },
                 {
                   "value": 0,
                   "label": "Aggressive"

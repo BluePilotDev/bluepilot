@@ -1,7 +1,10 @@
 from openpilot.cereal import log
 
 from openpilot.system.ui.widgets.scroller import NavScroller
-from openpilot.selfdrive.ui.mici.widgets.button import BigParamControl, BigMultiParamToggle
+# BluePilot: five personalities in gap order, BigMultiToggle in place of BigMultiParamToggle (#572)
+from openpilot.selfdrive.ui.mici.widgets.button import BigParamControl, BigMultiToggle
+from openpilot.bluepilot.selfdrive.controls.personality_bp import SETTINGS_NAMES
+# End BluePilot
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.selfdrive.ui.layouts.settings.common import restart_needed_callback
 from openpilot.selfdrive.ui.ui_state import ui_state
@@ -14,11 +17,16 @@ class DrivingLayoutMici(NavScroller):
   def __init__(self):
     super().__init__()
 
-    self._personality_toggle = BigMultiParamToggle("driving personality", "LongitudinalPersonality", ["aggressive", "standard", "relaxed"],
-                                                   description="Standard is recommended.\n" +
-                                                               "Aggressive follows closer, with firmer gas and braking.\n" +
-                                                               "Relaxed follows at the same distance as Standard, with gentler acceleration.\n" +
-                                                               "Use the steering wheel distance button on supported cars.")
+    # BluePilot: options are the enum names in gap order, so the param takes the name's enum value, not the index (#572)
+    self._personality_toggle = BigMultiToggle("driving personality", list(SETTINGS_NAMES),
+                                              select_callback=lambda name: ui_state.params.put("LongitudinalPersonality", PERSONALITY_TO_INT[name]),
+                                              description="Standard is recommended.\n" +
+                                                          "Aggressive follows closer, with firmer gas and braking.\n" +
+                                                          "YOLO (1.0 s) and Texas (0.75 s) closer still.\n" +
+                                                          "Relaxed follows at the same distance as Standard, with gentler acceleration.\n" +
+                                                          "Use the steering wheel distance button on supported cars.")
+    self._personality_toggle.set_value(self._personality_name(ui_state.params.get("LongitudinalPersonality", return_default=True)))
+    # End BluePilot
     self._initial_cruise_speed = InitialCruiseSpeedButton()
     self._initial_cruise_speed.set_visible(lambda: ui_state.CP is not None and ui_state.has_longitudinal_control and not ui_state.CP.pcmCruise)
     ldw_toggle = BigParamControl("lane departure warnings", "IsLdwEnabled",
@@ -60,12 +68,21 @@ class DrivingLayoutMici(NavScroller):
     if ui_state.sm.updated["selfdriveState"]:
       personality = PERSONALITY_TO_INT[ui_state.sm["selfdriveState"].personality]
       if personality != ui_state.personality and ui_state.started:
-        self._personality_toggle.set_value(self._personality_toggle._options[personality])
+        # BluePilot: the option for the enum value (#572)
+        self._personality_toggle.set_value(self._personality_name(personality))
+        # End BluePilot
       ui_state.personality = personality
 
   def show_event(self):
     super().show_event()
     self._update_toggles()
+
+  # BluePilot: the option for an enum value (#572)
+  @staticmethod
+  def _personality_name(personality) -> str:
+    names = {v: k for k, v in PERSONALITY_TO_INT.items()}
+    return names.get(personality, "standard")
+  # End BluePilot
 
   def _update_toggles(self):
     ui_state.update_params()
