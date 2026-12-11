@@ -11,6 +11,7 @@ from openpilot.bluepilot.ui.lib.bp_shaders import draw_rainbow_polygon
 from openpilot.selfdrive.ui.bp.onroad.rad_racer_road import RadRacerRoadMixin, RAD_RACER_DASH_LEN_M, RAD_RACER_GAP_LEN_M
 # BluePilot: seasonal theme packs (colors.json overrides for road colors)
 from openpilot.selfdrive.ui.bp.lib import theme_pack
+from openpilot.selfdrive.ui.bp.mici.onroad.blendful_readout_bp import BlendfulRendererBP
 from openpilot.selfdrive.ui.bp.lib.model_path_color_bp import (
   PARAM_KEY as MODEL_PATH_COLOR_PARAM,
   model_path_gradient,
@@ -32,12 +33,15 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
     # BluePilot: BP 6.0 model-path color selector, including literal #RRGGBB values.
     self._model_path_color = normalize_model_path_color(self._bp_params.get(MODEL_PATH_COLOR_PARAM, return_default=True))
     self._custom_path_gradient = model_path_gradient(self._model_path_color)
-    # BluePilot: Show Blendful Readout (default on). Display only: sunnypilot's readout box at the top center (the
-    # lateral pull in cm, arrows, bar); the lane-center line and Blendful's steering don't depend on it
+    # BluePilot: Show Blendful Readout (default on). Display only: the readout box at the top center (the lateral pull
+    # in cm, arrows, bar), BluePilot's copy since sunnypilot removed it; the lane-center line and Blendful's steering
+    # don't depend on it
+    self._blendful_bp = BlendfulRendererBP()
+    self.blendful = self._blendful_bp
     self._apply_blendful_readout()
 
   def _apply_blendful_readout(self) -> None:
-    self.blendful._readout = self._bp_params.get_bool("BPShowBlendfulReadout")
+    self._blendful_bp._readout = self._bp_params.get_bool("BPShowBlendfulReadout")
 
   def prepare_projection(self, rect: rl.Rectangle) -> None:
     """Set clip region so _map_to_screen works before render().

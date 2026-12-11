@@ -92,7 +92,7 @@ COUNTED = {
     ("openpilot.selfdrive.ui.bp.mici.onroad.hud_renderer_bp", "MiciHudRendererBP", "_draw_steering_wheel"),
     ("openpilot.selfdrive.ui.mici.onroad.hud_renderer", "HudRenderer", "_draw_model_source"),
     ("openpilot.selfdrive.ui.sunnypilot.onroad.blind_spot_indicators", "BlindSpotIndicators", "render"),
-    ("openpilot.selfdrive.ui.sunnypilot.onroad.blendful", "BlendfulRenderer", "_draw_readout"),
+    ("openpilot.selfdrive.ui.bp.mici.onroad.blendful_readout_bp", "BlendfulRendererBP", "_draw_readout"),
     ("openpilot.selfdrive.ui.mici.onroad.navigation", "NavigationPanel", "_render"),
     ("openpilot.selfdrive.ui.bp.mici.onroad.complication", "MiciComplication", "_render_lead_speed"),
     ("openpilot.selfdrive.ui.bp.mici.onroad.complication", "MiciComplication", "_render_current_speed"),
