@@ -1,4 +1,5 @@
-"""comma four onroad settings: Hide Onroad Fade, and settings read once a second instead of every frame.
+"""comma four onroad settings: Hide Onroad Fade, settings read once a second instead of every frame, and the tap on the
+lateral-mode badge that switches curvature / angle (ignored while Database Tuning steers).
 
 No window here: fonts and textures are stubbed, and drawing calls are patched out.
 """
@@ -135,6 +136,31 @@ class TestMiciOnroadSettings(OpenpilotTestCase):
     self.assertFalse(gauge._should_render())  # not yet refreshed
     gauge._update_state()
     self.assertTrue(gauge._should_render())
+
+  def _tap_lateral_badge(self) -> list:
+    """Draw the lateral-mode badge as a curvature frame shows it, tap its center: the FordPrefLateralControl writes
+    (the HUD writes without waiting for the disk, so the writes are read off its params object)."""
+    from openpilot.selfdrive.ui.bp.mici.onroad.hud_renderer_bp import LateralMode
+    from openpilot.system.ui.lib.application import MousePos
+    Params().put("FordPrefLateralControl", 0, block=True)
+    hud = self._hud()
+    hud._bp_params = mock.Mock(wraps=hud._bp_params)
+    hud.show_lateral_control, hud._show_wheel_critical = True, False
+    hud._wheel_alpha_filter.x = 255
+    hud.lateral_mode.mode = LateralMode.curvature
+    with mock.patch("openpilot.selfdrive.ui.bp.mici.onroad.hud_renderer_bp.draw_lateral_mode_badge"):
+      hud._draw_lateral_control_overlay(268, 120, 100)
+    hud._handle_mouse_press(MousePos(268, 120))
+    return [c.args for c in hud._bp_params.put.call_args_list if c.args[0] == "FordPrefLateralControl"]
+
+  def test_lateral_badge_tap_switches_to_angle(self):
+    self.assertEqual(self._tap_lateral_badge(), [("FordPrefLateralControl", 1)])
+
+  def test_lateral_badge_tap_ignored_while_database_tuning_steers(self):
+    # Database Tuning on and firmware control steered at the last start: the curvature / angle setting isn't used
+    Params().put_bool("FordPrefFirmwareLateral", True, block=True)
+    Params().put_bool("FordLateralFirmwareActive", True, block=True)
+    self.assertEqual(self._tap_lateral_badge(), [])
 
 
 if __name__ == "__main__":
