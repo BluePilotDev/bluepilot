@@ -135,29 +135,38 @@ Ford has shipped two different lane-assist generations, and only one of them wor
 
 Compatibility varies by year, model, and trim — even between similar vehicles. When in doubt, ask in the [BluePilot Discord](https://discord.gg/z8KAQ4qrkW) before buying hardware.
 
-### TRON — Ford's encrypted CAN bus
+### TRON: Ford's authenticated CAN bus
 
-**TRON** ("Trusted Realtime Operating Network") is Ford's encrypted/authenticated CAN bus, rolling out since the 2023 Super Duty as models get refreshed. It only affects CAN-FD (Q4 harness) vehicles. **Any vehicle with TRON will not work with comma/openpilot/sunnypilot/bluepilot.** Rule of thumb: if the vehicle has Ford's new "Phoenix" entertainment system (Android Automotive), it has TRON. Comma has a standing $10,000 bounty (as of 2025) on breaking TRON, but there is no guarantee a crack will ever arrive or persist.
+**TRON** ("Trusted Realtime Operating Network") is Ford's authenticated CAN bus, rolling out since the 2023 Super Duty as models are refreshed. It only affects CAN-FD (Q4 harness) vehicles. Rule of thumb: if the vehicle has Ford's "Phoenix" entertainment system (Android Automotive), it has TRON.
 
-Confirmed TRON status (last updated Aug 19, 2025 — check [bluepilot.dev](https://bluepilot.dev/announcements) for updates):
+**From BluePilot 8.0, BluePilot steers the TRON vehicles in the table below.** On these vehicles:
 
-| Vehicle | No TRON (works) | TRON (will not work) |
-|---|---|---|
-| Ford Bronco Sport | —* | 2025+ |
-| Ford Escape | 2023–2025 | — |
-| Ford Explorer / Lincoln Aviator | —* | 2025+ |
-| Ford Expedition / Lincoln Navigator | 2022–2024 | 2025+ |
-| Ford F-150 | 2021–2023 | 2024+ |
-| Ford F-150 Lightning | 2022–2025 | — |
-| Ford Mustang Coupe | — | 2024+ |
-| Ford Mustang Mach-E | 2021–2024 | 2025+ |
-| Ford Maverick | —* | 2025+ |
-| Ford Ranger | 2024–2025 | — |
-| Ford Super Duty | — | 2023+ |
-| Ford Transit | — | 2026+ |
-| Lincoln Nautilus | — | 2024+ |
+* **Steering only.** The car's own adaptive cruise controls the speed. openpilot longitudinal and Intelligent Cruise Button Management are not available.
+* **Select the vehicle yourself if it is not recognized:** Settings → BluePilot → Vehicle on the comma 3X, Settings → bluepilot → vehicle on the comma four.
+* **Support is new.** Report how it drives in the [BluePilot Discord](https://discord.gg/z8KAQ4qrkW).
 
-\* Earlier model years of these vehicles are CAN (Q3) platforms, which TRON does not affect — see the known-to-work list below; the confirmed-TRON post only lists their TRON side.
+Known limits:
+
+* **2025–26 F-150:** the device stays onroad for about 3 minutes after the ignition is turned off ([#592](https://github.com/BluePilotDev/bluepilot/issues/592)).
+* **2025–26 Maverick, Bronco Sport and Mustang Mach-E, 2024–26 Mustang:** when openpilot cancels (for example on a driver monitoring timeout), steering stops but the car's adaptive cruise stays engaged. Cancel it with the brake or the cruise button ([ford-op/opendbc#105](https://github.com/ford-op/opendbc/issues/105)).
+
+| Vehicle | No TRON | TRON, steered from BluePilot 8.0 | TRON, not supported |
+|---|---|---|---|
+| Ford Bronco Sport | —* | 2025–26 | — |
+| Ford Escape | 2023–2025 | — | — |
+| Ford Explorer / Lincoln Aviator | —* | 2025–26 | — |
+| Ford Expedition / Lincoln Navigator | 2022–2024 | 2025–26 | — |
+| Ford F-150 | 2021–2023 | 2024–26 | — |
+| Ford F-150 Lightning | 2022–2025 | — | — |
+| Ford Mustang Coupe | — | 2024–26 | — |
+| Ford Mustang Mach-E | 2021–2024 | 2025–26 | — |
+| Ford Maverick | —* | 2025–26 | — |
+| Ford Ranger | 2024–2025 | — | — |
+| Ford Super Duty | — | 2023–26 | — |
+| Ford Transit | — | 2025–26 | — |
+| Lincoln Nautilus | — | — | 2024+ |
+
+\* Earlier model years of these vehicles are CAN (Q3) platforms, which TRON does not affect: see the known-to-work list below.
 
 ### Vehicles known to work
 
