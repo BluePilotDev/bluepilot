@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """
 BluePilot Backend Logging Handler
 Custom logging handler for capturing errors and warnings for web display

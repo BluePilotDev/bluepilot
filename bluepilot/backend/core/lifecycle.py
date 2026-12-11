@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """
 BluePilot Backend Lifecycle Management
 Server lifecycle functions including dependency management
@@ -41,7 +40,6 @@ def check_dependencies():
 
 def is_restart_pending():
     """Check if a restart is pending due to dependency installation."""
-    global _restart_pending
     with _restart_lock:
         return _restart_pending
 
@@ -53,7 +51,7 @@ def trigger_restart():
     This function should only be called when is_restart_pending() returns True.
     It includes protection against being called multiple times.
     """
-    global _restart_pending, _restart_triggered
+    global _restart_triggered
 
     with _restart_lock:
         # Check if restart has already been triggered (prevents double-trigger)
@@ -94,7 +92,6 @@ def install_dependencies_background(on_complete_callback=None):
         on_complete_callback: Optional callback to call when installation completes.
                              Called with True if restart needed, False otherwise.
     """
-    global _restart_pending
 
     def _install_thread():
         global _restart_pending

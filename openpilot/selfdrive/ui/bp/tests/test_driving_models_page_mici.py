@@ -161,7 +161,7 @@ class TestDrivingModelsPageMici(OpenpilotTestCase):
     for started in (False, True):   # the big model gone, or the car started (the timed scroll to onroad follows)
       with self.subTest(started=started):
         self.ui_state.started = False
-        scroller, home, page, preview = self.scroller()
+        scroller, home, _page, preview = self.scroller()
         self.link_up()
         scroller._layout()
         scroller.scroll_panel.set_offset(-1072)
@@ -174,7 +174,7 @@ class TestDrivingModelsPageMici(OpenpilotTestCase):
         self.assertEqual((home.rect.x, preview.rect.x), (-536, 0))
 
   def test_leaving_in_view_still_goes_home(self):
-    scroller, home, page, preview = self.scroller()
+    scroller, _home, page, _preview = self.scroller()
     self.link_up()
     scroller._layout()
     scroller.scroll_panel.set_offset(-536)

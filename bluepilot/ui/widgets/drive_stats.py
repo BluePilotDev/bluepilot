@@ -53,7 +53,7 @@ def column_layout(bold, medium, view, inner: float) -> tuple[int, list[float]]:
   from VALUE_SIZE down to MIN_VALUE_SIZE at which every column's widest text, header or value, fits."""
   def widths(size: int) -> list[float]:
     return [VALUE_GAP + max(measure_text_cached(medium, view.columns[c], HEAD_SIZE).x,
-                          max(measure_text_cached(bold, row.values[c], size).x for row in view.rows)) for c in range(3)]
+                            *(measure_text_cached(bold, row.values[c], size).x for row in view.rows)) for c in range(3)]
   size = VALUE_SIZE
   while size > MIN_VALUE_SIZE and sum(widths(size)) > inner:
     size -= 2

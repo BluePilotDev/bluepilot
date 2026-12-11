@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """
 BluePilot Backend Cache Management
 Cache metrics and cleanup utilities
@@ -28,24 +27,19 @@ from .cleanup import (
 )
 
 __all__ = [
-    # Metrics functions
-    'get_directory_size',
-    'get_cache_size',
-    'get_remux_cache_size',
-    'get_thumbnail_cache_size',
-    'get_metrics_cache_size',
-    'get_drive_stats_cache_size',
-    'get_fingerprint_cache_size',
-    'get_export_cache_size',
-    'get_route_export_cache_size',
-    'get_all_cache_sizes',
-
-    # Cleanup functions
-    'is_route_starred',
-    'cleanup_old_cache',
-
-    # Configuration constants
-    'MAX_CACHE_SIZE_GB',
     'CACHE_CLEANUP_THRESHOLD',
     'CACHE_EXPIRATION_HOURS',
+    'MAX_CACHE_SIZE_GB',
+    'cleanup_old_cache',
+    'get_all_cache_sizes',
+    'get_cache_size',
+    'get_directory_size',
+    'get_drive_stats_cache_size',
+    'get_export_cache_size',
+    'get_fingerprint_cache_size',
+    'get_metrics_cache_size',
+    'get_remux_cache_size',
+    'get_route_export_cache_size',
+    'get_thumbnail_cache_size',
+    'is_route_starred',
 ]

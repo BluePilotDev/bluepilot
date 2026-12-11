@@ -588,7 +588,7 @@ class _ChangesPane(Widget):
       color = TONES.get(sec.tone, DIM)
       rl.draw_text_ex(semi, fit(semi, sec.title, SECTION_SIZE, w - 26), rl.Vector2(x + 26, y + 8), SECTION_SIZE, 0, color)
     elif kind == "item":
-      item, lines, trailer, tone, meta_below = payload
+      item, lines, _trailer, tone, meta_below = payload
       color = TONES.get(tone, DIM)
       line_h = ITEM_SIZE * FONT_SCALE
       ix = x + INDENT * (1 + item.depth)

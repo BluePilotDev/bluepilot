@@ -43,6 +43,7 @@ from openpilot.system.ui.lib.wrap_text import wrap_text
 from openpilot.system.ui.widgets import DialogResult, Widget
 from openpilot.system.ui.widgets.confirm_dialog import ConfirmDialog, alert_dialog
 from openpilot.system.ui.widgets.option_dialog import MultiOptionDialog
+import itertools
 
 CARD = rl.Color(21, 21, 21, 255)
 SUB = rl.Color(31, 31, 31, 255)
@@ -195,7 +196,7 @@ def _lock(cx: float, cy: float, color: rl.Color) -> None:
 
 def _bolt(cx: float, cy: float, color: rl.Color) -> None:
   points = ((6, -22), (-14, 3), (-1, 3), (-6, 22), (14, -4), (2, -4), (6, -22))
-  for (x1, y1), (x2, y2) in zip(points, points[1:], strict=False):
+  for (x1, y1), (x2, y2) in itertools.pairwise(points):
     rl.draw_line_ex(rl.Vector2(cx + x1, cy + y1), rl.Vector2(cx + x2, cy + y2), 4, color)
 
 
@@ -237,7 +238,7 @@ def _sparkline(values: tuple[float, ...], tone: str, rect: rl.Rectangle) -> None
   colors[1::2] = _packed(tint(color, 0))
   rl.cpu.target_raylib()
   rl.cpu.triangles(strip, colors, rl.cpu.TRIANGLE_STRIP)
-  for a, b in zip(points, points[1:], strict=False):
+  for a, b in itertools.pairwise(points):
     rl.draw_line_ex(rl.Vector2(*a), rl.Vector2(*b), 4, color)
   rl.draw_circle_v(rl.Vector2(*points[-1]), 8, color)
   rl.draw_circle_v(rl.Vector2(*points[-1]), 4, WELL)

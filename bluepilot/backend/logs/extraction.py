@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """
 BluePilot Log Extraction Module
 

@@ -22,6 +22,7 @@ from openpilot.selfdrive.ui.bp.widgets.section_header import COLLAPSIBLE_CARD_MA
 from openpilot.system.ui.lib.application import FontWeight, gui_app
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.widgets import Widget
+import itertools
 
 CARD_BG = rl.Color(28, 30, 33, 255)       # the open sections' body (section_header.SECTION_BODY_BG)
 TILE_BG = rl.Color(40, 42, 46, 255)
@@ -228,7 +229,7 @@ class SteeringDatabaseCard(Widget):
 
     plot = rl.Rectangle(inner.x + Y_LABELS_W, inner.y + LEGEND_H + 32, inner.width - Y_LABELS_W - 20,
                         inner.height - LEGEND_H - 32 - X_LABELS_H)
-    top_g = math.ceil(max(max(module.lat_accel), max(v.no_row_limit.lat_accel)) / sdb.GRAVITY * 10 + 0.5) / 10
+    top_g = math.ceil(max(*module.lat_accel, *v.no_row_limit.lat_accel) / sdb.GRAVITY * 10 + 0.5) / 10
 
     def px(kph: float) -> float:
       return plot.x + plot.width * min(kph, sdb.CHART_MAX_KPH) / sdb.CHART_MAX_KPH
@@ -264,7 +265,7 @@ class SteeringDatabaseCard(Widget):
   @staticmethod
   def _polyline(points: list[tuple[float, float]], color: rl.Color, dashed: bool) -> None:
     dash, gap, carry, drawing = 18., 12., 0., True
-    for (x0, y0), (x1, y1) in zip(points, points[1:], strict=False):
+    for (x0, y0), (x1, y1) in itertools.pairwise(points):
       length = math.hypot(x1 - x0, y1 - y0)
       if not dashed:
         rl.draw_line_ex(rl.Vector2(x0, y0), rl.Vector2(x1, y1), LINE_W, color)

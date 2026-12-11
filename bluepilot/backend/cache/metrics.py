@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """
 BluePilot Backend Cache Metrics
 Functions for measuring cache sizes across different cache directories
