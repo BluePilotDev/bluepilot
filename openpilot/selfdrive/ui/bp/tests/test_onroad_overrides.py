@@ -298,7 +298,7 @@ class TestOnroadOverrides(OpenpilotTestCase):
   def _lead_sprites(self, renderer, theme, sm):
     """Run upstream's lead update for one frame, then the theme's foreground; return the lead sprites' rects."""
     with mock.patch.object(self.ui_state, "sm", sm), mock.patch.object(rl, "draw_texture_pro") as draw:
-      renderer._update_lead_bars(sm, sm['selfdriveState'].enabled)  # upstream passes openpilot_available()
+      renderer._update_lead_bars(sm)
       theme.render_foreground(MICI_RECT, renderer, MICI_RECT.y + MICI_RECT.height - 4)
     return [args[2] for args, _ in draw.call_args_list if any(args[0] is t for t in theme._lead_tex)]
 
