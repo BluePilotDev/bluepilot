@@ -5,7 +5,6 @@ settings). The tuning is grayed out while firmware control steers the car (ford_
 from collections.abc import Callable
 
 from opendbc.sunnypilot.car.interfaces import has_bsm
-from openpilot.common.bluepilot import is_private_build
 from openpilot.selfdrive.ui.bp.lib.blendful import blendful_running
 from openpilot.selfdrive.ui.bp.mici.widgets.button_bp import BigButtonBP, BigParamControlBP
 from openpilot.selfdrive.ui.bp.mici.widgets.floatbutton import BigParamFloatControl, BigParamIntControl
@@ -60,8 +59,8 @@ class LateralLayoutMici(NavScroller):
     self.support = BigButtonBP("steering support", self._support[0], bp_icon("steering_support"), icon_size=80)
     self.support.set_click_callback(lambda: gui_app.push_widget(BigDialog(self._support[0], self._support[1])))
     # Database Tuning, firmware control in the code (bluepilot_lateral FordPrefFirmwareLateral), off by default; applies
-    # at the next start. Listed on a private build only (common/bluepilot.py is_private_build)
-    self.firmware_lateral = BigParamControlBP("Database Tuning", "FordPrefFirmwareLateral",
+    # at the next start. Alpha: the name is the library's
+    self.firmware_lateral = BigParamControlBP("Database Tuning (Alpha)", "FordPrefFirmwareLateral",
                                               toggle_callback=lambda _: show_restart_notice("FordPrefFirmwareLateral"))
 
     # --- Angle-mode-only items ---
@@ -141,7 +140,7 @@ class LateralLayoutMici(NavScroller):
 
     self._scroller.add_widgets([
       self.support,
-      *([self.firmware_lateral] if is_private_build() else []),
+      self.firmware_lateral,
       self.low_speed_factor,
       self.high_speed_factor,
       self.high_speed_dampening,

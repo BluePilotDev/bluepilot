@@ -49,9 +49,6 @@ sections:
       only: change it before the car is started. It applies at the next start."
     enablement:
     - $ref: '#/macros/offroad'
-    # listed on a private build only (common/bluepilot.py is_private_build)
-    visibility:
-    - {type: capability, field: bp_private_build, equals: true}
   - key: FordPrefLateralControl
     widget: multiple_button
     title: '[Lateral Tuning] Primary Control Variable'
