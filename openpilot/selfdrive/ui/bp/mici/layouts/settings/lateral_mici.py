@@ -5,7 +5,6 @@ settings). The tuning is grayed out while firmware control steers the car (ford_
 from collections.abc import Callable
 
 from opendbc.sunnypilot.car.interfaces import has_bsm
-from openpilot.common.bluepilot import is_private_build
 from openpilot.selfdrive.ui.bp.lib.blendful import blendful_running
 from openpilot.selfdrive.ui.bp.mici.widgets.button_bp import BigButtonBP, BigParamControlBP
 from openpilot.selfdrive.ui.bp.mici.widgets.floatbutton import BigParamFloatControl, BigParamIntControl
@@ -15,7 +14,8 @@ from openpilot.sunnypilot.selfdrive.controls.lib.auto_lane_change import AutoLan
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.system.ui.widgets.scroller import NavScroller
 from opendbc.bluepilot_lateral.classic.lateral_curv_ext import PrimaryLateralControl
-from openpilot.bluepilot.selfdrive.car.ford_lateral_support import SUPPORT_PARAM, restart_notice, support_row, tuning_grayed
+from openpilot.bluepilot.selfdrive.car.ford_lateral_support import OFFROAD_ONLY_KEYS, SUPPORT_PARAM, restart_notice, \
+  support_row, tuning_grayed
 from openpilot.selfdrive.ui.bp.lib.bp_icon import bp_icon
 
 # sunnypilot's AutoLaneChangeTimer values, named as its comma 3X lane change settings name them
@@ -59,8 +59,8 @@ class LateralLayoutMici(NavScroller):
     self.support = BigButtonBP("steering support", self._support[0], bp_icon("steering_support"), icon_size=80)
     self.support.set_click_callback(lambda: gui_app.push_widget(BigDialog(self._support[0], self._support[1])))
     # Database Tuning, firmware control in the code (bluepilot_lateral FordPrefFirmwareLateral), off by default; applies
-    # at the next start. Listed on a private build only (common/bluepilot.py is_private_build)
-    self.firmware_lateral = BigParamControlBP("Database Tuning", "FordPrefFirmwareLateral",
+    # at the next start. Alpha: the name is the library's
+    self.firmware_lateral = BigParamControlBP("Database Tuning (Alpha)", "FordPrefFirmwareLateral",
                                               toggle_callback=lambda _: show_restart_notice("FordPrefFirmwareLateral"))
 
     # --- Angle-mode-only items ---
@@ -140,7 +140,7 @@ class LateralLayoutMici(NavScroller):
 
     self._scroller.add_widgets([
       self.support,
-      *([self.firmware_lateral] if is_private_build() else []),
+      self.firmware_lateral,
       self.low_speed_factor,
       self.high_speed_factor,
       self.high_speed_dampening,
@@ -198,6 +198,11 @@ class LateralLayoutMici(NavScroller):
     tuning = not tuning_grayed(ui_state.params)
     for item in self._tuning_items():
       item.set_enabled(tuning)
+    # the settings that choose who steers are read at car start: changed offroad only, the reason as the value
+    for key, item in self._refresh_toggles:
+      if key in OFFROAD_ONLY_KEYS:
+        item.set_enabled(ui_state.is_offroad)
+        item.set_value("" if ui_state.is_offroad() else "Offroad only")
     # While Blendful runs, both Lanefull toggles show off and are locked, with the reason as the value; nothing is written
     blendful_locked = blendful_running()
     for item in (self.enable_lane_full_mode, self.enable_lane_full_mode_ang):

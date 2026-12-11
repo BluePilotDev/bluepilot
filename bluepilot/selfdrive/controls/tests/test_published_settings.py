@@ -13,6 +13,7 @@ DEFAULT_ON = ("BPLaneChangeCluster",)
 
 class _SM(dict):
   seen = defaultdict(bool)
+  recv_frame = defaultdict(int)  # state_control_ext re-reads the leads when radarState's frame moves
 
 
 class _Written:
@@ -29,6 +30,7 @@ def _published(params, bluepilot: bool) -> dict[str, bytes]:
   ext = ControlsExt.__new__(ControlsExt)  # state_control_ext needs only these
   ext.params = params
   ext._bp_unknown_keys_logged = set()
+  ext._lead_frame, ext._leads = -1, ({}, {})
   ext.CP_SP = custom.CarParamsSP.new_message(lateralInputsRequired=True)
   sm = _SM({s: getattr(messaging.new_message(s), s) for s in ('radarState', 'selfdriveStateSP', 'modelV2', 'vehicleParameters')})
   sm['pandaStates'] = messaging.new_message('pandaStates', 0).pandaStates

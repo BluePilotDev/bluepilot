@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """
 BluePilot Backend FFmpeg Process Management
 FFmpeg process lifecycle and log streaming

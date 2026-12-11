@@ -92,7 +92,6 @@ COUNTED = {
     ("openpilot.selfdrive.ui.bp.mici.onroad.hud_renderer_bp", "MiciHudRendererBP", "_draw_steering_wheel"),
     ("openpilot.selfdrive.ui.mici.onroad.hud_renderer", "HudRenderer", "_draw_model_source"),
     ("openpilot.selfdrive.ui.sunnypilot.onroad.blind_spot_indicators", "BlindSpotIndicators", "render"),
-    ("openpilot.selfdrive.ui.sunnypilot.onroad.blendful", "BlendfulRenderer", "_draw_readout"),
     ("openpilot.selfdrive.ui.mici.onroad.navigation", "NavigationPanel", "_render"),
     ("openpilot.selfdrive.ui.bp.mici.onroad.complication", "MiciComplication", "_render_lead_speed"),
     ("openpilot.selfdrive.ui.bp.mici.onroad.complication", "MiciComplication", "_render_current_speed"),
@@ -142,7 +141,7 @@ DISPLAY_PARAMS = ("FordPrefShowRadarLeadOverlay", "FordPrefRadarOverlayStyle", "
                   "FordPrefHybridPowerFlowAlternate", "DevUIInfo", "BPEgpuBadge", "BPEgpuBadgeBar", "BPDrivingScene", "BPSceneRoadMotion",
                   "BPSceneDashedLines", "BPSceneLeadVehicle", "BPSceneScenery", "BPSceneGround", "BPSceneSky",
                   "BPSceneMapRoads", "BPLaneChangeAnimation", "BPParkSensors",
-                  "BPShowConfidenceBall", "BPShowBlendfulReadout")
+                  "BPShowConfidenceBall")
 
 
 def build_messages(opts: dict) -> dict:
@@ -320,11 +319,6 @@ def reset_theme_caches() -> None:
 def main() -> None:
   results: dict = {}
   calls: collections.Counter = collections.Counter()
-  # Every frame is drawn as a public build, whichever repository this runs from; draw_steering_database draws its
-  # private one (common/bluepilot.py is_private_build)
-  from unittest import mock
-  from openpilot.common import bluepilot
-  mock.patch.object(bluepilot, "_private_checkout", return_value=False).start()
 
   with OpenpilotPrefix():
     from openpilot.selfdrive.ui.tests.diff.replay import setup_state
@@ -866,6 +860,7 @@ def draw_driving_models(layout, draw, attempt, calls, wrap, feed) -> None:
   if FAMILY == "mici":
     def gone_while_in_view():
       """The page in view loses its big model offroad: the main layout goes home, not to the next page."""
+      from unittest import mock
       page, home = layout._models_page, layout._home_layout
       try:
         jetlink_adapter.status = lambda *a: jetlink_status('prepared')
@@ -878,7 +873,8 @@ def draw_driving_models(layout, draw, attempt, calls, wrap, feed) -> None:
           raise AssertionError(f"the Driving Models page is not in view: x {page.rect.x}")
         jetlink_adapter.status = lambda *a: None
         page._reader = ViewReader()
-        draw(layout, 120)  # the smooth scroll and its settle
+        with mock.patch.object(rl, "get_frame_time", return_value=1 / 60):  # the smooth scroll runs on frame time
+          draw(layout, 120)  # the smooth scroll and its settle: 2 s at 60 fps
         if abs(home.rect.x) >= 1:
           raise AssertionError(f"home at x {home.rect.x} after the page went, not in view")
       finally:
@@ -1682,16 +1678,11 @@ def steering_database_states() -> dict:
 
 def draw_steering_database(layout, draw, attempt) -> None:
   """The comma 3X's Steering Database card in each state, at the bottom of the BluePilot panel, scrolled to: it is
-  drawn, it fits on the screen whole, and it is gone with "Database Tuning" off, and off a private build."""
-  from unittest import mock
-  from openpilot.common import bluepilot
+  drawn, it fits on the screen whole, and it is gone with "Database Tuning" off."""
   from openpilot.common.params import Params
   from openpilot.selfdrive.ui.layouts.main import MainState, PanelType
 
   params = Params()
-  # main() runs every frame as a public build; Database Tuning runs only on a private one (common/bluepilot.py)
-  private = mock.patch.object(bluepilot, "_private_checkout", return_value=True)
-  private.start()
   saved = {k: params.get(k) for k in ("FordPrefFirmwareLateral", "FordLateralSupport")}
   page = layout._layouts[MainState.SETTINGS]._panels[PanelType["BLUEPILOT"]].instance
   card = page._steering_db_card
@@ -1734,18 +1725,7 @@ def draw_steering_database(layout, draw, attempt) -> None:
       bottom()
       assert not card.is_visible and not drawn, "the card is shown with Database Tuning off"
     attempt("settings/steering database, off", off)
-
-    def public():
-      with mock.patch.object(bluepilot, "_private_checkout", return_value=False):
-        params.put_bool("FordPrefFirmwareLateral", True, block=True)
-        layout.open_settings(PanelType["BLUEPILOT"])
-        page._update_toggles()
-        drawn.clear()
-        bottom()
-        assert not card.is_visible and not drawn, "the card is shown off a private build"
-    attempt("settings/steering database, public build", public)
   finally:
-    private.stop()
     card._render = real_render
     for k, v in saved.items():
       if v is None:
@@ -1872,7 +1852,12 @@ def draw_mici_settings(layout, draw, attempt) -> None:
         for x in range(0, 6000, 400):
           draw(widget, 1, lambda x=x: panel.set_offset(-x))
     attempt(f"settings{path}", run)
-    for item in scroll_items(widget):
+    items = scroll_items(widget)
+    if type(widget).__name__ in ("VehicleMakeSelectMici", "VehicleModelSelectMici"):
+      # the vehicle picker's lists: one button per car_list entry, all the same widget. Press the first only, or every
+      # make and model (about 450) is a case, and the count moves whenever sunnypilot's car list does.
+      items = items[:1]
+    for item in items:
       # the settings root: follow the buttons that open a page; BluePilot's pages: press everything;
       # stock pages are drawn, not pressed
       if not press_all and (depth > 0 or type(item).__name__ not in ("SettingsBigButton", "BigButton", "BigButtonBP")):

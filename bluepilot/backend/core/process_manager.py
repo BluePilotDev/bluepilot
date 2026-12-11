@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """
 BluePilot Backend Process Manager
 Process management and capacity control for FFmpeg and other background tasks
@@ -62,7 +61,6 @@ def check_rate_limit(client_ip, is_onroad_func,
     with rate_limit_lock:
         if onroad:
             # Onroad: Global rate limit (all clients combined)
-            global onroad_request_timestamps
             onroad_request_timestamps[:] = [t for t in onroad_request_timestamps
                                            if current_time - t < window_seconds]
 

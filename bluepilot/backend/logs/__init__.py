@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """
 BluePilot Logs Module
 
@@ -14,9 +13,9 @@ from bluepilot.backend.logs.manager_logs import (
 )
 
 __all__ = [
-    'extract_log_messages',
     'extract_cereal_messages',
-    'serialize_cereal_object',
+    'extract_log_messages',
     'parse_manager_log_line',
     'read_recent_manager_logs',
+    'serialize_cereal_object',
 ]

@@ -19,7 +19,6 @@ fill_from_last_answer, at car init, by VIN).
 card calls record_start once per start. During a drive the publisher calls record_degraded when the
 library's health check changes its mind.
 """
-from openpilot.common.bluepilot import is_private_build
 from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
 from opendbc.bluepilot_lateral.layer.health import NOT_CONFIGURED_REASON
@@ -39,6 +38,9 @@ LEVEL_NAMES = {SupportLevel.fallback: "Fallback", SupportLevel.curvature: "Curva
 MATCHED_BY = {"can": "CAN messages", "fw": "module software", "fixed": "your selection"}
 FALLBACK_NOTICE_STARTS = 3  # starts on which one fallback notice is shown
 READ_AGAIN_HINT = "The steering module is read again at the next start"
+# the row with "Database Tuning" off, for a module the database has
+DATABASE_HAS_MODULE = ("BluePilot's database has this steering module: Database Tuning (Alpha) can be turned on in the " +
+                       "lateral settings, offroad, and applies at the next start.")
 
 _stored: dict | None = None  # this start's record as record_start stored it, for record_degraded
 
@@ -130,7 +132,7 @@ def record_start(CI, params: Params) -> None:
   bp = getattr(getattr(CI, "CC", None), "bp", None)
   if bp is None or not hasattr(bp, "status"):
     return
-  record = start_record(CI.CP, bp.status(), database_tuning_on(params))
+  record = start_record(CI.CP, bp.status(), bool(params.get_bool(FIRMWARE_SETTING)))
   params.put_bool(FIRMWARE_ACTIVE_PARAM, record["controller"] == LateralController.firmware, block=True)
   last = params.get(SUPPORT_PARAM)
   stored, notice = compare_with_last(record, last)
@@ -155,18 +157,21 @@ def record_degraded(params: Params, reason: str) -> dict | None:
   return _stored
 
 
-def database_tuning_on(params: Params) -> bool:
-  """"Database Tuning" is on and may run: only on a private build (common/bluepilot.py is_private_build). On a public
-  build the setting is never given to the car code (sunnypilot interfaces.initialize_params), so it is off whatever
-  the param says."""
-  return is_private_build() and bool(params.get_bool(FIRMWARE_SETTING))
-
-
 def tuning_grayed(params: Params) -> bool:
   """The BluePilot lateral tuning is grayed out: "Database Tuning" is on and firmware control steered this car
   at its last start (its module has a row). With the setting on and no row, BluePilot's own lateral steers by the
   tuning, so it stays editable."""
-  return database_tuning_on(params) and bool(params.get_bool(FIRMWARE_ACTIVE_PARAM))
+  return bool(params.get_bool(FIRMWARE_SETTING) and params.get_bool(FIRMWARE_ACTIVE_PARAM))
+
+
+# the settings that choose who steers: read at car start, so the settings pages change them only offroad
+OFFROAD_ONLY_KEYS = ("FordPrefFirmwareLateral", "disable_BP_lat_UI")
+OFFROAD_ONLY_REASON = "Change it offroad: it is read when the car starts."
+
+
+def setting_description(key: str) -> str:
+  """A setting's description as the lateral library words it (params/manifest.py), for the settings pages."""
+  return next(s.description for s in SETTINGS if s.key == key)
 
 
 def restart_notice(key: str, started: bool) -> tuple[str, str] | None:
@@ -206,6 +211,8 @@ def support_row(record: dict | None) -> tuple[str, str]:
     level = LEVEL_NAMES.get(record["level"], "Fallback")
     lines = ["Database Tuning is off: BluePilot's own lateral steers, with its tuning.",
              f"Database: {level} ({record['reason']})."]
+    if record["level"] in (SupportLevel.curvature, SupportLevel.full):
+      lines.append(DATABASE_HAS_MODULE)
   elif record["level"] == SupportLevel.fallback or record.get("controller") == LateralController.classic:
     # firmware control on, and no row of its own: BluePilot's own lateral steers, with its tuning
     value = LEVEL_NAMES[SupportLevel.fallback]

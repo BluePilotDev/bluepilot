@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """
 BluePilot Backend System Metrics
 CPU, memory, disk, and temperature monitoring utilities

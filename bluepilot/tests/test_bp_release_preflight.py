@@ -34,7 +34,7 @@ class TestNewVersion(unittest.TestCase):
   def test_not_higher_fails(self):
     for current in ("8.0.0", "8.1.0", "9.0.0"):
       with self.subTest(current=current):
-        status, name, reason = pre.check_newer((8, 0, 0), current)
+        status, _name, reason = pre.check_newer((8, 0, 0), current)
         self.assertEqual(status, "FAIL")
         self.assertIn(current, reason)
 

@@ -39,6 +39,9 @@ force-pushing or rebasing a branch others have fetched.
   (`opendbc/safety/`, `panda/`), Ford steering and Ford car code. An edit inside `opendbc_repo/`, `panda/` or
   another submodule is not part of a commit here: make it in that submodule's own repo.
 - Move the `opendbc_repo` pin only as the [second half of a Ford feature](docs/CONTRIBUTING.md#a-ford-feature-in-two-repos).
+- A pin goes only to a merged commit: `opendbc_repo` on ford-op/opendbc `bp-full`, and the library pointer inside it on
+  BluePilotDev/bluepilot-lateral `main`. A pin to a PR branch is for draft PRs only
+  ([submodule pins](docs/CONTRIBUTING.md#submodule-pins)).
 - Leave the branches only sync jobs write (`bp-sunnypilot` here, ford-op/opendbc `master`, ford-op/bp-sunnypilot
   `sunnypilot-clean`) to those jobs. Resolve an upstream conflict only in its sync PR.
 - Do not disable or weaken driver monitoring or the excessive-actuation checks.

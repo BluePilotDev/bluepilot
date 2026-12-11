@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """
 BluePilot Backend Power Management
 CPU power management for performance and power saving

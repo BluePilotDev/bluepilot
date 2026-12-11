@@ -47,7 +47,6 @@ CAPABILITY_FIELDS = (
   "hyundai_alpha_long_available",
   "toyota_tss2",
   "custom_model_active",
-  "bp_private_build",  # BluePilot: a private build (common/bluepilot.py is_private_build)
 )
 
 CAPABILITY_LABELS: dict[str, str] = {
@@ -55,7 +54,7 @@ CAPABILITY_LABELS: dict[str, str] = {
   "has_longitudinal_control": "sunnypilot longitudinal control",
   "has_icbm": "ICBM enabled",
   "icbm_available": "ICBM available",
-  "torque_allowed": "torque steering (not available for angle steering vehicles)",
+  "torque_allowed": "torque steering (not available for angle or curvature steering vehicles)",
   "brand": "Vehicle brand",
   "platform": "Vehicle platform (car fingerprint)",
   "pcm_cruise": "PCM cruise",
@@ -73,7 +72,6 @@ CAPABILITY_LABELS: dict[str, str] = {
   "hyundai_alpha_long_available": "Hyundai Alpha Longitudinal available",
   "toyota_tss2": "Toyota TSS2 platform",
   "custom_model_active": "Non-Default model selected",
-  "bp_private_build": "BluePilot private build",  # BluePilot
 }
 
 # Fields read from the car (CarParams*, CarPlatformBundle). Until a car is seen these stay at
@@ -174,11 +172,6 @@ def generate_capabilities(params: Params | None = None) -> dict:
   # runner the manager launches (process_config.is_tinygrad_model); with a chestnut the big slot decides
   caps["custom_model_active"] = params.get("ModelRunnerTypeCache") == custom.ModelManagerSP.Runner.tinygrad
 
-  # BluePilot: features still in private testing (Database Tuning) are listed on a private build only
-  from openpilot.common.bluepilot import is_private_build
-  caps["bp_private_build"] = is_private_build()
-  # End BluePilot
-
   bundle = params.get("CarPlatformBundle")
   bundle_brand = _bundle_field(bundle, "brand")
   bundle_platform = _bundle_field(bundle, "platform")
@@ -200,11 +193,11 @@ def generate_capabilities(params: Params | None = None) -> dict:
         caps["has_longitudinal_control"] = params.get_bool("AlphaLongitudinalEnabled")
       else:
         caps["has_longitudinal_control"] = bool(CP.openpilotLongitudinalControl)
-      # CP.steerControlType is the physical control mode (angle / torque).
+      # CP.steerControlType is the physical control mode (torque / angle / curvature).
       # CP.lateralTuning.which() returns the tuning class (pid / torque / indi)
       # which is a separate concept and is not interchangeable.
       caps["steer_control_type"] = str(CP.steerControlType)
-      caps["torque_allowed"] = CP.steerControlType != car.CarParams.SteerControlType.angle
+      caps["torque_allowed"] = CP.steerControlType == car.CarParams.SteerControlType.torque
       if not caps["brand"] and CP.brand:
         caps["brand"] = str(CP.brand)
       if not caps["platform"] and CP.carFingerprint:

@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """
 BluePilot Params Watcher
 Monitors parameter changes and broadcasts updates via WebSocket

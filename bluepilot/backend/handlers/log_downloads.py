@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """
 Log Download Handlers for BluePilot Web Server
 Provides qlog and rlog downloads for routes

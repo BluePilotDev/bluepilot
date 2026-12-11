@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """
 Params fallback helper for environments without openpilot Params.
 Provides a minimal mock with sensible defaults for backend utilities.
@@ -14,7 +13,7 @@ def get_params_with_defaults(defaults: dict[str, Any] | None = None):
     """Return openpilot Params when available, otherwise a lightweight mock."""
     defaults = defaults or {}
     try:
-        from openpilot.common.params import Params  # type: ignore
+        from openpilot.common.params import Params
         return Params()
     except ImportError:
         logger.debug("openpilot Params unavailable, using fallback")

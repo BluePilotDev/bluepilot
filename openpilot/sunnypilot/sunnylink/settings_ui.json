@@ -287,12 +287,9 @@
               "description": "Enable this to enforce sunnypilot to steer with Torque lateral control.",
               "visibility": [
                 {
-                  "type": "not",
-                  "condition": {
-                    "type": "capability",
-                    "field": "steer_control_type",
-                    "equals": "angle"
-                  }
+                  "type": "capability",
+                  "field": "torque_allowed",
+                  "equals": true
                 }
               ],
               "enablement": [
@@ -330,12 +327,9 @@
                   "description": "Looks ahead at planned steering to reduce sudden corrections, so the wheel moves more smoothly through turns. Works with Self-Tune and custom tuning. Thanks to @twilsonco for the implementation.",
                   "visibility": [
                     {
-                      "type": "not",
-                      "condition": {
-                        "type": "capability",
-                        "field": "steer_control_type",
-                        "equals": "angle"
-                      }
+                      "type": "capability",
+                      "field": "torque_allowed",
+                      "equals": true
                     }
                   ],
                   "enablement": [
@@ -482,7 +476,7 @@
                   "options": [
                     {
                       "value": "",
-                      "label": "Default"
+                      "label": "Default (v1.0)"
                     },
                     {
                       "value": 1.0,
@@ -597,8 +591,16 @@
               "key": "LongitudinalPersonality",
               "widget": "multiple_button",
               "title": "Driving Personality",
-              "description": "Standard is recommended. In aggressive mode, sunnypilot will follow lead cars closer and be more aggressive with the gas and brake. In relaxed mode sunnypilot will stay further away from lead cars. On supported cars, you can cycle through these personalities with your steering wheel distance button.",
+              "description": "Standard is recommended. In aggressive mode, sunnypilot will follow lead cars closer and be more aggressive with the gas and brake. In relaxed mode sunnypilot will stay further away from lead cars. YOLO (1.0 s) and Texas (0.75 s) follow closer still. On supported cars, you can cycle through these personalities with your steering wheel distance button.",
               "options": [
+                {
+                  "value": 4,
+                  "label": "Texas"
+                },
+                {
+                  "value": 3,
+                  "label": "YOLO"
+                },
                 {
                   "value": 0,
                   "label": "Aggressive"
@@ -1906,11 +1908,6 @@
               "enablement": [
                 {
                   "type": "not_engaged"
-                },
-                {
-                  "type": "capability",
-                  "field": "torque_allowed",
-                  "equals": true
                 }
               ]
             },
@@ -2121,12 +2118,9 @@
               "description": "Use a neural network for lateral control instead of the default torque controller.",
               "visibility": [
                 {
-                  "type": "not",
-                  "condition": {
-                    "type": "capability",
-                    "field": "steer_control_type",
-                    "equals": "angle"
-                  }
+                  "type": "capability",
+                  "field": "torque_allowed",
+                  "equals": true
                 }
               ],
               "enablement": [
@@ -2189,7 +2183,7 @@
           "widget": "toggle",
           "needs_onroad_cycle": true,
           "title": "[Vehicle] Use Pinion Yaw Sensor",
-          "description": "Measures how the car is turning from the steering pinion angle sensor instead of the RCM yaw sensor, in both the control software and the panda safety firmware. Use this if your Ford has a faulty yaw sensor: frequent \"Turn Exceeds Steering Limit\" warnings and weak curve tracking with healthy steering, often alongside \"Service AdvanceTrac\" messages. Run tools/ford_yaw_health_check.py on a few drives to check. Takes effect the next time the car starts. Not available on the Edge (its pinion sensor only reports a relative angle).",
+          "description": "Measures how the car is turning from the steering pinion angle sensor instead of a faulty RCM yaw sensor (symptoms: \"Turn Exceeds Steering Limit\" warnings, weak curve tracking, \"Service AdvanceTrac\"). Check with tools/ford_yaw_health_check.py. Offroad only: change it before the car is started. It applies at the next start. Not available on the Edge. On the Expedition, use it with angle mode; it uses a steering geometry fitted on one standard-wheelbase truck: provisional, and not checked on the Expedition MAX.",
           "enablement": [
             {
               "type": "any",
@@ -2216,19 +2210,22 @@
           "widget": "toggle",
           "needs_onroad_cycle": true,
           "title": "[Lateral Tuning] Disable BP Lateral Control",
-          "description": "Steer with openpilot's stock Ford command instead of BluePilot's. Applies the next time the car starts."
+          "description": "Steer with openpilot's stock Ford command instead of BluePilot's. Offroad only: change it before the car is started. It applies at the next start.",
+          "enablement": [
+            {
+              "type": "offroad_only"
+            }
+          ]
         },
         {
           "key": "FordPrefFirmwareLateral",
           "widget": "toggle",
           "needs_onroad_cycle": true,
-          "title": "[Lateral Tuning] Database Tuning",
-          "description": "Experimental. At each start, read the steering module's software and, when it is in BluePilot's database, steer with the tuning the database holds for that module. The BluePilot lateral tuning below is then not used. Off, or when the module doesn't answer or isn't in the database: BluePilot's lateral with its tuning. Applies the next time the car starts.",
-          "visibility": [
+          "title": "[Lateral Tuning] Database Tuning (Alpha)",
+          "description": "Alpha. At each start, read the steering module's software and, when it is in BluePilot's database, steer with the tuning the database holds for that module. The BluePilot lateral tuning below is then not used. Off, or when the module doesn't answer or isn't in the database: BluePilot's lateral with its tuning. Offroad only: change it before the car is started. It applies at the next start.",
+          "enablement": [
             {
-              "type": "capability",
-              "field": "bp_private_build",
-              "equals": true
+              "type": "offroad_only"
             }
           ]
         },
@@ -3205,19 +3202,6 @@
           "widget": "toggle",
           "title": "[Visuals] Show MADS Beam",
           "description": "In MADS (steering only), draw a colored beam behind the confidence ball. Off: the ball itself takes the MADS color, as in sunnypilot."
-        },
-        {
-          "key": "BPShowBlendfulReadout",
-          "widget": "toggle",
-          "title": "[Visuals] Show Blendful Readout (comma four)",
-          "description": "The box at the top center of the driving view while Blendful steers: how far it shifts the path, in cm, at the look-ahead point. Display only: Blendful keeps steering while it's on in Models.",
-          "visibility": [
-            {
-              "type": "capability",
-              "field": "device_type",
-              "equals": "mici"
-            }
-          ]
         },
         {
           "key": "BPAnimateSteeringWheel",

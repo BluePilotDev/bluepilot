@@ -243,6 +243,7 @@ if __name__ == "__main__":
       f.write(cur_commit)
     print(f"\n\nUpdated reference logs for commit: {cur_commit}")
 
-  # diffs are reported, only errors fail
   errored = any(isinstance(r, str) for seg in results.values() for r in seg.values())
-  sys.exit(int(errored))
+  # BluePilot: a difference fails the step too (upstream: only errors). A PR whose difference is traced and written
+  # up goes through with the replay-accepted label (tests.yaml)
+  sys.exit(int(errored or (failed and not args.update_refs)))

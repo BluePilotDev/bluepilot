@@ -45,32 +45,27 @@ from .utils import (
 )
 
 __all__ = [
-    # Processing
-    'haversine_distance',
-    'reverse_geocode',
-    'extract_gps_metrics_from_segment',
-    'get_route_gps_metrics',
-    'generate_thumbnail',
-    'get_route_fingerprint',
-    'get_route_drive_stats',
-    'get_route_drive_stats_cached_only',
+    'build_route_metadata',
     'check_processing_status',
-    'process_route',
-    'kill_existing_process',
-    # Parsing
-    'get_route_base_name',
-    'get_segment_number',
-    'parse_route_datetime',
-    'format_time_12hr',
+    'extract_gps_metrics_from_segment',
     'format_display_date',
     'format_elapsed_time',
-    # Segments
-    'get_route_segments',
-    'get_file_size',
     'format_size',
+    'format_time_12hr',
+    'generate_thumbnail',
     'get_disk_space_info',
-    # Scanner
+    'get_file_size',
+    'get_route_base_name',
+    'get_route_drive_stats',
+    'get_route_drive_stats_cached_only',
+    'get_route_fingerprint',
+    'get_route_gps_metrics',
+    'get_route_segments',
+    'get_segment_number',
+    'haversine_distance',
+    'kill_existing_process',
+    'parse_route_datetime',
+    'process_route',
+    'reverse_geocode',
     'scan_routes',
-    # Utilities
-    'build_route_metadata',
 ]

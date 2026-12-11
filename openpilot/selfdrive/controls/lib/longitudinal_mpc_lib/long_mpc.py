@@ -69,6 +69,10 @@ def get_jerk_factor(personality=log.LongitudinalPersonality.standard):
     return 1.0
   elif personality==log.LongitudinalPersonality.aggressive:
     return 0.5
+  # BluePilot: YOLO and Texas take aggressive's jerk factor (#572)
+  elif personality in (log.LongitudinalPersonality.yolo, log.LongitudinalPersonality.texas):
+    return 0.5
+  # End BluePilot
   else:
     raise NotImplementedError("Longitudinal personality not supported")
 
@@ -78,6 +82,12 @@ def get_T_FOLLOW(personality=log.LongitudinalPersonality.standard):
     return 1.45
   elif personality==log.LongitudinalPersonality.aggressive:
     return 1.25
+  # BluePilot: closer following times than aggressive (#572)
+  elif personality==log.LongitudinalPersonality.yolo:
+    return 1.0
+  elif personality==log.LongitudinalPersonality.texas:
+    return 0.75
+  # End BluePilot
   else:
     raise NotImplementedError("Longitudinal personality not supported")
 
@@ -318,14 +328,14 @@ class LongitudinalMpc:
       lead_xv = self.integrate_lead(x_lead, v_lead, a_lead_traj)
 
       # smoothly fall back to the more pessimistic radar trajectory when radar requires hard braking
-      x_obs_radar = radar_xv[:, 0] + get_stopped_equivalence_factor(radar_xv[:, 1], brake=-ACCEL_MIN)
-      a_req = v_ego**2 / (2. * max(np.min(x_obs_radar) - STOP_DISTANCE, 0.5))
-      w = np.interp(a_req, LEAD_FALLBACK_RANGE, [0.0, 1.0])
-      if w > 0.0:
-        x_obs_fused_comfort = lead_xv[:, 0] + get_stopped_equivalence_factor(lead_xv[:, 1])
-        x_obs_radar_comfort = radar_xv[:, 0] + get_stopped_equivalence_factor(radar_xv[:, 1])
-        pessimistic = np.where((x_obs_radar_comfort < x_obs_fused_comfort)[:, None], radar_xv, lead_xv)
-        lead_xv = (1.0 - w) * lead_xv + w * pessimistic
+      x_obs_radar = radar_xv[0, 0] + get_stopped_equivalence_factor(radar_xv[0, 1], brake=max(-ACCEL_MIN, -a_lead))
+      d_hi, d_lo = (STOP_DISTANCE + get_stopped_equivalence_factor(v_ego, brake=a) for a in LEAD_FALLBACK_RANGE)
+      w = np.interp(x_obs_radar, [d_lo, d_hi + 0.5], [1.0, 0.0])
+
+      x_obs_fused_comfort = lead_xv[:, 0] + get_stopped_equivalence_factor(lead_xv[:, 1])
+      x_obs_radar_comfort = radar_xv[:, 0] + get_stopped_equivalence_factor(radar_xv[:, 1])
+      pessimistic = np.where((x_obs_radar_comfort < x_obs_fused_comfort)[:, None], radar_xv, lead_xv)
+      lead_xv = (1.0 - w) * lead_xv + w * pessimistic
       return lead_xv
 
     return radar_xv

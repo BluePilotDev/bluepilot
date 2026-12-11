@@ -7,6 +7,9 @@ from openpilot.system.ui.lib.application import gui_app
 from openpilot.system.ui.lib.multilang import tr, tr_noop
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.selfdrive.ui.layouts.settings.initial_cruise_speed import InitialCruiseSpeedControl
+# BluePilot: five following distances in gap order (#572)
+from openpilot.bluepilot.selfdrive.controls.personality_bp import SETTINGS_ORDER
+# End BluePilot
 
 if gui_app.sunnypilot_ui():
   from openpilot.system.ui.sunnypilot.widgets.list_view import toggle_item_sp as toggle_item
@@ -26,7 +29,10 @@ DESCRIPTIONS = {
   "LongitudinalPersonality": tr_noop(
     "In aggressive mode, sunnypilot will follow lead cars closer and more confidently accelerate towards the max speed. " +
     "Relaxed lets the driving model decide your speed, regardless of max speed. Relaxed is recommended. " +
-    "On supported cars, you can cycle through these personalities with your steering wheel distance button."
+    "On supported cars, you can cycle through these personalities with your steering wheel distance button." +
+    # BluePilot: YOLO and Texas (#572)
+    " YOLO (1.0 s) and Texas (0.75 s) follow closer still."
+    # End BluePilot
   ),
   "IsLdwEnabled": tr_noop(
     "Receive alerts to steer back into the lane when your vehicle drifts over a detected lane line " +
@@ -90,15 +96,17 @@ class TogglesLayout(Widget):
       ),
     }
 
+    # BluePilot: five buttons, closest gap first (#572)
     self._long_personality_setting = multiple_button_item(
       lambda: tr("Driving Personality"),
       lambda: tr(DESCRIPTIONS["LongitudinalPersonality"]),
-      buttons=[lambda: tr("Aggressive"), lambda: tr("Standard"), lambda: tr("Relaxed")],
-      button_width=300,
+      buttons=[lambda: tr("Texas"), lambda: tr("YOLO"), lambda: tr("Aggressive"), lambda: tr("Standard"), lambda: tr("Relaxed")],
+      button_width=250,
       callback=self._set_longitudinal_personality,
-      selected_index=self._params.get("LongitudinalPersonality", return_default=True),
+      selected_index=self._settings_index(self._params.get("LongitudinalPersonality", return_default=True)),
       icon="speed_limit.png"
     )
+    # End BluePilot
 
     self._toggles: dict[str, ListItem] = {}
     self._initial_cruise_speed = ListItem(
@@ -150,7 +158,9 @@ class TogglesLayout(Widget):
     if ui_state.sm.updated["selfdriveState"]:
       personality = PERSONALITY_TO_INT[ui_state.sm["selfdriveState"].personality]
       if personality != ui_state.personality and ui_state.started:
-        self._long_personality_setting.action_item.set_selected_button(personality)
+        # BluePilot: the button for the enum value (#572)
+        self._long_personality_setting.action_item.set_selected_button(self._settings_index(personality))
+        # End BluePilot
       ui_state.personality = personality
 
   def show_event(self):
@@ -187,4 +197,12 @@ class TogglesLayout(Widget):
       self._params.put_bool("OnroadCycleRequested", True, block=True)
 
   def _set_longitudinal_personality(self, button_index: int):
-    self._params.put("LongitudinalPersonality", button_index, block=True)
+    # BluePilot: buttons are in gap order, not enum order (#572)
+    self._params.put("LongitudinalPersonality", SETTINGS_ORDER[button_index], block=True)
+    # End BluePilot
+
+  # BluePilot: the button for an enum value (#572)
+  @staticmethod
+  def _settings_index(personality) -> int:
+    return SETTINGS_ORDER.index(personality) if personality in SETTINGS_ORDER else SETTINGS_ORDER.index(1)  # standard
+  # End BluePilot

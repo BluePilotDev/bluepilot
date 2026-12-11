@@ -1,12 +1,12 @@
+import threading
 from collections.abc import Callable
 
 from openpilot.selfdrive.ui.bp.lib.bp_icon import bp_icon, bp_list_icon, list_icon
-from openpilot.common.bluepilot import is_private_build
 from openpilot.common.params import Params
 from openpilot.common.params import UnknownKeyName
 from openpilot.common.swaglog import cloudlog
 from openpilot.system.ui.widgets import Widget, DialogResult
-from openpilot.system.ui.widgets.confirm_dialog import ConfirmDialog
+from openpilot.system.ui.widgets.confirm_dialog import ConfirmDialog, alert_dialog
 from openpilot.system.ui.widgets.list_view import toggle_item, multiple_button_item, button_item, text_item, ButtonAction, ListItem
 from openpilot.system.ui.widgets.option_dialog import MultiOptionDialog
 from openpilot.system.ui.lib.application import gui_app
@@ -31,7 +31,8 @@ from openpilot.selfdrive.ui.bp.lib.dm_icon_style import (
 )
 from openpilot.selfdrive.ui.bp.lib.custom_sound import get_custom_sound_selection
 from opendbc.bluepilot_lateral.classic.lateral_curv_ext import PrimaryLateralControl
-from openpilot.bluepilot.selfdrive.car.ford_lateral_support import SUPPORT_PARAM, restart_notice, support_row, tuning_grayed
+from openpilot.bluepilot.selfdrive.car.ford_lateral_support import OFFROAD_ONLY_REASON, SUPPORT_PARAM, restart_notice, \
+  setting_description, support_row, tuning_grayed
 from openpilot.selfdrive.ui.bp.lib.model_path_color_bp import PARAM_KEY as MODEL_PATH_COLOR_PARAM, model_path_color_label
 from openpilot.selfdrive.ui.bp.widgets.model_path_color_dialog_bp import ModelPathColorDialogBP
 from openpilot.selfdrive.ui.bp.lib.blendful import blendful_running
@@ -39,6 +40,18 @@ from openpilot.selfdrive.ui.bp.lib.vehicle_support import battery_supported, clu
 from openpilot.selfdrive.ui.bp.onroad.augmented_road_view_bp import GaugeStyle
 from openpilot.selfdrive.ui.bp.onroad.rendered_world import DRIVING_SCENE_RENDERED, DRIVING_SCENES_DRAWN, migrate_scenic_scene
 from openpilot.bluepilot.system.car_gps_bp import car_gps_supported
+from openpilot.bluepilot.system.fw_status import report as fw_status_report
+
+
+def _saved_choice(params, key, enum_cls):
+  """A saved setting as its enum member: a number this build doesn't offer gives the declared default, else the first
+  member (#565)."""
+  for value in (params.get(key, return_default=True), params.get_default_value(key)):
+    try:
+      return enum_cls(value)
+    except ValueError:
+      pass
+  return next(iter(enum_cls))
 
 
 class BluePilotLayout(Widget):
@@ -165,17 +178,15 @@ class BluePilotLayout(Widget):
     )
 
     # Ford steering-angle curvature measurement (bad-yaw-sensor workaround). Init-time:
-    # card reads it once at car init and mirrors it into the panda safety firmware, so a
-    # flip only takes effect after the next restart (safe to toggle any time).
+    # card reads it once at car init and mirrors it into the panda safety firmware: changed offroad only, and
+    # applies at the next start. The text is the lateral library's
     self._steer_angle_curvature = toggle_item(
       lambda: tr("Use Pinion Yaw Sensor"),
-      lambda: tr('Measures how the car is turning from the steering pinion angle sensor instead of a faulty RCM yaw sensor ' +
-                 '(symptoms: "Turn Exceeds Steering Limit" warnings, weak curve tracking, "Service AdvanceTrac"). ' +
-                 'Check with tools/ford_yaw_health_check.py. Applies the next time the car starts. Not available on the Edge.'),
+      lambda: self._offroad_only_description("FordPrefSteerAngleCurvature"),
       initial_state=self._safe_get_bool(self._params, "FordPrefSteerAngleCurvature"),
       callback=lambda state: self._toggle_callback(state, "FordPrefSteerAngleCurvature"),
       icon=bp_list_icon("yaw"),
-      enabled=self._pinion_yaw_sensor_supported,
+      enabled=lambda: self._pinion_yaw_sensor_supported() and ui_state.is_offroad(),
     )
 
     # Car GPS fallback: read every few seconds by ubloxd/qcomgpsd, so it applies without a restart
@@ -514,7 +525,7 @@ class BluePilotLayout(Widget):
     )
 
     # Hybrid gauge style: Flat (horizontal bar + container) vs Arched (arch above torque bar)
-    gauge_style_idx = GaugeStyle(self._params.get("FordPrefGaugeStyle", return_default=True) or 0)
+    gauge_style_idx = _saved_choice(self._params, "FordPrefGaugeStyle", GaugeStyle)
     self._hybrid_gauge_style_btn = multiple_button_item(
       lambda: tr("Hybrid Gauge Style"),
       self._vehicle_note("power_flow", lambda: tr("Flat: horizontal bar in shared container. Arched: arch above torque bar " +
@@ -698,7 +709,7 @@ class BluePilotLayout(Widget):
 
     # Lane line feedback trim — toggle + tuning floats
     # Primary lateral actuator: curvature-primary (historical) vs angle-primary (experimental)
-    primary_lat_idx = PrimaryLateralControl(self._params.get("FordPrefLateralControl", return_default=True) or 0)
+    primary_lat_idx = _saved_choice(self._params, "FordPrefLateralControl", PrimaryLateralControl)
     self._primary_lateral_control_btn = multiple_button_item(
       lambda: tr("Primary Control Variable"),
       lambda: tr("Curvature matches the existing strategy. Angle uses path_angle as the main actuator (in development)."),
@@ -787,22 +798,24 @@ class BluePilotLayout(Widget):
 
     # BluePilot: Database Tuning, firmware control in the code (bluepilot_lateral params/manifest.py FordPrefFirmwareLateral),
     # off by default. Read at car start; with it on and the module in the database, BluePilot's lateral tuning below is not
-    # used (grayed out). Listed on a private build only (common/bluepilot.py is_private_build)
+    # used (grayed out). Alpha: the name is the library's
     self._firmware_lateral = toggle_item(
-      lambda: tr("Database Tuning"),
+      lambda: tr("Database Tuning (Alpha)"),
       lambda: self._firmware_lateral_description(),
       initial_state=self._safe_get_bool(self._params, "FordPrefFirmwareLateral"),
       callback=lambda state: self._toggle_callback(state, "FordPrefFirmwareLateral"),
-      icon=bp_list_icon("database")
+      icon=bp_list_icon("database"),
+      enabled=ui_state.is_offroad,  # read at car start: changed offroad only
     )
 
     # Disable BP lateral control toggle
     self._disable_BP_lat = toggle_item(
       lambda: tr("Disable BP Lateral Control"),
-      lambda: tr("Steer with openpilot's stock Ford command instead of BluePilot's. Applies the next time the car starts."),
+      lambda: self._offroad_only_description("disable_BP_lat_UI"),
       initial_state=self._safe_get_bool(self._params, "disable_BP_lat_UI"),
       callback=lambda state: self._toggle_callback(state, "disable_BP_lat_UI"),
-      icon=bp_list_icon("wheel_off")
+      icon=bp_list_icon("wheel_off"),
+      enabled=ui_state.is_offroad,  # read at car start: changed offroad only
     )
 
     # Bypass BP longitudinal control toggle (use stock long logic)
@@ -851,6 +864,22 @@ class BluePilotLayout(Widget):
       callback=self._clear_model_cache
     )
     self._clear_model_cache_btn.set_icon(bp_list_icon("clear_model"))
+
+    # Report Firmware Status: the steering module's part numbers to the BluePilot developers (fw_status/report.py).
+    # Shown for Fords only (_update_toggles); the send runs on its own thread and its outcome opens a dialog.
+    self._fw_report_thread: threading.Thread | None = None
+    self._fw_report_result: tuple[bool, str] | None = None
+    self._fw_report_action = ButtonAction(lambda: tr("REPORT"), enabled=lambda: self._fw_report_thread is None)
+    self._fw_report_action.set_value(lambda: tr("Sending...") if self._fw_report_thread is not None else "")
+    self._fw_report_btn = ListItem(
+      lambda: tr("Report Firmware Status"),
+      description=lambda: tr("Sends this car's steering module part numbers, the other modules' software numbers, the " +
+                             "fingerprint, the first 12 characters of the VIN and this device's dongle ID to the BluePilot " +
+                             "developers, to check them against BluePilot's firmware tuning tables. The car must have been " +
+                             "turned on since this device started."),
+      action_item=self._fw_report_action,
+      callback=self._report_fw_status
+    )
 
     # BluePilot: reset menu layout — collapses all sections, fixing overlap glitch without reboot.
     self._reset_menu_btn = button_item(
@@ -908,7 +937,7 @@ class BluePilotLayout(Widget):
     # lane-change items, then the two nested sub-sections (always visible, grayed by mode above).
     lateral_items = [
       self._lateral_support_item,
-      *([self._firmware_lateral] if is_private_build() else []),
+      self._firmware_lateral,
       self._disable_BP_lat,
       self._primary_lateral_control_btn,
       self._disable_lane_change_under_speed,
@@ -931,6 +960,7 @@ class BluePilotLayout(Widget):
       self._steer_angle_curvature,
       self._car_gps,
       self._vbatt_pause_charging,
+      self._fw_report_btn,
     ])
     self._vehicle_header = vehicle_section[0]
 
@@ -1123,6 +1153,8 @@ class BluePilotLayout(Widget):
     """Update toggle states from params. just_toggled: {param: value} for params we just wrote (avoids refresh race)."""
     ui_state.update_params()
     fresh = just_toggled or {}
+    # Report Firmware Status: Fords only (the car last fingerprinted)
+    self._vehicle_header.set_item_visible(self._fw_report_btn, ui_state.CP is not None and str(ui_state.CP.brand) == "ford")
 
     self._unsupported = {kind for kind, supported in (("battery", battery_supported(ui_state.CP)),
                                                       ("power_flow", power_flow_supported(ui_state.CP)),
@@ -1173,9 +1205,9 @@ class BluePilotLayout(Widget):
       gauge_size = 1
     gauge_size = min(gauge_size, 2)  # Clamp old 3-tier values
     self._hybrid_gauge_size_btn.action_item.set_selected_button(gauge_size - 1)
-    style_idx = GaugeStyle(ui_state.params.get("FordPrefGaugeStyle", return_default=True) or 0)
+    style_idx = _saved_choice(ui_state.params, "FordPrefGaugeStyle", GaugeStyle)
     self._hybrid_gauge_style_btn.action_item.set_selected_button(style_idx)
-    plat_idx = PrimaryLateralControl(ui_state.params.get("FordPrefLateralControl", return_default=True) or 0)
+    plat_idx = _saved_choice(ui_state.params, "FordPrefLateralControl", PrimaryLateralControl)
     self._primary_lateral_control_btn.action_item.set_selected_button(plat_idx)
     custom_prof = fresh["custom_profile_curv"] if "custom_profile_curv" in fresh else self._safe_get_bool(ui_state.params, "custom_profile_curv")
     lane_pos = (fresh["enable_lane_positioning_curv"] if "enable_lane_positioning_curv" in fresh
@@ -1188,11 +1220,11 @@ class BluePilotLayout(Widget):
     is_angle = tuning and (plat_idx == PrimaryLateralControl.angle)
     is_curv = tuning and not is_angle
     self._primary_lateral_control_btn.action_item.set_enabled(tuning)
-    self._steer_angle_curvature.action_item.set_enabled(tuning and self._pinion_yaw_sensor_supported())
+    self._steer_angle_curvature.action_item.set_enabled(
+      lambda: tuning and self._pinion_yaw_sensor_supported() and ui_state.is_offroad())
     support = self._safe_get(ui_state.params, SUPPORT_PARAM)
     self._lateral_support = support_row(support)
-    database_tuning = is_private_build() and fresh.get("FordPrefFirmwareLateral",
-                                                      self._safe_get_bool(ui_state.params, "FordPrefFirmwareLateral"))
+    database_tuning = fresh.get("FordPrefFirmwareLateral", self._safe_get_bool(ui_state.params, "FordPrefFirmwareLateral"))
     self._steering_db_card.set_visible(database_tuning)
     if database_tuning:
       self._steering_db_card.set_view(steering_database.view(support, True), ui_state.is_metric)
@@ -1346,15 +1378,17 @@ class BluePilotLayout(Widget):
     """BluePilot's lateral tuning is grayed out: "Database Tuning" on and firmware control steered this car at
     its last start (ford_lateral_support.tuning_grayed); fresh: a value just written, ahead of the params."""
     if "FordPrefFirmwareLateral" in fresh:
-      return (is_private_build() and bool(fresh["FordPrefFirmwareLateral"]) and
-              self._safe_get_bool(ui_state.params, "FordLateralFirmwareActive"))
+      return bool(fresh["FordPrefFirmwareLateral"]) and self._safe_get_bool(ui_state.params, "FordLateralFirmwareActive")
     return tuning_grayed(ui_state.params)
 
+  def _offroad_only_description(self, key: str) -> str:
+    """The lateral library's text for a setting read at car start (who steers, the pinion source); onroad, first why
+    it is locked."""
+    text = tr(setting_description(key))
+    return text if ui_state.is_offroad() else f"<b>{tr(OFFROAD_ONLY_REASON)}</b><br><br>{text}"
+
   def _firmware_lateral_description(self) -> str:
-    text = tr("Experimental. At each start, read the steering module's software and, when it is in BluePilot's database, " +
-              "steer with the tuning the database holds for that module. BluePilot's lateral tuning is then not used. " +
-              "Off, or when the module doesn't answer or isn't in the database: BluePilot's lateral with its tuning. " +
-              "Applies the next time the car starts.")
+    text = self._offroad_only_description("FordPrefFirmwareLateral")
     if tuning_grayed(ui_state.params):
       return f"<b>{tr('Database Tuning steered this car at its last start: the lateral tuning is not used.')}</b><br><br>{text}"
     if self._safe_get_bool(ui_state.params, "FordPrefFirmwareLateral"):
@@ -1515,7 +1549,42 @@ class BluePilotLayout(Widget):
       pass
     self._update_toggles()
 
+  def _report_fw_status(self):
+    """Report Firmware Status: confirm, then send on a thread; _render opens the outcome's dialog."""
+    if self._fw_report_thread is not None:
+      return
+
+    def run():
+      self._fw_report_result = fw_status_report.report_now()
+
+    def handle_confirm(result: DialogResult):
+      if result == DialogResult.CONFIRM and self._fw_report_thread is None:
+        self._fw_report_result = None
+        self._fw_report_thread = threading.Thread(target=run, name="bp_fw_status_report", daemon=True)
+        self._fw_report_thread.start()
+
+    dialog = ConfirmDialog(
+      tr("Send this car's firmware status to the BluePilot developers? It holds the steering module's part numbers, " +
+         "the other modules' software numbers, the fingerprint, the first 12 characters of the VIN (not the serial " +
+         "number) and this device's dongle ID."),
+      tr("Send"),
+      rich=True,  # the plain mode's 70 px text runs past the dialog and under the buttons with this much text
+      callback=handle_confirm,
+    )
+    gui_app.push_widget(dialog)
+
+  def _check_fw_report_done(self):
+    """On the UI thread: when the send has finished, show what happened."""
+    thread = self._fw_report_thread
+    if thread is None or thread.is_alive():
+      return
+    self._fw_report_thread = None
+    _, message = self._fw_report_result or (False, "Not sent. Press Report again later.")
+    self._fw_report_result = None
+    gui_app.push_widget(alert_dialog(tr(message)))
+
   def _render(self, rect):
+    self._check_fw_report_done()
     # Process WiFi manager callbacks
     self._wifi_manager.process_callbacks()
     self._scroller.render(rect)
