@@ -1571,6 +1571,7 @@ class BluePilotLayout(Widget):
          "the other modules' software numbers, the fingerprint, the first 12 characters of the VIN (not the serial " +
          "number) and this device's dongle ID."),
       tr("Send"),
+      rich=True,  # the plain mode's 70 px text runs past the dialog and under the buttons with this much text
       callback=handle_confirm,
     )
     gui_app.push_widget(dialog)
