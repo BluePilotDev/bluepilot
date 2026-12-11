@@ -40,6 +40,7 @@ openpilot/selfdrive/ui/mici/layouts/main.py                                     
 openpilot/selfdrive/ui/mici/layouts/settings/device/prime.py                           # pairing on the selected connect backend
 openpilot/selfdrive/ui/mici/layouts/settings/driving.py                                # five driving personalities, closest first (#572)
 openpilot/selfdrive/ui/mici/onroad/long_indicator.py                                   # three arcs for five personalities (#572)
+openpilot/selfdrive/ui/mici/widgets/button.py                                          # a saved option this build doesn't offer shows the default, not a UI crash (#565); goes when upstream has the fix
 openpilot/selfdrive/ui/sunnypilot/layouts/settings/settings.py                         # BluePilot, Big Model and portal settings panels
 openpilot/selfdrive/ui/sunnypilot/layouts/settings/vehicle/__init__.py                 # BluePilot platform selector
 openpilot/selfdrive/ui/sunnypilot/mici/layouts/settings.py                             # BluePilot settings button; Models panel shared with the Driving Models page, BluePilot's with Camera Offset (comma four)
