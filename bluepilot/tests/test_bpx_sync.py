@@ -688,7 +688,9 @@ class TestPrepareJobBranch(SyncRepo):
     # the conflict issue tells a maintainer to push the resolved merge to the job branch; no PR is open yet
     self.r.branch("refused", self.target)
     stale = self.r.commit("hand fix on the refused sync PR", {"shared.py": "a = 1\nc = 3\n"})
-    self.r.git.ok("merge", "--no-ff", "--no-commit", self.t)
+    # conflicts, so it exits 1; the test's identity is needed (a runner without one stops before merging)
+    subprocess.run(["git", "merge", "--no-ff", "--no-commit", self.t], cwd=self.r.path, capture_output=True, env={**os.environ, **GIT_ENV})
+    self.assertTrue(self.r.git.ok("rev-parse", "-q", "--verify", "MERGE_HEAD"))
     (self.r.path / "shared.py").write_text("a = 1\nb = 2\nc = 3\n")
     self.r.run("add", "shared.py")
     self.r.run("update-index", "--cacheinfo", f"160000,{Q},opendbc_repo")
