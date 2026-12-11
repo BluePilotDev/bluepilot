@@ -29,6 +29,7 @@ openpilot/selfdrive/controls/plannerd.py                                        
 openpilot/selfdrive/modeld/modeld.py                                                   # JetLink: the big model on a USB host
 openpilot/selfdrive/selfdrived/alerts_offroad.json                                     # JetLink's offroad alert; the Ford lateral support notice
 openpilot/selfdrive/selfdrived/selfdrived.py                                           # commIssue debounce; the Ford steering module's limit raises steerSaturated
+openpilot/selfdrive/test/process_replay/test_processes.py                              # a replay difference fails the step, not only an error
 openpilot/selfdrive/ui/layouts/main.py                                                 # BluePilot sidebar (debug, network, BluePilot settings buttons), home, onroad view, debug panel; Driving Models card opens Models
 openpilot/selfdrive/ui/mici/layouts/main.py                                            # BluePilot home and onroad view; Driving Models page right of home while a big model is in play (comma four)
 openpilot/selfdrive/ui/mici/layouts/settings/device/prime.py                           # pairing on the selected connect backend
