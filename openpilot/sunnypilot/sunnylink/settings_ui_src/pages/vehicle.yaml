@@ -508,13 +508,6 @@ sections:
     title: '[Visuals] Show MADS Beam'
     description: 'In MADS (steering only), draw a colored beam behind the confidence ball. Off: the ball itself takes the
       MADS color, as in sunnypilot.'
-  - key: BPShowBlendfulReadout
-    widget: toggle
-    title: '[Visuals] Show Blendful Readout (comma four)'
-    description: 'The box at the top center of the driving view while Blendful steers: how far it shifts the path, in cm,
-      at the look-ahead point. Display only: Blendful keeps steering while it''s on in Models.'
-    visibility:
-    - $ref: '#/macros/mici_only'
   - key: BPAnimateSteeringWheel
     widget: toggle
     title: '[Visuals] Animate Steering Wheel'

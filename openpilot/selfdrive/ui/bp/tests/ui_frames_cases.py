@@ -131,11 +131,6 @@ def onroad_cases(family: str, theme_packs: list[str]) -> list[tuple[str, dict, d
     # Show Confidence Ball off: no ball and no MADS beam in the side panel (the road view takes the strip)
     cases.append(("no confidence ball, MADS", {"BPShowConfidenceBall": False}, {"engaged": False, "mads": True},
                   hud + ["!ConfidenceBallBP.draw_mads_beam"]))
-    # Blendful's readout box (top center): drawn by default, not with Show Blendful Readout off; the line stays
-    cases += [
-      ("blendful readout", {}, {}, model + hud + ["BlendfulRenderer._draw_readout"]),
-      ("blendful readout off", {"BPShowBlendfulReadout": False}, {}, model + hud + ["!BlendfulRenderer._draw_readout"]),
-    ]
     renders = {1: "_render_lead_speed", 2: "_render_current_speed", 3: "_render_lead_dist", 4: "_render_lead_time"}
     for value, method in renders.items():
       cases.append((f"complication {value}", {"mici_complication": value}, {}, model + hud + [f"MiciComplication.{method}"]))
