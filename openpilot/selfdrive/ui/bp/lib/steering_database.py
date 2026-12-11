@@ -26,7 +26,8 @@ DONE, FAIL, WAIT, TODO = 'done', 'fail', 'wait', 'todo'
 GOOD, INFO, WARN, BAD, IDLE = 'good', 'info', 'warn', 'bad', 'idle'
 STEP_TONES = {DONE: GOOD, FAIL: BAD, WAIT: WARN, TODO: IDLE}
 
-EVIDENCE = {'executed': "Emulator", 'read': "Code read", 'unread': "Not read"}
+# what a row's numbers rest on (the library's core/strategy.py StrategyRow.evidence)
+EVIDENCE = {'confirmed': "Confirmed", 'read': "Calibration", 'unread': "Not read"}
 # the speed the chart runs to, km/h (100 mph): the modules' limits all hold to here or fall within it
 CHART_MAX_KPH = 160.
 
@@ -158,7 +159,7 @@ def _tiles(row: StrategyRow | None) -> tuple[Tile, ...]:
     Tile("Path angle", "On" if row.path_angle else "Off", GOOD if row.path_angle else IDLE),
     Tile("Quick engage", "Yes" if row.takes_frame_at_once else "No", GOOD if row.takes_frame_at_once else IDLE),
     Tile("Peak limit", peak, INFO if limit is not None else IDLE),
-    Tile("Evidence", evidence, GOOD if row.evidence == 'executed' else IDLE),
+    Tile("Evidence", evidence, GOOD if row.evidence == 'confirmed' else IDLE),
   )
 
 

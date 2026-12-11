@@ -43,6 +43,14 @@ class TestSteeringDatabaseView(unittest.TestCase):
     self.assertEqual(len(v.tiles), 4)
     self.assertEqual(v.tiles[2].value, f"{max(row.lat_accel_limit.lat_accel) / sdb.GRAVITY:.2f} g")
 
+  def test_evidence_is_named_for_every_row(self):
+    # the library's words (core/strategy.py StrategyRow.evidence): a row confirmed against the module shows as proven
+    for row in STRATEGY_TABLE:
+      with self.subTest(row=row.vehicle):
+        tile = sdb.view(record(row), True).tiles[3]
+        expected = {'confirmed': ("Confirmed", sdb.GOOD), 'read': ("Calibration", sdb.IDLE), 'unread': ("Not read", sdb.IDLE)}
+        self.assertEqual((tile.value, tile.tone), expected[row.evidence])
+
   def test_no_limit_means_no_chart(self):
     v = sdb.view(record(first_row(SupportLevel.full, limit=False)), True)
     self.assertIsNone(v.module_limit)
