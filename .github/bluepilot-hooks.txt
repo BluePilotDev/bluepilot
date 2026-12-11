@@ -15,24 +15,31 @@ launch_chffrplus.sh                                                             
 launch_env.sh                                                                          # connect backend (comma / Konik / offline)
 opendbc_repo                                                                           # points at ford-op/opendbc bp-full (BluePilot's Ford car code), not bp-opendbc
 openpilot/cereal/custom.capnp                                                          # controllerStateBP, carStateBP, mapAheadBP and BluePilot's other structs
-openpilot/cereal/log.capnp                                                             # controllerStateBP, carStateBP in customReserved13/14
+openpilot/cereal/log.capnp                                                             # controllerStateBP, carStateBP in customReserved13/14; YOLO and Texas personalities (#572)
 openpilot/cereal/messaging/tests/test_messaging.py                                     # test forks its subprocess, so it runs on macOS
 openpilot/cereal/services.py                                                           # controllerStateBP, carStateBP services
 openpilot/common/hardware/comma/hardware.py                                            # no core frequency cap; lifts the boot cap out of power save (thermal framework throttles)
 openpilot/common/params_keys.h                                                         # BluePilot params
 openpilot/selfdrive/car/card.py                                                        # publishes controllerStateBP / carStateBP; crash reporting
 openpilot/selfdrive/car/cruise.py                                                      # ICBM target follows the Ford cluster set speed (#232)
-openpilot/selfdrive/controls/controlsd.py                                              # the Ford lateral accel cap on the plan
+openpilot/selfdrive/controls/controlsd.py                                              # the Ford lateral accel cap on the plan; gap bars for five personalities (#572)
+openpilot/selfdrive/controls/lib/accel_boost.py                                        # YOLO and Texas take aggressive's accel boost (#572)
 openpilot/selfdrive/controls/lib/desire_helper.py                                      # blinker lane change pause
 openpilot/selfdrive/controls/lib/drive_helpers.py                                      # clip_curvature takes the steering's lateral accel limit
+openpilot/selfdrive/controls/lib/longitudinal_mpc_lib/long_mpc.py                      # YOLO and Texas following times and jerk factor (#572)
 openpilot/selfdrive/controls/plannerd.py                                               # subscribes to controllerStateBP for the curve speed's lateral accel limit
+openpilot/selfdrive/controls/tests/test_following_distance.py                          # also runs YOLO and Texas (#572)
 openpilot/selfdrive/modeld/modeld.py                                                   # JetLink: the big model on a USB host
 openpilot/selfdrive/selfdrived/alerts_offroad.json                                     # JetLink's offroad alert; the Ford lateral support notice
-openpilot/selfdrive/selfdrived/selfdrived.py                                           # commIssue debounce; the Ford steering module's limit raises steerSaturated
+openpilot/selfdrive/selfdrived/events.py                                               # personality alert shows YOLO in capitals (#572)
+openpilot/selfdrive/selfdrived/selfdrived.py                                           # commIssue debounce; the Ford steering module's limit raises steerSaturated; distance button cycles five personalities (#572)
 openpilot/selfdrive/test/process_replay/test_processes.py                              # a replay difference fails the step, not only an error
 openpilot/selfdrive/ui/layouts/main.py                                                 # BluePilot sidebar (debug, network, BluePilot settings buttons), home, onroad view, debug panel; Driving Models card opens Models
+openpilot/selfdrive/ui/layouts/settings/toggles.py                                     # five driving personalities, closest first (#572)
 openpilot/selfdrive/ui/mici/layouts/main.py                                            # BluePilot home and onroad view; Driving Models page right of home while a big model is in play (comma four)
 openpilot/selfdrive/ui/mici/layouts/settings/device/prime.py                           # pairing on the selected connect backend
+openpilot/selfdrive/ui/mici/layouts/settings/driving.py                                # five driving personalities, closest first (#572)
+openpilot/selfdrive/ui/mici/onroad/long_indicator.py                                   # three arcs for five personalities (#572)
 openpilot/selfdrive/ui/mici/widgets/button.py                                          # a saved option this build doesn't offer shows the default, not a UI crash (#565); goes when upstream has the fix
 openpilot/selfdrive/ui/sunnypilot/layouts/settings/settings.py                         # BluePilot, Big Model and portal settings panels
 openpilot/selfdrive/ui/sunnypilot/layouts/settings/vehicle/__init__.py                 # BluePilot platform selector
@@ -58,9 +65,11 @@ openpilot/sunnypilot/sunnylink/capabilities.py                                  
 openpilot/sunnypilot/sunnylink/docs/README.md                                          # platform capability
 openpilot/sunnypilot/sunnylink/settings_ui.json                                        # compiled from the settings_ui_src changes below
 openpilot/sunnypilot/sunnylink/settings_ui_src/_macros.yaml                            # comma-four-only and Edge MK2 rules
+openpilot/sunnypilot/sunnylink/settings_ui_src/pages/cruise.yaml                       # YOLO and Texas driving personalities (#572)
 openpilot/sunnypilot/sunnylink/settings_ui_src/pages/vehicle.yaml                      # BluePilot's Ford settings
 openpilot/sunnypilot/sunnylink/tests/test_ford_settings.py                             # Ford lateral: sunnylink's Ford section against the manifest (Database Tuning, grayed tuning)
 openpilot/sunnypilot/sunnylink/tests/test_settings_changes.py                          # tests for BluePilot's Ford settings page
+openpilot/sunnypilot/sunnylink/tests/test_settings_schema.py                           # driving personality has five options (#572)
 openpilot/sunnypilot/sunnylink/tools/generate_settings_schema.py                       # the device's own theme list in the schema sunnylink gets
 openpilot/sunnypilot/system/params_migration.py                                        # BluePilot lateral param renames
 openpilot/system/athena/athenad.py                                                     # keeps vehicle RPCs working with an unreadable cache

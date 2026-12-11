@@ -42,7 +42,7 @@ class TestMiciMultiOptionSetting(_UICase):
     return BigMultiParamToggle("driving personality", "LongitudinalPersonality", PERSONALITIES)
 
   def test_driving_page_starts_with_a_too_high_personality_and_shows_standard(self):
-    Params().put("LongitudinalPersonality", 4, block=True)
+    Params().put("LongitudinalPersonality", 9, block=True)  # past texas (4), the highest this build offers (#572)
     from openpilot.selfdrive.ui.mici.layouts.settings.driving import DrivingLayoutMici
     self.assertEqual(DrivingLayoutMici()._personality_toggle.value, "standard")
 
