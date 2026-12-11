@@ -158,7 +158,9 @@ class TogglesLayout(Widget):
     if ui_state.sm.updated["selfdriveState"]:
       personality = PERSONALITY_TO_INT[ui_state.sm["selfdriveState"].personality]
       if personality != ui_state.personality and ui_state.started:
-        self._long_personality_setting.action_item.set_selected_button(self._settings_index(personality))  # BluePilot (#572)
+        # BluePilot: the button for the enum value (#572)
+        self._long_personality_setting.action_item.set_selected_button(self._settings_index(personality))
+        # End BluePilot
       ui_state.personality = personality
 
   def show_event(self):

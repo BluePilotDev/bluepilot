@@ -194,7 +194,9 @@ def longitudinal_maneuver_alert(CP: car.CarParams, CS: car.CarState, sm: messagi
 
 
 def personality_changed_alert(CP: car.CarParams, CS: car.CarState, sm: messaging.SubMaster, metric: bool, soft_disable_time: int, personality) -> Alert:
-  personality = "YOLO" if str(personality) == "yolo" else str(personality).title()  # BluePilot: YOLO in capitals (#572)
+  # BluePilot: YOLO in capitals (#572)
+  personality = "YOLO" if str(personality) == "yolo" else str(personality).title()
+  # End BluePilot
   return NormalPermanentAlert(f"Driving Personality: {personality}", duration=1.5)
 
 

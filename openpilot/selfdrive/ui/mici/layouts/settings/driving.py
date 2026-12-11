@@ -68,7 +68,9 @@ class DrivingLayoutMici(NavScroller):
     if ui_state.sm.updated["selfdriveState"]:
       personality = PERSONALITY_TO_INT[ui_state.sm["selfdriveState"].personality]
       if personality != ui_state.personality and ui_state.started:
-        self._personality_toggle.set_value(self._personality_name(personality))  # BluePilot (#572)
+        # BluePilot: the option for the enum value (#572)
+        self._personality_toggle.set_value(self._personality_name(personality))
+        # End BluePilot
       ui_state.personality = personality
 
   def show_event(self):
