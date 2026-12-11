@@ -591,8 +591,16 @@
               "key": "LongitudinalPersonality",
               "widget": "multiple_button",
               "title": "Driving Personality",
-              "description": "Standard is recommended. In aggressive mode, sunnypilot will follow lead cars closer and be more aggressive with the gas and brake. In relaxed mode sunnypilot will stay further away from lead cars. On supported cars, you can cycle through these personalities with your steering wheel distance button.",
+              "description": "Standard is recommended. In aggressive mode, sunnypilot will follow lead cars closer and be more aggressive with the gas and brake. In relaxed mode sunnypilot will stay further away from lead cars. YOLO (1.0 s) and Texas (0.75 s) follow closer still. On supported cars, you can cycle through these personalities with your steering wheel distance button.",
               "options": [
+                {
+                  "value": 4,
+                  "label": "Texas"
+                },
+                {
+                  "value": 3,
+                  "label": "YOLO"
+                },
                 {
                   "value": 0,
                   "label": "Aggressive"
@@ -2202,7 +2210,7 @@
           "widget": "toggle",
           "needs_onroad_cycle": true,
           "title": "[Lateral Tuning] Disable BP Lateral Control",
-          "description": "Steer with openpilot's stock Ford command instead of BluePilot's. Applies within a few seconds, once openpilot restarts (from sunnylink: at the next start). Can't be changed while engaged.",
+          "description": "Steer with openpilot's stock Ford command instead of BluePilot's. Offroad only: change it before the car is started. It applies at the next start.",
           "enablement": [
             {
               "type": "offroad_only"
@@ -2213,15 +2221,8 @@
           "key": "FordPrefFirmwareLateral",
           "widget": "toggle",
           "needs_onroad_cycle": true,
-          "title": "[Lateral Tuning] Database Tuning",
-          "description": "Experimental. At each start, read the steering module's software and, when it is in BluePilot's database, steer with the tuning the database holds for that module. The BluePilot lateral tuning below is then not used. Off, or when the module doesn't answer or isn't in the database: BluePilot's lateral with its tuning. Applies within a few seconds, once openpilot restarts (from sunnylink: at the next start). Can't be changed while engaged.",
-          "visibility": [
-            {
-              "type": "capability",
-              "field": "bp_private_build",
-              "equals": true
-            }
-          ],
+          "title": "[Lateral Tuning] Database Tuning (Alpha)",
+          "description": "Alpha. At each start, read the steering module's software and, when it is in BluePilot's database, steer with the tuning the database holds for that module. The BluePilot lateral tuning below is then not used. Off, or when the module doesn't answer or isn't in the database: BluePilot's lateral with its tuning. Offroad only: change it before the car is started. It applies at the next start.",
           "enablement": [
             {
               "type": "offroad_only"

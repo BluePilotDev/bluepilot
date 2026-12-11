@@ -39,6 +39,7 @@ from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.lib.application import gui_app, FontWeight
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.widgets import Widget
+from openpilot.bluepilot.selfdrive.controls.personality_bp import lead_distance_bars  # three arcs for five personalities (#572)
 
 # the bar's full scale: half the larger of panda's two Ford accel limits (the whole range hardly moved it)
 ACCEL_FULL_SCALE = max(abs(CarControllerParams.ACCEL_MAX), abs(CarControllerParams.ACCEL_MIN)) / 2
@@ -293,7 +294,7 @@ class DashboardMici(Widget):
     bottom = self._caption(cell, "FOLLOW")
     long_on = ui_state.has_longitudinal_control
     has_lead = sm.alive['longitudinalPlan'] and sm['longitudinalPlan'].hasLead
-    count = sm['selfdriveState'].personality.raw + 1 if long_on else 0
+    count = lead_distance_bars(sm['selfdriveState'].personality.raw, five_bars=False) if long_on else 0  # YOLO and Texas show one (#572)
 
     stack_h = self._car_txt.height + 6 + sum(t.height + 5 for t in self._distance_txt)
     y = cell.y + (bottom - cell.y - stack_h) / 2

@@ -4,6 +4,7 @@ from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.selfdrive.ui.mici.onroad.long_indicator import LongIndicator
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.lib.application import gui_app
+from openpilot.bluepilot.selfdrive.controls.personality_bp import lead_distance_bars  # three arcs for five personalities (#572)
 
 HIGHLIGHT_TIME = 2.5  # seconds
 COLUMN_CENTER = 46  # px from the camera view's left edge
@@ -80,7 +81,7 @@ class LongIndicatorBP(LongIndicator):
     overriding = any(e.name == log.OnroadEvent.EventName.gasPressedOverride for e in sm['onroadEvents'])
     blink = 0.35 / 0.9 if overriding and now % 0.375 > 0.1875 else 1.0
 
-    count = personality + 1
+    count = lead_distance_bars(personality, five_bars=False)  # YOLO and Texas share aggressive's one (#572)
     for i, ((white, green), y, (active_f, green_f)) in enumerate(zip(self._txt_distance, (122, 136, 152), self._distance_filters, strict=True)):
       active = active_f.update(float(i < count))
       green_alpha = green_f.update(float(highlight and i == count - 1))

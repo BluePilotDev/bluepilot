@@ -319,11 +319,6 @@ def reset_theme_caches() -> None:
 def main() -> None:
   results: dict = {}
   calls: collections.Counter = collections.Counter()
-  # Every frame is drawn as a public build, whichever repository this runs from; draw_steering_database draws its
-  # private one (common/bluepilot.py is_private_build)
-  from unittest import mock
-  from openpilot.common import bluepilot
-  mock.patch.object(bluepilot, "_private_checkout", return_value=False).start()
 
   with OpenpilotPrefix():
     from openpilot.selfdrive.ui.tests.diff.replay import setup_state
@@ -1683,16 +1678,11 @@ def steering_database_states() -> dict:
 
 def draw_steering_database(layout, draw, attempt) -> None:
   """The comma 3X's Steering Database card in each state, at the bottom of the BluePilot panel, scrolled to: it is
-  drawn, it fits on the screen whole, and it is gone with "Database Tuning" off, and off a private build."""
-  from unittest import mock
-  from openpilot.common import bluepilot
+  drawn, it fits on the screen whole, and it is gone with "Database Tuning" off."""
   from openpilot.common.params import Params
   from openpilot.selfdrive.ui.layouts.main import MainState, PanelType
 
   params = Params()
-  # main() runs every frame as a public build; Database Tuning runs only on a private one (common/bluepilot.py)
-  private = mock.patch.object(bluepilot, "_private_checkout", return_value=True)
-  private.start()
   saved = {k: params.get(k) for k in ("FordPrefFirmwareLateral", "FordLateralSupport")}
   page = layout._layouts[MainState.SETTINGS]._panels[PanelType["BLUEPILOT"]].instance
   card = page._steering_db_card
@@ -1735,18 +1725,7 @@ def draw_steering_database(layout, draw, attempt) -> None:
       bottom()
       assert not card.is_visible and not drawn, "the card is shown with Database Tuning off"
     attempt("settings/steering database, off", off)
-
-    def public():
-      with mock.patch.object(bluepilot, "_private_checkout", return_value=False):
-        params.put_bool("FordPrefFirmwareLateral", True, block=True)
-        layout.open_settings(PanelType["BLUEPILOT"])
-        page._update_toggles()
-        drawn.clear()
-        bottom()
-        assert not card.is_visible and not drawn, "the card is shown off a private build"
-    attempt("settings/steering database, public build", public)
   finally:
-    private.stop()
     card._render = real_render
     for k, v in saved.items():
       if v is None:

@@ -2,7 +2,6 @@ import threading
 from collections.abc import Callable
 
 from openpilot.selfdrive.ui.bp.lib.bp_icon import bp_icon, bp_list_icon, list_icon
-from openpilot.common.bluepilot import is_private_build
 from openpilot.common.params import Params
 from openpilot.common.params import UnknownKeyName
 from openpilot.common.swaglog import cloudlog
@@ -801,9 +800,9 @@ class BluePilotLayout(Widget):
 
     # BluePilot: Database Tuning, firmware control in the code (bluepilot_lateral params/manifest.py FordPrefFirmwareLateral),
     # off by default. Read at car start; with it on and the module in the database, BluePilot's lateral tuning below is not
-    # used (grayed out). Listed on a private build only (common/bluepilot.py is_private_build)
+    # used (grayed out). Alpha: the name is the library's
     self._firmware_lateral = toggle_item(
-      lambda: tr("Database Tuning"),
+      lambda: tr("Database Tuning (Alpha)"),
       lambda: self._firmware_lateral_description(),
       initial_state=self._safe_get_bool(self._params, "FordPrefFirmwareLateral"),
       callback=lambda state: self._toggle_callback(state, "FordPrefFirmwareLateral"),
@@ -940,7 +939,7 @@ class BluePilotLayout(Widget):
     # lane-change items, then the two nested sub-sections (always visible, grayed by mode above).
     lateral_items = [
       self._lateral_support_item,
-      *([self._firmware_lateral] if is_private_build() else []),
+      self._firmware_lateral,
       self._disable_BP_lat,
       self._primary_lateral_control_btn,
       self._disable_lane_change_under_speed,
@@ -1226,8 +1225,7 @@ class BluePilotLayout(Widget):
     self._steer_angle_curvature.action_item.set_enabled(tuning and self._pinion_yaw_sensor_supported())
     support = self._safe_get(ui_state.params, SUPPORT_PARAM)
     self._lateral_support = support_row(support)
-    database_tuning = is_private_build() and fresh.get("FordPrefFirmwareLateral",
-                                                      self._safe_get_bool(ui_state.params, "FordPrefFirmwareLateral"))
+    database_tuning = fresh.get("FordPrefFirmwareLateral", self._safe_get_bool(ui_state.params, "FordPrefFirmwareLateral"))
     self._steering_db_card.set_visible(database_tuning)
     if database_tuning:
       self._steering_db_card.set_view(steering_database.view(support, True), ui_state.is_metric)
@@ -1381,8 +1379,7 @@ class BluePilotLayout(Widget):
     """BluePilot's lateral tuning is grayed out: "Database Tuning" on and firmware control steered this car at
     its last start (ford_lateral_support.tuning_grayed); fresh: a value just written, ahead of the params."""
     if "FordPrefFirmwareLateral" in fresh:
-      return (is_private_build() and bool(fresh["FordPrefFirmwareLateral"]) and
-              self._safe_get_bool(ui_state.params, "FordLateralFirmwareActive"))
+      return bool(fresh["FordPrefFirmwareLateral"]) and self._safe_get_bool(ui_state.params, "FordLateralFirmwareActive")
     return tuning_grayed(ui_state.params)
 
   def _who_steers_description(self, key: str) -> str:

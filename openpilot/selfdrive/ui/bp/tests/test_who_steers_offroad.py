@@ -1,6 +1,6 @@
 """Database Tuning and Disable BP Lateral Control, the two settings that choose who steers, on the comma 3X and comma
-four lateral settings: changed only offroad (both are read at car start), and described with the lateral library's own
-text (params/manifest.py).
+four lateral settings, on any BluePilot build: listed, changed only offroad (both are read at car start), and named and
+described with the lateral library's own text (params/manifest.py).
 
 No window here: fonts and textures are stubbed, and a tap is fed through the widget's own event handling with drawing
 patched out (test_lanefull_toggles.py).
@@ -17,6 +17,7 @@ from opendbc.bluepilot_lateral.params.manifest import SETTINGS
 
 CHOOSERS = ("FordPrefFirmwareLateral", "disable_BP_lat_UI")
 MANIFEST = {s.key: s.description for s in SETTINGS}
+LABELS = {s.key: s.label for s in SETTINGS}
 
 
 class _Case(OpenpilotTestCase):
@@ -27,9 +28,7 @@ class _Case(OpenpilotTestCase):
                   mock.patch.object(gui_app, "texture", return_value=rl.Texture()),
                   mock.patch.object(ui_state, "params", Params()),
                   mock.patch.object(ui_state, "started", False),
-                  mock.patch("raylib_nb.get_time", return_value=0.0),
-                  # Database Tuning is listed on a private build only
-                  mock.patch("openpilot.common.bluepilot._private_checkout", return_value=True)):
+                  mock.patch("raylib_nb.get_time", return_value=0.0)):
       patch.start()
       self.addCleanup(patch.stop)
     for key in CHOOSERS:
@@ -39,12 +38,24 @@ class _Case(OpenpilotTestCase):
 class TestTiciWhoSteers(_Case):
   ATTRS = {"FordPrefFirmwareLateral": "_firmware_lateral", "disable_BP_lat_UI": "_disable_BP_lat"}
 
-  def _items(self, started: bool):
+  def _layout(self, started: bool):
     from openpilot.selfdrive.ui.bp.layouts.settings.bluepilot import BluePilotLayout
     self.ui_state.started = started
     layout = BluePilotLayout()
     layout.show_event()
+    return layout
+
+  def _items(self, started: bool):
+    layout = self._layout(started)
     return {key: getattr(layout, attr) for key, attr in self.ATTRS.items()}
+
+  def test_listed_and_named_with_the_manifest_label(self):
+    layout = self._layout(started=False)
+    for key, attr in self.ATTRS.items():
+      with self.subTest(key=key):
+        item = getattr(layout, attr)
+        self.assertTrue(item in layout._lateral_header._managed_items)
+        self.assertEqual(item.title, LABELS[key])
 
   def _tap(self, item):
     with mock.patch.object(item.action_item.toggle, "_render"):
@@ -75,12 +86,24 @@ class TestTiciWhoSteers(_Case):
 class TestMiciWhoSteers(_Case):
   ATTRS = {"FordPrefFirmwareLateral": "firmware_lateral", "disable_BP_lat_UI": "disable_BP_lat"}
 
-  def _items(self, started: bool):
+  def _layout(self, started: bool):
     from openpilot.selfdrive.ui.bp.mici.layouts.settings.lateral_mici import LateralLayoutMici
     self.ui_state.started = started
     layout = LateralLayoutMici()
     layout.show_event()
+    return layout
+
+  def _items(self, started: bool):
+    layout = self._layout(started)
     return {key: getattr(layout, attr) for key, attr in self.ATTRS.items()}
+
+  def test_listed_and_named_with_the_manifest_label(self):
+    layout = self._layout(started=False)
+    for key, attr in self.ATTRS.items():
+      with self.subTest(key=key):
+        item = getattr(layout, attr)
+        self.assertTrue(item in layout._scroller.items)
+        self.assertEqual(item.text, LABELS[key])
 
   def _tap(self, item):
     with mock.patch.object(item, "_render"):

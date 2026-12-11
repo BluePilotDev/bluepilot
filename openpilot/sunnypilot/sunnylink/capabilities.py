@@ -47,7 +47,6 @@ CAPABILITY_FIELDS = (
   "hyundai_alpha_long_available",
   "toyota_tss2",
   "custom_model_active",
-  "bp_private_build",  # BluePilot: a private build (common/bluepilot.py is_private_build)
 )
 
 CAPABILITY_LABELS: dict[str, str] = {
@@ -73,7 +72,6 @@ CAPABILITY_LABELS: dict[str, str] = {
   "hyundai_alpha_long_available": "Hyundai Alpha Longitudinal available",
   "toyota_tss2": "Toyota TSS2 platform",
   "custom_model_active": "Non-Default model selected",
-  "bp_private_build": "BluePilot private build",  # BluePilot
 }
 
 # Fields read from the car (CarParams*, CarPlatformBundle). Until a car is seen these stay at
@@ -173,11 +171,6 @@ def generate_capabilities(params: Params | None = None) -> dict:
 
   # runner the manager launches (process_config.is_tinygrad_model); with a chestnut the big slot decides
   caps["custom_model_active"] = params.get("ModelRunnerTypeCache") == custom.ModelManagerSP.Runner.tinygrad
-
-  # BluePilot: features still in private testing (Database Tuning) are listed on a private build only
-  from openpilot.common.bluepilot import is_private_build
-  caps["bp_private_build"] = is_private_build()
-  # End BluePilot
 
   bundle = params.get("CarPlatformBundle")
   bundle_brand = _bundle_field(bundle, "brand")
