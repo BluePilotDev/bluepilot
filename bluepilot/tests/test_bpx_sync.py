@@ -278,6 +278,12 @@ class TestIssueBody(unittest.TestCase):
       "git push origin bpx-sync/bp-7.1-dev",
     ])
 
+  def test_step_two_conflict_from_the_target_may_replace_a_refused_branch(self):
+    # the branch a closed sync PR left isn't in the new merge: a plain push would be refused as a non-fast-forward
+    commands = self.commands(self.body(step=2, fix="merge", start="bp-7.1-dev", files=["a.py"]))
+    self.assertEqual(commands[1], "git checkout -B bpx-sync/bp-7.1-dev origin/bp-7.1-dev")
+    self.assertEqual(commands[-1], "git push --force-with-lease origin bpx-sync/bp-7.1-dev")
+
   def test_step_two_target_conflict_merges_the_target_into_the_branch(self):
     self.assertEqual(self.commands(self.body(step=2, fix="merge-target", files=["a.py"])), [
       "git clone --filter=blob:none https://github.com/BluePilotDev/bluepilot.git && cd bluepilot",
@@ -637,6 +643,77 @@ class TestHandMergeClosesTheIssue(SyncRepo):
          mock.patch.object(bpx, "opendbc"), mock.patch.object(bpx, "ensure"), mock.patch.object(bpx, "pick_q", return_value=Q):
       self.assertEqual(bpx.prepare("main"), 0)
     self.assertEqual([c[:3] for c in gh.calls if c[:2] == ("issue", "close")], [("issue", "close", "31")])
+
+
+class TestPrepareJobBranch(SyncRepo):
+  """prepare builds on the job branch only while its sync PR is open; otherwise it starts from the target and replaces the
+  branch. Pushes go to a local stand-in for GitHub."""
+  def setUp(self):
+    super().setUp()
+    self.target = self.r.commit("hook list", {".github/bluepilot-hooks.txt": "hooked.py\n"})
+    self.origin = Repo(self)
+
+  def prepare(self, branch, pr="", closed=(), t=None):
+    """branch: the job branch's head on the remote (None: no branch); pr: the open sync PR's number ("" when none is open);
+    closed: the heads closed sync PRs from the branch were left at."""
+    t = t or self.t
+    if branch:
+      self.r.run("push", "-q", str(self.origin.path), f"{branch}:refs/heads/bpx-sync/main")
+    def prs(args):
+      return "\n".join(closed) if "closed" in args else pr
+    gh = FakeGh({("pr", "list"): prs, ("issue", "list"): "", ("pr", "create"): "https://github.com/o/r/pull/9"})
+    with tempfile.NamedTemporaryFile("r", suffix=".out") as out, mock.patch.object(bpx, "gh", gh), \
+         mock.patch.dict(os.environ, {"BP_TOKEN": "tok", "GITHUB_OUTPUT": out.name}), \
+         mock.patch.object(bpx, "Git", return_value=self.r.git), mock.patch.object(bpx, "mirror", return_value=(t, "a" * 40)), \
+         mock.patch.object(bpx, "remote_branch", side_effect=lambda git, name: {"main": self.target, "bpx-sync/main": branch}[name]), \
+         mock.patch.object(bpx, "push_url", return_value=str(self.origin.path)), \
+         mock.patch.object(bpx, "library_tags", return_value={}), mock.patch.object(bpx, "library_label", return_value="`lib`"), \
+         mock.patch.object(bpx, "opendbc"), mock.patch.object(bpx, "ensure"), mock.patch.object(bpx, "pick_q", return_value=Q):
+      self.gh = gh
+      return bpx.prepare("main")
+
+  def pushed(self):
+    return self.origin.run("rev-parse", "refs/heads/bpx-sync/main")
+
+  def test_a_refused_branch_is_not_built_on_and_is_replaced(self):
+    # a closed sync PR left its branch behind, with edits that conflict with the mirror; a maintainer synced by hand
+    self.r.branch("refused", self.target)
+    stale = self.r.commit("hand fix on the refused sync PR", {"shared.py": "a = 1\nc = 3\n"})
+    self.assertEqual(self.prepare(stale, closed=["9" * 40, stale]), 0)
+    self.assertEqual(self.calls("issue", "create"), [])
+    self.assertEqual(self.parents(self.pushed()), [self.target, self.t])
+    self.assertEqual(len(self.calls("pr", "create")), 1)
+
+  def test_a_hand_resolve_pushed_after_the_conflict_issue_is_built_on(self):
+    # the conflict issue tells a maintainer to push the resolved merge to the job branch; no PR is open yet
+    self.r.branch("refused", self.target)
+    stale = self.r.commit("hand fix on the refused sync PR", {"shared.py": "a = 1\nc = 3\n"})
+    # conflicts, so it exits 1; the test's identity is needed (a runner without one stops before merging)
+    subprocess.run(["git", "merge", "--no-ff", "--no-commit", self.t], cwd=self.r.path, capture_output=True, env={**os.environ, **GIT_ENV})
+    self.assertTrue(self.r.git.ok("rev-parse", "-q", "--verify", "MERGE_HEAD"))
+    (self.r.path / "shared.py").write_text("a = 1\nb = 2\nc = 3\n")
+    self.r.run("add", "shared.py")
+    self.r.run("update-index", "--cacheinfo", f"160000,{Q},opendbc_repo")
+    self.r.run("commit", "-q", "-m", "hand resolve")
+    resolved = self.r.run("rev-parse", "HEAD")
+    self.assertEqual(self.prepare(resolved, closed=[stale]), 0)
+    self.assertEqual(self.pushed(), resolved)
+    self.assertEqual(len(self.calls("pr", "create")), 1)
+
+  def test_the_branch_of_an_open_pr_is_built_on(self):
+    first = self.plan().commit
+    self.r.checkout("bp-sunnypilot")
+    t2 = self.r.commit("upstream again", {"other.py": "o = 1\n"})
+    self.assertEqual(self.prepare(first, pr="5", t=t2), 0)
+    self.assertEqual(self.parents(self.pushed()), [first, t2])
+    self.assertEqual(self.calls("pr", "create"), [])
+
+  def test_no_branch_starts_from_the_target(self):
+    self.assertEqual(self.prepare(None), 0)
+    self.assertEqual(self.parents(self.pushed()), [self.target, self.t])
+
+  def calls(self, *prefix):
+    return [c for c in self.gh.calls if c[:len(prefix)] == prefix]
 
 
 class TestOutput(unittest.TestCase):
