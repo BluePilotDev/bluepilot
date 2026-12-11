@@ -69,6 +69,10 @@ def get_jerk_factor(personality=log.LongitudinalPersonality.standard):
     return 1.0
   elif personality==log.LongitudinalPersonality.aggressive:
     return 0.5
+  # BluePilot: YOLO and Texas take aggressive's jerk factor (#572)
+  elif personality in (log.LongitudinalPersonality.yolo, log.LongitudinalPersonality.texas):
+    return 0.5
+  # End BluePilot
   else:
     raise NotImplementedError("Longitudinal personality not supported")
 
@@ -78,6 +82,12 @@ def get_T_FOLLOW(personality=log.LongitudinalPersonality.standard):
     return 1.45
   elif personality==log.LongitudinalPersonality.aggressive:
     return 1.25
+  # BluePilot: closer following times than aggressive (#572)
+  elif personality==log.LongitudinalPersonality.yolo:
+    return 1.0
+  elif personality==log.LongitudinalPersonality.texas:
+    return 0.75
+  # End BluePilot
   else:
     raise NotImplementedError("Longitudinal personality not supported")
 

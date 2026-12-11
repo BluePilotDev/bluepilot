@@ -148,6 +148,10 @@ enum LongitudinalPersonality {
   aggressive @0;
   standard @1;
   relaxed @2;
+  # BluePilot: closer gaps than comma's aggressive (1.25 s), see bluepilot/selfdrive/controls/personality_bp.py (#572)
+  yolo @3;  # 1.0 s
+  texas @4;  # 0.75 s
+  # End BluePilot
 }
 
 struct InitData {
