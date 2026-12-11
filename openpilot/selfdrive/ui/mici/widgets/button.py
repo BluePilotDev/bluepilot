@@ -443,6 +443,13 @@ class BigMultiParamToggle(BigMultiToggle):
     self._load_value()
 
   def _load_value(self):
+    # BluePilot: a saved value this build doesn't offer shows the declared default, else the first option (#565)
+    saved = self._params.get(self._param)
+    if not (isinstance(saved, int) and 0 <= saved < len(self._options)):
+      default = self._params.get_default_value(self._param)
+      self.set_value(self._options[default if isinstance(default, int) and 0 <= default < len(self._options) else 0])
+      return
+    # End BluePilot
     self.set_value(self._options[self._params.get(self._param) or 0])
 
   def _handle_mouse_release(self, mouse_pos: MousePos):
