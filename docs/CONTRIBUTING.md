@@ -72,8 +72,9 @@ jobs. Four jobs move the code, in this order:
    comment reads those files first, and a review that doesn't start with "Good to merge", or no review, holds the PR:
    it gets the `sync-hold` label and the issue says what to look at. A held sync stays held through later upstream
    commits. To release it, a maintainer checks what the review names and merges the PR by hand with a merge commit;
-   closing it is the no. The job closes the issue once `bp-dev` has the sync. Removing the `sync-hold` label also
-   releases the hold: the next run decides again from the current review.
+   closing it is the no, and the next run starts a new sync PR from `bp-dev`. The job closes the issue once `bp-dev`
+   has the sync. Removing the `sync-hold` label also releases the hold: the next run decides again from the current
+   review.
 
 A library release reaches the build separately: publishing it moves `release` and opens the pin-bump PRs in
 ford-op/opendbc and ford-op/bp-sunnypilot.

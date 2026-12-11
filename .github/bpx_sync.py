@@ -236,7 +236,9 @@ def issue_body(*, step: int, target: str, t: str, p: str, q: str, reason: str, f
     else:
       commands += [f"git merge --no-ff --no-commit {t}", f"git update-index --cacheinfo 160000,{q},opendbc_repo"]
     commands += ["# resolve the files listed above and git add them, then:", "git commit"]
-  commands.append(f"git push origin {branch}")
+  # from the target, the new merge may replace a branch a closed sync PR left behind
+  lease = "--force-with-lease " if step == 2 and fix == "merge" and start != branch else ""
+  commands.append(f"git push {lease}origin {branch}")
   lines = [f"The BPx sync job (#225) can't finish on its own. Step {step} ({base}) is waiting: {reason}", "",
            f"- bp-sunnypilot: {commit_link(REPO, t)}, pinning ford-op/opendbc {commit_link(ODBC, p)}"]
   if link:
@@ -275,7 +277,7 @@ def hold_body(*, target: str, pr: str, t: str, integration: str, why: str, revie
     "",
     f"To release it, merge #{pr} by hand with a merge commit (never squash or rebase). The job closes this issue once `{target}` has the sync.",
     "",
-    f"To refuse it, close #{pr}. The next run opens a new sync PR from the same branch, and it is reviewed again.",
+    f"To refuse it, close #{pr}. The next run starts a new sync PR from `{target}`, and it is reviewed again.",
     "",
   ])
 
@@ -353,6 +355,12 @@ def open_pr(token: str, repo: str, head: str, base: str) -> str:
   """The job's open PR from its own branch (not a fork's branch with the same name)."""
   return gh(token, "pr", "list", "-R", repo, "--head", head, "--base", base, "--state", "open", "--json", "number,isCrossRepository",
             "-q", "map(select(.isCrossRepository | not)) | .[0].number // empty")
+
+
+def refused(token: str, repo: str, head: str, base: str, sha: str) -> bool:
+  """The branch is where a closed sync PR left it: closing the PR refused that branch. A hand resolve pushed since isn't."""
+  return sha in gh(token, "pr", "list", "-R", repo, "--head", head, "--base", base, "--state", "closed",
+                   "--json", "headRefOid,isCrossRepository", "-q", "map(select(.isCrossRepository | not)) | .[].headRefOid").split()
 
 
 def upsert_pr(token: str, repo: str, head: str, base: str, title: str, body: str) -> str:
@@ -553,18 +561,20 @@ def prepare(target: str) -> int:
   require(target_sha is not None, f"no branch {target}")
   assert target_sha
   branch_sha = remote_branch(bp, branch)
+  pr = open_pr(token, REPO, branch, target)
   odbc = opendbc()
   pin = bp("rev-parse", f"{target_sha}:opendbc_repo")
   for sha in (p, pin):
     ensure(odbc, sha)
   q = pick_q(odbc, p, pin, odbc("rev-parse", "origin/bp-full"))
-  pl = plan(bp, target, target_sha, t, q, branch_sha)
+  # a branch a closed sync PR left behind was refused: start again from the target (the push below replaces it)
+  built_on = None if branch_sha and not pr and refused(token, REPO, branch, target, branch_sha) else branch_sha
+  pl = plan(bp, target, target_sha, t, q, built_on)
   if pl.action == "nothing":
     print(f"{target} already contains bp-sunnypilot {t[:8]} and pins {q[:8]}")
     close_issue(token, target, f"Nothing left to do: `{target}` contains bp-sunnypilot `{t[:8]}` and pins `bp-full` `{q[:8]}`.")
     return 0
   if pl.action == "conflict":
-    pr = open_pr(token, REPO, branch, target)
     def issue(**kw: Any) -> str:
       return issue_body(step=2, target=target, t=t, p=p, q=q, files=pl.conflicts, link=f"Open sync PR: #{pr}" if pr else "", **kw)
     if pl.against_target:
@@ -580,7 +590,9 @@ def prepare(target: str) -> int:
     want_review(token, num, repo=REPO, q=q, files=pl.conflicts, conflicts=pl.conflicts, **review)
     return rc
   if pl.commit != branch_sha:
-    bp("push", "-q", "--no-verify", push_url(token, REPO), f"{pl.commit}:refs/heads/{branch}")
+    # may replace a refused branch; the lease refuses if anyone pushed to it since it was read
+    bp("push", "-q", "--no-verify", f"--force-with-lease=refs/heads/{branch}:{branch_sha or ''}", push_url(token, REPO),
+       f"{pl.commit}:refs/heads/{branch}")
   base = bp("merge-base", target_sha, t)
   tags = library_tags()
   summary = Summary(
