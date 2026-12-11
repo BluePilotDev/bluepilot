@@ -3,6 +3,7 @@ import time
 import raylib_nb as rl
 from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.common.params import Params
+from openpilot.bluepilot.selfdrive.car.ford_lateral_support import tuning_grayed
 from opendbc.bluepilot_lateral.classic.lateral_curv_ext import PrimaryLateralControl
 from openpilot.cereal import custom, log
 from openpilot.selfdrive.ui.mici.onroad.hud_renderer import (
@@ -283,7 +284,8 @@ class MiciHudRendererBP(HudRendererSP):
                             center_y + half + LATERAL_BADGE_OVERHANG, LATERAL_BADGE_TEXT_SIZE, self._wheel_alpha_filter.x)
 
   def _handle_mouse_press(self, mouse_pos):
-    """Toggle FordPrefLateralControl between PrimaryLateralControl.curvature and .angle on overlay click."""
+    """Toggle FordPrefLateralControl between PrimaryLateralControl.curvature and .angle on overlay click; ignored while
+    Database Tuning steers (the setting isn't used then)."""
     if self._overlay_size <= 0 or self.lateral_mode.mode not in (LateralMode.curvature, LateralMode.angle):
       return
 
@@ -295,6 +297,8 @@ class MiciHudRendererBP(HudRendererSP):
     )
     if rl.check_collision_point_rec(rl.Vector2(mouse_pos.x, mouse_pos.y), hit_rect):
       gui_app._mouse_events.clear()
+      if tuning_grayed(self._bp_params):
+        return
       current = PrimaryLateralControl(self._bp_params.get("FordPrefLateralControl") or 0)
       new_value = PrimaryLateralControl.curvature if current == PrimaryLateralControl.angle else PrimaryLateralControl.angle
       self._bp_params.put("FordPrefLateralControl", int(new_value))
