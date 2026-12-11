@@ -41,6 +41,17 @@ from openpilot.selfdrive.ui.bp.onroad.rendered_world import DRIVING_SCENE_RENDER
 from openpilot.bluepilot.system.car_gps_bp import car_gps_supported
 
 
+def _saved_choice(params, key, enum_cls):
+  """A saved setting as its enum member: a number this build doesn't offer gives the declared default, else the first
+  member (#565)."""
+  for value in (params.get(key, return_default=True), params.get_default_value(key)):
+    try:
+      return enum_cls(value)
+    except ValueError:
+      pass
+  return next(iter(enum_cls))
+
+
 class BluePilotLayout(Widget):
   """BluePilot settings layout for TICI UI."""
 
@@ -514,7 +525,7 @@ class BluePilotLayout(Widget):
     )
 
     # Hybrid gauge style: Flat (horizontal bar + container) vs Arched (arch above torque bar)
-    gauge_style_idx = GaugeStyle(self._params.get("FordPrefGaugeStyle", return_default=True) or 0)
+    gauge_style_idx = _saved_choice(self._params, "FordPrefGaugeStyle", GaugeStyle)
     self._hybrid_gauge_style_btn = multiple_button_item(
       lambda: tr("Hybrid Gauge Style"),
       self._vehicle_note("power_flow", lambda: tr("Flat: horizontal bar in shared container. Arched: arch above torque bar " +
@@ -698,7 +709,7 @@ class BluePilotLayout(Widget):
 
     # Lane line feedback trim — toggle + tuning floats
     # Primary lateral actuator: curvature-primary (historical) vs angle-primary (experimental)
-    primary_lat_idx = PrimaryLateralControl(self._params.get("FordPrefLateralControl", return_default=True) or 0)
+    primary_lat_idx = _saved_choice(self._params, "FordPrefLateralControl", PrimaryLateralControl)
     self._primary_lateral_control_btn = multiple_button_item(
       lambda: tr("Primary Control Variable"),
       lambda: tr("Curvature matches the existing strategy. Angle uses path_angle as the main actuator (in development)."),
@@ -1175,9 +1186,9 @@ class BluePilotLayout(Widget):
       gauge_size = 1
     gauge_size = min(gauge_size, 2)  # Clamp old 3-tier values
     self._hybrid_gauge_size_btn.action_item.set_selected_button(gauge_size - 1)
-    style_idx = GaugeStyle(ui_state.params.get("FordPrefGaugeStyle", return_default=True) or 0)
+    style_idx = _saved_choice(ui_state.params, "FordPrefGaugeStyle", GaugeStyle)
     self._hybrid_gauge_style_btn.action_item.set_selected_button(style_idx)
-    plat_idx = PrimaryLateralControl(ui_state.params.get("FordPrefLateralControl", return_default=True) or 0)
+    plat_idx = _saved_choice(ui_state.params, "FordPrefLateralControl", PrimaryLateralControl)
     self._primary_lateral_control_btn.action_item.set_selected_button(plat_idx)
     custom_prof = fresh["custom_profile_curv"] if "custom_profile_curv" in fresh else self._safe_get_bool(ui_state.params, "custom_profile_curv")
     lane_pos = (fresh["enable_lane_positioning_curv"] if "enable_lane_positioning_curv" in fresh
