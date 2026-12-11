@@ -5,9 +5,10 @@ camera frames over the cable and drives on the big model's output. The comma's o
 model is ready, and takes back over whenever the link drops or falls behind.
 
 JetLink is [zoompilot/jetlink](https://github.com/zoompilot/jetlink) by Zeph Leggett, MIT-licensed. BluePilot pins
-the `jetlink_repo` submodule to `d194cb694`, one commit after v0.10.4, for compatibility with tinygrad's QCOM
-memory allocation API. **It is experimental.** If the link drops or lags while engaged, the comma chimes once,
-shows **Big Model Lost** and stays engaged on the small model. Be ready to take over.
+the `jetlink_repo` submodule to `5760e709`, one commit after v0.11.0. The Jetson or app must run v0.11.0 or later
+for the Behavior Conditioning Model; on an older one that model does not run and the small model drives. **It is
+experimental.** If the link drops or lags while engaged, the comma chimes once, shows **Big Model Lost** and stays
+engaged on the small model. Be ready to take over.
 
 - [For owners](#for-owners): what you need, setting it up, what the comma shows, what to do.
 - [For developers](#for-developers): where the code is, logs, tests, and moving the pin.
@@ -101,7 +102,7 @@ as no chestnut is fitted. The model that runs when you have not picked one is Je
 
 | What | Where |
 |---|---|
-| JetLink, pinned to `d194cb694` (API 4) | `jetlink_repo` (submodule), linked as `jetlink` by `launch_chffrplus.sh` |
+| JetLink, pinned to `5760e709` (API 4) | `jetlink_repo` (submodule), linked as `jetlink` by `launch_chffrplus.sh` |
 | The adapter: JetLink's hooks, or every hook answering as the link off when JetLink is missing, too old or another API | `bluepilot/jetlink_adapter/__init__.py` |
 | The big-model list in sunnypilot's model manager, and a stale pick carried over | `bluepilot/jetlink_adapter/catalog.py`, wired in `openpilot/sunnypilot/models/manager.py` |
 | modelDataV2BP, what both modelds publish | `bluepilot/jetlink_adapter/telemetry.py` |
