@@ -141,11 +141,4 @@ def initialize_params(params) -> list[dict[str, Any]]:
     "ToyotaTSS2Smooth",
   ])
 
-  # BluePilot: Database Tuning runs only on a private build. Elsewhere the car code isn't given the setting, so the
-  # lateral library reads its default, off (params/manifest.py startup_value)
-  from openpilot.common.bluepilot import is_bluepilot, is_private_build
-  if is_bluepilot() and not is_private_build():
-    keys.remove("FordPrefFirmwareLateral")
-  # End BluePilot
-
   return [{k: params.get(k, return_default=True)} for k in keys]

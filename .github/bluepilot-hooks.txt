@@ -53,7 +53,7 @@ openpilot/sunnypilot/mapd/mapd_installer.py                                     
 openpilot/sunnypilot/modeld_v2/modeld.py                                               # crash reporting; JetLink: the big model on a USB host
 openpilot/sunnypilot/models/manager.py                                                 # JetLink's big-model list
 openpilot/sunnypilot/selfdrive/car/intelligent_cruise_button_management/controller.py  # ICBM target cap at the cluster set speed
-openpilot/sunnypilot/selfdrive/car/interfaces.py                                       # Ford params read at car init: who steers, Database Tuning (private builds only), the module's last answer, the cluster lane-change display
+openpilot/sunnypilot/selfdrive/car/interfaces.py                                       # Ford params read at car init: who steers, Database Tuning, the module's last answer, the cluster lane-change display
 openpilot/sunnypilot/selfdrive/controls/controlsd_ext.py                               # publishes the BPx settings to the car code
 openpilot/sunnypilot/selfdrive/controls/lib/blinker_pause_lateral.py                   # enable param can be chosen
 openpilot/sunnypilot/selfdrive/controls/lib/smart_cruise_control/tests/test_vision_controller.py  # tests for the steering limit on the curve speed
@@ -61,7 +61,7 @@ openpilot/sunnypilot/selfdrive/controls/lib/smart_cruise_control/vision_controll
 openpilot/sunnypilot/selfdrive/controls/tests/test_lateral_params.py                   # Ford lateral: classic/'s params, the manifest registered in params_keys.h
 openpilot/sunnypilot/selfdrive/pandad/rivian_long_flasher.py                           # ignores an unreadable vehicle cache before checking for a Rivian
 openpilot/sunnypilot/selfdrive/selfdrived/events.py                                    # Speed Limit Assist prompt direction on the comma four: sunnypilot#1961 ahead of upstream (#272)
-openpilot/sunnypilot/sunnylink/capabilities.py                                         # platform and private-build capabilities for the settings schema
+openpilot/sunnypilot/sunnylink/capabilities.py                                         # platform capability for the settings schema
 openpilot/sunnypilot/sunnylink/docs/README.md                                          # platform capability
 openpilot/sunnypilot/sunnylink/settings_ui.json                                        # compiled from the settings_ui_src changes below
 openpilot/sunnypilot/sunnylink/settings_ui_src/_macros.yaml                            # comma-four-only and Edge MK2 rules

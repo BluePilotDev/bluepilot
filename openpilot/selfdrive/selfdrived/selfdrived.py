@@ -149,11 +149,11 @@ class SelfdriveD:
     # BluePilot: debounce counter for the generic commIssue catch-all, see update_events
     self.comm_issue_counter = 0
     # End BluePilot
-    # BluePilot: on a Ford with Database Tuning on (read at start, like the car; private builds only), the steering
-    # module's own word that it is at its torque limit, for steerSaturated. Off: openpilot's own check alone, as before
+    # BluePilot: on a Ford with Database Tuning on (read at start, like the car), the steering module's own word that
+    # it is at its torque limit, for steerSaturated. Off: openpilot's own check alone, as before
     self.steer_limit_bp = None
-    from openpilot.common.bluepilot import is_bluepilot, is_private_build
-    if is_bluepilot() and is_private_build() and self.CP.brand == 'ford' and self.params.get_bool("FordPrefFirmwareLateral"):
+    from openpilot.common.bluepilot import is_bluepilot
+    if is_bluepilot() and self.CP.brand == 'ford' and self.params.get_bool("FordPrefFirmwareLateral"):
       from openpilot.bluepilot.selfdrive.selfdrived.steer_limit_bp import SteerLimitBP
       self.steer_limit_bp = SteerLimitBP()
     # End BluePilot
