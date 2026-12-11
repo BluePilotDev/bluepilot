@@ -65,6 +65,14 @@ class TestFordSettingsMatchManifest(unittest.TestCase):
       with self.subTest(key=key):
         assert {"type": "param", "key": "FordPrefLateralControl", "equals": mode} in item.get("visibility", [])
 
+  def test_who_steers_is_changed_offroad_only(self):
+    # read at car start: sunnylink writes them only while the device is offroad, as the device's own toggles do
+    for key in CHOOSERS:
+      if key not in self.manifest:  # bp-sunnypilot lists neither
+        continue
+      with self.subTest(key=key):
+        assert {"type": "offroad_only"} in self.items[key].get("enablement", [])
+
   def test_who_steers_is_read_at_start_with_the_manifests_text(self):
     for key in CHOOSERS:
       if key not in self.manifest:  # bp-sunnypilot has no disable toggle

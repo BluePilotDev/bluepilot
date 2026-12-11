@@ -2202,19 +2202,29 @@
           "widget": "toggle",
           "needs_onroad_cycle": true,
           "title": "[Lateral Tuning] Disable BP Lateral Control",
-          "description": "Steer with openpilot's stock Ford command instead of BluePilot's. Applies the next time the car starts."
+          "description": "Steer with openpilot's stock Ford command instead of BluePilot's. Applies within a few seconds, once openpilot restarts (from sunnylink: at the next start). Can't be changed while engaged.",
+          "enablement": [
+            {
+              "type": "offroad_only"
+            }
+          ]
         },
         {
           "key": "FordPrefFirmwareLateral",
           "widget": "toggle",
           "needs_onroad_cycle": true,
           "title": "[Lateral Tuning] Database Tuning",
-          "description": "Experimental. At each start, read the steering module's software and, when it is in BluePilot's database, steer with the tuning the database holds for that module. The BluePilot lateral tuning below is then not used. Off, or when the module doesn't answer or isn't in the database: BluePilot's lateral with its tuning. Applies the next time the car starts.",
+          "description": "Experimental. At each start, read the steering module's software and, when it is in BluePilot's database, steer with the tuning the database holds for that module. The BluePilot lateral tuning below is then not used. Off, or when the module doesn't answer or isn't in the database: BluePilot's lateral with its tuning. Applies within a few seconds, once openpilot restarts (from sunnylink: at the next start). Can't be changed while engaged.",
           "visibility": [
             {
               "type": "capability",
               "field": "bp_private_build",
               "equals": true
+            }
+          ],
+          "enablement": [
+            {
+              "type": "offroad_only"
             }
           ]
         },
