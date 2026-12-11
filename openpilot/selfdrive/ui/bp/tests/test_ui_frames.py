@@ -93,7 +93,8 @@ class TestUiFrames(unittest.TestCase):
     # the vehicle picker on the Vehicle page adds 7: presses on select and clear vehicle, the make and model pages, the
     # first make and first model pressed (the rest of each list is skipped), and the model's confirmation slider
     # Show Blendful Readout is gone from Visuals (sunnypilot removed the box it hid): one press fewer
-    self._check("mici", "settings/", 101 + 3 + 5 + 9 + 1 + 7 + UPDATER_STATES + COMMA_UTILITY_STATES)
+    # Report Firmware Status on the Vehicle page adds 2: its press and its confirmation slider
+    self._check("mici", "settings/", 101 + 3 + 5 + 9 + 1 + 7 + 2 + UPDATER_STATES + COMMA_UTILITY_STATES)
 
   def test_comma_utility_drawn_in_each_download_state(self):
     for family in ("tici", "mici"):
