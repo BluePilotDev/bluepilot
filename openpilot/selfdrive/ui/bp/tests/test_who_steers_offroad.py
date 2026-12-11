@@ -63,7 +63,7 @@ class TestTiciWhoSteers(_Case):
         self.assertFalse(item.action_item.enabled)
         self.assertEqual(self._tap(item), [])
         self.assertFalse(Params().get_bool(key))
-        self.assertIn("Change it offroad", item.description)
+        self.assertTrue("Change it offroad" in item.description)
 
   def test_described_with_the_manifest_text(self):
     for started in (False, True):
