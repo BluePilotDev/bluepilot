@@ -15,12 +15,12 @@ from .params_manager import (
 from .params_watcher import ParamsWatcher
 
 __all__ = [
+    'CRITICAL_PARAMS',
+    'READONLY_PARAMS',
     'Params',
+    'ParamsWatcher',
     'get_all_params',
     'get_param_value',
-    'set_param_value',
     'search_params',
-    'READONLY_PARAMS',
-    'CRITICAL_PARAMS',
-    'ParamsWatcher',
+    'set_param_value',
 ]

@@ -24,6 +24,7 @@ from openpilot.selfdrive.ui.bp.onroad.lane_change_bp import LaneChangeOverlay, d
 from openpilot.selfdrive.ui.bp.onroad.lead_tag_bp import LeadBox
 from openpilot.selfdrive.ui.bp.lib.gradients import vertical_gradient
 from openpilot.system.ui.lib.polygon import draw_polygon, Gradient
+import itertools
 
 DRIVING_SCENE_RENDERED = 1  # BPDrivingScene value that picks the rendered world (0 is the plain view)
 DRIVING_SCENE_SCENIC = 2    # the old scenic road: the rendered world with scenery, until migrate_scenic_scene runs
@@ -361,7 +362,7 @@ class SideRoadPath:
 
 def _densify(points: np.ndarray, step: float) -> np.ndarray:
   out = [points[0]]
-  for a, b in zip(points[:-1], points[1:], strict=True):
+  for a, b in itertools.pairwise(points):
     n = max(1, int(np.ceil(float(np.hypot(*(b - a))) / step)))
     out.extend(a + (b - a) * (i / n) for i in range(1, n + 1))
   return np.array(out)

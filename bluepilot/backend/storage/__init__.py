@@ -15,12 +15,12 @@ from .preservation import (
 )
 
 __all__ = [
-    'has_preserve_xattr_segment',
-    'get_preserved_segments_set',
-    'has_lock_file',
     'calculate_deletion_queue',
     'calculate_route_deletion_risk',
-    'get_cached_deletion_data',
     'check_route_preserve_status',
     'clear_deletion_data_cache',
+    'get_cached_deletion_data',
+    'get_preserved_segments_set',
+    'has_lock_file',
+    'has_preserve_xattr_segment',
 ]

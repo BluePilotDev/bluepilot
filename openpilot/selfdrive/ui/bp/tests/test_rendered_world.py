@@ -10,6 +10,7 @@ from openpilot.selfdrive.ui.bp.onroad.rendered_world import (
   CAM_HEIGHT, FOG_MAX, NEAR_X, XS, ChaseCamera, RenderedWorld, SceneModel, SceneSmoother, dashed_lines,
   edge_bounds, fog_t, lane_center, repeating, road_bounds,
 )
+import itertools
 
 
 def straight(offset: float, n: int = 33, length: float = 192.0) -> np.ndarray:
@@ -193,7 +194,7 @@ def edges_of(model: SceneModel) -> tuple[np.ndarray, np.ndarray]:
 
 
 def frame_moves(values: list[float]) -> float:
-  return max(abs(b - a) for a, b in zip(values[10:], values[11:], strict=False))
+  return max(abs(b - a) for a, b in itertools.pairwise(values[10:]))
 
 
 class TestSceneSmoother(unittest.TestCase):
@@ -443,7 +444,7 @@ class TestRoundedPathEnd(unittest.TestCase):
     self.assertAlmostEqual(float(out_l[-1][0]), 959.0, places=3)  # radius held to 0.9 of the segment
 
   def test_nothing_to_round_on_a_single_pair(self):
-    left, right = round_far_end(self.LEFT[:1], self.RIGHT[:1])
+    left, _right = round_far_end(self.LEFT[:1], self.RIGHT[:1])
     np.testing.assert_array_equal(left, self.LEFT[:1])
 
 

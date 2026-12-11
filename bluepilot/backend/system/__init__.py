@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """
 BluePilot Backend System Metrics Module
 System monitoring and metrics collection

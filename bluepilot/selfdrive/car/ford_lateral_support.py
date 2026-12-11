@@ -169,6 +169,16 @@ def tuning_grayed(params: Params) -> bool:
   return database_tuning_on(params) and bool(params.get_bool(FIRMWARE_ACTIVE_PARAM))
 
 
+# the settings that choose who steers: read at car start, so the settings pages change them only offroad
+OFFROAD_ONLY_KEYS = ("FordPrefFirmwareLateral", "disable_BP_lat_UI")
+OFFROAD_ONLY_REASON = "Change it offroad: it is read when the car starts."
+
+
+def setting_description(key: str) -> str:
+  """A setting's description as the lateral library words it (params/manifest.py), for the settings pages."""
+  return next(s.description for s in SETTINGS if s.key == key)
+
+
 def restart_notice(key: str, started: bool) -> tuple[str, str] | None:
   """The popup a settings page shows when a setting read only at car start (the panda is told then) changes:
   (title, text), or None for any other setting. started: the car is on, so it keeps steering the way it started."""

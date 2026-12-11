@@ -15,9 +15,9 @@ from .file_ops import (
 )
 
 __all__ = [
+    'atomic_write',
+    'check_and_restore_power_save',
     'enable_performance_mode',
     'restore_power_save',
-    'check_and_restore_power_save',
-    'atomic_write',
     'safe_json_write',
 ]

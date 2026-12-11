@@ -248,7 +248,7 @@ def html_to_markdown(text: str) -> str:
     elif tag == "li" and not closing:
       flush()
       prefix = "  " * max(depth - 1, 0) + "* "
-    elif tag in ("li", "p") or tag.startswith("h") and not closing:
+    elif tag in ("li", "p") or (tag.startswith("h") and not closing):
       flush()
     elif tag.startswith("h") and closing:
       flush()

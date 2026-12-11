@@ -12,9 +12,9 @@ from .utils import (
 )
 
 __all__ = [
-    'is_onroad',
-    'should_server_run',
-    'get_wifi_ip',
     'get_all_wifi_ips',
     'get_connection_type',
+    'get_wifi_ip',
+    'is_onroad',
+    'should_server_run',
 ]

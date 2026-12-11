@@ -12,6 +12,6 @@ from . import lifecycle
 __all__ = [
     'ErrorBufferHandler',
     'ServerState',
-    'process_manager',
     'lifecycle',
+    'process_manager',
 ]

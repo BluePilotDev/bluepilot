@@ -29,12 +29,16 @@ sections:
     - $ref: '#/macros/bp_lateral_tuning'
     - $ref: '#/macros/offroad'
   # --- Lateral Tuning ---
-  # Read once, when the car starts: the panda is told then which steering check to run.
+  # Read once, when the car starts: the panda is told then which steering check to run. Written offroad only, as the
+  # device's own toggles; the text is the lateral library's (params/manifest.py, test_ford_settings.py checks it).
   - key: disable_BP_lat_UI
     widget: toggle
     needs_onroad_cycle: true
     title: '[Lateral Tuning] Disable BP Lateral Control'
-    description: Steer with openpilot's stock Ford command instead of BluePilot's. Applies the next time the car starts.
+    description: "Steer with openpilot's stock Ford command instead of BluePilot's. Applies within a few seconds, once
+      openpilot restarts (from sunnylink: at the next start). Can't be changed while engaged."
+    enablement:
+    - $ref: '#/macros/offroad'
   - key: FordPrefFirmwareLateral
     widget: toggle
     needs_onroad_cycle: true
@@ -42,7 +46,9 @@ sections:
     description: "Experimental. At each start, read the steering module's software and, when it is in BluePilot's database,
       steer with the tuning the database holds for that module. The BluePilot lateral tuning below is then not used.
       Off, or when the module doesn't answer or isn't in the database: BluePilot's lateral with its tuning. Applies
-      the next time the car starts."
+      within a few seconds, once openpilot restarts (from sunnylink: at the next start). Can't be changed while engaged."
+    enablement:
+    - $ref: '#/macros/offroad'
     # listed on a private build only (common/bluepilot.py is_private_build)
     visibility:
     - {type: capability, field: bp_private_build, equals: true}
@@ -508,13 +514,6 @@ sections:
     title: '[Visuals] Show MADS Beam'
     description: 'In MADS (steering only), draw a colored beam behind the confidence ball. Off: the ball itself takes the
       MADS color, as in sunnypilot.'
-  - key: BPShowBlendfulReadout
-    widget: toggle
-    title: '[Visuals] Show Blendful Readout (comma four)'
-    description: 'The box at the top center of the driving view while Blendful steers: how far it shifts the path, in cm,
-      at the look-ahead point. Display only: Blendful keeps steering while it''s on in Models.'
-    visibility:
-    - $ref: '#/macros/mici_only'
   - key: BPAnimateSteeringWheel
     widget: toggle
     title: '[Visuals] Animate Steering Wheel'

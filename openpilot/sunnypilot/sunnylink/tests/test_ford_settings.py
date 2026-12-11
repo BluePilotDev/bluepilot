@@ -14,6 +14,7 @@ from openpilot.common.basedir import BASEDIR
 
 SETTINGS_UI = Path(__file__).resolve().parents[1] / "settings_ui.json"
 OFFROAD_ONLY = ("FordPrefLateralControl", "FordPrefSteerAngleCurvature")
+NOT_IN_BP_SUNNYPILOT = ("disable_BP_lat_UI", "FordPrefFirmwareLateral")
 FULL_BLUEPILOT = os.path.isfile(os.path.join(BASEDIR, "BPVERSION"))  # the tree decides, as in process_replay/bp_refs.py
 # who steers: read once, at car start (the panda is told then), and never grayed out
 CHOOSERS = ("disable_BP_lat_UI", "FordPrefFirmwareLateral")
@@ -25,13 +26,14 @@ GRAYED_WITH_FIRMWARE = {"type": "any", "conditions": [{"type": "param", "key": "
 class TestFordSettingsMatchManifest(unittest.TestCase):
   """BluePilot: sunnylink's Ford section holds every setting the lateral library reads (bp-sunnypilot #12),
   with the manifest's limits. In bp-sunnypilot the section is exactly the manifest without the disable toggle
-  (BluePilot is always on there). Full BluePilot also lists the toggle and its own settings (UI, longitudinal,
-  hybrid gauges), so there the section is a superset of the manifest."""
+  (BluePilot is always on there) and without Database Tuning (never offered there). Full BluePilot also lists
+  the toggle and its own settings (UI, longitudinal, hybrid gauges), so there the section is a superset of the
+  manifest."""
 
   @classmethod
   def setUpClass(cls):
     cls.items = {i["key"]: i for i in json.loads(SETTINGS_UI.read_text())["vehicle_settings"]["ford"]["items"]}
-    cls.manifest = {s.key: s for s in SETTINGS if FULL_BLUEPILOT or s.key != "disable_BP_lat_UI"}
+    cls.manifest = {s.key: s for s in SETTINGS if FULL_BLUEPILOT or s.key not in NOT_IN_BP_SUNNYPILOT}
 
   def test_same_keys(self):
     self.assertEqual(set(self.manifest) - set(self.items), set())
@@ -62,6 +64,14 @@ class TestFordSettingsMatchManifest(unittest.TestCase):
         continue
       with self.subTest(key=key):
         assert {"type": "param", "key": "FordPrefLateralControl", "equals": mode} in item.get("visibility", [])
+
+  def test_who_steers_is_changed_offroad_only(self):
+    # read at car start: sunnylink writes them only while the device is offroad, as the device's own toggles do
+    for key in CHOOSERS:
+      if key not in self.manifest:  # bp-sunnypilot lists neither
+        continue
+      with self.subTest(key=key):
+        assert {"type": "offroad_only"} in self.items[key].get("enablement", [])
 
   def test_who_steers_is_read_at_start_with_the_manifests_text(self):
     for key in CHOOSERS:

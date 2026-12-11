@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """
 BluePilot Backend Params Manager
 Safe operations for reading and writing openpilot parameters

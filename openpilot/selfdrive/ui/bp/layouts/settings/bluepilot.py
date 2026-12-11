@@ -31,7 +31,8 @@ from openpilot.selfdrive.ui.bp.lib.dm_icon_style import (
 )
 from openpilot.selfdrive.ui.bp.lib.custom_sound import get_custom_sound_selection
 from opendbc.bluepilot_lateral.classic.lateral_curv_ext import PrimaryLateralControl
-from openpilot.bluepilot.selfdrive.car.ford_lateral_support import SUPPORT_PARAM, restart_notice, support_row, tuning_grayed
+from openpilot.bluepilot.selfdrive.car.ford_lateral_support import OFFROAD_ONLY_REASON, SUPPORT_PARAM, restart_notice, \
+  setting_description, support_row, tuning_grayed
 from openpilot.selfdrive.ui.bp.lib.model_path_color_bp import PARAM_KEY as MODEL_PATH_COLOR_PARAM, model_path_color_label
 from openpilot.selfdrive.ui.bp.widgets.model_path_color_dialog_bp import ModelPathColorDialogBP
 from openpilot.selfdrive.ui.bp.lib.blendful import blendful_running
@@ -793,16 +794,18 @@ class BluePilotLayout(Widget):
       lambda: self._firmware_lateral_description(),
       initial_state=self._safe_get_bool(self._params, "FordPrefFirmwareLateral"),
       callback=lambda state: self._toggle_callback(state, "FordPrefFirmwareLateral"),
-      icon=bp_list_icon("database")
+      icon=bp_list_icon("database"),
+      enabled=ui_state.is_offroad,  # read at car start: changed offroad only
     )
 
     # Disable BP lateral control toggle
     self._disable_BP_lat = toggle_item(
       lambda: tr("Disable BP Lateral Control"),
-      lambda: tr("Steer with openpilot's stock Ford command instead of BluePilot's. Applies the next time the car starts."),
+      lambda: self._who_steers_description("disable_BP_lat_UI"),
       initial_state=self._safe_get_bool(self._params, "disable_BP_lat_UI"),
       callback=lambda state: self._toggle_callback(state, "disable_BP_lat_UI"),
-      icon=bp_list_icon("wheel_off")
+      icon=bp_list_icon("wheel_off"),
+      enabled=ui_state.is_offroad,  # read at car start: changed offroad only
     )
 
     # Bypass BP longitudinal control toggle (use stock long logic)
@@ -1350,11 +1353,13 @@ class BluePilotLayout(Widget):
               self._safe_get_bool(ui_state.params, "FordLateralFirmwareActive"))
     return tuning_grayed(ui_state.params)
 
+  def _who_steers_description(self, key: str) -> str:
+    """The lateral library's text for a setting that chooses who steers; onroad, first why it is locked."""
+    text = tr(setting_description(key))
+    return text if ui_state.is_offroad() else f"<b>{tr(OFFROAD_ONLY_REASON)}</b><br><br>{text}"
+
   def _firmware_lateral_description(self) -> str:
-    text = tr("Experimental. At each start, read the steering module's software and, when it is in BluePilot's database, " +
-              "steer with the tuning the database holds for that module. BluePilot's lateral tuning is then not used. " +
-              "Off, or when the module doesn't answer or isn't in the database: BluePilot's lateral with its tuning. " +
-              "Applies the next time the car starts.")
+    text = self._who_steers_description("FordPrefFirmwareLateral")
     if tuning_grayed(ui_state.params):
       return f"<b>{tr('Database Tuning steered this car at its last start: the lateral tuning is not used.')}</b><br><br>{text}"
     if self._safe_get_bool(ui_state.params, "FordPrefFirmwareLateral"):

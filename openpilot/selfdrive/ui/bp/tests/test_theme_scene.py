@@ -201,7 +201,7 @@ class TestBundledScenes(unittest.TestCase):
               names.add(layer["sprite"])
     names |= {"spark", "bat2"}  # engine-internal uses
     for n in sorted(names):
-      rgb, a = tsa.render_sprite(n, 64)
+      _rgb, a = tsa.render_sprite(n, 64)
       self.assertEqual(a.shape, (64, 64), n)
       self.assertGreater(float(a.sum()), 10.0, f"sprite {n} rendered empty")
 

@@ -8,6 +8,7 @@ import os
 import subprocess
 import sys
 import unittest
+import itertools
 
 NO_WINDOW = 77
 
@@ -271,7 +272,7 @@ class TestBpDraw(unittest.TestCase):
     # value at most ~15 times there, however wide it is drawn; a smooth falloff steps once per brightness level
     halo = self._r("balldrop_halo")
     self.assertEqual(halo, sorted(halo, reverse=True), halo)  # fades outward
-    changes = sum(a != b for a, b in zip(halo, halo[1:], strict=False))
+    changes = sum(a != b for a, b in itertools.pairwise(halo))
     self.assertGreater(changes, 20, halo)
 
 if __name__ == "__main__":
