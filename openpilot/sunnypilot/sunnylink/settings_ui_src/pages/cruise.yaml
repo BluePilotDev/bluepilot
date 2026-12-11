@@ -22,10 +22,12 @@ sections:
       with the gas and brake. In relaxed mode sunnypilot will stay further away from lead cars. YOLO (1.0 s) and Texas (0.75 s) follow closer still. On supported cars, you can
       cycle through these personalities with your steering wheel distance button.
     options:
+    # BluePilot: YOLO and Texas, closest first; their sentence in the description above (#572)
     - value: 4
       label: Texas
     - value: 3
       label: YOLO
+    # End BluePilot
     - value: 0
       label: Aggressive
     - value: 1

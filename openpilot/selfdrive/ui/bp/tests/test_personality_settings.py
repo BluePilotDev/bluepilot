@@ -22,6 +22,11 @@ class TestPersonalitySettings(OpenpilotTestCase):
                   mock.patch.object(gui_app, "texture", return_value=rl.Texture())):
       patch.start()
       self.addCleanup(patch.stop)
+    # ui_state is one object per process: point its params at this test's prefix, not an earlier test's
+    from openpilot.selfdrive.ui.ui_state import ui_state
+    patch = mock.patch.object(ui_state, "params", Params())
+    patch.start()
+    self.addCleanup(patch.stop)
 
   def test_comma_four_builds_with_every_saved_value(self):
     from openpilot.selfdrive.ui.mici.layouts.settings.driving import DrivingLayoutMici  # inside the test's params prefix

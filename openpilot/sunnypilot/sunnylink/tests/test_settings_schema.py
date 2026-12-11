@@ -355,4 +355,6 @@ class TestItemCompleteness(OpenpilotTestCase):
     lp = next((i for i in _iter_panel_items(cruise) if i["key"] == "LongitudinalPersonality"), None)
     assert lp is not None
     assert "options" in lp
+    # BluePilot: five with YOLO and Texas (#572)
     assert len(lp["options"]) == 5
+    # End BluePilot
