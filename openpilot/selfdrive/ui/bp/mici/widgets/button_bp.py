@@ -152,9 +152,6 @@ class BigMultiParamToggleBP(BigMultiToggleBP, BigMultiParamToggle):
     BigMultiToggleBP._load_images(self)
     BigMultiParamToggle._load_images(self) if hasattr(BigMultiParamToggle, '_load_images') else None
 
-  def _load_value(self):
-    self.set_value(self._options[self._params.get(self._param) or 0])
-
 
 class BigMultiParamToggleBoolBP(BigMultiParamToggleBP):
   """Like BigMultiParamToggleBP but for a BOOL param: index 0 = False, index 1 = True."""
