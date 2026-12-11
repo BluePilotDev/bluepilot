@@ -14,17 +14,17 @@ sections:
   description: BluePilot's Ford lateral control. Items are grouped by category ([Vehicle], [Lateral Tuning]).
   items:
   # --- Vehicle ---
+  # Read once, when the car starts (the panda is told then): the text is the lateral library's (params/manifest.py,
+  # test_ford_settings.py checks it)
   - key: FordPrefSteerAngleCurvature
     widget: toggle
     needs_onroad_cycle: true
     title: '[Vehicle] Use Pinion Yaw Sensor'
-    description: 'Measures how the car is turning from the steering pinion angle sensor
-      instead of the RCM yaw sensor, in both the control software and the panda safety
-      firmware. Use this if your Ford has a faulty yaw sensor: frequent "Turn Exceeds
-      Steering Limit" warnings and weak curve tracking with healthy steering, often
-      alongside "Service AdvanceTrac" messages. Run tools/ford_yaw_health_check.py on a
-      few drives to check. Takes effect the next time the car starts. Not available on
-      the Edge (its pinion sensor only reports a relative angle).'
+    description: 'Measures how the car is turning from the steering pinion angle sensor instead of a faulty RCM yaw
+      sensor (symptoms: "Turn Exceeds Steering Limit" warnings, weak curve tracking, "Service AdvanceTrac"). Check
+      with tools/ford_yaw_health_check.py. Offroad only: change it before the car is started. It applies at the next
+      start. Not available on the Edge. On the Expedition, use it with angle mode; it uses a steering geometry fitted
+      on one standard-wheelbase truck: provisional, and not checked on the Expedition MAX.'
     enablement:
     - $ref: '#/macros/bp_lateral_tuning'
     - $ref: '#/macros/offroad'

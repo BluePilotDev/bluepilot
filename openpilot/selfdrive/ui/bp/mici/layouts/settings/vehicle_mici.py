@@ -52,8 +52,10 @@ class VehicleLayoutMici(NavScroller):
     # FORD_PINION_GEOMETRY_INDEX).
     self.steer_angle_curvature = BigParamControlBP("Use Pinion Yaw Sensor", "FordPrefSteerAngleCurvature",
                                                    toggle_callback=lambda _: show_restart_notice("FordPrefSteerAngleCurvature"))
-    # grayed out while Database Tuning (firmware control) steers the car too: it measures on the brake module's yaw rate
-    self.steer_angle_curvature.set_enabled(lambda: self._pinion_yaw_sensor_supported() and not tuning_grayed(ui_state.params))
+    # grayed out while Database Tuning (firmware control) steers the car too: it measures on the brake module's yaw rate.
+    # Read at car start: changed offroad only, the reason as the value onroad
+    self.steer_angle_curvature.set_enabled(lambda: self._pinion_yaw_sensor_supported() and not tuning_grayed(ui_state.params)
+                                           and ui_state.is_offroad())
     # Read every few seconds by ubloxd/qcomgpsd, so it applies without a restart
     self.car_gps = BigParamControlBP("Use Car GPS", "BPCarGps")
     self.car_gps.set_enabled(lambda: car_gps_supported(ui_state.CP))
@@ -94,6 +96,7 @@ class VehicleLayoutMici(NavScroller):
     self.lane_change_cluster.set_value(note)
     for key, item in self._refresh_toggles:
       item.set_checked(ui_state.params.get_bool(key))
+    self.steer_angle_curvature.set_value("" if ui_state.is_offroad() else "Offroad only")
     self._refresh_vehicle()
 
   def _refresh_vehicle(self):

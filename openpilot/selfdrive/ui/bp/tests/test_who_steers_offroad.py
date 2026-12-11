@@ -1,6 +1,7 @@
 """Database Tuning and Disable BP Lateral Control, the two settings that choose who steers, on the comma 3X and comma
 four lateral settings, on any BluePilot build: listed, changed only offroad (both are read at car start), and named and
-described with the lateral library's own text (params/manifest.py).
+described with the lateral library's own text (params/manifest.py). Use Pinion Yaw Sensor, read at car start too, the
+same way: on the comma 3X BluePilot page and the comma four vehicle settings.
 
 No window here: fonts and textures are stubbed, and a tap is fed through the widget's own event handling with drawing
 patched out (test_lanefull_toggles.py).
@@ -16,6 +17,7 @@ from openpilot.system.ui.lib.application import gui_app
 from opendbc.bluepilot_lateral.params.manifest import SETTINGS
 
 CHOOSERS = ("FordPrefFirmwareLateral", "disable_BP_lat_UI")
+PINION = "FordPrefSteerAngleCurvature"
 MANIFEST = {s.key: s.description for s in SETTINGS}
 LABELS = {s.key: s.label for s in SETTINGS}
 
@@ -31,12 +33,13 @@ class _Case(OpenpilotTestCase):
                   mock.patch("raylib_nb.get_time", return_value=0.0)):
       patch.start()
       self.addCleanup(patch.stop)
-    for key in CHOOSERS:
+    for key in (*CHOOSERS, PINION):
       Params().put_bool(key, False, block=True)
 
 
 class TestTiciWhoSteers(_Case):
   ATTRS = {"FordPrefFirmwareLateral": "_firmware_lateral", "disable_BP_lat_UI": "_disable_BP_lat"}
+  HEADER = "_lateral_header"
 
   def _layout(self, started: bool):
     from openpilot.selfdrive.ui.bp.layouts.settings.bluepilot import BluePilotLayout
@@ -54,7 +57,7 @@ class TestTiciWhoSteers(_Case):
     for key, attr in self.ATTRS.items():
       with self.subTest(key=key):
         item = getattr(layout, attr)
-        self.assertTrue(item in layout._lateral_header._managed_items)
+        self.assertTrue(item in getattr(layout, self.HEADER)._managed_items)
         self.assertEqual(item.title, LABELS[key])
 
   def _tap(self, item):
@@ -85,6 +88,7 @@ class TestTiciWhoSteers(_Case):
 
 class TestMiciWhoSteers(_Case):
   ATTRS = {"FordPrefFirmwareLateral": "firmware_lateral", "disable_BP_lat_UI": "disable_BP_lat"}
+  MODULE = "openpilot.selfdrive.ui.bp.mici.layouts.settings.lateral_mici"
 
   def _layout(self, started: bool):
     from openpilot.selfdrive.ui.bp.mici.layouts.settings.lateral_mici import LateralLayoutMici
@@ -114,7 +118,7 @@ class TestMiciWhoSteers(_Case):
       with self.subTest(key=key):
         self.assertTrue(item.enabled)
         self.assertEqual(item.value, "")
-        with mock.patch("openpilot.selfdrive.ui.bp.mici.layouts.settings.lateral_mici.gui_app.push_widget"):
+        with mock.patch(f"{self.MODULE}.gui_app.push_widget"):
           self.assertEqual(self._tap(item), [(key, True)])
 
   def test_not_changed_onroad(self):
@@ -131,3 +135,20 @@ class TestMiciWhoSteers(_Case):
     for key, item in items.items():
       with self.subTest(key=key):
         self.assertTrue(item.enabled)
+
+
+class TestTiciPinionYawSensor(TestTiciWhoSteers):
+  ATTRS = {PINION: "_steer_angle_curvature"}
+  HEADER = "_vehicle_header"
+
+
+class TestMiciPinionYawSensor(TestMiciWhoSteers):
+  ATTRS = {PINION: "steer_angle_curvature"}
+  MODULE = "openpilot.selfdrive.ui.bp.mici.layouts.settings.lateral_mici"  # show_restart_notice lives there
+
+  def _layout(self, started: bool):
+    from openpilot.selfdrive.ui.bp.mici.layouts.settings.vehicle_mici import VehicleLayoutMici
+    self.ui_state.started = started
+    layout = VehicleLayoutMici()
+    layout.show_event()
+    return layout

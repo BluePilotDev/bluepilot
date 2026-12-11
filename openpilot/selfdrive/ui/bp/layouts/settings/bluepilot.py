@@ -176,17 +176,15 @@ class BluePilotLayout(Widget):
     )
 
     # Ford steering-angle curvature measurement (bad-yaw-sensor workaround). Init-time:
-    # card reads it once at car init and mirrors it into the panda safety firmware, so a
-    # flip only takes effect after the next restart (safe to toggle any time).
+    # card reads it once at car init and mirrors it into the panda safety firmware: changed offroad only, and
+    # applies at the next start. The text is the lateral library's
     self._steer_angle_curvature = toggle_item(
       lambda: tr("Use Pinion Yaw Sensor"),
-      lambda: tr('Measures how the car is turning from the steering pinion angle sensor instead of a faulty RCM yaw sensor ' +
-                 '(symptoms: "Turn Exceeds Steering Limit" warnings, weak curve tracking, "Service AdvanceTrac"). ' +
-                 'Check with tools/ford_yaw_health_check.py. Applies the next time the car starts. Not available on the Edge.'),
+      lambda: self._offroad_only_description("FordPrefSteerAngleCurvature"),
       initial_state=self._safe_get_bool(self._params, "FordPrefSteerAngleCurvature"),
       callback=lambda state: self._toggle_callback(state, "FordPrefSteerAngleCurvature"),
       icon=bp_list_icon("yaw"),
-      enabled=self._pinion_yaw_sensor_supported,
+      enabled=lambda: self._pinion_yaw_sensor_supported() and ui_state.is_offroad(),
     )
 
     # Car GPS fallback: read every few seconds by ubloxd/qcomgpsd, so it applies without a restart
@@ -811,7 +809,7 @@ class BluePilotLayout(Widget):
     # Disable BP lateral control toggle
     self._disable_BP_lat = toggle_item(
       lambda: tr("Disable BP Lateral Control"),
-      lambda: self._who_steers_description("disable_BP_lat_UI"),
+      lambda: self._offroad_only_description("disable_BP_lat_UI"),
       initial_state=self._safe_get_bool(self._params, "disable_BP_lat_UI"),
       callback=lambda state: self._toggle_callback(state, "disable_BP_lat_UI"),
       icon=bp_list_icon("wheel_off"),
@@ -1201,7 +1199,8 @@ class BluePilotLayout(Widget):
     is_angle = tuning and (plat_idx == PrimaryLateralControl.angle)
     is_curv = tuning and not is_angle
     self._primary_lateral_control_btn.action_item.set_enabled(tuning)
-    self._steer_angle_curvature.action_item.set_enabled(tuning and self._pinion_yaw_sensor_supported())
+    self._steer_angle_curvature.action_item.set_enabled(
+      lambda: tuning and self._pinion_yaw_sensor_supported() and ui_state.is_offroad())
     support = self._safe_get(ui_state.params, SUPPORT_PARAM)
     self._lateral_support = support_row(support)
     database_tuning = fresh.get("FordPrefFirmwareLateral", self._safe_get_bool(ui_state.params, "FordPrefFirmwareLateral"))
@@ -1361,13 +1360,14 @@ class BluePilotLayout(Widget):
       return bool(fresh["FordPrefFirmwareLateral"]) and self._safe_get_bool(ui_state.params, "FordLateralFirmwareActive")
     return tuning_grayed(ui_state.params)
 
-  def _who_steers_description(self, key: str) -> str:
-    """The lateral library's text for a setting that chooses who steers; onroad, first why it is locked."""
+  def _offroad_only_description(self, key: str) -> str:
+    """The lateral library's text for a setting read at car start (who steers, the pinion source); onroad, first why
+    it is locked."""
     text = tr(setting_description(key))
     return text if ui_state.is_offroad() else f"<b>{tr(OFFROAD_ONLY_REASON)}</b><br><br>{text}"
 
   def _firmware_lateral_description(self) -> str:
-    text = self._who_steers_description("FordPrefFirmwareLateral")
+    text = self._offroad_only_description("FordPrefFirmwareLateral")
     if tuning_grayed(ui_state.params):
       return f"<b>{tr('Database Tuning steered this car at its last start: the lateral tuning is not used.')}</b><br><br>{text}"
     if self._safe_get_bool(ui_state.params, "FordPrefFirmwareLateral"):

@@ -9,7 +9,7 @@ import os
 import unittest
 from pathlib import Path
 
-from opendbc.bluepilot_lateral.params.manifest import SETTINGS, STARTUP, TUNING_KEYS
+from opendbc.bluepilot_lateral.params.manifest import SETTINGS, STARTUP, STARTUP_KEYS, TUNING_KEYS
 from openpilot.common.basedir import BASEDIR
 
 SETTINGS_UI = Path(__file__).resolve().parents[1] / "settings_ui.json"
@@ -85,6 +85,17 @@ class TestFordSettingsMatchManifest(unittest.TestCase):
         self.assertEqual(" ".join(item["description"].split()), setting.description)
         self.assertTrue(item["needs_onroad_cycle"])
         self.assertNotIn(GRAYED_WITH_FIRMWARE, item.get("enablement", []))
+
+  def test_every_setting_read_at_start_has_the_manifests_text(self):
+    # who steers and the pinion source: written offroad only, with the library's own text ("Offroad only: ...")
+    for key in STARTUP_KEYS:
+      if key not in self.manifest:  # bp-sunnypilot lists neither who-steers setting
+        continue
+      with self.subTest(key=key):
+        item = self.items[key]
+        self.assertEqual(" ".join(item["description"].split()), self.manifest[key].description)
+        self.assertTrue(item["needs_onroad_cycle"])
+        assert {"type": "offroad_only"} in item.get("enablement", [])
 
   def test_the_tuning_is_grayed_while_firmware_control_steers(self):
     for key in TUNING_KEYS:
