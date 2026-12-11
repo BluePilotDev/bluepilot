@@ -3,6 +3,8 @@
 settings_ui.json is built ahead of time, so generate_settings_schema calls inject() on every request for:
   - BPThemePack (Theme): the themes this device has (theme_pack.selector_entries: the bundled packs, the ones
     copied to /data/bp_themes, and Dashboard on a comma four), as the device's own selector lists them.
+  - FordPrefFirmwareLateral (Database Tuning): the Steering Support row the device's lateral settings show
+    (ford_lateral_support.support_row), ahead of the setting's own description.
 A failure leaves that item as settings_ui.json has it.
 """
 from collections.abc import Callable
@@ -18,6 +20,13 @@ def _theme_options() -> list[dict]:
   return [{"value": value, "label": label} for label, value in entries]
 
 
+def _steering_support_first(item: dict) -> None:
+  from openpilot.common.params import Params
+  from openpilot.bluepilot.selfdrive.car.ford_lateral_support import SUPPORT_PARAM, support_row
+  value, text = support_row(Params().get(SUPPORT_PARAM))
+  item["description"] = f"Steering Support: {value}. {text} {item['description']}"
+
+
 def inject(walk: Callable[[dict, Callable[[dict], None]], None], schema: dict) -> None:
   """Fill the items above in schema. walk: generate_settings_schema's _walk_all_items."""
 
@@ -26,6 +35,7 @@ def inject(walk: Callable[[dict, Callable[[dict], None]], None], schema: dict) -
 
   fill = {
     "BPThemePack": set_options,
+    "FordPrefFirmwareLateral": _steering_support_first,
   }
 
   def visitor(item: dict) -> None:
