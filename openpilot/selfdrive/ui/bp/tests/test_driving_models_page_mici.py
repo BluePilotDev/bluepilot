@@ -174,7 +174,7 @@ class TestDrivingModelsPageMici(OpenpilotTestCase):
         self.assertEqual((home.rect.x, preview.rect.x), (-536, 0))
 
   def test_leaving_in_view_still_goes_home(self):
-    scroller, _home, page, _preview = self.scroller()
+    scroller, home, page, preview = self.scroller()
     self.link_up()
     scroller._layout()
     scroller.scroll_panel.set_offset(-536)
@@ -182,8 +182,10 @@ class TestDrivingModelsPageMici(OpenpilotTestCase):
     self.assertEqual(page.rect.x, 0)
     self.status.return_value = None
     self.frame(1.0)
-    scroller._layout()
-    self.assertEqual(scroller._scrolling_to[0], 0)   # the hidden callback's scroll home, not a one-page move
+    with mock.patch.object(rl, "get_frame_time", return_value=1 / 60):  # the smooth scroll runs on frame time
+      for _ in range(60):
+        scroller._layout()
+    self.assertEqual((home.rect.x, preview.rect.x), (0, 536))   # home, not a one-page move to the preview
 
   def test_no_big_model_skips_jetlink_and_the_view(self):
     # the link off and no chestnut: what most users have, every frame on the home screen

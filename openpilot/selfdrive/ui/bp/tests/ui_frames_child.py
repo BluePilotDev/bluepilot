@@ -866,6 +866,7 @@ def draw_driving_models(layout, draw, attempt, calls, wrap, feed) -> None:
   if FAMILY == "mici":
     def gone_while_in_view():
       """The page in view loses its big model offroad: the main layout goes home, not to the next page."""
+      from unittest import mock
       page, home = layout._models_page, layout._home_layout
       try:
         jetlink_adapter.status = lambda *a: jetlink_status('prepared')
@@ -878,7 +879,8 @@ def draw_driving_models(layout, draw, attempt, calls, wrap, feed) -> None:
           raise AssertionError(f"the Driving Models page is not in view: x {page.rect.x}")
         jetlink_adapter.status = lambda *a: None
         page._reader = ViewReader()
-        draw(layout, 120)  # the smooth scroll and its settle
+        with mock.patch.object(rl, "get_frame_time", return_value=1 / 60):  # the smooth scroll runs on frame time
+          draw(layout, 120)  # the smooth scroll and its settle: 2 s at 60 fps
         if abs(home.rect.x) >= 1:
           raise AssertionError(f"home at x {home.rect.x} after the page went, not in view")
       finally:
