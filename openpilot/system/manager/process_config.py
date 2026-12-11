@@ -210,6 +210,10 @@ if is_bluepilot():
   procs += [
     PythonProcess(jetson_stats.PROCESS, "openpilot.bluepilot.system.jetson.stats_poller", jetson_stats.should_run),
   ]
+  # BluePilot: download the Ford VIN rules offroad, once a day
+  procs += [
+    PythonProcess("vin_rulesd", "openpilot.bluepilot.system.vin_rules.fetcher", only_offroad),
+  ]
   # BluePilot: publish downloaded map roads for the rendered driving view when enabled
   from openpilot.bluepilot.selfdrive.map_ahead import gate as map_ahead_gate
   procs += [

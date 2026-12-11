@@ -78,7 +78,7 @@ openpilot/system/hardware/fan_controller.py                                     
 openpilot/system/hardware/hardwared.py                                                 # JetLink's host powers off before the comma does
 openpilot/system/manager/manager.py                                                    # crash reporting
 openpilot/system/manager/process.py                                                    # crash reporting
-openpilot/system/manager/process_config.py                                             # BluePilot soundd, portal, route preprocessor and map-ahead publisher
+openpilot/system/manager/process_config.py                                             # BluePilot soundd, portal, route preprocessor and map-ahead publisher, VIN rules downloader
 openpilot/system/qcomgpsd/qcomgpsd.py                                                  # all GNSS constellations, diag-port fault recovery, car GPS fallback
 openpilot/system/tombstoned.py                                                         # crash reporting
 openpilot/system/ubloxd/ubloxd.py                                                      # car GPS fallback
