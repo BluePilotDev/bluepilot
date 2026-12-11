@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """
 BluePilot Backend Route Parsing
 Route name and datetime parsing utilities

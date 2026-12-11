@@ -49,7 +49,6 @@ openpilot/sunnypilot/selfdrive/controls/controlsd_ext.py                        
 openpilot/sunnypilot/selfdrive/controls/lib/blinker_pause_lateral.py                   # enable param can be chosen
 openpilot/sunnypilot/selfdrive/controls/lib/smart_cruise_control/tests/test_vision_controller.py  # tests for the steering limit on the curve speed
 openpilot/sunnypilot/selfdrive/controls/lib/smart_cruise_control/vision_controller.py  # SCC-V curve speed held to the steering's lateral accel limit
-openpilot/sunnypilot/selfdrive/controls/tests/test_blendful_lanefull.py                # Ford lateral: BP_LATERAL_PARAMS from classic/ (the library moved it from core/)
 openpilot/sunnypilot/selfdrive/controls/tests/test_lateral_params.py                   # Ford lateral: classic/'s params, the manifest registered in params_keys.h
 openpilot/sunnypilot/selfdrive/pandad/rivian_long_flasher.py                           # ignores an unreadable vehicle cache before checking for a Rivian
 openpilot/sunnypilot/selfdrive/selfdrived/events.py                                    # Speed Limit Assist prompt direction on the comma four: sunnypilot#1961 ahead of upstream (#272)

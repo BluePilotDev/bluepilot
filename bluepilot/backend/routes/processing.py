@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """
 BluePilot Route Processing Module
 

@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """
 Route metadata helpers shared across endpoints and scanners.
 """

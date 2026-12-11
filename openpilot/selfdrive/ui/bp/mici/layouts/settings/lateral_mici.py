@@ -15,7 +15,8 @@ from openpilot.sunnypilot.selfdrive.controls.lib.auto_lane_change import AutoLan
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.system.ui.widgets.scroller import NavScroller
 from opendbc.bluepilot_lateral.classic.lateral_curv_ext import PrimaryLateralControl
-from openpilot.bluepilot.selfdrive.car.ford_lateral_support import SUPPORT_PARAM, restart_notice, support_row, tuning_grayed
+from openpilot.bluepilot.selfdrive.car.ford_lateral_support import OFFROAD_ONLY_KEYS, SUPPORT_PARAM, restart_notice, \
+  support_row, tuning_grayed
 from openpilot.selfdrive.ui.bp.lib.bp_icon import bp_icon
 
 # sunnypilot's AutoLaneChangeTimer values, named as its comma 3X lane change settings name them
@@ -198,6 +199,11 @@ class LateralLayoutMici(NavScroller):
     tuning = not tuning_grayed(ui_state.params)
     for item in self._tuning_items():
       item.set_enabled(tuning)
+    # the settings that choose who steers are read at car start: changed offroad only, the reason as the value
+    for key, item in self._refresh_toggles:
+      if key in OFFROAD_ONLY_KEYS:
+        item.set_enabled(ui_state.is_offroad)
+        item.set_value("" if ui_state.is_offroad() else "Offroad only")
     # While Blendful runs, both Lanefull toggles show off and are locked, with the reason as the value; nothing is written
     blendful_locked = blendful_running()
     for item in (self.enable_lane_full_mode, self.enable_lane_full_mode_ang):

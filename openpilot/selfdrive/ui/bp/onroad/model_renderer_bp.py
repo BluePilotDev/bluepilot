@@ -241,15 +241,12 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
     self._counter += 1
     self._path_half_width = self._get_path_half_width()
 
-    if sm.updated['carParams']:
-      self._longitudinal_control = sm['carParams'].openpilotLongitudinalControl
-
     model = sm['modelV2']
     radar_state = sm['radarState'] if sm.valid['radarState'] else None
     lead_one = radar_state.leadOne if radar_state else None
 
     # BluePilot: Ford radar overlay feature - show leads even without longitudinal control
-    render_lead_indicator = (self._longitudinal_control or self.ford_overlay_enabled) and radar_state is not None
+    render_lead_indicator = (ui_state.has_longitudinal_control or self.ford_overlay_enabled) and radar_state is not None
     bp_ui_log.state("ModelRenderer", "render_lead", render_lead_indicator)
     rendered_world = self.rendered_world_active
     self.map_status = None  # set below while the rendered world draws; the HUD shows it

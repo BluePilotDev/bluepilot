@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """
 BluePilot Backend Network Utilities
 Network interface detection and connection type management

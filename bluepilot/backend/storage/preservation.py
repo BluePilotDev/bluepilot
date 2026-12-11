@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """
 BluePilot Backend Storage Preservation
 Route preservation, deletion risk calculation, and disk space management

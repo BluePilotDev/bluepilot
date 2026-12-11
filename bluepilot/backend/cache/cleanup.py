@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """
 BluePilot Backend Cache Cleanup
 LRU cache cleanup logic with support for starred routes

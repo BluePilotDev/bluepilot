@@ -83,9 +83,9 @@ class TestUiFrames(unittest.TestCase):
     self._check("tici", "settings/big model log, ", 2)
 
   def test_mici_onroad(self):
-    # onroad_cases: 31 comma four-only (8 of them the Dashboard theme) + 23 shared (with the path-angle badge, on and
+    # onroad_cases: 29 comma four-only (8 of them the Dashboard theme) + 23 shared (with the path-angle badge, on and
     # steering) + 11 theme packs; main layout
-    self._check("mici", "onroad/", 31 + 23 + 11 + 1)
+    self._check("mici", "onroad/", 29 + 23 + 11 + 1)
 
   def test_mici_settings(self):
     # the Lateral page's three sunnypilot lane change rows add a press each; the Ford lateral adds four: presses on
@@ -93,7 +93,8 @@ class TestUiFrames(unittest.TestCase):
     # (Database Tuning is listed on a private build only, and the frames run as a public one)
     # the vehicle picker on the Vehicle page adds 7: presses on select and clear vehicle, the make and model pages, the
     # first make and first model pressed (the rest of each list is skipped), and the model's confirmation slider
-    self._check("mici", "settings/", 102 + 3 + 4 + 9 + 1 + 7 + UPDATER_STATES + COMMA_UTILITY_STATES)
+    # Show Blendful Readout is gone from Visuals (sunnypilot removed the box it hid): one press fewer
+    self._check("mici", "settings/", 101 + 3 + 4 + 9 + 1 + 7 + UPDATER_STATES + COMMA_UTILITY_STATES)
 
   def test_comma_utility_drawn_in_each_download_state(self):
     for family in ("tici", "mici"):
