@@ -1,7 +1,11 @@
 """Driving snapshots, and the settings the comma applies while driving, for an already paired phone.
 
 Commands are fixed size: sequence, operation and a 3-byte argument, then a 12-byte tag. A settings write (ops 6 and 8)
-adds the setting's 4-byte signed value. Ops 0-4: ping, snapshot and the live camera. Op 5 starts the settings document
+adds the setting's 4-byte signed value. Ops 0-4: ping, snapshot and the live cameras: op 2 starts one and op 3 stops
+one, their argument naming it (LIVE_CAMERAS: 0 road, 1 wide road, 2 cabin; 255 stops them all), and op 4 brings the
+road camera over the comma's hotspot. The road camera is the low-res stream the comma records anyway; the wide road
+and cabin cameras run the livestream encoder while a phone watches (parked_cameras.py). Apps send a camera other than
+the road one only to a comma whose parked hello has session.LIVE_CAMERAS_CAPABILITY. Op 5 starts the settings document
 (companion_settings.Catalog.onroad_document). Op 6 writes one setting after every check a parked write makes, except
 parked, and starts a document of {"rows": [[handle, value, disabled reason], ...]} for every setting that may change
 while driving, or {"error": reason}. Op 8 is the same write after the driver confirmed it: the comma refuses op 6 for a
@@ -29,6 +33,9 @@ STALE_MS = 500
 SETTINGS_LIST, SETTINGS_WRITE, SETTINGS_PAGE, SETTINGS_WRITE_CONFIRMED = 5, 6, 7, 8
 SETTINGS_WRITES = (SETTINGS_WRITE, SETTINGS_WRITE_CONFIRMED)
 SCREEN_START, SCREEN_STOP = 9, 10
+CAMERA_START, CAMERA_STOP, CAMERA_HOTSPOT = 2, 3, 4
+LIVE_CAMERAS = ("road", "wide", "driver")
+ALL_CAMERAS = 255
 OPERATIONS = (0, 1, 2, 3, 4, SETTINGS_LIST, SETTINGS_WRITE, SETTINGS_PAGE, SETTINGS_WRITE_CONFIRMED, SCREEN_START, SCREEN_STOP)
 MAX_REPLY = 496  # one Bluetooth reply, less the AES-GCM tag
 DOCUMENT_LIMIT = 60_000  # the 2-byte length in front of a document
@@ -108,7 +115,7 @@ class LiveSession:
     self._streams = None
     self._last_sample = -math.inf
     self._metric = False
-    self._camera_server = None
+    self._camera_servers = {}
     self._camera_hotspot = None
     self._screen_server = None
     self._screen = None
@@ -129,10 +136,12 @@ class LiveSession:
     body, tag = request[:-12], request[-12:]
     sequence, word = struct.unpack(">II", body[:8])
     operation, argument, data = word >> 24, word & 0xFFFFFF, body[8:]
-    takes_argument = operation in (*SETTINGS_WRITES, SETTINGS_PAGE)
+    takes_argument = operation in (*SETTINGS_WRITES, SETTINGS_PAGE, CAMERA_START, CAMERA_STOP)
     if (not hmac.compare_digest(tag, hmac.digest(self._key, body, "sha256")[:12]) or sequence <= self._sequence
         or operation not in OPERATIONS or (argument and not takes_argument)
-        or len(data) != (4 if operation in SETTINGS_WRITES else 0)):
+        or len(data) != (4 if operation in SETTINGS_WRITES else 0)
+        or (operation == CAMERA_START and argument >= len(LIVE_CAMERAS))
+        or (operation == CAMERA_STOP and argument >= len(LIVE_CAMERAS) and argument != ALL_CAMERAS)):
       raise PermissionError("Invalid live Bluetooth command")
 
     result = b""
@@ -148,13 +157,13 @@ class LiveSession:
       self._streams.update(0)
       result = snapshot(self._streams, time.monotonic_ns() // 1_000_000, sequence, self._metric)
       self._last_sample = now
-    elif operation in (2, 4) and not setup.camera_preview_enabled():
-      result = b'{"error":"Live camera is disabled on this comma."}'
-    elif operation == 2:
-      result = self._start_camera()
-    elif operation == 3:
-      self._stop_camera()
-    elif operation == 4:
+    elif operation in (CAMERA_START, CAMERA_HOTSPOT) and not setup.camera_preview_enabled():
+      result = b'{"error":"Live cameras are off on this comma.","code":"camera_disabled"}'
+    elif operation == CAMERA_START:
+      result = self._start_camera(LIVE_CAMERAS[argument])
+    elif operation == CAMERA_STOP:
+      self._stop_camera(None if argument == ALL_CAMERAS else LIVE_CAMERAS[argument])
+    elif operation == CAMERA_HOTSPOT:
       result = self._poll_camera_hotspot()
     elif operation == SCREEN_START:
       result = self._start_screen()
@@ -214,32 +223,52 @@ class LiveSession:
   def release_idle_streams(self):
     if self._streams is not None and time.monotonic() - self._last_sample > 1:
       self._streams = None
-    if self._camera_server is not None and self._camera_server.camera.expired:
-      self._stop_camera()
+    for name, server in list(self._camera_servers.items()):
+      if server.camera.expired:
+        self._stop_camera(name)
     if self._screen_server is not None and self._screen_server.origin is None:
       self._stop_screen()
 
   def _camera_authorized(self):
     return time.monotonic() < self.expires and self.credential_valid() and setup.camera_preview_enabled()
 
-  def _start_camera(self):
+  def _start_camera(self, name):
     from bluepilot.backend.network.utils import get_wifi_ip
+    from bluepilot.system.bluetooth import parked_cameras
     from bluepilot.system.bluetooth.camera import CameraGrant, OFFER_SECONDS
     from bluepilot.system.bluetooth.hotspot import WIFI_LEASE
     from bluepilot.system.bluetooth.media import MediaServer
 
-    self._stop_camera()
+    self._stop_camera(name, release=False)
     if WIFI_LEASE.locked() or (self._camera_hotspot is not None and not self._camera_hotspot.finished):
       return b'{"error":"The comma is restoring its Wi-Fi connection.","code":"wifi_restoring"}'
+    if name == "road":
+      grant = CameraGrant(self._camera_authorized)
+    else:
+      # The livestream encoder runs while this keeps asking (parked_cameras.wanted); it takes a few seconds to start.
+      parked_cameras.request(limited=False)
+      asked = [time.monotonic()]
+
+      def keep_running():
+        now = time.monotonic()
+        if now - asked[0] >= 1:
+          asked[0] = now
+          parked_cameras.request(limited=False)
+        return True
+
+      grant = CameraGrant(self._camera_authorized, topic=parked_cameras.TOPICS[name], first_frame_seconds=20,
+                          tick=keep_running)
     try:
       address = IPv4Address(get_wifi_ip() or "0.0.0.0")
       if not address.is_private or address.is_loopback or address.is_unspecified or address.is_link_local:
         raise OSError("No local Wi-Fi")
-      grant = CameraGrant(self._camera_authorized)
-      self._camera_server = MediaServer((str(address), 0), self._camera_authorized, OFFER_SECONDS, camera=grant)
+      server = MediaServer((str(address), 0), self._camera_authorized, OFFER_SECONDS, camera=grant)
     except (OSError, ValueError, RuntimeError):
+      grant.close()
+      self._release_cameras()
       return b'{"error":"The comma has no shared Wi-Fi connection.","code":"wifi_unavailable"}'
-    return json.dumps({"address": self._camera_server.origin, "key": grant.key.hex()}, separators=(",", ":")).encode()
+    self._camera_servers[name] = server
+    return json.dumps({"address": server.origin, "key": grant.key.hex(), "camera": name}, separators=(",", ":")).encode()
 
   def _screen_authorized(self):
     return time.monotonic() < self.expires and self.credential_valid()
@@ -281,12 +310,22 @@ class LiveSession:
       self._screen_server.close()
       self._screen_server = None
 
-  def _stop_camera(self):
-    if self._camera_hotspot is not None:
+  def _stop_camera(self, name=None, release=True):
+    if name in (None, "road") and self._camera_hotspot is not None:
       self._camera_hotspot.cancel()
-    if self._camera_server is not None:
-      self._camera_server.close()
-      self._camera_server = None
+    for camera in list(self._camera_servers) if name is None else [name]:
+      server = self._camera_servers.pop(camera, None)
+      if server is not None:
+        server.close()
+    if release:
+      self._release_cameras()
+
+  def _release_cameras(self):
+    """Lets the livestream encoder stop once no wide road or cabin stream is left."""
+    from bluepilot.system.bluetooth import parked_cameras
+
+    if not any(name != "road" for name in self._camera_servers):
+      parked_cameras.stop()
 
   def _poll_camera_hotspot(self):
     from bluepilot.system.bluetooth.hotspot import HotspotWorker
@@ -295,9 +334,9 @@ class LiveSession:
     if previous is not None and previous.cancelled and not previous.finished:
       return b'{"pending":true}'
     if previous is None or previous.cancelled:
-      if self._camera_server is not None:
-        self._camera_server.close()
-        self._camera_server = None
+      road = self._camera_servers.pop("road", None)
+      if road is not None:
+        road.close()
       self._camera_hotspot = HotspotWorker(self._camera_authorized, camera=True)
     return json.dumps(self._camera_hotspot.result, separators=(",", ":")).encode()
 

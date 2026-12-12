@@ -122,7 +122,7 @@ class CompanionSetup(NavScroller):
     self._forget_phone = BigButtonBP(tr("Paired phone"), tr("Forget"))
     self._forget_phone.set_click_callback(lambda: forget_phone(self._refresh))
     self._live = BigToggleBP(tr("Live view while driving"), toggle_callback=self._toggle_live)
-    self._camera = BigToggleBP(tr("Road camera in live view"), toggle_callback=self._toggle_camera)
+    self._camera = BigToggleBP(tr("Cameras in live view"), toggle_callback=self._toggle_camera)
     self._scroller.add_widgets([self._bluetooth, self._pair_phone, self._forget_phone, self._live, self._camera])
     if (url := setup.app_url()):
       store = BigButtonBP(tr("Get the BluePilot app"), tr("Scan the App Store code"))

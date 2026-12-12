@@ -861,21 +861,18 @@ class TestBluetoothSession(unittest.TestCase):
     self.assertNotIn(bytes.fromhex(grant["token"]), screen._GRANTS)
     self.assertTrue(session.EXTENDED_CAPABILITIES & session.SCREEN_CAPABILITY)
 
-  def test_parked_cameras_need_the_camera_opt_in_and_shared_wifi(self):
+  def test_parked_cameras_need_the_paired_phone_and_shared_wifi_not_the_driving_switch(self):
     from bluepilot.system.bluetooth import camera, parked_cameras
 
-    with (patch.object(self.connection, "_media_authorized", return_value=True),
-          patch.object(session.setup, "camera_preview_enabled", return_value=False) as opted_in,
-          patch("bluepilot.backend.network.utils.get_wifi_ip", return_value="192.168.1.21") as address,
+    with (patch.object(self.connection, "_media_authorized", return_value=True) as paired,
+          patch.object(session.setup, "camera_preview_enabled", return_value=False),
+          patch("bluepilot.backend.network.utils.get_wifi_ip", return_value="8.8.8.8") as address,
           patch.object(parked_cameras, "request", return_value=True) as asked,
           patch.object(parked_cameras, "stop") as stop,
           patch("bluepilot.system.bluetooth.media.MediaServer") as media):
       media.return_value.origin = "http://192.168.1.21:22000"
+      # "Cameras in live view" (camera_preview_enabled) is off: it is the driving opt-in only.
       sequence, reply = self.document(1, session.CAMERA_START, 0)
-      self.assertEqual(reply["code"], "camera_disabled")
-      opted_in.return_value = True
-      address.return_value = "8.8.8.8"
-      sequence, reply = self.document(sequence, session.CAMERA_START, 0)
       self.assertEqual(reply["code"], "wifi_unavailable")
       asked.assert_not_called()
       address.return_value = "192.168.1.21"
@@ -885,10 +882,10 @@ class TestBluetoothSession(unittest.TestCase):
       self.assertIsInstance(grant, camera.CameraGrant)
       self.assertEqual(grant.topic, parked_cameras.TOPICS["driver"])
       self.assertTrue(media.call_args.args[1]())
-      opted_in.return_value = False
+      paired.return_value = False
       self.assertFalse(media.call_args.args[1]())
+      paired.return_value = True
       asked.return_value = False
-      opted_in.return_value = True
       sequence, reply = self.document(sequence, session.CAMERA_START, 1)
       self.assertEqual(reply["code"], "camera_time_limit")
       asked.return_value = True
@@ -903,6 +900,7 @@ class TestBluetoothSession(unittest.TestCase):
       with self.assertRaises(ValueError):
         self.connection.command(self.request(sequence + 1, session.CAMERA_START, 3))
     self.assertTrue(session.EXTENDED_CAPABILITIES & session.PARKED_CAMERAS_CAPABILITY)
+    self.assertTrue(session.EXTENDED_CAPABILITIES & session.LIVE_CAMERAS_CAPABILITY)
 
   def test_no_two_command_branches_claim_one_operation(self):
     # Walks command()'s elif chain and evaluates every operation number each branch names. A number two branches name

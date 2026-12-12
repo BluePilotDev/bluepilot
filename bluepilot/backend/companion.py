@@ -332,6 +332,7 @@ class RecordedClip:
     scene: list = field(default_factory=list)
     leads: list = field(default_factory=list)
     hud: list = field(default_factory=list)
+    projection: list | None = None
 
     def bounds(self, camera):
         return self.windows.get(camera, (self.start, self.end))
@@ -446,27 +447,31 @@ def _poly(coefficients, t):
     return sum(c * t ** power for power, c in enumerate(coefficients))
 
 
+def _along(track, distance, axis):
+    """The track's value on `axis` where it reaches `distance` ahead, linearly between samples; None past its end."""
+    for (x0, *a), (x1, *b) in pairwise(track):
+        if x0 <= distance <= x1 and x1 > x0:
+            return a[axis] + (b[axis] - a[axis]) * (distance - x0) / (x1 - x0)
+    return None
+
+
 def _scene_sample(model):
-    """[path, left, right]: lateral offsets in cm (right positive, as the model frame) at SCENE_DISTANCES, or None.
+    """[path, left, right, heights]: lateral offsets in cm (right positive, as the model frame) at SCENE_DISTANCES,
+    and the path's height in cm (down positive, as the calibrated frame), or None.
 
     drivingModelData carries the path as polynomials over time and each lane line's offset at the car only, so a
-    lane line is drawn as its offset at the car carried along the path's curve."""
-    xs, ys = list(model.path.xCoefficients), list(model.path.yCoefficients)
+    lane line is drawn as its offset at the car carried along the path's curve. The heights let the phone lay the
+    road on the camera video over a hill or a dip; heights is null when the model gave none."""
+    xs, ys, zs = list(model.path.xCoefficients), list(model.path.yCoefficients), list(model.path.zCoefficients)
     if not xs or not ys:
         return None
-    track = [(_poly(xs, t), _poly(ys, t)) for t in SCENE_TIMES]
-    if not all(math.isfinite(x) and math.isfinite(y) for x, y in track):
+    track = [(_poly(xs, t), _poly(ys, t), _poly(zs, t) if zs else 0.0) for t in SCENE_TIMES]
+    if not all(math.isfinite(value) for point in track for value in point):
         return None
-    path = []
-    for distance in SCENE_DISTANCES:
-        value = None
-        for (x0, y0), (x1, y1) in pairwise(track):
-            if x0 <= distance <= x1 and x1 > x0:
-                value = y0 + (y1 - y0) * (distance - x0) / (x1 - x0)
-                break
-        path.append(value)
+    path = [_along(track, distance, 0) for distance in SCENE_DISTANCES]
     if path[0] is None:
         return None
+    heights = [_along(track, distance, 1) for distance in SCENE_DISTANCES] if zs else None
     origin = track[0][1]
     meta = model.laneLineMeta
 
@@ -476,7 +481,25 @@ def _scene_sample(model):
         return [None if value is None else round((offset + value - origin) * 100) for value in path]
 
     return [[None if value is None or abs(value) > 100 else round(value * 100) for value in path],
-            lane(meta.leftY, meta.leftProb), lane(meta.rightY, meta.rightProb)]
+            lane(meta.leftY, meta.leftProb), lane(meta.rightY, meta.rightProb),
+            heights and [None if value is None or abs(value) > 50 else round(value * 100) for value in heights]]
+
+
+def _road_projection(device, sensor, calibration):
+    """The road camera's projection for the phone's video overlay: a 3x4 matrix from the calibrated frame (x ahead,
+    y right, z down, origin on the road under the camera) to image coordinates as fractions of the frame's width and
+    height, so it fits the full-size and the low-res road video alike. None until the comma is calibrated."""
+    from openpilot.common.transformations.camera import DEVICE_CAMERAS, get_view_frame_from_calib_frame
+    camera = DEVICE_CAMERAS.get((device, sensor))
+    if camera is None and sensor in (None, "unknown") and device in ("tici", "tizi"):
+        camera = DEVICE_CAMERAS[("tici", "unknown")]
+    if camera is None or calibration is None:
+        return None
+    rpy, height = calibration
+    road = camera.narrow_road
+    intrinsics = [[road.focal_length / road.width, 0, .5], [0, road.focal_length / road.height, .5], [0, 0, 1]]
+    view = get_view_frame_from_calib_frame(*rpy, height)
+    return [[round(sum(intrinsics[row][k] * view[k][column] for k in range(3)), 6) for column in range(4)] for row in range(3)]
 
 
 HUD_PERIOD_NS = 250_000_000  # the onroad readouts at 4 Hz: wheel angle, set speed, speed limit, driver monitoring
@@ -519,10 +542,20 @@ def _read_clip(path, modification_ns, size):
     scene, leads = [], []
     # Latest wheel angle, set speed (km/h), speed limit (m/s) and driver monitoring (_driver_monitoring)
     hud, readout, next_hud = [], {"steer": None, "cruise": None, "limit": None, "dm": None}, 0
+    device = sensor = calibration = None
     for msg in LogReader(str(path), sort_by_time=True):
         kind = msg.which()
         if kind == "initData":
+            device = str(msg.initData.deviceType)
             continue
+        if kind == "narrowRoadCameraState":
+            sensor = str(msg.narrowRoadCameraState.sensor)
+        elif kind == "extrinsicsCalibration" and msg.valid:
+            # The clip's last calibrated value: the comma refines it slowly, so one per clip is close enough.
+            value = msg.extrinsicsCalibration
+            height = value.height[0] if len(value.height) else 1.22
+            if str(value.calStatus) == "calibrated" and len(value.rpyCalib) == 3 and all(map(math.isfinite, [*value.rpyCalib, height])):
+                calibration = (tuple(value.rpyCalib), height)
         time = msg.logMonoTime
         if first is None:
             first = time
@@ -620,7 +653,8 @@ def _read_clip(path, modification_ns, size):
     windows = {camera: (left, right + FRAME_PERIOD_NS if end - right <= 1_000_000_000 else end)
                for camera, (left, right) in windows.items()}
     metrics = _clip_metrics(speed, assist, lane, alerts_seen, events, start, end)
-    return RecordedClip(start, end, windows, list(points.values()), events, frame_counts, activity, metrics, scene, leads, hud)
+    return RecordedClip(start, end, windows, list(points.values()), events, frame_counts, activity, metrics, scene, leads, hud,
+                        _road_projection(device, sensor, calibration))
 
 
 def recorded_clip(directory):
@@ -666,11 +700,13 @@ def clip_telemetry(directory, camera):
         "duration": round((end - start) / NANOSECONDS, 3),
         "startMs": start // 1_000_000,
         "activity": activity,
-        # [seconds, path, left, right] and [seconds, [distance m, lateral m] or None], for the playback road render
+        # [seconds, path, left, right, heights] and [seconds, [distance m, lateral m] or None], for the playback road render
         "scene": [[round((time - start) / NANOSECONDS, 2), *json.loads(sample)] for time, sample in data.scene if start <= time <= end],
         "leads": _lead_changes(data.leads, start, end),
         # [seconds, wheel angle deg, set speed km/h, speed limit m/s, driver monitoring], nulls when unknown
         "hud": [[round((time - start) / NANOSECONDS, 2), *json.loads(row)] for time, row in data.hud if start <= time <= end],
+        # Lays the scene on the road camera's video (_road_projection); null before calibration
+        "roadProjection": data.projection,
     }
 
 

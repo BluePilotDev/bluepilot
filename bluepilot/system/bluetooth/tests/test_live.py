@@ -199,6 +199,42 @@ class TestLiveTelemetry(unittest.TestCase):
         connection.command(self.request(3, 2))
       media.assert_called_once()
 
+  def test_wide_and_cabin_cameras_run_the_livestream_encoder_while_driving(self):
+    from bluepilot.system.bluetooth import camera, parked_cameras
+
+    with (patch.object(pairing, "onroad", return_value=True),
+          patch.object(live.setup, "camera_preview_enabled", return_value=True),
+          patch.object(bond, "saved", return_value=self.identity),
+          patch("bluepilot.backend.network.utils.get_wifi_ip", return_value="192.168.1.21"),
+          patch.object(parked_cameras, "request", return_value=True) as asked,
+          patch.object(parked_cameras, "stop") as stop,
+          patch("bluepilot.system.bluetooth.media.MediaServer") as media):
+      media.return_value.origin = "http://192.168.1.21:22000"
+      connection, _ = live.reconnect(self.identity, self.challenge, self.proof())
+
+      def reply(sequence, operation, argument=0):
+        return self.decode(sequence, connection.command(self.request(sequence, operation, argument)))
+
+      # The road camera is the stream the comma records anyway: no encoder to keep running.
+      road = json.loads(reply(1, live.CAMERA_START, 0))
+      self.assertEqual(road["camera"], "road")
+      self.assertEqual(media.call_args.kwargs["camera"].topic, camera.ROAD_TOPIC)
+      asked.assert_not_called()
+      # Cabin and wide ask for the livestream encoder, outside the parked time limit.
+      cabin = json.loads(reply(2, live.CAMERA_START, 2))
+      self.assertEqual(cabin["camera"], "driver")
+      self.assertEqual(media.call_args.kwargs["camera"].topic, parked_cameras.TOPICS["driver"])
+      asked.assert_called_with(limited=False)
+      self.assertEqual(json.loads(reply(3, live.CAMERA_START, 1))["camera"], "wide")
+      self.assertEqual(media.call_count, 3)
+      # Stopping one leaves the encoder for the other; stopping all releases it.
+      self.assertEqual(reply(4, live.CAMERA_STOP, 2), b"")
+      stop.assert_not_called()
+      self.assertEqual(reply(5, live.CAMERA_STOP, live.ALL_CAMERAS), b"")
+      stop.assert_called()
+      with self.assertRaises(PermissionError):
+        connection.command(self.request(6, live.CAMERA_START, 3))
+
   def test_screen_mirror_opens_on_shared_wifi_for_the_live_bond_only(self):
     with (patch.object(pairing, "onroad", return_value=True) as onroad,
           patch.object(live.setup, "camera_preview_enabled", return_value=False),
@@ -260,7 +296,7 @@ class TestLiveTelemetry(unittest.TestCase):
       connection, _ = live.reconnect(self.identity, self.challenge, self.proof())
       for sequence, operation in enumerate((2, 4), 1):
         reply = self.decode(sequence, connection.command(self.request(sequence, operation)))
-        self.assertIn("disabled", json.loads(reply)["error"])
+        self.assertEqual(json.loads(reply)["code"], "camera_disabled")
       self.assertEqual(self.decode(3, connection.command(self.request(3, 0))), b"")
       media.assert_not_called()
       worker.assert_not_called()
