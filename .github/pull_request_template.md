@@ -20,6 +20,11 @@ Device impact:
      Include the vehicle and network conditions when they affect the outcome.
      Delete what doesn't apply. -->
 
+## Release note
+
+<!-- For a user-facing change: one short line for owners, as it would read in the Recent Changes dialog
+     (docs/RELEASING.md#bluepilot-changelog-format). Add |C3X or |C4 for a one-device note. Delete otherwise. -->
+
 ## Screenshots
 
 <!-- For UI changes; delete otherwise. Screenshots here are public: no VIN, home location, map near your home,

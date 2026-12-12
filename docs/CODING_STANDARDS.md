@@ -7,9 +7,13 @@ Start with the [contributor requirements](CONTRIBUTING.md) to choose the reposit
 BluePilot's own code lives in two places:
 
 - `bluepilot/`: the portal (`backend/`, `web/`), processes and openpilot-side logic
-  (`selfdrive/`, `system/`), vendored third-party Python (`vendor/`), images (`assets/`).
+  (`selfdrive/`, `system/`), vendored third-party Python (`vendor/`), images (`assets/`), and `ui/`: the comma 3X
+  home screen, sidebar and onroad debug panels, with drawing helpers (`ui/lib/`) the rest of the UI imports.
 - `openpilot/selfdrive/ui/bp/`: the UI. `onroad/`, `layouts/` and `widgets/` are the comma 3X (upstream calls it
   tici); `mici/` is the comma four.
+
+Root files that exist only in BluePilot (`BPVERSION`, `BP_CHANGES.json`, `AGENTS.md`) and docs that upstream does not
+have are BluePilot files too. `git ls-tree origin/bp-sunnypilot -- <path>` prints nothing for a BluePilot file.
 
 Everything else is an **upstream file**. Paths start with `openpilot/` (`openpilot/selfdrive/...`,
 `openpilot/common/...`); older notes and branches that say `selfdrive/...` predate that move.
