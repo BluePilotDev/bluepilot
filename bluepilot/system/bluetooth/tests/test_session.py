@@ -894,6 +894,42 @@ class TestBluetoothSession(unittest.TestCase):
     self.assertNotIn(bytes.fromhex(grant["token"]), screen._GRANTS)
     self.assertTrue(session.EXTENDED_CAPABILITIES & session.SCREEN_CAPABILITY)
 
+  def test_web_bundle_reads_the_manifest_and_opens_the_listener_only_to_download(self):
+    from bluepilot.backend import companion_web
+
+    shipped = {"manifest": "{}", "signature": "c2ln"}
+    with self.assertRaises(PermissionError):
+      self.connection.command(self.request(1, session.WEB_BUNDLE, 0))
+    trusted = bond.Bond(uuid4(), self.secret)
+    self.connection._trusted = trusted
+    with (patch.object(bond, "saved", return_value=trusted),
+          patch.object(companion_web, "current", return_value={"path": None}),
+          patch.object(companion_web, "document", side_effect=lambda peer=None: {**shipped, **({"address": peer[0]} if peer else {})}),
+          patch.object(self.connection, "_download_peer", return_value=("http://192.168.1.21:22000", bytes(32))) as peer):
+      sequence, reply = self.document(2, session.WEB_BUNDLE, 0)
+      self.assertEqual(reply, shipped)
+      peer.assert_not_called()
+      with patch.object(self.connection, "_media_authorized", return_value=False), self.assertRaises(PermissionError):
+        self.connection.command(self.request(sequence, session.WEB_BUNDLE, 1))
+      with patch.object(self.connection, "_media_authorized", return_value=True):
+        _, reply = self.document(sequence + 1, session.WEB_BUNDLE, 1)
+      self.assertEqual(reply["address"], "http://192.168.1.21:22000")
+      peer.assert_called_once()
+    self.assertTrue(session.EXTENDED_CAPABILITIES & session.WEB_BUNDLE_CAPABILITY)
+
+  def test_web_bundle_without_a_shipped_bundle_opens_no_listener(self):
+    from bluepilot.backend import companion_web
+
+    trusted = bond.Bond(uuid4(), self.secret)
+    self.connection._trusted = trusted
+    with (patch.object(bond, "saved", return_value=trusted),
+          patch.object(self.connection, "_media_authorized", return_value=True),
+          patch.object(companion_web, "WEB_DIR", Path(self.enterContext(tempfile.TemporaryDirectory()))),
+          patch.object(self.connection, "_download_peer") as peer):
+      _, reply = self.document(1, session.WEB_BUNDLE, 1)
+    self.assertEqual(reply, {"manifest": None})
+    peer.assert_not_called()
+
   def test_parked_cameras_need_the_paired_phone_and_shared_wifi_not_the_driving_switch(self):
     from bluepilot.system.bluetooth import camera, parked_cameras
 

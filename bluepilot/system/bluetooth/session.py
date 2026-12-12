@@ -44,6 +44,9 @@ SCREEN_GRANT = 99
 # A parked camera over Wi-Fi (parked_cameras.py): the argument is its place in PARKED_CAMERAS. CAMERA_START returns
 # {"address", "key", "camera"} for the same WebRTC offer the live camera takes; CAMERA_STOP stops one, or all (255).
 CAMERA_START, CAMERA_STOP = 104, 105
+# The app's web bundle as this comma ships it (companion_web.py): argument 0 reads the signed manifest, 1 also opens
+# the media listener and returns where to download bundle.zip.
+WEB_BUNDLE = 106
 PARKED_CAMERAS = ("road", "wide", "driver")
 MAX_PAYLOAD = 496
 DOCUMENT_LIMIT = 65_535
@@ -62,10 +65,10 @@ REPAIRS_CAPABILITY = 2  # the Software panel's repairs (repairs.py, commands 89 
 SCREEN_CAPABILITY = 4  # the screen mirror: SCREEN_GRANT here, live.SCREEN_START while driving
 PARKED_CAMERAS_CAPABILITY = 8  # CAMERA_START and CAMERA_STOP
 LIVE_CAMERAS_CAPABILITY = 16  # live.py's camera ops take a camera: road, wide road or cabin while driving
-# 32 is the web bundle's on branches that have it
+WEB_BUNDLE_CAPABILITY = 32  # WEB_BUNDLE
 RETIRE_CAPABILITY = 64  # op 6 with argument 1 retires the pairing phone's earlier pairing (RETIRE_REQUEST)
 EXTENDED_CAPABILITIES = (MAPS_CAPABILITY | REPAIRS_CAPABILITY | SCREEN_CAPABILITY | PARKED_CAMERAS_CAPABILITY |
-                         LIVE_CAMERAS_CAPABILITY | RETIRE_CAPABILITY)
+                         LIVE_CAMERAS_CAPABILITY | WEB_BUNDLE_CAPABILITY | RETIRE_CAPABILITY)
 PARKED_CAPABILITIES = (HOTSPOT_POLL_CAPABILITY | STORAGE_CAPABILITY | ROUTE_REFRESH_CAPABILITY | DIAGNOSTICS_CAPABILITY |
                        SUBMODULES_CAPABILITY | PHONE_NAME_CAPABILITY)
 SETTINGS = ("onroadBorder", "rainbowLines", "steeringWheelAnimation")
@@ -729,6 +732,17 @@ class Session:
       self._screen = ScreenGrant(self._media_authorized, touch=self._media_authorized)
     return {"address": origin, "proofKey": proof_key.hex(), **self._screen.credentials()}
 
+  def _web_bundle(self, download):
+    from bluepilot.backend import companion_web
+
+    if self._trusted is None:
+      raise PermissionError("Pair before updating the app's screens")
+    if download and not self._media_authorized():
+      raise PermissionError("Park and pair before downloading the app's screens")
+    if not download or companion_web.current() is None:
+      return companion_web.document()
+    return companion_web.document(self._download_peer())
+
   def _cameras_authorized(self):
     # The paired phone may already download every recording parked, cabin video included; watching needs no more.
     return self._media_authorized()
@@ -1136,6 +1150,8 @@ class Session:
       result = b""
     elif operation == SCREEN_GRANT and argument == 0:
       result = self._start_document(self._screen_grant())
+    elif operation == WEB_BUNDLE and argument in (0, 1):
+      result = self._start_document(self._web_bundle(download=argument == 1))
     elif operation in diagnostic_tools.COMMANDS:
       if self._trusted is None:
         raise PermissionError("Pair before reading diagnostics")
