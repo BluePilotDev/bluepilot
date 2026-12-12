@@ -29,12 +29,12 @@ ROUTE_QUERY_AAD = b"BluePilot Companion v2 route query"
 MAX_ROUTE_QUERY = 2048
 IDLE_SECONDS = 180
 # Queue an export of the comma's own onroad screen over the selected range (rendered from the full log).
-ONROAD_EXPORT = 73
+ONROAD_EXPORT = 100
 # The checkout's submodules (a document), and a sync of one (its 1-based place) or all (0) to the pinned commits.
-SUBMODULES = 74
-SUBMODULE_SYNC = 75
+SUBMODULES = 101
+SUBMODULE_SYNC = 102
 # The phone's name (UTF-8, in the command's data), shown on the comma's Companion panel.
-PHONE_NAME = 76
+PHONE_NAME = 103
 MAPS, MAPS_SELECT, MAPS_REQUEST = 96, 97, 98
 MAX_PAYLOAD = 496
 DOCUMENT_LIMIT = 65_535
@@ -63,7 +63,7 @@ SETTINGS_RESTORE = 74
 SETTINGS_COLOR = 75
 SETTINGS_TEXT = 76
 SETTINGS_WRITES = (SETTINGS_WRITE, SETTINGS_RESTORE, SETTINGS_COLOR, SETTINGS_TEXT)
-FRAGMENT_OPERATIONS = (48, 49, 70, 76, MAPS_SELECT, *SETTINGS_WRITES)
+FRAGMENT_OPERATIONS = (48, 49, 70, PHONE_NAME, MAPS_SELECT, *SETTINGS_WRITES)
 CAMERAS = ("lq", "front", "wide", "driver")
 SPAN_CAMERAS = {34: "lq", 37: "front", 38: "wide", 39: "driver"}
 MODEL_COMMANDS = (22, 23, 24, 25)

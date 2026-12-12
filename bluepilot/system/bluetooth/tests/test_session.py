@@ -1,3 +1,4 @@
+import ast
 from contextlib import nullcontext
 import hmac
 from http.client import HTTPConnection
@@ -844,6 +845,87 @@ class TestBluetoothSession(unittest.TestCase):
                session.ONROAD_EXPORT, session.MAPS, session.MAPS_SELECT, session.MAPS_REQUEST, *session.FRAGMENT_OPERATIONS}
     self.assertFalse(claimed & set(repairs.COMMANDS))
     self.assertTrue(session.EXTENDED_CAPABILITIES & session.REPAIRS_CAPABILITY)
+
+  def test_no_two_command_branches_claim_one_operation(self):
+    # Walks command()'s elif chain and evaluates every operation number each branch names. A number two branches name
+    # reaches only the first, as phone name, submodules and sync once did behind the settings writes on 73 to 76.
+    tree = ast.parse(Path(session.__file__).read_text())
+    method = next(node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef) and node.name == "command"
+                  and any(isinstance(child, ast.If) and "operation == 0" in ast.unparse(child.test) for child in node.body))
+    branch = next(child for child in method.body if isinstance(child, ast.If) and "operation == 0" in ast.unparse(child.test))
+    namespace = vars(session)
+
+    def value(node):
+      return eval(compile(ast.Expression(node), "session.py", "eval"), namespace)
+
+    def operations(test):
+      named = set()
+      for node in ast.walk(test):
+        if not isinstance(node, ast.Compare):
+          continue
+        if isinstance(node.left, ast.Name) and node.left.id == "operation":
+          if isinstance(node.ops[0], ast.Eq):
+            named.add(value(node.comparators[0]))
+          elif isinstance(node.ops[0], ast.In):
+            named.update(value(node.comparators[0]))
+        elif (len(node.comparators) == 2 and isinstance(node.comparators[0], ast.Name) and node.comparators[0].id == "operation"
+              and all(isinstance(op, ast.LtE) for op in node.ops)):
+          named.update(range(value(node.left), value(node.comparators[1]) + 1))
+      return named
+
+    claims = {}
+    while branch is not None:
+      for operation in operations(branch.test):
+        claims.setdefault(operation, []).append(ast.unparse(branch.test))
+      branch = branch.orelse[0] if len(branch.orelse) == 1 and isinstance(branch.orelse[0], ast.If) else None
+    shared = {operation: tests for operation, tests in claims.items() if len(tests) > 1}
+    # 27 is split by its argument: 0 closes the session, 1 stops the hotspot.
+    self.assertEqual(set(shared), {27}, shared)
+    for operation in (session.ONROAD_EXPORT, session.SUBMODULES, session.SUBMODULE_SYNC, session.PHONE_NAME, *session.SETTINGS_WRITES):
+      self.assertIn(operation, claims)
+    self.assertTrue(all(0 <= operation < 256 for operation in claims))
+
+  def test_phone_name_reaches_the_bond(self):
+    trusted = bond.Bond(uuid4(), self.secret)
+    self.connection = session.Session(self.secret, self.nonce, self.params, trusted=trusted)
+    with (patch.object(bond, "saved", return_value=trusted),
+          patch.object(bond, "set_phone_name") as set_phone_name):
+      self.assertEqual(self.decode(1, self.connection.command(self.request(1, session.PHONE_NAME, 0, b"Pixel"))), b"")
+    set_phone_name.assert_called_once_with(trusted, b"Pixel")
+
+  def test_submodule_listing_and_sync_reach_the_software_helpers(self):
+    trusted = bond.Bond(uuid4(), self.secret)
+    self.connection = session.Session(self.secret, self.nonce, self.params, trusted=trusted)
+    listing = {"submodules": [{"path": "panda", "state": "pinned"}]}
+    with (patch("bluepilot.system.bluetooth.pairing.pairing_lock", side_effect=nullcontext),
+          patch.object(bond, "saved", return_value=trusted),
+          patch("bluepilot.system.bluetooth.software.submodule_listing", return_value=listing),
+          patch("bluepilot.system.bluetooth.software.sync_submodules") as sync):
+      sequence, document = self.document(1, session.SUBMODULES, 0)
+      self.assertEqual(document, listing)
+      self.assertEqual(self.decode(sequence, self.connection.command(self.request(sequence, session.SUBMODULE_SYNC, 2))), b"")
+    sync.assert_called_once_with(self.params, 2)
+
+  def test_onroad_export_reaches_the_export_queue_and_settings_writes_do_not(self):
+    from bluepilot.backend.companion_download import ClipSpan
+
+    bounds = ClipSpan((("recording--2", 1100, 1200), ("recording--3", 0, 100)))
+    self.recording_sources(self.connection, {2: ["lq"], 3: ["lq"]})
+    with (patch.object(self.connection, "_media_authorized", return_value=True),
+          patch("bluepilot.backend.companion_download.span_for_recording", return_value=bounds),
+          patch("bluepilot.backend.companion_exports.submit", return_value={"id": 7}) as submit):
+      self.connection.command(self.request(1, 40, 7))
+      self.connection.command(self.request(2, 34, (2 << 11) | 1100))
+      # A settings write between the span's start and end leaves the span armed and queues nothing.
+      with self.assertRaises(ValueError):
+        self.connection.command(self.request(3, session.SETTINGS_WRITE, 1))
+      submit.assert_not_called()
+      self.assertIsNotNone(self.connection._span_start)
+      reply = self.connection.command(self.request(3, session.ONROAD_EXPORT, (3 << 11) | 100))
+    self.assertEqual(json.loads(self.decode(3, reply)), {"id": 7})
+    submit.assert_called_once()
+    self.assertEqual(submit.call_args.args[:2], (7, bounds))
+    self.assertEqual(submit.call_args.kwargs, {"render": "onroad"})
 
   def test_repair_commands_require_a_bond(self):
     with self.assertRaises(PermissionError):
