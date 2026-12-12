@@ -35,6 +35,7 @@ EVENT_TONES = {
   st.RECOVERED: GOOD,
   st.LOCAL: INFO,
   st.ORPHAN: WORK,
+  st.REPAIRED: WORK,
   st.AGNOS_EVENT: INFO,
 }
 HISTORY_EMPTY = "No update events yet."
