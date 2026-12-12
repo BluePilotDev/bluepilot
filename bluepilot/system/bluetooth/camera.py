@@ -3,8 +3,10 @@ import asyncio
 from concurrent.futures import Future
 import hmac
 from ipaddress import IPv4Address
+import os
 import re
 import secrets
+import sys
 from threading import Event, Lock, Thread
 import time
 
@@ -57,19 +59,38 @@ def prepare_offer(sdp, phone):
   return "\r\n".join([*local, *dict.fromkeys(candidates), "a=end-of-candidates", ""]), payload_type, formats[payload_type]
 
 
+def queue_path(topic):
+  """The shared-memory file msgq keeps a topic's queue in."""
+  base = "/tmp/msgq_" if sys.platform == "darwin" else "/dev/shm/msgq_"
+  prefix = os.environ.get("OPENPILOT_PREFIX")
+  return f"{base}{prefix}/{topic}" if prefix else base + topic
+
+
 class RoadFrames:
-  def __init__(self):
+  """The newest frame of one H.264 encode: the onroad road camera by default, or a parked livestream encode.
+
+  The Companion service runs as root. Subscribing first would create the queue's file as root, and the encoder, which
+  runs as the comma user, could then never publish to it: so the subscription waits for the encoder's own file.
+  """
+
+  def __init__(self, topic=ROAD_TOPIC):
     from openpilot.cereal import messaging
 
+    self._messaging = messaging
     self._read = messaging.recv_one_or_none
-    self._sock = messaging.sub_sock(ROAD_TOPIC, conflate=True)
+    self._topic = topic
+    self._sock = None
     self._previous = None
 
   def latest(self):
+    if self._sock is None:
+      if not os.path.exists(queue_path(self._topic)):
+        return None
+      self._sock = self._messaging.sub_sock(self._topic, conflate=True)
     msg = self._read(self._sock)
     if msg is None or not msg.valid:
       return None
-    data = msg.qNarrowRoadEncodeData
+    data = getattr(msg, self._topic)
     idx = data.idx
     age = time.monotonic_ns() - idx.timestampEof
     keyframe = bool(idx.flags & KEYFRAME and data.header)
@@ -81,7 +102,7 @@ class RoadFrames:
     return idx.timestampEof, data.header + data.data
 
 
-async def stream_road(offer, payload, profile, address, authorized, answer):
+async def stream_road(offer, payload, profile, address, authorized, answer, topic=ROAD_TOPIC, first_frame_seconds=12, tick=None):
   from libdatachannel import (Configuration, Description, FrameInfo, H264RtpPacketizer, NalUnit, PeerConnection,
                              RtcpNackResponder, RtcpSrReporter, RtpPacketizationConfig)
 
@@ -126,17 +147,17 @@ async def stream_road(offer, payload, profile, address, authorized, answer):
 
     source = None
     first_timestamp = None
-    deadline = time.monotonic() + 12
+    deadline = time.monotonic() + first_frame_seconds
     recheck = 0.
     closed = {PeerConnection.State.Closed, PeerConnection.State.Failed, PeerConnection.State.Disconnected}
     while peer.state() not in closed and (now := time.monotonic()) < deadline:
       if now >= recheck:
-        if not authorized():
+        if not authorized() or (tick is not None and not tick()):
           break
         recheck = now + .1
       if track.is_open():
         if source is None:
-          source = RoadFrames()
+          source = RoadFrames(topic)
         if frame := source.latest():
           timestamp, data = frame
           if first_timestamp is None:
@@ -151,7 +172,10 @@ async def stream_road(offer, payload, profile, address, authorized, answer):
 
 
 class CameraGrant:
-  def __init__(self, authorized, offer_seconds=OFFER_SECONDS):
+  def __init__(self, authorized, offer_seconds=OFFER_SECONDS, topic=ROAD_TOPIC, first_frame_seconds=12, tick=None):
+    self.topic = topic
+    self._first_frame_seconds = first_frame_seconds
+    self._tick = tick
     self.key = secrets.token_bytes(32)
     self.expires_at = time.monotonic() + offer_seconds
     self._authorized = authorized
@@ -185,7 +209,8 @@ class CameraGrant:
     def run():
       try:
         asyncio.run(stream_road(offer, payload, profile, address,
-                                lambda: not self._closed.is_set() and self._authorized(), answer))
+                                lambda: not self._closed.is_set() and self._authorized(), answer,
+                                self.topic, self._first_frame_seconds, self._tick))
       except (OSError, RuntimeError, TypeError, ValueError, ImportError) as exc:
         if not answer.done():
           answer.set_exception(exc)

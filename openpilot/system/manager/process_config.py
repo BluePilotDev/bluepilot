@@ -224,6 +224,12 @@ if is_bluepilot():
                             map_ahead_gate.should_run),
   ]
 
+  # BluePilot: a paired Companion phone may watch the cameras while parked (bluepilot/system/bluetooth/parked_cameras.py)
+  from openpilot.bluepilot.system.bluetooth import parked_cameras
+  for _proc in procs:
+    if _proc.name in ("camerad", "stream_encoderd"):
+      _proc.should_run = or_(_proc.should_run, parked_cameras.wanted)
+
   # BluePilot: keep updated's manager entry and conditions while publishing BluePilot progress and history.
   from openpilot.bluepilot.system.updated import process as bp_updated
   procs = bp_updated.replace(procs)

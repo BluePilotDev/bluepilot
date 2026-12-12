@@ -49,8 +49,9 @@ openpilot/selfdrive/ui/sunnypilot/layouts/settings/settings.py                  
 openpilot/selfdrive/ui/sunnypilot/layouts/settings/vehicle/__init__.py                 # BluePilot platform selector
 openpilot/selfdrive/ui/sunnypilot/mici/layouts/settings.py                             # BluePilot settings button; Models panel shared with the Driving Models page, BluePilot's with Camera Offset (comma four)
 openpilot/selfdrive/ui/sunnypilot/model_info.py                                        # JetLink's default big model in the pickers
-openpilot/selfdrive/ui/sunnypilot/ui_state.py                                          # subscribes to controllerStateBP; skips an unreadable vehicle cache
+openpilot/selfdrive/ui/sunnypilot/ui_state.py                                          # subscribes to controllerStateBP; skips an unreadable vehicle cache; a mirroring phone may turn the screen off onroad
 openpilot/selfdrive/ui/ui_state.py                                                     # subscribes to carStateBP; a JetLink host on the port is not a chestnut nor an unknown USB device; skips an unreadable vehicle cache
+openpilot/selfdrive/ui/ui.py                                                           # hands frames to a phone mirroring the screen
 openpilot/selfdrive/ui/widgets/pairing_dialog.py                                       # pairing on the selected connect backend
 openpilot/sunnypilot/mads/state.py                                                     # MADS pauses, not refuses, in JetLink's second after a model swap
 openpilot/sunnypilot/mapd/mapd_installer.py                                            # crash reporting
@@ -83,7 +84,7 @@ openpilot/system/hardware/hardwared.py                                          
 openpilot/system/loggerd/deleter.py                                                    # apply Companion recording priority and coordinate recording mutations
 openpilot/system/manager/manager.py                                                    # crash reporting; Companion process restart
 openpilot/system/manager/process.py                                                    # crash reporting
-openpilot/system/manager/process_config.py                                             # BluePilot soundd, Companion Bluetooth and drive place names, map-ahead publisher, VIN rules downloader
+openpilot/system/manager/process_config.py                                             # BluePilot soundd, Companion Bluetooth, drive place names and parked cameras, map-ahead publisher, VIN rules downloader
 openpilot/system/qcomgpsd/qcomgpsd.py                                                  # all GNSS constellations, diag-port fault recovery, car GPS fallback
 openpilot/system/tombstoned.py                                                         # crash reporting
 openpilot/system/ubloxd/ubloxd.py                                                      # car GPS fallback

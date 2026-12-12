@@ -197,6 +197,35 @@ class TestLiveTelemetry(unittest.TestCase):
         connection.command(self.request(3, 2))
       media.assert_called_once()
 
+  def test_screen_mirror_opens_on_shared_wifi_for_the_live_bond_only(self):
+    with (patch.object(pairing, "onroad", return_value=True) as onroad,
+          patch.object(live.setup, "camera_preview_enabled", return_value=False),
+          patch.object(bond, "saved", return_value=self.identity),
+          patch("bluepilot.backend.network.utils.get_wifi_ip", return_value="192.168.1.21") as address,
+          patch("bluepilot.system.bluetooth.media.MediaServer") as media,
+          patch("bluepilot.system.bluetooth.screen.ScreenGrant") as grant):
+      media.return_value.origin = "http://192.168.1.21:22000"
+      media.return_value.proof_key = bytes(32)
+      grant.return_value.credentials.return_value = {"token": "aa", "key": "bb"}
+      connection, _ = live.reconnect(self.identity, self.challenge, self.proof())
+      reply = json.loads(self.decode(1, connection.command(self.request(1, live.SCREEN_START))))
+      self.assertEqual(reply, {"address": media.return_value.origin, "proofKey": "00" * 32, "token": "aa", "key": "bb"})
+      self.assertTrue(media.call_args.kwargs["screen_only"])
+      self.assertTrue(media.call_args.args[1]())
+      # A second start renews the same listener and grant.
+      self.assertEqual(json.loads(self.decode(2, connection.command(self.request(2, live.SCREEN_START)))), reply)
+      media.assert_called_once()
+      self.assertEqual(self.decode(3, connection.command(self.request(3, live.SCREEN_STOP))), b"")
+      media.return_value.close.assert_called_once()
+      grant.return_value.close.assert_called_once()
+      address.return_value = "8.8.8.8"
+      self.assertEqual(json.loads(self.decode(4, connection.command(self.request(4, live.SCREEN_START))))["code"],
+                       "wifi_unavailable")
+      onroad.return_value = False
+      self.assertFalse(grant.call_args.args[0]())
+      with self.assertRaises(PermissionError):
+        connection.command(self.request(5, live.SCREEN_START))
+
   def test_hotspot_request_remains_pollable_while_bluetooth_keeps_responding(self):
     with (patch.object(pairing, "onroad", return_value=True),
           patch.object(live.setup, "camera_preview_enabled", return_value=True),

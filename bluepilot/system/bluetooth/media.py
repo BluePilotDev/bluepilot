@@ -38,6 +38,13 @@ class MediaRequest(BaseHTTPRequestHandler):
         proof = hmac.digest(self.server.proof_key, bytes.fromhex(nonce), "sha256")
         self.send_json_response({"proof": proof.hex()})
         return
+    elif url.path == "/api/companion/screen":
+      from bluepilot.system.bluetooth.screen import serve_http as serve_screen
+
+      serve_screen(self)
+      return
+    elif self.server.screen_only:
+      pass
     elif url.path == "/api/companion/download" and not url.query and self.server.camera is None:
       from bluepilot.backend.companion_download import send_companion_download
 
@@ -76,10 +83,12 @@ class MediaRequest(BaseHTTPRequestHandler):
 
 
 class MediaServer(ThreadingHTTPServer):
-  def __init__(self, address, authorized, seconds, proof_key=None, camera=None):
+  def __init__(self, address, authorized, seconds, proof_key=None, camera=None, screen_only=False):
     self._authorized = authorized
     self.proof_key = proof_key
     self.camera = camera
+    # A driving session's screen listener serves the proof and the screen, nothing parked.
+    self.screen_only = screen_only
     self._camera_requests = BoundedSemaphore(3) if camera is not None else None
     self.renew(seconds)
     super().__init__(address, MediaRequest)

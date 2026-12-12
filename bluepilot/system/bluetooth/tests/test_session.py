@@ -3,6 +3,7 @@ from contextlib import nullcontext
 import hmac
 from http.client import HTTPConnection
 import json
+from types import SimpleNamespace
 import struct
 import tempfile
 from threading import Event
@@ -845,6 +846,63 @@ class TestBluetoothSession(unittest.TestCase):
                session.ONROAD_EXPORT, session.MAPS, session.MAPS_SELECT, session.MAPS_REQUEST, *session.FRAGMENT_OPERATIONS}
     self.assertFalse(claimed & set(repairs.COMMANDS))
     self.assertTrue(session.EXTENDED_CAPABILITIES & session.REPAIRS_CAPABILITY)
+
+  def test_screen_grant_shares_the_media_listener_and_ends_with_the_session(self):
+    with patch.object(self.connection, "_media_authorized", return_value=True), \
+         patch.object(self.connection, "_download_peer", return_value=("http://192.168.1.21:22000", bytes(32))):
+      sequence, grant = self.document(1, session.SCREEN_GRANT, 0)
+      self.assertEqual((grant["address"], grant["proofKey"]), ("http://192.168.1.21:22000", "00" * 32))
+      self.assertEqual(len(bytes.fromhex(grant["token"])), 32)
+      _, again = self.document(sequence, session.SCREEN_GRANT, 0)
+      self.assertEqual(again["token"], grant["token"])
+    from bluepilot.system.bluetooth import screen
+    self.assertIn(bytes.fromhex(grant["token"]), screen._GRANTS)
+    self.connection.close()
+    self.assertNotIn(bytes.fromhex(grant["token"]), screen._GRANTS)
+    self.assertTrue(session.EXTENDED_CAPABILITIES & session.SCREEN_CAPABILITY)
+
+  def test_parked_cameras_need_the_camera_opt_in_and_shared_wifi(self):
+    from bluepilot.system.bluetooth import camera, hotspot, parked_cameras
+
+    with (patch.object(self.connection, "_media_authorized", return_value=True),
+          patch.object(session.setup, "camera_preview_enabled", return_value=False) as opted_in,
+          patch("bluepilot.backend.network.utils.get_wifi_ip", return_value="192.168.1.21") as address,
+          patch.object(parked_cameras, "request", return_value=True) as asked,
+          patch.object(parked_cameras, "stop") as stop,
+          patch("bluepilot.system.bluetooth.media.MediaServer") as media):
+      media.return_value.origin = "http://192.168.1.21:22000"
+      sequence, reply = self.document(1, session.CAMERA_START, 0)
+      self.assertEqual(reply["code"], "camera_disabled")
+      opted_in.return_value = True
+      address.return_value = "8.8.8.8"
+      sequence, reply = self.document(sequence, session.CAMERA_START, 0)
+      self.assertEqual(reply["code"], "wifi_unavailable")
+      asked.assert_not_called()
+      address.return_value = "192.168.1.21"
+      sequence, reply = self.document(sequence, session.CAMERA_START, 2)
+      grant = media.call_args.kwargs["camera"]
+      self.assertEqual(reply, {"address": media.return_value.origin, "key": grant.key.hex(), "camera": "driver"})
+      self.assertIsInstance(grant, camera.CameraGrant)
+      self.assertEqual(grant.topic, parked_cameras.TOPICS["driver"])
+      self.assertTrue(media.call_args.args[1]())
+      opted_in.return_value = False
+      self.assertFalse(media.call_args.args[1]())
+      asked.return_value = False
+      opted_in.return_value = True
+      sequence, reply = self.document(sequence, session.CAMERA_START, 1)
+      self.assertEqual(reply["code"], "camera_time_limit")
+      asked.return_value = True
+      address.return_value = None
+      self.connection._hotspot = SimpleNamespace(finished=False, origin="http://172.29.165.1:8089", close=lambda: None)
+      sequence, reply = self.document(sequence, session.CAMERA_START, 0)
+      self.assertEqual(reply["camera"], "road")
+      self.assertEqual(media.call_args.args[0], (hotspot.ADDRESS, 0))
+      self.assertEqual(self.decode(sequence, self.connection.command(self.request(sequence, session.CAMERA_STOP, 255))), b"")
+      media.return_value.close.assert_called()
+      stop.assert_called()
+      with self.assertRaises(ValueError):
+        self.connection.command(self.request(sequence + 1, session.CAMERA_START, 3))
+    self.assertTrue(session.EXTENDED_CAPABILITIES & session.PARKED_CAMERAS_CAPABILITY)
 
   def test_no_two_command_branches_claim_one_operation(self):
     # Walks command()'s elif chain and evaluates every operation number each branch names. A number two branches name

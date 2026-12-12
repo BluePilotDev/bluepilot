@@ -49,7 +49,7 @@ class TestCompanionCamera(unittest.TestCase):
         response = client.getresponse()
         return response.status, json.loads(response.read())
 
-    async def negotiate(sdp, payload, profile, address, authorized, answer):
+    async def negotiate(sdp, payload, profile, address, authorized, answer, *_stream):
       self.assertTrue(authorized())
       answer.set_result("signed-answer")
 
@@ -82,7 +82,21 @@ class TestCompanionCamera(unittest.TestCase):
 
     replies = [frame(0), frame(1, b"key"), frame(2), frame(4), frame(5),
                frame(6, b"old", now - camera.MAX_FRAME_AGE_NS), frame(7, b"new")]
-    with (patch.object(messaging, "sub_sock"), patch.object(messaging, "recv_one_or_none", side_effect=replies)):
+    with (patch.object(messaging, "sub_sock"), patch.object(messaging, "recv_one_or_none", side_effect=replies),
+          patch.object(camera.os.path, "exists", return_value=True)):
       reader = camera.RoadFrames()
       self.assertEqual([reader.latest() for _ in replies],
                        [None, (now, b"keyframe"), (now, b"frame"), None, None, None, (now, b"newframe")])
+
+  def test_frames_subscribe_only_once_the_encoder_made_its_queue(self):
+    # As root, subscribing first would leave the encoder (the comma user) unable to publish.
+    with (patch.object(messaging, "sub_sock") as subscribe, patch.object(messaging, "recv_one_or_none", return_value=None),
+          patch.object(camera.os.path, "exists", return_value=False) as exists):
+      reader = camera.RoadFrames("livestreamCabinEncodeData")
+      self.assertIsNone(reader.latest())
+      subscribe.assert_not_called()
+      exists.assert_called_with(camera.queue_path("livestreamCabinEncodeData"))
+      exists.return_value = True
+      self.assertIsNone(reader.latest())
+      self.assertIsNone(reader.latest())
+      subscribe.assert_called_once_with("livestreamCabinEncodeData", conflate=True)
