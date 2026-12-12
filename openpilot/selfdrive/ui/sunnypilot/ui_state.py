@@ -310,6 +310,14 @@ class DeviceSP:
     if _ui_state.sm['selfdriveState'].alertSize != log.SelfdriveState.AlertSize.none:
       return max(auto_floor, cur_brightness)
 
+    # BluePilot: a phone mirroring this screen asked for the comma's own to go dark; an alert above still lights it
+    from openpilot.common.bluepilot import is_bluepilot
+    if is_bluepilot():
+      from openpilot.selfdrive.ui.bp.lib.screen_mirror import screen_mirror
+      if screen_mirror.blanks():
+        return 0.0
+    # End BluePilot
+
     if _ui_state.onroad_brightness_timer != 0:
       if _ui_state.onroad_brightness == OnroadBrightness.AUTO_DARK:
         return max(backlight_min, cur_brightness)

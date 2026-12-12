@@ -10,7 +10,7 @@ import secrets
 import struct
 from threading import Event
 import time
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
@@ -36,6 +36,12 @@ SUBMODULE_SYNC = 102
 # The phone's name (UTF-8, in the command's data), shown on the comma's Companion panel.
 PHONE_NAME = 103
 MAPS, MAPS_SELECT, MAPS_REQUEST = 96, 97, 98
+# The comma's screen over Wi-Fi: the media listener's address and proof key, and a screen grant (screen.py).
+SCREEN_GRANT = 99
+# A parked camera over Wi-Fi (parked_cameras.py): the argument is its place in PARKED_CAMERAS. CAMERA_START returns
+# {"address", "key", "camera"} for the same WebRTC offer the live camera takes; CAMERA_STOP stops one, or all (255).
+CAMERA_START, CAMERA_STOP = 104, 105
+PARKED_CAMERAS = ("road", "wide", "driver")
 MAX_PAYLOAD = 496
 DOCUMENT_LIMIT = 65_535
 MEDIA_LEASE_SECONDS = 120
@@ -50,7 +56,9 @@ PHONE_NAME_CAPABILITY = 128
 # The first capability byte is full; this second one is read only by apps that know it.
 MAPS_CAPABILITY = 1
 REPAIRS_CAPABILITY = 2  # the Software panel's repairs (repairs.py, commands 89 to 92)
-EXTENDED_CAPABILITIES = MAPS_CAPABILITY | REPAIRS_CAPABILITY
+SCREEN_CAPABILITY = 4  # the screen mirror: SCREEN_GRANT here, live.SCREEN_START while driving
+PARKED_CAMERAS_CAPABILITY = 8  # CAMERA_START and CAMERA_STOP
+EXTENDED_CAPABILITIES = MAPS_CAPABILITY | REPAIRS_CAPABILITY | SCREEN_CAPABILITY | PARKED_CAMERAS_CAPABILITY
 PARKED_CAPABILITIES = (HOTSPOT_POLL_CAPABILITY | STORAGE_CAPABILITY | ROUTE_REFRESH_CAPABILITY | DIAGNOSTICS_CAPABILITY |
                        SUBMODULES_CAPABILITY | PHONE_NAME_CAPABILITY)
 SETTINGS = ("onroadBorder", "rainbowLines", "steeringWheelAnimation")
@@ -171,6 +179,8 @@ class Session:
     self._terminal = None
     self._diagnostics = None
     self._repairs = None
+    self._screen = None
+    self._parked_cameras: dict[str, Any] = {}
     self._model_refresh: dict[str, float] = {}
     self._active_clips = {}
     self._active_route = None
@@ -595,6 +605,10 @@ class Session:
     self.close_terminal()
     if self._diagnostics is not None:
       self._diagnostics.close()
+    if self._screen is not None:
+      self._screen.close()
+      self._screen = None
+    self._stop_parked_cameras()
     self._cancel_route_timing()
     self._cancel_route_storage()
     self._cancel_route_removal()
@@ -635,6 +649,8 @@ class Session:
   def close_expired_networks(self):
     if self.network_expired():
       self._close_lan_media()
+    for name in [name for name, server in self._parked_cameras.items() if server.camera.expired]:
+      self._stop_parked_cameras(name)
 
   def _media_authorized(self):
     return (self._trusted is not None and not self._revoked and pairing.parked()
@@ -683,6 +699,76 @@ class Session:
     else:
       self._lan_media.renew(MEDIA_LEASE_SECONDS)
     return self._lan_media.origin, self._lan_media.proof_key
+
+  def _screen_grant(self):
+    from bluepilot.system.bluetooth.screen import ScreenGrant
+
+    if not self._media_authorized():
+      raise PermissionError("Pair before mirroring the screen")
+    origin, proof_key = self._download_peer()
+    if origin is None or proof_key is None:
+      return {"address": None}
+    if self._screen is None:
+      self._screen = ScreenGrant(self._media_authorized)
+    return {"address": origin, "proofKey": proof_key.hex(), **self._screen.credentials()}
+
+  def _cameras_authorized(self):
+    return self._media_authorized() and setup.camera_preview_enabled()
+
+  def _start_parked_camera(self, name):
+    from bluepilot.backend.network.utils import get_wifi_ip
+    from bluepilot.system.bluetooth import parked_cameras
+    from bluepilot.system.bluetooth.camera import OFFER_SECONDS, CameraGrant
+    from bluepilot.system.bluetooth.hotspot import ADDRESS as HOTSPOT_ADDRESS, WIFI_LEASE
+    from bluepilot.system.bluetooth.media import MediaServer
+
+    if not self._media_authorized():
+      raise PermissionError("Pair before watching the cameras")
+    if not setup.camera_preview_enabled():
+      return {"error": "Live camera is disabled on this comma.", "code": "camera_disabled"}
+    self._stop_parked_cameras(name, release=False)
+    self.close_expired_networks()
+    if self._hotspot is not None and not self._hotspot.finished and self._hotspot.origin:
+      # The phone joined the comma's own hotspot for downloads: the cameras come the same way.
+      address = HOTSPOT_ADDRESS
+    elif WIFI_LEASE.locked():
+      return {"error": "The comma is restoring its Wi-Fi connection.", "code": "wifi_restoring"}
+    else:
+      address = get_wifi_ip()
+      if not address or not ip_address(address).is_private:
+        return {"error": "The comma has no shared Wi-Fi connection.", "code": "wifi_unavailable"}
+    if not parked_cameras.request():
+      limit = parked_cameras.MAX_SECONDS // 60
+      return {"error": f"The cameras stop after {limit} minutes parked. Start them again in a few seconds.",
+              "code": "camera_time_limit"}
+    asked = [time.monotonic()]
+
+    def keep_running():
+      # Called by the stream every tenth of a second; the manager needs a fresh ask every few seconds.
+      now = time.monotonic()
+      if now - asked[0] < 1:
+        return True
+      asked[0] = now
+      return parked_cameras.request()
+
+    grant = CameraGrant(self._cameras_authorized, topic=parked_cameras.TOPICS[name], first_frame_seconds=20, tick=keep_running)
+    try:
+      server = MediaServer((address, 0), self._cameras_authorized, OFFER_SECONDS, camera=grant)
+    except (OSError, RuntimeError):
+      grant.close()
+      return {"error": "The comma has no shared Wi-Fi connection.", "code": "wifi_unavailable"}
+    self._parked_cameras[name] = server
+    return {"address": server.origin, "key": grant.key.hex(), "camera": name}
+
+  def _stop_parked_cameras(self, name=None, release=True):
+    from bluepilot.system.bluetooth import parked_cameras
+
+    for camera in list(self._parked_cameras) if name is None else [name]:
+      server = self._parked_cameras.pop(camera, None)
+      if server is not None:
+        server.close()
+    if release and not self._parked_cameras:
+      parked_cameras.stop()
 
   def _download(self, number, bounds=None, overlay_units=None):
     from bluepilot.backend.companion_download import CameraPreview, ClipSpan, full_resolution_available, grant_clip
@@ -1016,6 +1102,13 @@ class Session:
       if self._repairs is None:
         self._repairs = repairs.Repairs(self._params, self._media_authorized)
       result = self._repairs.command(operation, argument, self._start_document)
+    elif operation == CAMERA_START and argument < len(PARKED_CAMERAS):
+      result = self._start_document(self._start_parked_camera(PARKED_CAMERAS[argument]))
+    elif operation == CAMERA_STOP and (argument < len(PARKED_CAMERAS) or argument == 255):
+      self._stop_parked_cameras(None if argument == 255 else PARKED_CAMERAS[argument])
+      result = b""
+    elif operation == SCREEN_GRANT and argument == 0:
+      result = self._start_document(self._screen_grant())
     elif operation in diagnostic_tools.COMMANDS:
       if self._trusted is None:
         raise PermissionError("Pair before reading diagnostics")

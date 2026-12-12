@@ -7,6 +7,9 @@ parked, and starts a document of {"rows": [[handle, value, disabled reason], ...
 while driving, or {"error": reason}. Op 8 is the same write after the driver confirmed it: the comma refuses op 6 for a
 setting marked confirm (companion_settings.CONFIRM_KEYS), so an app that does not ask cannot change one. Op 7 reads the
 current document on from an offset; a document is framed as the parked session's are: a 2-byte length, then the JSON.
+Op 9 opens a mirror of the comma's screen on its shared Wi-Fi (screen.py) and returns {"address", "proofKey", "token",
+"key"} or {"error", "code"}; op 10 closes it. Apps learn the comma has them from the parked hello
+(session.SCREEN_CAPABILITY).
 """
 import hmac
 from ipaddress import IPv4Address
@@ -25,7 +28,8 @@ CHALLENGE_VERSION = 1
 STALE_MS = 500
 SETTINGS_LIST, SETTINGS_WRITE, SETTINGS_PAGE, SETTINGS_WRITE_CONFIRMED = 5, 6, 7, 8
 SETTINGS_WRITES = (SETTINGS_WRITE, SETTINGS_WRITE_CONFIRMED)
-OPERATIONS = (0, 1, 2, 3, 4, SETTINGS_LIST, SETTINGS_WRITE, SETTINGS_PAGE, SETTINGS_WRITE_CONFIRMED)
+SCREEN_START, SCREEN_STOP = 9, 10
+OPERATIONS = (0, 1, 2, 3, 4, SETTINGS_LIST, SETTINGS_WRITE, SETTINGS_PAGE, SETTINGS_WRITE_CONFIRMED, SCREEN_START, SCREEN_STOP)
 MAX_REPLY = 496  # one Bluetooth reply, less the AES-GCM tag
 DOCUMENT_LIMIT = 60_000  # the 2-byte length in front of a document
 WRITE_INTERVAL = .25
@@ -106,6 +110,8 @@ class LiveSession:
     self._metric = False
     self._camera_server = None
     self._camera_hotspot = None
+    self._screen_server = None
+    self._screen = None
     self._document = b""
     self._last_write = -math.inf
     self.expires = time.monotonic() + IDLE_SECONDS
@@ -150,6 +156,10 @@ class LiveSession:
       self._stop_camera()
     elif operation == 4:
       result = self._poll_camera_hotspot()
+    elif operation == SCREEN_START:
+      result = self._start_screen()
+    elif operation == SCREEN_STOP:
+      self._stop_screen()
     elif operation == SETTINGS_LIST:
       result = self._start_document(self._catalog().onroad_document())
     elif operation == SETTINGS_PAGE:
@@ -206,6 +216,8 @@ class LiveSession:
       self._streams = None
     if self._camera_server is not None and self._camera_server.camera.expired:
       self._stop_camera()
+    if self._screen_server is not None and self._screen_server.origin is None:
+      self._stop_screen()
 
   def _camera_authorized(self):
     return time.monotonic() < self.expires and self.credential_valid() and setup.camera_preview_enabled()
@@ -228,6 +240,46 @@ class LiveSession:
     except (OSError, ValueError, RuntimeError):
       return b'{"error":"The comma has no shared Wi-Fi connection.","code":"wifi_unavailable"}'
     return json.dumps({"address": self._camera_server.origin, "key": grant.key.hex()}, separators=(",", ":")).encode()
+
+  def _screen_authorized(self):
+    return time.monotonic() < self.expires and self.credential_valid()
+
+  def _start_screen(self):
+    from bluepilot.backend.network.utils import get_wifi_ip
+    from bluepilot.system.bluetooth.hotspot import WIFI_LEASE
+    from bluepilot.system.bluetooth.media import MediaServer
+    from bluepilot.system.bluetooth.screen import LEASE_SECONDS, ScreenGrant
+
+    if self._screen_server is not None and self._screen_server.origin is not None and self._screen is not None:
+      self._screen_server.renew(LEASE_SECONDS)
+      return self._screen_reply()
+    self._stop_screen()
+    if WIFI_LEASE.locked():
+      return b'{"error":"The comma is restoring its Wi-Fi connection.","code":"wifi_restoring"}'
+    try:
+      address = IPv4Address(get_wifi_ip() or "0.0.0.0")
+      if not address.is_private or address.is_loopback or address.is_unspecified or address.is_link_local:
+        raise OSError("No local Wi-Fi")
+      self._screen_server = MediaServer((str(address), 0), self._screen_authorized, LEASE_SECONDS, secrets.token_bytes(32),
+                                        screen_only=True)
+    except (OSError, ValueError, RuntimeError):
+      return b'{"error":"The comma has no shared Wi-Fi connection.","code":"wifi_unavailable"}'
+    self._screen = ScreenGrant(self._screen_authorized)
+    return self._screen_reply()
+
+  def _screen_reply(self):
+    server, grant = self._screen_server, self._screen
+    assert server is not None and server.proof_key is not None and grant is not None
+    return json.dumps({"address": server.origin, "proofKey": server.proof_key.hex(), **grant.credentials()},
+                      separators=(",", ":")).encode()
+
+  def _stop_screen(self):
+    if self._screen is not None:
+      self._screen.close()
+      self._screen = None
+    if self._screen_server is not None:
+      self._screen_server.close()
+      self._screen_server = None
 
   def _stop_camera(self):
     if self._camera_hotspot is not None:
@@ -252,6 +304,7 @@ class LiveSession:
   def close(self):
     self._streams = None
     self._stop_camera()
+    self._stop_screen()
 
 
 def reconnect(identity, offered, request):
