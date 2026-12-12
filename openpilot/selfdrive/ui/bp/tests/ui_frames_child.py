@@ -713,7 +713,7 @@ def main() -> None:
       draw_steering_database(layout, draw, attempt)
     else:
       draw_mici_settings(layout, draw, attempt)
-      draw_jetson_stats(draw, attempt)
+    draw_jetson_stats(layout, draw, attempt)
 
     if FAMILY == "tici":
       draw_tici_software_panel(layout, draw, attempt, lambda name: save_png(PNG_DIR, name) if PNG_DIR else None)
@@ -2007,13 +2007,33 @@ def jetson_stats_states() -> dict:
   }
 
 
-def draw_jetson_stats(draw, attempt) -> None:
-  from openpilot.selfdrive.ui.bp.mici.layouts.settings.jetlink_mici import JetsonStatsCard
-  card = JetsonStatsCard()
+def draw_jetson_stats(layout, draw, attempt) -> None:
+  """The Jetson stats in each state: on the comma 3X the Big Model panel with a JetLink host ready, on the comma four
+  the JetLink page's card. The reader is given each View, so nothing here reads the device."""
+  if FAMILY == "tici":
+    from openpilot.selfdrive.ui.bp.lib import big_model_panel as bmp, driving_models as dm
+    from openpilot.selfdrive.ui.layouts.main import MainState, PanelType
+    page = layout._layouts[MainState.SETTINGS]._panels[PanelType["BIG_MODEL"]].instance
+    status = jetlink_status('prepared')
+
+    def show(view) -> None:
+      inputs = bmp.Inputs(models=dm.view(None, status, 'super-speed'), status=status, speed='super-speed', stats=view,
+                          host_name=view.server.get('device'))
+      page._reader.update = lambda: bmp.view(inputs)
+    widgets, rect = [page], rl.Rectangle(0, 0, 1560, 1030)
+  else:
+    from openpilot.selfdrive.ui.bp.mici.layouts.settings.jetlink_mici import JetsonStatsCard
+    card = JetsonStatsCard()
+
+    def show(view) -> None:
+      card._reader.get = lambda: view
+    widgets, rect = [card], None
+
   for state, view in jetson_stats_states().items():
     def run(view=view):
-      card._reader.get = lambda: view
-      draw(card, 3, rect=rl.Rectangle(0, 0, 800, card.rect.height or 200))
+      show(view)
+      for widget in widgets:
+        draw(widget, 3, rect=rect or rl.Rectangle(0, 0, widget.rect.width or 800, widget.rect.height or 200))
     attempt(f"settings/jetson stats, {state}", run)
 
 
