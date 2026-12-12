@@ -21,6 +21,16 @@ UPDATER_STATES = 11
 SOFTWARE_HISTORY = 3  # the 3X Software panel's Refresh, and its full history full and empty (draw_tici_software_history)
 COMMA_UTILITY_STATES = 4
 UTILITIES_KEY_STATES = 5  # the utilities page with the GitHub key in each state, on each device (draw_*_software_panel)
+# the Companion page's Bluetooth states, on each device (ui_frames_child.draw_companion_bluetooth): setup.status(), whether
+# Bluetooth is on, and whether this AGNOS has the radio
+COMPANION_BLUETOOTH_STATES = {
+  "off": ("Off", False, True),
+  "starting": ("Starting Bluetooth", True, True),
+  "on": ("Bluetooth is on", True, True),
+  "no AGNOS radio": ("Bluetooth needs sunnypilot AGNOS", False, False),
+  "radio did not come up": ("Bluetooth radio did not come up", True, True),
+  "companion did not start": ("Could not start Companion Bluetooth pairing", True, True),
+}
 STEERING_DATABASE_STATES = 12  # the comma 3X Steering Database card's states (ui_frames_child.steering_database_states())
 
 
@@ -98,8 +108,10 @@ class TestUiFrames(unittest.TestCase):
     # Report Firmware Status on the Vehicle page adds 2: its press and its confirmation slider
     # the BlueCruise Emulation page adds 4: its press, the page and presses on its four rows, less the two cluster rows
     # that moved there from the Vehicle page
+    # the Companion entry adds 7 (its press, the page and presses on its five rows) and replaces the BP Portal's 3 (the
+    # web routes server toggle, the QR code button and its dialog): 4 more
     # the Software panel adds its utilities page in each key state and install now's key backup before AGNOS
-    self._check("mici", "settings/", 101 + 3 + 4 + JETSON_STATS_STATES + 1 + 7 + 2 + 4 + UPDATER_STATES +
+    self._check("mici", "settings/", 101 + 3 + 4 + JETSON_STATS_STATES + 1 + 7 + 2 + 4 + 4 + UPDATER_STATES +
                 COMMA_UTILITY_STATES + UTILITIES_KEY_STATES + 1)
 
   def test_comma_utility_drawn_in_each_download_state(self):
@@ -114,6 +126,10 @@ class TestUiFrames(unittest.TestCase):
     self._check("mici", "settings/software utilities mici, ", UTILITIES_KEY_STATES)
     self._check("tici", "home/software", 8 + UPDATER_STATES)
     self._check("tici", "home/cards", 2 + 1)  # paired, unpaired, and a tap on the Software card opening the panel
+
+  def test_companion_bluetooth_drawn_in_each_state(self):
+    for family in ("tici", "mici"):
+      self._check(family, "companion/bluetooth, ", len(COMPANION_BLUETOOTH_STATES))
 
   def test_jetson_stats_drawn_in_each_state(self):
     for family in ("tici", "mici"):

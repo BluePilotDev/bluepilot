@@ -45,7 +45,7 @@ Type either the short link or the install URL on the device; they go to the same
 
 * **`bp-current`** always points at the newest release. Install it once and the on-device updater brings each new release; there is no branch name to retype.
 * **`bp-X.Y`** (`bp-7.1`, `bp-7.2`, …) is one branch per version. A device on `bp-7.1` gets fixes for 7.1 and nothing else: how the car drives does not change until you pick the next version yourself. BluePilot never forces an update.
-* **`bp-sunnypilot`** is sunnypilot with BluePilot's Ford lateral control and none of the other BluePilot features (no BluePilot UI, portal or Ford longitudinal extras). It is published automatically and has no version branches.
+* **`bp-sunnypilot`** is sunnypilot with BluePilot's Ford lateral control and none of the other BluePilot features (no BluePilot UI, Companion app or Ford longitudinal extras). It is published automatically and has no version branches.
 * **`bp-dev`** is the development branch, where every change lands first. It is for people who submit pull requests: it changes daily, is often broken, and is not recommended for driving.
 
 ### Older versions
@@ -99,7 +99,7 @@ BluePilot includes **all** features from the upstream SunnyPilot project, plus i
 
 | Origin | What it covers |
 |---|---|
-| **BluePilot** | Ford lateral control (Curvature and Angle schemes with per-scheme tuning), Ford longitudinal refinements (coasting, downhill compensation), Ford radar parsing, BlueCruise cluster UI, hybrid/EV gauges, radar lead overlay, the BluePilot Portal web app, Connect Backend selection (Comma / Konik / Offline), custom engage sounds, extra visual themes, the entire **BluePilot** settings menu, and the Ford extension of ICBM |
+| **BluePilot** | Ford lateral control (Curvature and Angle schemes with per-scheme tuning), Ford longitudinal refinements (coasting, downhill compensation), Ford radar parsing, BlueCruise cluster UI, hybrid/EV gauges, radar lead overlay, the BluePilot Companion phone app, Connect Backend selection (Comma / Konik / Offline), custom engage sounds, extra visual themes, the entire **BluePilot** settings menu, and the Ford extension of ICBM |
 | **sunnypilot** | MADS, NNLC, DEC, Speed Limit Assist, ICBM core, Smart Cruise Control (Map & Vision), Driving Model Manager, sunnylink, lane change customization, torque tuning suite, OSM offline maps, and all the standard settings panels (Device, Toggles, Steering, Cruise, Visuals, etc.) |
 
 For complete upstream documentation see the [sunnypilot docs](https://docs.sunnypilot.ai/) and [README_SP.md](README_SP.md).
@@ -321,10 +321,6 @@ Curvature and angle control no longer share any tuning values:
 * is_bluepilot() detection system; all stock file overrides are guarded and labeled for clean upstream merges
 * Ford opendbc code refactored into a sunnypilot extension layer, with the safety test harness synced to upstream
 
-### BluePilot Portal
-
-The React-based Progressive Web App served directly from the device — home dashboard, routes with video playback and GPS maps, browser settings with live updates, and diagnostics. See [Technical Documentation](#-technical-documentation).
-
 </details>
 
 <details><summary><h3>📋 BluePilot Settings Reference</h3></summary>
@@ -448,13 +444,19 @@ Experimental: the big driving model on a computer on the comma's USB-C port. See
 | JetLink Status | read-only | What the link is doing: Off, Connecting, Preparing, Ready, Big model driving, Reconnecting, Failed or Unavailable. On the C3X, tap for the details. |
 | JetLink: Charge Phone | toggle | Let a phone running JetLink charge from the comma's USB-C port. Offroad only. |
 
-### BP Portal panel (C3X)
+### Companion
+
+Pairs the [BluePilot Companion](bluepilot/mobile/README.md) phone app, which connects over Bluetooth while the car is parked, and while driving only for the live view if that is turned on in the app. On the C3X it is its own **Companion** panel in `Settings`; on the C4 it is the `companion` entry in the BluePilot menu.
 
 | Setting | Type | Description |
 |---|---|---|
-| Enable Web Routes Server | toggle | Serves the BluePilot Portal on your WiFi at `http://<device-ip>:8088` — with a QR code, live route stats, and a Refresh button in the panel. |
+| Bluetooth | toggle | Turns on the Companion's Bluetooth service. Parked only. Needs sunnypilot's AGNOS (20.8-sunnypilot.1 or later), which has the Bluetooth radio. |
+| Pair phone | button | Shows a one-time code to scan in the app. |
+| Paired phone | button: Forget | Forgets the paired phone; the app has to pair again. |
+| Live view while driving | toggle, off | Keeps Bluetooth on while driving so the paired phone's Live view can show speed, the road and alerts. Read-only. Change it while parked. |
+| Road camera in live view | toggle, off | Adds the road camera to the phone's Live view while driving, over Wi-Fi. Needs Live view while driving. |
 
-On the comma 4 there is no separate BP Portal panel: the `web routes server` toggle and a `QR code` button (enabled while the server is on) sit directly in the BluePilot menu.
+When the build carries the app's App Store link, the panel also shows its QR code (on the C3X, only until a phone is paired).
 
 </details>
 
@@ -493,7 +495,7 @@ Everything in this section is **upstream sunnypilot** (BluePilot includes it all
 * **Firehose** — comma's Firehose data program.
 * **Developer** — Show Advanced Controls, copyparty file server, Quickboot Mode, GitHub runner, error log, and the stock developer toggles.
 
-On BluePilot builds, two extra panels appear in this list: **BluePilot** and **BP Portal** (documented in the [BluePilot Settings Reference](#-bluepilot-settings-reference)).
+On BluePilot builds, extra panels appear in this list, among them **BluePilot** and **Companion** (documented in the [BluePilot Settings Reference](#-bluepilot-settings-reference)).
 
 </details>
 
@@ -621,7 +623,7 @@ Common questions, known quirks, and their fixes.
 
 **Do I need OBD power?** No — the harness powers the device. OBD power only keeps it alive with the car off (useful for WiFi uploads).
 
-**Where is my dashcam footage?** On-device at `/data/media/0/realdata` (via SSH), or use comma connect / the BluePilot Portal. The Portal runs on port **8088**.
+**Where is my dashcam footage?** On-device at `/data/media/0/realdata` (via SSH), in comma connect, or in the BluePilot Companion app's **Routes** while parked.
 
 **One device across multiple vehicles?** No per-vehicle profiles yet — you'll be re-selecting the vehicle and re-tuning when you swap.
 
@@ -733,16 +735,11 @@ By becoming a sponsor, you will gain access to exclusive content, early access t
 
 ---
 
-### BluePilot Portal (technical)
+### BluePilot Companion (technical)
 
-The BluePilot Portal is a React-based Progressive Web App served directly from the device at `http://<device-ip>:8088` (WebSocket updates on port 8089):
-
-* **Home Dashboard** - System status, drive stats, and disk space visualization
-* **Routes** - Browse recorded routes with video playback, GPS maps, camera exports, and qlog/rlog downloads
-* **Settings** - Configure all parameters from the browser with live WebSocket updates
-* **Diagnostics** - Real-time TMUX streaming and parameter browser
-
-Modification endpoints are blocked (HTTP 403) while the vehicle is driving.
+* [bluepilot/mobile](bluepilot/mobile/README.md): the iOS and Android app (Capacitor), its build and the parked test checklist
+* `bluepilot/system/bluetooth/`: the Companion service on the comma (`bp_bluetooth`): pairing, the authenticated Bluetooth link, and the Wi-Fi media session (shared Wi-Fi, or the comma's hotspot)
+* [bluepilot/backend](bluepilot/backend/README.md): recorded drives, clip downloads and exports, settings, and drive place names (`bp_route_places`)
 
 ### JetLink docs
 
@@ -752,41 +749,23 @@ Modification endpoints are blocked (HTTP 403) while the vehicle is driving.
 
 * Announcement deep-dives: [documenting Ford CAN-FD ADAS lateral control](https://bluepilot.dev/announcements) (message-level detail of Lane_Assist_Data, LateralMotionControl2, ACCDATA_3, and friends)
 
-### Backend Architecture
-
-```
-bluepilot/backend/
-├── bp_portal.py             # Main HTTP server (BluePilot Portal)
-├── config.py                # Configuration and constants
-├── handlers/                # HTTP endpoint handlers
-├── params/                  # Parameter management and watching
-├── routes/                  # Route discovery, GPS metrics, preprocessing
-├── video/                   # FFmpeg export and HEVC to MP4 remuxing
-├── realtime/                # WebSocket broadcasting
-├── logs/                    # Cereal log parsing
-├── cache/                   # Metrics/thumbnail/remux caching
-├── storage/                 # Preserved-route markers (read only), deletion order
-├── network/                 # Network utilities
-├── system/                  # CPU/memory/disk metrics
-├── core/                    # Thread-safe state and lifecycle
-└── utils/                   # Helper functions
-```
-
 ### Development
 
 Contributing code? Start with [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md); the working rules for people and AI agents are in [AGENTS.md](AGENTS.md).
 
-**Backend testing:**
+**Companion device-side tests:**
 ```bash
-python3 -m bluepilot.backend.bp_portal   # Run local server for testing
+python tools/test_runner.py bluepilot/backend/tests
+python tools/test_runner.py bluepilot/system/bluetooth/tests
 ```
 
-**Frontend development (React + Vite):**
+**Companion app (Node.js 22.18 or newer):**
 ```bash
-cd bluepilot/web
-npm install
-npm run dev      # Development server
-npm run build    # Production build
+cd bluepilot/mobile
+npm ci
+npm test
+npm run dev      # browser preview; open the local URL with ?demo=1
+npm run sync     # copy the build into the iOS and Android projects
 ```
 
 </details>

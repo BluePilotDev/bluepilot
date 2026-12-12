@@ -1,0 +1,937 @@
+from contextlib import nullcontext
+import hmac
+from http.client import HTTPConnection
+import json
+import struct
+import tempfile
+from threading import Event
+import unittest
+from pathlib import Path
+from unittest.mock import Mock, patch
+from uuid import uuid4
+
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+from bluepilot.system import recording_retention
+from bluepilot.system.bluetooth import bond, session
+from openpilot.system.loggerd import deleter
+
+
+class TestBluetoothSession(unittest.TestCase):
+  def setUp(self):
+    self.secret = bytes(range(32))
+    self.nonce = bytes(range(8))
+    self.params = Mock()
+    self.params.get_bool.side_effect = lambda key: key in ("IsOffroad", "BPAnimateSteeringWheel")
+    self.connection = session.Session(self.secret, self.nonce, self.params)
+    self.parked = patch("bluepilot.system.bluetooth.pairing.parked", return_value=True)
+    self.parked.start()
+    self.addCleanup(self.parked.stop)
+    state = Path(self.enterContext(tempfile.TemporaryDirectory()))
+    self.enterContext(patch.object(session.pairing.setup, "STATE", state))
+    self.enterContext(patch.object(session.pairing, "LOCK", state / "pairing.lock"))
+
+  def request(self, sequence, operation, argument, fragment=b""):
+    body = struct.pack(">II", sequence, (operation << 24) | argument) + fragment
+    key = hmac.digest(self.secret, session.COMMAND_KEY + self.nonce, "sha256")
+    return body + hmac.digest(key, body, "sha256")[:12]
+
+  def decode(self, sequence, response):
+    key = hmac.digest(self.secret, session.RESPONSE_KEY + self.nonce, "sha256")
+    return AESGCM(key).decrypt(sequence.to_bytes(12, "big"), response, session.RESPONSE_AAD)
+
+  def document(self, sequence, operation, argument):
+    first = self.decode(sequence, self.connection.command(self.request(sequence, operation, argument)))
+    size = int.from_bytes(first[:2], "big")
+    body = first[2:]
+    while len(body) < size:
+      sequence += 1
+      page = self.connection.command(self.request(sequence, 11, len(body)))
+      self.assertLessEqual(len(page), 512)
+      body += self.decode(sequence, page)
+    self.assertEqual(len(body), size)
+    return sequence + 1, json.loads(body)
+
+  def arm_settings(self, sequence, revision, accepted=True):
+    reply = self.connection.command(self.request(sequence, 60, revision))
+    self.assertEqual(self.decode(sequence, reply), bytes([accepted]))
+    return sequence + 1
+
+  def recording_sources(self, connection, tracks):
+    root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+    self.enterContext(patch("bluepilot.backend.config.ROUTES_DIR", root))
+    for number, cameras in tracks.items():
+      path = root / f"recording--{number}"
+      path.mkdir()
+      connection._active_clips[number] = path, cameras
+    return connection._active_clips
+
+  def test_authentication_settings_and_replay(self):
+    original = self.connection.reply(self.connection.settings())
+    self.assertEqual(self.decode(0, original), bytes([5]))
+    self.assertEqual(original.hex(), "df28a1093d030d057dfe97831c57e3ac88")
+    self.assertEqual(self.decode(0, self.connection.hello()), bytes([5, session.PARKED_CAPABILITIES]))
+    command = self.request(1, 1, 0)
+    self.connection.command(command)
+    self.params.put_bool.assert_called_once_with("BPHideOnroadBorder", True, block=True)
+    with self.assertRaises(PermissionError):
+      self.connection.command(command)
+    with self.assertRaises(PermissionError):
+      self.connection.command(self.request(2, 1, 0)[:-1] + b"\0")
+    self.params.get_bool.side_effect = lambda key: False
+    with self.assertRaises(PermissionError):
+      self.connection.command(self.request(3, 1, 0))
+    self.assertEqual(self.params.put_bool.call_count, 1)
+
+  def test_routes_fit_a_gatt_attribute_and_continue_from_the_offset(self):
+    routes = [{"baseName": f"2026-11-21--08-12-0{index}", "timestamp": "2026-11-21T08:12:00",
+               "segments": 3, "cameras": {"lq", "front"}} for index in range(8)]
+    with patch("bluepilot.backend.companion.recording_index", return_value=routes) as index:
+      reply = self.connection.command(self.request(1, 4, 0))
+      self.assertLessEqual(len(reply), 512)
+      first = json.loads(self.decode(1, reply))
+      self.assertTrue(first["routes"])
+      self.assertIsNotNone(first["nextOffset"])
+      reply = self.connection.command(self.request(2, 4, first["nextOffset"]))
+      self.assertLessEqual(len(reply), 512)
+      second = json.loads(self.decode(2, reply))
+      self.assertEqual(second["routes"][0]["baseName"], routes[first["nextOffset"]]["baseName"])
+      index.assert_called_once()
+
+  def test_route_search_finds_older_records_and_keeps_handles_stable_across_filters(self):
+    from bluepilot.backend.companion_catalog import SEARCH_HANDLE_BASE
+
+    trusted = bond.Bond(uuid4(), self.secret)
+    self.connection = session.Session(self.secret, self.nonce, self.params, trusted=trusted)
+    recent = [{"baseName": f"2026-12-08--14-24-{index:02}", "timestamp": f"2026-12-08T14:24:{index:02}",
+               "segments": 3, "cameras": {"front"}} for index in reversed(range(42))]
+    old = {"baseName": "2026-11-04--07-30-00", "timestamp": "2026-11-04T07:30:00", "segments": 2, "cameras": {"wide"}}
+    attached = {"baseName": "2026-12-09--07-15-00", "timestamp": "2026-12-09T07:15:00",
+                "segments": 1, "cameras": {"wide"}, "storage": "external"}
+    query_key = hmac.digest(self.secret, session.ROUTE_QUERY_KEY + self.nonce, "sha256")
+    cipher = AESGCM(query_key)
+    sequence = 0
+
+    def command(operation, argument, fragment=b""):
+      nonlocal sequence
+      sequence += 1
+      request = self.request(sequence, operation, argument, fragment)
+      return self.decode(sequence, self.connection.command(request))
+
+    def search(query, chunk_size):
+      request = json.dumps(query).encode()
+      sealed = cipher.encrypt((sequence + 1).to_bytes(12, "big"), request, session.ROUTE_QUERY_AAD)
+      self.assertNotIn(request, sealed)
+      reply = command(48, len(sealed), sealed[:chunk_size])
+      for offset in range(chunk_size, len(sealed), chunk_size or 3):
+        self.assertEqual(reply, b"")
+        chunk = sealed[offset:offset + (chunk_size or 3)]
+        if chunk_size:
+          reply = command(49, 0, chunk)
+        else:
+          reply = command(49, int.from_bytes(chunk.ljust(3, b"\0"), "big"))
+      return json.loads(reply)
+
+    with (patch.object(bond, "saved", return_value=trusted),
+          patch("bluepilot.backend.companion.recording_index",
+                side_effect=[[*recent, old], [old, *recent], [attached, *recent], [attached, *recent, old]]),
+          patch("bluepilot.backend.companion.route_thumbnail", return_value=b"preview") as thumbnail):
+      page = json.loads(command(4, 0))
+      self.assertTrue(page["search"])
+      self.assertNotIn(old["baseName"], [row["baseName"] for row in page["routes"]])
+      first = search({"text": "Nov 4", "camera": "wide"}, 0)
+      self.assertEqual(first["total"], 1)
+      older = first["routes"][0]
+      self.assertEqual(older["catalogIndex"], SEARCH_HANDLE_BASE + len(recent))
+      self.assertEqual(older["baseName"], old["baseName"])
+      self.assertEqual(search({"names": [old["baseName"]], "text": "2026-11-04"}, 17)["routes"], [older])
+      self.assertEqual(search({"text": "2026-04-11"}, 100)["total"], 0)
+      first = search({"camera": "front", "oldest": True}, 100)
+      second = search({"camera": "front", "oldest": True, "offset": first["nextOffset"]}, 100)
+      self.assertEqual(first["total"], len(recent))
+      self.assertEqual([row["timestamp"] for row in first["routes"] + second["routes"]],
+                       [row["timestamp"] for row in list(reversed(recent))[:len(first["routes"]) + len(second["routes"])]])
+      command(4, 0)
+      self.assertEqual(json.loads(command(28, older["catalogIndex"])[2:])["route"], old["baseName"])
+      self.assertEqual(thumbnail.call_args.args[1], old["baseName"])
+      self.assertEqual(command(62, 0), b"")
+      external = search({"camera": "wide"}, 0)["routes"]
+      self.assertEqual([row["baseName"] for row in external], [attached["baseName"]])
+      self.assertNotEqual(external[0]["catalogIndex"], older["catalogIndex"])
+      self.assertEqual(search({"names": [old["baseName"]]}, 0)["total"], 0)
+      with self.assertRaises(ValueError):
+        command(28, older["catalogIndex"])
+      self.assertEqual(json.loads(command(28, 0)[2:])["route"], old["baseName"])
+      self.assertEqual(command(62, 0), b"")
+      order = search({"names": [attached["baseName"], old["baseName"]], "oldest": True}, 0)["routes"]
+      self.assertEqual([row["catalogIndex"] for row in order], [older["catalogIndex"], external[0]["catalogIndex"]])
+
+  def test_route_refresh_requires_a_parked_bond(self):
+    with patch("bluepilot.backend.companion.recording_index", return_value=[]) as scan:
+      with self.assertRaises(PermissionError):
+        self.connection.command(self.request(1, 62, 0))
+      trusted = bond.Bond(uuid4(), self.secret)
+      self.connection = session.Session(self.secret, self.nonce, self.params, trusted=trusted)
+      with patch.object(bond, "saved", return_value=trusted):
+        with patch.object(session.pairing, "parked", return_value=False), self.assertRaises(PermissionError):
+          self.connection.command(self.request(1, 62, 0))
+        scan.assert_not_called()
+        self.assertEqual(self.decode(1, self.connection.command(self.request(1, 62, 0))), b"")
+        scan.assert_called_once()
+
+  def test_route_search_denies_enrollment_and_invalid_ciphertext(self):
+    with self.assertRaises(PermissionError):
+      self.connection.command(self.request(1, 48, 17, bytes(17)))
+    trusted = bond.Bond(uuid4(), self.secret)
+    self.connection = session.Session(self.secret, self.nonce, self.params, trusted=trusted)
+    with patch.object(bond, "saved", return_value=trusted):
+      with self.assertRaisesRegex(ValueError, "authentication"):
+        self.connection.command(self.request(1, 48, 17, bytes(17)))
+      with self.assertRaisesRegex(ValueError, "before continuing"):
+        self.connection.command(self.request(2, 49, 0))
+      with self.assertRaisesRegex(ValueError, "Unexpected"):
+        self.connection.command(self.request(3, 4, 0, b"extra"))
+
+  def test_saved_pairing_survives_and_rejects_a_replayed_challenge(self):
+    with tempfile.TemporaryDirectory() as directory:
+      root = Path(directory)
+      (root / "IsOffroad").write_text("1")
+      with (patch.object(bond, "BOND_FILE", root / "bond.json"),
+            patch.object(bond.setup, "STATE", root),
+            patch.object(session.pairing, "PARAMS", root),
+            patch.object(session.pairing, "LOCK", root / "pairing.lock"),
+            patch("openpilot.common.params.Params", return_value=self.params)):
+        saved = bond.enroll(uuid4())
+        self.assertEqual(bond.saved(), saved)
+        self.assertEqual((root / "bond.json").stat().st_mode & 0o777, 0o600)
+        challenge = bytes(range(16))
+        tag = hmac.digest(saved.secret, session.RECONNECT_REQUEST + challenge + self.nonce, "sha256")[:12]
+        connection, reply = session.reconnect(saved, challenge, self.nonce + tag)
+        key = hmac.digest(saved.secret, session.RESPONSE_KEY + challenge + self.nonce, "sha256")
+        self.assertEqual(AESGCM(key).decrypt(bytes(12), reply, session.RESPONSE_AAD),
+                         bytes([5, session.PARKED_CAPABILITIES]))
+        with self.assertRaises(PermissionError):
+          session.reconnect(saved, bytes(16), self.nonce + tag)
+        with patch.object(session.pairing, "parked", return_value=False):
+          bond.revoke()
+        self.assertFalse(connection.credential_valid())
+        with self.assertRaises(PermissionError):
+          session.reconnect(saved, challenge, self.nonce + tag)
+
+  def test_route_documents_preserve_clip_numbers_and_limit_access_to_the_selected_route(self):
+    with tempfile.TemporaryDirectory() as directory:
+      root = Path(directory)
+      route = "2026-11-21--08-12-00"
+      for number in (0, 2):
+        clip = root / f"{route}--{number}"
+        clip.mkdir()
+        (clip / "qcamera.ts").touch()
+      (root / f"{route}--3").symlink_to(clip, target_is_directory=True)
+      telemetry = {"duration": 21.7, "events": [], "points": [{"time": second, "speedMps": 13.5} for second in range(22)]}
+      with (patch("bluepilot.backend.config.ROUTES_DIR", directory),
+            patch("bluepilot.backend.companion.cached_route_summary", return_value={"distance": "1.4 mi"}),
+            patch("bluepilot.backend.companion.clip_telemetry", return_value=telemetry) as read):
+        self.connection.command(self.request(1, 4, 0))
+        sequence, overview = self.document(2, 9, 0)
+        self.assertEqual(overview["clips"], [{"number": 0, "cameras": ["lq"]}, {"number": 2, "cameras": ["lq"]}])
+        self.assertEqual(overview["details"]["distance"], "1.4 mi")
+        self.assertTrue(overview["activityTimeline"])
+        self.assertTrue(overview["routeMetrics"])
+        with self.assertRaises(ValueError):
+          self.connection.command(self.request(sequence, 10, 3 << 2))
+        sequence, decoded = self.document(sequence, 10, 2 << 2)
+        self.assertEqual(decoded, telemetry)
+        read.assert_called_once_with(clip, "lq")
+        self.assertNotIn("clipThumbnails", overview)
+        with self.assertRaises(PermissionError):
+          self.connection.command(self.request(sequence, 72, 2))
+        credential = bond.Bond(uuid4(), self.secret)
+        self.connection._trusted = credential
+        with (patch.object(bond, "saved", return_value=credential),
+              patch("bluepilot.backend.companion.clip_thumbnail", return_value=b"frame") as thumbnail):
+          sequence, bonded_overview = self.document(sequence, 9, 0)
+          self.assertTrue(bonded_overview["clipThumbnails"])
+          with self.assertRaises(ValueError):
+            self.connection.command(self.request(sequence, 72, 3))
+          sequence, preview = self.document(sequence, 72, 2)
+          self.assertEqual(preview, {"route": route, "clip": 2, "jpeg": "ZnJhbWU="})
+          thumbnail.assert_called_once_with(clip)
+        self.connection._trusted = None
+        with self.assertRaises(ValueError):
+          self.connection.command(self.request(sequence, 11, 0))
+        with patch("bluepilot.system.bluetooth.pairing.parked", return_value=False), self.assertRaises(PermissionError):
+          self.connection.command(self.request(sequence, 8, 0))
+
+  def test_recording_priority_uses_the_parked_bonds_selected_drive(self):
+    root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+    keep, other = "2026-12-01--12-00-00", "2026-12-01--13-00-00"
+    segments = [f"{keep}--0", f"{keep}--3", f"{other}--0"]
+    for name in segments:
+      (root / name).mkdir()
+    with (patch("bluepilot.backend.config.ROUTES_DIR", str(root)),
+          patch.object(recording_retention, "MARKERS", root / "priority"),
+          patch.object(deleter, "has_preserve_xattr", return_value=False)):
+      self.connection.command(self.request(1, 4, 0))
+      keep_index = next(index for index, route in enumerate(self.connection._routes) if route["baseName"] == keep)
+      other_index = 1 - keep_index
+      sequence, overview = self.document(2, 9, keep_index)
+      self.assertNotIn("keepLonger", overview)
+      with self.assertRaises(PermissionError):
+        self.connection.command(self.request(sequence, 50, keep_index))
+      credential = bond.Bond(uuid4(), self.secret)
+      self.connection._trusted = credential
+      with patch.object(bond, "saved", return_value=credential):
+        with self.assertRaises(ValueError):
+          self.connection.command(self.request(sequence, 50, other_index))
+        with patch.object(self.params, "get_bool", return_value=False, side_effect=None), self.assertRaises(PermissionError):
+          self.connection.command(self.request(sequence, 50, keep_index))
+        for operation, expected in ((50, True), (50, True), (51, False), (51, False)):
+          response = self.connection.command(self.request(sequence, operation, keep_index))
+          self.assertEqual(json.loads(self.decode(sequence, response)), {"route": keep, "keepLonger": expected})
+          sequence, overview = self.document(sequence + 1, 9, keep_index)
+          self.assertIs(overview["keepLonger"], expected)
+          self.assertEqual(deleter.get_preserved_segments(segments), set(segments[:2]) if expected else set())
+        with self.assertRaises(ValueError):
+          recording_retention.prioritize("../other", True)
+
+  def test_catalog_and_selected_drive_follow_recordings_on_mounted_external_storage(self):
+    from bluepilot.backend import companion
+
+    root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+    internal, external = root / "internal", root / "external"
+    split, archived = "2026-12-01--12-00-00", "2026-11-01--08-00-00"
+    first, second = internal / f"{split}--0", external / f"{split}--1"
+    for path in (first, second, external / f"{split}--0", external / f"{archived}--0"):
+      path.mkdir(parents=True)
+      (path / "qcamera.ts").write_bytes(b"recording")
+    (external / f"{split}--0" / "dcamera.hevc").write_bytes(b"duplicate")
+    (external / "outside--0").symlink_to(first, target_is_directory=True)
+    trusted = bond.Bond(uuid4(), self.secret)
+    self.connection = session.Session(self.secret, self.nonce, self.params, trusted=trusted)
+    with (patch("bluepilot.backend.config.ROUTES_DIR", internal),
+          patch.object(companion, "external_recording_root", return_value=external) as mounted,
+          patch.object(bond, "saved", return_value=trusted),
+          patch.object(companion, "clip_telemetry", return_value={"duration": 10}) as telemetry,
+          patch.object(self.connection, "_download_peer", return_value=("http://192.168.0.54:8089", None)),
+          patch("bluepilot.backend.companion_download.grant_clip", return_value={"token": "example"}) as grant):
+      catalog = json.loads(self.decode(1, self.connection.command(self.request(1, 4, 0))))["routes"]
+      self.assertEqual([(row["baseName"], row["segments"], row["storage"]) for row in catalog],
+                       [(split, 2, "mixed"), (archived, 1, "external")])
+      self.assertEqual(catalog[0]["cameras"], ["lq"])
+      sequence, overview = self.document(2, 9, 0)
+      self.assertEqual([part["number"] for part in overview["clips"]], [0, 1])
+      sequence, _ = self.document(sequence, 10, 4)
+      telemetry.assert_called_once_with(second, "lq")
+      self.connection.command(self.request(sequence, 14, 1))
+      grant.assert_called_once_with(second, trusted, None, None)
+      mounted.return_value = None
+      with self.assertRaises(ValueError):
+        self.connection.command(self.request(sequence + 1, 14, 1))
+      sequence, overview = self.document(sequence + 1, 9, 0)
+      self.assertEqual([part["number"] for part in overview["clips"]], [0])
+
+  def test_recording_storage_is_bound_to_the_open_parked_route(self):
+    from bluepilot.backend import companion
+
+    root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+    route, other = "2026-12-01--12-00-00", "2026-11-01--08-00-00"
+    for name in (route, other):
+      path = root / f"{name}--0"
+      path.mkdir()
+      (path / "qcamera.ts").write_bytes(b"fixture")
+    with (patch("bluepilot.backend.config.ROUTES_DIR", root), patch.object(companion, "external_recording_root", return_value=None)):
+      self.connection.command(self.request(1, 4, 0))
+      sequence, overview = self.document(2, 9, 0)
+      self.assertNotIn("storageReview", overview)
+      with self.assertRaises(PermissionError):
+        self.connection.command(self.request(sequence, 65, 0))
+      trusted = bond.Bond(uuid4(), self.secret)
+      self.connection._trusted = trusted
+      with patch.object(bond, "saved", return_value=trusted):
+        sequence, overview = self.document(sequence, 9, 0)
+        self.assertTrue(overview["storageReview"])
+        with self.assertRaises(ValueError):
+          self.connection.command(self.request(sequence, 65, 1))
+        sequence, report = self.document(sequence, 65, 0)
+        if report.get("pending"):
+          self.connection._route_storage_job[1].result(timeout=2)
+          sequence, report = self.document(sequence, 65, 0)
+        self.assertEqual(report, {"route": route, "segments": 1, "missing": 0, "partial": False, "sources": [
+          {"source": "internal", "copies": 1, "bytes": 7, "locked": 0},
+        ]})
+        with patch.object(self.params, "get_bool", side_effect=None, return_value=False), self.assertRaises(PermissionError):
+          self.connection.command(self.request(sequence, 65, 0))
+
+  def test_route_timeline_pages_use_only_the_selected_recording(self):
+    with tempfile.TemporaryDirectory() as directory:
+      root = Path(directory)
+      for number in (0, 1, 2, 4, 5, 6, 7):
+        (root / f"recording--{number}").mkdir()
+      (root / "another--0").mkdir()
+      unblock = Event()
+      self.addCleanup(unblock.set)
+
+      def read_timing(*_):
+        unblock.wait(5)
+        return {"startMs": 1000, "endMs": 2000}
+
+      with (patch("bluepilot.backend.config.ROUTES_DIR", directory),
+            patch("bluepilot.backend.companion.cached_route_summary", return_value={}),
+            patch("bluepilot.backend.companion.clip_timing", side_effect=read_timing) as timing):
+        with self.assertRaises(ValueError):
+          self.connection.command(self.request(1, 33, 0))
+        self.connection.command(self.request(1, 4, 0))
+        index = next(index for index, item in enumerate(self.connection._routes) if item["baseName"] == "recording")
+        sequence, overview = self.document(2, 9, index)
+        self.assertTrue(overview["timeline"])
+        sequence, pending = self.document(sequence, 33, 0)
+        self.assertEqual(pending, {"route": "recording", "clips": [], "nextOffset": 0, "pending": True})
+        self.assertEqual(self.decode(sequence, self.connection.command(self.request(sequence, 0, 0))), b"\x05")
+        sequence += 1
+        unblock.set()
+        self.connection._timeline_job[2].result(timeout=2)
+        sequence, first = self.document(sequence, 33, 0)
+        self.assertEqual(first["route"], "recording")
+        self.assertEqual([item["number"] for item in first["clips"]], [0, 1, 2, 4, 5, 6])
+        sequence, last = self.document(sequence, 33, first["nextOffset"])
+        if last.get("pending"):
+          self.connection._timeline_job[2].result(timeout=2)
+          sequence, last = self.document(sequence, 33, first["nextOffset"])
+        self.assertIsNone(last["nextOffset"])
+        self.assertEqual(last["clips"], [{"number": 7, "startMs": 1000, "endMs": 2000}])
+        with self.assertRaises(ValueError):
+          self.connection.command(self.request(sequence, 33, 7))
+      self.assertEqual([call.args[0].name for call in timing.call_args_list], [f"recording--{number}" for number in (0, 1, 2, 4, 5, 6, 7)])
+
+  def test_hotspot_requires_a_parked_bond_and_closes_on_command(self):
+    with self.assertRaises(PermissionError):
+      self.connection.command(self.request(1, 26, 0))
+    identity = bond.Bond(uuid4(), self.secret)
+    self.connection = session.Session(self.secret, self.nonce, self.params, trusted=identity)
+    self.params.get.return_value = None
+    with (patch.object(bond, "saved", return_value=identity),
+          patch("bluepilot.system.bluetooth.software.snapshot", return_value={"busy": False}),
+          patch("bluepilot.system.bluetooth.hotspot.Hotspot") as lease):
+      lease.return_value.credentials.return_value = {"ssid": "test", "address": "http://172.29.165.1:8089"}
+      lease.return_value.expired = False
+      self.assertEqual(json.loads(self.decode(1, self.connection.command(self.request(1, 26, 0)))),
+                       lease.return_value.credentials.return_value)
+      self.connection.command(self.request(2, 26, 0))
+      lease.return_value.start.assert_called_once()
+      self.assertEqual(self.decode(3, self.connection.command(self.request(3, 27, 0))), b"")
+      lease.return_value.close.assert_called_once()
+      with patch.object(session.pairing, "parked", return_value=False), self.assertRaises(PermissionError):
+        self.connection.command(self.request(4, 26, 0))
+
+  def test_parked_hotspot_can_be_cancelled_while_networkmanager_is_blocked(self):
+    identity = bond.Bond(uuid4(), self.secret)
+    self.connection = session.Session(self.secret, self.nonce, self.params, trusted=identity)
+    self.params.get.return_value = None
+    entered = Event()
+    resumed = Event()
+
+    def command(sequence, operation, argument=0):
+      return self.decode(sequence, self.connection.command(self.request(sequence, operation, argument)))
+
+    def activate():
+      entered.set()
+      resumed.wait(3)
+
+    with (patch.object(bond, "saved", return_value=identity),
+          patch("bluepilot.system.bluetooth.software.snapshot", return_value={"busy": False}),
+          patch("bluepilot.system.bluetooth.hotspot.Hotspot") as lease):
+      lease.return_value.start.side_effect = activate
+      lease.return_value.origin = None
+      try:
+        self.assertEqual(json.loads(command(1, 26, 1)), {"pending": True})
+        self.assertTrue(entered.wait(2))
+        self.assertEqual(command(2, 0), self.connection.settings())
+        self.assertEqual(json.loads(command(3, 27, 1)), {"pending": True})
+        worker = self.connection._hotspot
+        self.assertTrue(worker.cancelled)
+        self.assertFalse(lease.call_args.args[0]())
+        self.assertEqual(json.loads(command(4, 26, 1)), {"pending": True})
+        self.assertEqual(self.connection._download_peer(), (None, None))
+        lease.assert_called_once()
+      finally:
+        resumed.set()
+        self.connection.close()
+      self.assertEqual(json.loads(command(5, 27, 1)), {})
+      lease.return_value.close.assert_called_once()
+
+  def test_hotspot_video_grant_carries_the_active_network_proof(self):
+    from bluepilot.system.bluetooth import hotspot
+
+    identity = bond.Bond(uuid4(), self.secret)
+    connection = session.Session(self.secret, self.nonce, self.params, trusted=identity)
+    self.addCleanup(connection.close)
+    self.params.get.return_value = None
+    self.recording_sources(connection, {0: ["lq"]})
+    with (patch.object(bond, "saved", return_value=identity),
+          patch.object(hotspot.Hotspot, "start", hotspot.Hotspot._serve),
+          patch.multiple(hotspot, ADDRESS="127.0.0.1", PORT=0),
+          patch("bluepilot.system.bluetooth.software.snapshot", return_value={"busy": False}),
+          patch("bluepilot.backend.companion_download.grant_clip", return_value={"token": "grant", "key": "key"})):
+      lease = json.loads(self.decode(1, connection.command(self.request(1, 26, 0))))
+      value = json.loads(self.decode(2, connection.command(self.request(2, 14, 0))))
+      self.assertEqual(value["address"], lease["address"])
+      self.assertEqual(value["proofKey"], lease["key"])
+      client = HTTPConnection(value["address"].removeprefix("http://"), timeout=2)
+      self.addCleanup(client.close)
+      nonce = bytes(range(16))
+      client.request("GET", f"/api/companion/proof?nonce={nonce.hex()}")
+      response = client.getresponse()
+      self.assertEqual(response.status, 200)
+      self.assertEqual(json.load(response)["proof"], hmac.digest(bytes.fromhex(value["proofKey"]), nonce, "sha256").hex())
+
+  def test_shared_wifi_media_listener_is_tied_to_the_paired_session(self):
+    identity = bond.Bond(uuid4(), self.secret)
+    connection = session.Session(self.secret, self.nonce, self.params, trusted=identity)
+    self.addCleanup(connection.close)
+    self.recording_sources(connection, {0: ["lq"]})
+    with (patch.object(bond, "saved", return_value=identity) as saved,
+          patch("bluepilot.backend.network.utils.get_wifi_ip", return_value="127.0.0.1"),
+          patch("bluepilot.backend.companion_download.grant_clip", return_value={"token": "grant", "key": "key"})):
+      value = json.loads(self.decode(1, connection.command(self.request(1, 14, 0))))
+      origin = value["address"].removeprefix("http://")
+      client = HTTPConnection(origin, timeout=2)
+      self.addCleanup(client.close)
+      nonce = bytes(range(16))
+      path = f"/api/companion/proof?nonce={nonce.hex()}"
+      client.request("GET", path)
+      response = client.getresponse()
+      self.assertEqual(response.status, 200)
+      proof = hmac.digest(bytes.fromhex(value["proofKey"]), nonce, "sha256").hex()
+      self.assertEqual(json.load(response), {"proof": proof})
+      client.request("GET", "/api/companion/download")
+      response = client.getresponse()
+      self.assertEqual(response.status, 403)
+      response.read()
+      saved.return_value = None
+      client.request("GET", path)
+      response = client.getresponse()
+      self.assertEqual(response.status, 403)
+      response.read()
+      self.assertTrue(connection.network_expired())
+      connection.close_expired_networks()
+      self.assertIsNone(connection._lan_media)
+
+  def test_trim_range_binds_to_one_clip_and_is_consumed_on_authorization(self):
+    self.connection._active_clips = {2: (Path("recording--2"), ["lq"])}
+    with patch.object(self.connection, "_download", return_value=b'{}') as download:
+      with self.assertRaises(ValueError):
+        self.connection.command(self.request(1, 15, (3 << 9) | 12))
+      self.assertEqual(self.decode(1, self.connection.command(self.request(1, 15, (2 << 9) | 12))), b'')
+      self.connection.command(self.request(2, 16, 24))
+      download.assert_called_once_with(2, (12, 24))
+      with self.assertRaises(ValueError):
+        self.connection.command(self.request(3, 16, 30))
+
+  def test_preview_authorization_requires_a_paired_session_and_recorded_camera(self):
+    from bluepilot.backend.companion_download import CameraPreview
+
+    source, _ = self.recording_sources(self.connection, {2: ["lq", "wide"]})[2]
+    with self.assertRaises(ValueError):
+      self.connection.command(self.request(1, 54, (2 << 2) | 2))
+    credential = bond.Bond(uuid4(), self.secret)
+    self.connection._trusted = credential
+    with (patch.object(bond, "saved", return_value=credential),
+          patch("bluepilot.backend.companion_download.full_resolution_available", return_value=True),
+          patch("bluepilot.backend.companion_download.grant_clip", return_value={"camera": "wide"}) as grant,
+          patch.object(self.connection, "_download_peer", return_value=("http://192.168.0.54:8089", None)) as peer):
+      with self.assertRaises(ValueError):
+        self.connection.command(self.request(1, 54, (2 << 2) | 3))
+      self.connection.command(self.request(1, 54, (2 << 2) | 2))
+      peer.assert_called_once_with()
+      grant.assert_called_once_with(source, credential, CameraPreview("wide"), None)
+
+  def test_route_log_metadata_and_grants_are_bound_to_the_parked_paired_selection(self):
+    source, _ = self.recording_sources(self.connection, {2: ["lq"]})[2]
+    self.connection._active_route = "recording"
+    (source / "qlog.zst").write_bytes(b"compact log")
+    (source / "rlog.bz2").write_bytes(b"full log")
+    self.params.get_bool.side_effect = lambda key: key == "IsOffroad"
+    with self.assertRaises(PermissionError):
+      self.connection.command(self.request(1, 64, 2))
+    credential = bond.Bond(uuid4(), self.secret)
+    self.connection._trusted = credential
+    with (patch.object(bond, "saved", return_value=credential),
+          patch.object(self.connection, "_download_peer", return_value=("http://192.168.0.54:8089", bytes(32))) as peer,
+          patch("bluepilot.backend.companion_download.grant_clip", return_value={"token": "example"}) as grant):
+      sequence, logs = self.document(1, 64, 2)
+      self.assertEqual(logs, {"route": "recording", "clip": 2,
+                              "files": {"qlog": {"name": "qlog.zst", "bytes": 11}, "rlog": {"name": "rlog.bz2", "bytes": 8}}})
+      with self.assertRaises(ValueError):
+        self.connection.command(self.request(sequence, 63, 12))
+      sequence, reply = self.document(sequence, 63, 5)
+      self.assertEqual((reply["route"], reply["clip"], reply["proofKey"]), ("recording", 2, "00" * 32))
+      self.assertEqual(grant.call_args.args[2].name, "rlog.bz2")
+      peer.assert_called_once_with()
+      with patch.object(session.pairing, "parked", return_value=False), self.assertRaises(PermissionError):
+        self.connection.command(self.request(sequence, 63, 5))
+
+  def test_overlay_trim_keeps_its_own_mode_and_recorded_range(self):
+    self.connection._active_clips = {2: (Path("recording--2"), ["lq"])}
+    with patch.object(self.connection, "_download", return_value=b'{}') as download:
+      self.connection.command(self.request(1, 15, (2 << 9) | 12))
+      self.connection.command(self.request(2, 32, 24))
+      download.assert_called_once_with(2, (12, 24), "imperial")
+      with self.assertRaises(ValueError):
+        self.connection.command(self.request(3, 32, 30))
+
+  def test_span_uses_separate_endpoints_and_consumes_the_start_once(self):
+    from bluepilot.backend.companion_download import ClipSpan
+
+    bounds = ClipSpan((("recording--2", 1100, 1200), ("recording--3", 0, 100)))
+    self.recording_sources(self.connection, {2: ["lq"], 3: ["lq"]})
+    with (patch.object(self.connection, "_media_authorized", return_value=True),
+          patch("bluepilot.backend.companion_download.span_for_recording", return_value=bounds) as plan,
+          patch.object(self.connection, "_download", return_value=b'{}') as download):
+      self.connection.command(self.request(1, 34, (2 << 11) | 1100))
+      self.connection.command(self.request(2, 36, (3 << 11) | 100))
+      plan.assert_called_once_with(self.connection._active_clips, 2, 1100, 3, 100, "lq")
+      download.assert_called_once_with(2, bounds, "imperial")
+      with self.assertRaises(ValueError):
+        self.connection.command(self.request(3, 35, (3 << 11) | 100))
+
+  def test_original_camera_span_is_selected_by_the_start_command(self):
+    from bluepilot.backend.companion_download import ClipSpan
+
+    bounds = ClipSpan((("recording--2", 1100, 1200), ("recording--3", 0, 100)), "wide")
+    self.recording_sources(self.connection, {2: ["wide"], 3: ["wide"]})
+    with (patch.object(self.connection, "_media_authorized", return_value=True),
+          patch("bluepilot.backend.companion_download.full_resolution_available", return_value=True),
+          patch("bluepilot.backend.companion_download.span_for_recording", return_value=bounds) as plan,
+          patch.object(self.connection, "_download", return_value=b'{}') as download):
+      self.connection.command(self.request(1, 38, (2 << 11) | 1100))
+      with self.assertRaises(ValueError):
+        self.connection.command(self.request(2, 36, (3 << 11) | 100))
+      self.connection.command(self.request(2, 38, (2 << 11) | 1100))
+      self.connection.command(self.request(3, 35, (3 << 11) | 100))
+      plan.assert_called_once_with(self.connection._active_clips, 2, 1100, 3, 100, "wide")
+      download.assert_called_once_with(2, bounds, None)
+
+  def test_diagnostics_only_return_allowlisted_journal_fields(self):
+    output = "\n".join([
+      json.dumps({"_SYSTEMD_UNIT": "bluepilot-companion-ble.service", "PRIORITY": "3",
+                  "__REALTIME_TIMESTAMP": "123000000", "MESSAGE": "private route or token"}),
+      json.dumps({"_SYSTEMD_UNIT": "unrelated.service", "PRIORITY": "4", "__REALTIME_TIMESTAMP": "123000000"}),
+      json.dumps({"_SYSTEMD_UNIT": "bluetooth.service", "PRIORITY": "3", "__REALTIME_TIMESTAMP": "124000000",
+                  "MESSAGE": "Failed to add advertisement with private adapter information"}),
+      "{",
+      json.dumps({"_SYSTEMD_UNIT": "bluepilot-companion-ble.service", "PRIORITY": "3",
+                  "__REALTIME_TIMESTAMP": "126000000", "MESSAGE": "different private route or token"}),
+      json.dumps({"_SYSTEMD_UNIT": "bluetooth.service", "PRIORITY": "3", "__REALTIME_TIMESTAMP": "127000000",
+                  "MESSAGE": "Failed to add advertisement again"}),
+      json.dumps({"_SYSTEMD_UNIT": "bluetooth.service", "PRIORITY": "4", "__REALTIME_TIMESTAMP": "128000000",
+                  "MESSAGE": "src/plugin.c:plugin_init() System does not support bap plugin"}),
+      json.dumps({"_SYSTEMD_UNIT": "bluetooth.service", "PRIORITY": "3", "__REALTIME_TIMESTAMP": "129000000",
+                  "MESSAGE": "sap-server: Operation not permitted (1)"}),
+      json.dumps({"_SYSTEMD_UNIT": "bluetooth.service", "PRIORITY": "3", "__REALTIME_TIMESTAMP": "129000000",
+                  "MESSAGE": "profiles/audio/avrcp.c:avrcp_target_server_probe() Unable to register AVRCP target service record"}),
+      json.dumps({"_SYSTEMD_UNIT": "bluetooth.service", "PRIORITY": "3", "__REALTIME_TIMESTAMP": "129000000",
+                  "MESSAGE": "audio-avrcp-target: Operation not permitted (1)"}),
+    ])
+    with (patch("bluepilot.system.bluetooth.diagnostics.subprocess.check_output", return_value=output),
+          patch("bluepilot.system.bluetooth.diagnostics.shutil.disk_usage") as disk):
+      disk.return_value.total = 100_000
+      disk.return_value.free = 50_000
+      _, value = self.document(1, 8, 0)
+    self.assertEqual(value["storage"]["free"], 50_000)
+    self.assertEqual(value["warnings"], [
+      {"time": 126, "level": "error", "component": "companion", "count": 2},
+      {"time": 127, "level": "error", "component": "radio", "reason": "advertising_failed", "count": 2},
+    ])
+
+  def test_support_details_require_a_bond_and_exclude_raw_probe_and_journal_data(self):
+    with self.assertRaises(PermissionError):
+      self.connection.command(self.request(1, 53, 0))
+    credential = bond.Bond(uuid4(), self.secret)
+    self.connection._trusted = credential
+    log_root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+    (log_root / "swaglog.0000000001").write_text("\n".join(json.dumps({
+      "msg": "JetLink: engine build failed for private hostname", "level": "ERROR", "created": time,
+    }) for time in (1796679600, 1796679610)))
+    self.params.get.side_effect = {
+      "Offroad_ChestnutPcieUnavailable": {"extra": "Chestnut power lost. Check the 12V connection, then restart the car.",
+                                       "text": "private user content"},
+    }.get
+    journal = "\n".join(json.dumps({"_SYSTEMD_UNIT": "bluetooth.service", "PRIORITY": "3",
+                                    "__REALTIME_TIMESTAMP": str(n * 1_000_000), "MESSAGE": "private value"}) for n in range(1, 21))
+    units = "\n".join(("Id=bluepilot-companion-ble.service", "ActiveState=active", "Result=success",
+                      "NRestarts=2", "Description=private name", "", "Id=NetworkManager.service", "ActiveState=private state"))
+    with (patch.object(bond, "saved", return_value=credential),
+          patch("bluepilot.system.bluetooth.big_model.Paths.swaglog_root", return_value=log_root),
+          patch("bluepilot.system.bluetooth.diagnostics._probe",
+                side_effect=[units, "b true", "y 1", "GENERAL.STATE:100 (private Wi-Fi)\nWIFI-PROPERTIES.AP:yes"]),
+          patch("bluepilot.system.bluetooth.diagnostics.subprocess.check_output", return_value=journal)):
+      _, data = self.document(1, 53, 0)
+    self.assertEqual(data["services"]["companion"], {"state": "active", "result": "success", "restarts": 2})
+    self.assertEqual(data["services"]["network"]["state"], "unknown")
+    self.assertEqual(data["bluetooth"], {"powered": True, "advertisements": 1})
+    self.assertEqual(data["wifi"], {"state": "connected", "hotspotSupported": True})
+    self.assertEqual([row["time"] for row in data["events"]], list(range(9, 21)))
+    self.assertEqual(data["accelerator"], {
+      "logAvailable": True,
+      "jetlink": {"alerts": [], "recent": [{"code": "ENGINE_BUILD", "severity": "error", "timestamp": 1796679610, "count": 2}]},
+      "chestnut": {"alerts": [{"code": "POWER_LOST", "severity": "error"}], "recent": []},
+    })
+    self.assertNotIn("private", json.dumps(data))
+
+  def test_display_settings_respect_device_support_and_recheck_parked_state(self):
+    with patch("bluepilot.system.bluetooth.setup.read", return_value="comma tizi\x00"):
+      values = self.decode(1, self.connection.command(self.request(1, 12, 0)))
+      self.assertEqual(values, b"\x1f\x05")
+      self.connection.command(self.request(2, 13, 9))
+      self.params.put_bool.assert_called_once_with("BPLaneChangeAnimation", True, block=True)
+    with patch("bluepilot.system.bluetooth.setup.read", return_value="comma mici\x00"), self.assertRaises(PermissionError):
+      self.connection.command(self.request(3, 13, 9))
+
+
+  def settings_session(self, values=None, model="comma tizi", **caps):
+    from bluepilot.backend import companion_settings
+    from bluepilot.backend.tests.settings_params import FORD_CAPABILITIES, SettingsParams
+
+    self.params = SettingsParams(values)
+    trusted = bond.Bond(uuid4(), self.secret)
+    self.connection = session.Session(self.secret, self.nonce, self.params, trusted=trusted)
+    self.enterContext(patch("bluepilot.system.bluetooth.setup.read", return_value=model + "\0"))
+    self.enterContext(patch.object(bond, "saved", return_value=trusted))
+    capabilities = {**FORD_CAPABILITIES, "device_type": companion_settings.DEVICE_TYPES[model], **caps}
+    self.enterContext(patch.object(companion_settings, "capabilities", return_value=capabilities))
+    return companion_settings
+
+  def write_setting(self, sequence, revision, handle, value, operation=73):
+    sequence = self.arm_settings(sequence, revision)
+    return self.document_with(sequence, operation, handle, value.to_bytes(4, "big", signed=True))
+
+  def document_with(self, sequence, operation, argument, fragment):
+    first = self.decode(sequence, self.connection.command(self.request(sequence, operation, argument, fragment)))
+    size = int.from_bytes(first[:2], "big")
+    body = first[2:]
+    while len(body) < size:
+      sequence += 1
+      body += self.decode(sequence, self.connection.command(self.request(sequence, 11, len(body))))
+    return sequence + 1, json.loads(body)
+
+  def test_settings_catalog_pages_the_panel_index_and_each_panel(self):
+    settings = self.settings_session({"Mads": False})
+    sequence, index = self.document(1, 17, 0)
+    self.assertEqual(index["revision"], 2)
+    self.assertTrue(index["compactWrites"])
+    self.assertGreater(index["writeRevision"], 0)
+    ids = [panel["id"] for panel in index["panels"]]
+    self.assertEqual(ids[:3], ["steering", "cruise", "display"])
+    self.assertIn("vehicle", ids)
+    panels = []
+    for number in range(1, len(ids) + 1):
+      sequence, panel = self.document(sequence, 17, number)
+      self.assertEqual(panel["panel"], ids[number - 1])
+      panels.append(panel)
+    handles = [item["handle"] for panel in panels for section in panel["sections"]
+               for item in [*section["items"], *(entry for sub in section.get("subPanels", []) for entry in sub["items"])]]
+    self.assertEqual(len(handles), sum(panel["count"] for panel in index["panels"]))
+    self.assertEqual(len(set(handles)), len(handles))
+    self.assertIn(settings.handle_for("Mads"), handles)
+    with self.assertRaises(ValueError):
+      self.connection.command(self.request(sequence, 17, len(ids) + 1))
+    sequence, state = self.document(sequence + 1, 61, 0)
+    self.assertGreater(state["writeRevision"], index["writeRevision"])
+    self.assertEqual({row[0] for row in state["values"]}, set(handles))
+    self.assertIn([settings.handle_for("MadsMainCruiseAllowed"), True, "Turn on Enable Modular Assistive Driving System (MADS) first.", 1],
+                  state["values"])
+
+  def test_settings_write_requires_an_armed_readback_and_returns_values(self):
+    settings = self.settings_session({"IsLdwEnabled": False})
+    handle = settings.handle_for("IsLdwEnabled")
+    sequence, index = self.document(1, 17, 0)
+    with self.assertRaises(ValueError):  # the value travels in a 4-byte fragment
+      self.connection.command(self.request(sequence, 73, handle))
+    sequence, refusal = self.document_with(sequence + 1, 73, handle, (1).to_bytes(4, "big"))
+    self.assertIsNone(refusal)  # not armed
+    self.assertEqual(self.params.writes, [])
+    sequence, state = self.write_setting(sequence, index["writeRevision"], handle, 1)
+    self.assertIn([handle, True, None], state["values"])
+    self.assertEqual(self.params.values["IsLdwEnabled"], True)
+    self.params.values["IsLdwEnabled"] = False  # changed on the comma since the readback
+    sequence, refusal = self.write_setting(sequence, state["writeRevision"], handle, 1)
+    self.assertIsNone(refusal)
+    self.assertEqual(self.params.values["IsLdwEnabled"], False)
+
+  def test_settings_writes_are_checked_again_on_the_comma(self):
+    settings = self.settings_session({"BlinkerPauseLateralControl": 0}, torque_allowed=False)
+    sequence, state = self.document(1, 61, 0)
+    for key, value, error in (("EnforceTorqueControl", 1, PermissionError), ("BlinkerLateralReengageDelay", 3, PermissionError),
+                              ("LongitudinalPersonality", 9, ValueError), ("SshEnabled", 1, PermissionError),
+                              ("Blendful", 1, PermissionError)):
+      with self.subTest(key=key), self.assertRaises(error):
+        sequence = self.arm_settings(sequence, state["writeRevision"])
+        self.connection.command(self.request(sequence, 73, settings.handle_for(key), value.to_bytes(4, "big")))
+      sequence += 1
+    self.assertEqual(self.params.writes, [])
+    sequence, state = self.write_setting(sequence, state["writeRevision"], settings.handle_for("BlinkerLateralReengageDelay"), 3, 74)
+    self.assertEqual(self.params.values["BlinkerLateralReengageDelay"], 3)
+    self.assertEqual(self.params.values["BlinkerPauseLateralControl"], 0)
+    self.params.values["IsOffroad"] = False
+    writes = list(self.params.writes)
+    # Driver monitoring never changes while driving: its state now says to park, so the comma refuses the write.
+    _, result = self.write_setting(sequence, state["writeRevision"], settings.handle_for("AlwaysOnDM"), 1)
+    self.assertIsNone(result)
+    self.assertEqual(self.params.writes, writes)
+
+  def test_settings_writes_need_a_bond_and_a_parked_comma(self):
+    settings = self.settings_session()
+    self.connection = session.Session(self.secret, self.nonce, self.params)
+    with self.assertRaises(PermissionError):
+      self.connection.command(self.request(1, 73, settings.handle_for("IsLdwEnabled"), (1).to_bytes(4, "big")))
+    self.assertEqual(self.params.writes, [])
+
+  def test_settings_custom_path_color(self):
+    settings = self.settings_session()
+    handle = settings.handle_for("CustomModelPathColor")
+    sequence, state = self.document(1, 61, 0)
+    with self.assertRaises(ValueError):
+      sequence = self.arm_settings(sequence, state["writeRevision"])
+      self.connection.command(self.request(sequence, 75, handle, (0x3C3C3C).to_bytes(4, "big")))
+    sequence, state = self.write_setting(sequence + 1, state["writeRevision"], handle, 0x48BEF1, 75)
+    self.assertIn([handle, "#48BEF1", None], state["values"])
+
+  def test_settings_typed_values(self):
+    settings = self.settings_session()
+    handle = settings.handle_for("GsmApn")
+    sequence, state = self.document(1, 61, 0)
+    with self.assertRaises(ValueError):  # longer than one command carries
+      sequence = self.arm_settings(sequence, state["writeRevision"])
+      self.connection.command(self.request(sequence, 76, handle, b"x" * (settings.MAX_TEXT_BYTES + 1)))
+    sequence = self.arm_settings(sequence + 1, state["writeRevision"])
+    sequence, state = self.document_with(sequence, 76, handle, b"internet")
+    self.assertIn([handle, "internet", None], state["values"])
+    self.assertEqual(self.params.values["GsmApn"], "internet")
+    sequence = self.arm_settings(sequence, state["writeRevision"])
+    with self.assertRaises(ValueError):
+      self.connection.command(self.request(sequence, 76, handle, b"two\nlines"))
+    self.assertEqual(self.params.values["GsmApn"], "internet")
+
+  def test_software_requests_require_a_bond_and_use_typed_actions(self):
+    trusted = bond.Bond(uuid4(), self.secret)
+    with (patch("bluepilot.system.bluetooth.pairing.pairing_lock", side_effect=nullcontext),
+          patch.object(bond, "saved", return_value=trusted),
+          patch("bluepilot.system.bluetooth.software.request_update") as request):
+      with self.assertRaises(PermissionError):
+        self.connection.command(self.request(1, 20, 0))
+      request.assert_not_called()
+
+      self.connection = session.Session(self.secret, self.nonce, self.params, trusted=trusted)
+      self.assertEqual(self.decode(1, self.connection.command(self.request(1, 20, 0))), b"")
+      with self.assertRaises(ValueError):
+        self.connection.command(self.request(2, 20, 2))
+      self.assertEqual(self.decode(2, self.connection.command(self.request(2, 20, 1))), b"")
+      self.assertEqual([call.args for call in request.call_args_list], [(self.params, 0, trusted.service), (self.params, 1, trusted.service)])
+
+  def test_export_acknowledgements_are_scoped_to_a_fresh_queue_read(self):
+    trusted = bond.Bond(uuid4(), self.secret)
+    self.connection = session.Session(self.secret, self.nonce, self.params, trusted=trusted)
+    job = {"id": 271, "created": 1_796_729_318.125, "state": "ready"}
+    with (patch.object(bond, "saved", return_value=trusted),
+          patch("bluepilot.backend.companion_exports.list_exports", side_effect=lambda _: {"revision": 1, "jobs": [dict(job)]}),
+          patch("bluepilot.backend.companion_exports.finish") as finish):
+      seq, first = self.document(1, 43, 0)
+      seq, second = self.document(seq, 43, 0)
+      with self.assertRaises(ValueError):
+        self.connection.command(self.request(seq, 56, first["jobs"][0]["receipt"]))
+      receipt = second["jobs"][0]["receipt"]
+      self.assertNotEqual(receipt, first["jobs"][0]["receipt"])
+      self.assertEqual(self.decode(seq, self.connection.command(self.request(seq, 56, receipt))), b"")
+      finish.assert_called_once_with(job["id"], trusted, saved=True, expected_created=job["created"])
+      self.connection = session.Session(self.secret, self.nonce, self.params, trusted=trusted)
+      with self.assertRaises(ValueError):
+        self.connection.command(self.request(1, 56, receipt))
+
+  def test_accelerator_overview_requires_a_parked_bond_and_limits_the_document(self):
+    command = self.request(1, session.ACCELERATOR_OVERVIEW, 0)
+    with self.assertRaises(PermissionError):
+      self.connection.command(command)
+    credential = bond.Bond(uuid4(), self.secret)
+    self.connection._trusted = credential
+    with (patch.object(bond, "saved", return_value=credential),
+          patch("bluepilot.system.bluetooth.accelerator.OverviewReader") as reader):
+      view = {"revision": 1, "source": "none"}
+      reader.return_value.snapshot.return_value = view
+      sequence, snapshot = self.document(1, session.ACCELERATOR_OVERVIEW, 0)
+      self.assertEqual(snapshot, view)
+      reader.return_value.snapshot.return_value = {"large": "x" * 2048}
+      with self.assertRaisesRegex(ValueError, "transfer limit"):
+        self.connection.command(self.request(sequence, session.ACCELERATOR_OVERVIEW, 0))
+      reader.assert_called_once_with(self.params)
+
+  def test_accelerator_logs_require_a_parked_valid_bond_and_use_document_pages(self):
+    data = {"revision": 1, "jetlink": {"entries": [{"message": "Engine build failed."} for _ in range(30)]}}
+    with (patch("bluepilot.system.bluetooth.big_model.snapshot", return_value=data) as snapshot,
+          patch.object(bond, "saved") as saved):
+      with self.assertRaises(PermissionError):
+        self.connection.command(self.request(1, 21, 0))
+      self.connection._trusted = saved.return_value
+      with patch.object(session.pairing, "parked", side_effect=(True, False)), self.assertRaises(PermissionError):
+        self.connection.command(self.request(1, 21, 0))
+      with self.assertRaises(ValueError):
+        self.connection.command(self.request(1, 11, 494))
+      with self.assertRaises(ValueError):
+        self.connection.command(self.request(1, 21, 1))
+      sequence, result = self.document(1, 21, 0)
+      self.assertGreater(sequence, 2)
+      self.assertEqual(result, data)
+      self.assertEqual(snapshot.call_count, 2)
+      saved.return_value = None
+      with self.assertRaises(PermissionError):
+        self.connection.command(self.request(sequence, 11, 494))
+
+  def test_models_commands_require_a_current_bond_and_parked_writes(self):
+    trusted = bond.Bond(uuid4(), self.secret)
+    with (patch.object(bond, "saved", return_value=trusted),
+          patch.object(session.pairing, "pairing_lock", side_effect=nullcontext),
+          patch("bluepilot.system.bluetooth.models.ModelCatalog") as provider):
+      for operation in (22, 23, 24, 25):
+        with self.assertRaises(PermissionError):
+          self.connection.command(self.request(1, operation, 0))
+      provider.assert_not_called()
+      model_catalog = provider.return_value
+      model_catalog.page.return_value = {"revision": 1, "slot": "big", "items": []}
+      model_catalog.status.return_value = {"revision": 1, "slots": {}}
+      self.connection = session.Session(self.secret, self.nonce, self.params, trusted=trusted)
+      sequence, page = self.document(1, 22, 7)
+      self.assertEqual(page["slot"], "big")
+      model_catalog.page.assert_called_once_with("chestnut", 3)
+      sequence, status = self.document(sequence, 24, 0)
+      self.assertEqual(status["revision"], 1)
+
+      def select(handle, can_write):
+        if not can_write():
+          raise PermissionError
+        self.assertEqual(handle, 19)
+
+      model_catalog.select.side_effect = select
+      self.params.get_bool.side_effect = lambda key: False
+      with self.assertRaises(PermissionError):
+        self.connection.command(self.request(sequence, 23, 19))
+      self.params.get_bool.side_effect = lambda key: key == "IsOffroad"
+      self.assertEqual(self.decode(sequence, self.connection.command(self.request(sequence, 23, 19))), b"")
+      sequence += 1
+      self.assertEqual(self.decode(sequence, self.connection.command(self.request(sequence, 25, 1))), b"")
+      model_catalog.refresh.assert_called_once()
+      with self.assertRaises(PermissionError):
+        self.connection.command(self.request(sequence + 1, 25, 1))
+
+
+class TestCommandNumbers(unittest.TestCase):
+  def test_command_groups_do_not_share_operation_numbers(self):
+    # Settings, models, terminal and diagnostics were built in parallel; a shared number would reach the wrong handler.
+    from bluepilot.system.bluetooth import diagnostic_tools, terminal
+    groups = {
+      "settings": session.SETTINGS_WRITES, "models": session.MODEL_COMMANDS,
+      "terminal": terminal.COMMANDS, "diagnostics": diagnostic_tools.COMMANDS,
+    }
+    seen = {}
+    for name, operations in groups.items():
+      for operation in operations:
+        self.assertNotIn(operation, seen, f"op {operation} is used by both {seen.get(operation)} and {name}")
+        seen[operation] = name

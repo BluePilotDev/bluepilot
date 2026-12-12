@@ -1,0 +1,203 @@
+"""Companion Bluetooth: the comma screen's switch, and the process that runs the radio while it is on.
+
+The radio is AGNOS's own. sunnypilot's AGNOS (20.8-sunnypilot.1 and later) has the Bluetooth kernel, BlueZ and
+btattach.service, which attaches the Qualcomm controller with a per-device address; bluetooth.service then runs
+bluetoothd on the system D-Bus and keeps its pairings in /data/bluetooth. An AGNOS without them has no Companion
+Bluetooth. AGNOS's own switch (the BluetoothEnabled param watcher) is not used: BluePilot starts and stops the two units
+itself, parked, or driving with live view on and a phone paired.
+"""
+import logging
+import os
+from pathlib import Path
+import subprocess
+import sys
+from urllib.parse import urlsplit
+
+logger = logging.getLogger(__name__)
+
+BASE = Path(__file__).resolve().parents[3]
+STATE = Path("/data/bluepilot-bluetooth")
+ENABLED = STATE / "enabled"
+LIVE_PREVIEW = STATE / "live-preview"
+CAMERA_PREVIEW = STATE / "camera-preview"
+BOOT_ID = Path("/proc/sys/kernel/random/boot_id")
+ERROR = STATE / "error"
+# Left by the boot image installer BluePilot used before AGNOS had Bluetooth; removed when the radio starts
+RETIRED = ("install-request", "installing", "attempt.json")
+MODEL = Path("/sys/firmware/devicetree/base/model")
+SUPPORTED = (b"comma tizi", b"comma mici")
+ATTACH_SERVICE = Path("/usr/lib/systemd/system/btattach.service")
+RADIO_UNITS = ("btattach.service", "bluetooth.service")
+COMPANION_UNIT = "bluepilot-companion-ble.service"
+ADAPTER = Path("/sys/class/bluetooth/hci0")
+# seconds without hci0 before starting the radio again; btattach.sh gives up after five attempts of about 9 s
+RADIO_RETRY = 30
+# seconds between checks that the Companion service still runs; it is started again if it exited
+COMPANION_CHECK = 10
+# The App Store listing, once it is public: shown as a QR code until a phone is paired
+APP_URL = ""
+
+
+def read(path: Path, default: str = "") -> str:
+  try:
+    return path.read_text().strip()
+  except OSError:
+    return default
+
+
+def put(path: Path, text: str) -> None:
+  STATE.mkdir(parents=True, exist_ok=True)
+  tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+  tmp.write_text(text)
+  tmp.replace(path)
+
+
+def app_url(url: str = APP_URL) -> str:
+  parts = urlsplit(url)
+  return url if parts.scheme == "https" and parts.netloc == "apps.apple.com" and parts.path else ""
+
+
+def available() -> bool:
+  """A comma 3X or comma four on an AGNOS that ships the Bluetooth radio."""
+  try:
+    return MODEL.read_bytes().rstrip(b"\0") in SUPPORTED and ATTACH_SERVICE.is_file()
+  except OSError:
+    return False
+
+
+def enabled() -> bool:
+  return ENABLED.is_file()
+
+
+def live_preview_enabled() -> bool:
+  return read(LIVE_PREVIEW) == "1"
+
+
+def camera_preview_enabled() -> bool:
+  return live_preview_enabled() and read(CAMERA_PREVIEW) == "1"
+
+
+def pairing_available() -> bool:
+  return enabled() and ADAPTER.exists()
+
+
+def status() -> str:
+  if error := read(ERROR):
+    return error
+  if not available():
+    return "Bluetooth needs sunnypilot AGNOS"
+  if enabled() and ADAPTER.exists():
+    return "Bluetooth is on"
+  if enabled():
+    return "Starting Bluetooth"
+  return "Off"
+
+
+def set_live_preview(enabled_value: bool, parked: bool) -> None:
+  """The comma screen's switch for Live View while driving. Bluetooth then keeps running on road for the paired
+  phone, read-only; the road camera preview is a second switch under it, and turning this off clears both."""
+  if not parked:
+    return
+  if enabled_value:
+    put(LIVE_PREVIEW, "1")
+  else:
+    LIVE_PREVIEW.unlink(missing_ok=True)
+    CAMERA_PREVIEW.unlink(missing_ok=True)
+
+
+def set_camera_preview(enabled_value: bool, parked: bool) -> None:
+  if not parked:
+    return
+  if enabled_value and live_preview_enabled():
+    put(CAMERA_PREVIEW, "1")
+  elif not enabled_value:
+    CAMERA_PREVIEW.unlink(missing_ok=True)
+
+
+def request(enabled_value: bool, parked: bool) -> None:
+  """The switch: bp_bluetooth starts the radio once it is on and stops it once it is off."""
+  if not parked:
+    return
+  if not enabled_value:
+    ENABLED.unlink(missing_ok=True)
+    ERROR.unlink(missing_ok=True)
+    return
+  if not available():
+    return
+  put(ENABLED, "1")
+  ERROR.unlink(missing_ok=True)
+
+
+def radio(action: str) -> int:
+  """Start or stop AGNOS's Bluetooth units. Stopping btattach blocks the radio again (its ExecStopPost)."""
+  units = RADIO_UNITS if action == "start" else RADIO_UNITS[::-1]
+  return subprocess.run(["sudo", "-n", "systemctl", action, *units], check=False).returncode
+
+
+def should_run(started, params, CP) -> bool:
+  from bluepilot.system.bluetooth.bond import BOND_FILE
+
+  return enabled() and available() and (not started or (live_preview_enabled() and BOND_FILE.is_file()))
+
+
+def fail(message: str) -> None:
+  if read(ERROR) != message:
+    put(ERROR, message)
+
+
+def companion_running() -> bool:
+  return subprocess.run(["systemctl", "is-active", "--quiet", COMPANION_UNIT], check=False).returncode == 0
+
+
+def start_companion() -> None:
+  worker = str(Path(__file__).with_name("companion_gatt.py"))
+  result = subprocess.run([
+    "sudo", "-n", "systemd-run", f"--unit={COMPANION_UNIT}", "--collect",
+    # stops with bluetoothd, which radio("stop") stops
+    f"--property=BindsTo={RADIO_UNITS[1]}", f"--property=After={RADIO_UNITS[1]}",
+    # Runs as root: no __pycache__ in the checkout from it or the Python it starts, or the updater's
+    # git clean (as comma) fails on a root-owned folder
+    "--setenv=PYTHONDONTWRITEBYTECODE=1",
+    "--", sys.executable, worker,
+  ], check=False)
+  if result.returncode:
+    fail("Could not start Companion Bluetooth pairing")
+
+
+def main() -> None:
+  """Runs until the manager stops it, and never returns before: the manager does not start a process again that
+  exits while it should run. hci0 comes and goes on its own: btattach.sh power-cycles the controller to retry a failed
+  firmware load, and its unit restarts on failure, so a missing radio is waited for, and started again every
+  RADIO_RETRY seconds, while the process keeps running. The Companion service is started again too if it exits."""
+  import time
+
+  from bluepilot.system.bluetooth import pairing
+  from bluepilot.system.bluetooth.bond import BOND_FILE
+
+  def available_in_phase():
+    return pairing.parked() or (pairing.onroad() and BOND_FILE.is_file())
+
+  if not available():
+    return
+  for name in RETIRED:
+    (STATE / name).unlink(missing_ok=True)
+  checked = -COMPANION_CHECK
+  missing = 0
+  try:
+    while available_in_phase():
+      if ADAPTER.exists():
+        missing = 0
+        ERROR.unlink(missing_ok=True)
+        if time.monotonic() - checked >= COMPANION_CHECK and pairing_available():
+          checked = time.monotonic()
+          if not companion_running():
+            start_companion()
+      else:
+        if missing % RADIO_RETRY == 0 and radio("start"):
+          fail("Could not start Bluetooth service")
+        elif missing >= RADIO_RETRY:
+          fail("Bluetooth radio did not come up")
+        missing += 1
+      time.sleep(1)
+  finally:
+    radio("stop")

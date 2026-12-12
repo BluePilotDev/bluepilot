@@ -32,7 +32,7 @@ UNKNOWN_PHASE = "Working"
 NO_JETLINK = "Not available"
 
 PORT_LINES = {'empty': "Nothing on the USB port.", 'device': "A device is on the USB port."}
-ADB_NOTE = "ADB over USB is unavailable while JetLink holds the port; the BluePilot portal over WiFi still works."
+ADB_NOTE = "ADB over USB is unavailable while JetLink holds the port; the Companion app over Bluetooth and Wi-Fi still works."
 
 
 # the USB speed the host negotiated (jetlink_adapter.usb_speed) -> its USB generation

@@ -6,7 +6,7 @@ Start with the [contributor requirements](CONTRIBUTING.md) to choose the reposit
 
 BluePilot's own code lives in two places:
 
-- `bluepilot/`: the portal (`backend/`, `web/`), processes and openpilot-side logic
+- `bluepilot/`: the Companion (`mobile/`, `system/bluetooth/`, `backend/`), processes and openpilot-side logic
   (`selfdrive/`, `system/`), vendored third-party Python (`vendor/`), images (`assets/`), and `ui/`: the comma 3X
   home screen, sidebar and onroad debug panels, with drawing helpers (`ui/lib/`) the rest of the UI imports.
 - `openpilot/selfdrive/ui/bp/`: the UI. `onroad/`, `layouts/` and `widgets/` are the comma 3X (upstream calls it
@@ -101,9 +101,8 @@ when a change affects driving behavior.
   declared key that was never set is not an error. On a device the manager writes each key's `params_keys.h` default
   at start-up, so it reads as its default. Before that, or in a test, `get` returns `None` and `get_bool` returns
   `False` even for a key whose default is on: use `get(key, return_default=True)` where that matters. That header is
-  the only param list (BP7's `bluepilot/params/params.json` is gone); the
-  portal's "BluePilot" category is every key from the `// BluePilot Ford lateral control` comment to the end. The
-  Ford lateral lines in `params_keys.h` are generated from the library's manifest: change them there.
+  the only param list (BP7's `bluepilot/params/params.json` is gone). The Ford lateral lines in `params_keys.h` are
+  generated from the library's manifest: change them there.
 - **Cereal.** BluePilot's messages take reserved slots in `custom.capnp` / `log.capnp` (`controllerStateBP` is
   `customReserved13`, `carStateBP` is `customReserved14`). sunnypilot claims slots from the low numbers upward, so
   take the highest free one and name it in the PR. Moving a message to another slot makes older logs unreadable for
@@ -113,8 +112,6 @@ when a change affects driving behavior.
   `bluepilot/vendor/` for that reason.
 - **Upstream moves under you.** Upstream renames cereal fields, removes params and changes base-class signatures. An
   override that copies upstream internals breaks at the next sync; call `super()` and add to it.
-- **The portal's web bundle is committed.** After changing `bluepilot/web/src`, run `npm run build` in
-  `bluepilot/web` and commit the result.
 - **The UI must hold its frame rate.** Read params, files and USB state on a timer or on a state change, outside the
   per-frame draw.
 - **`bp_draw` patches raylib for the whole process.** Importing `bluepilot/ui/lib/bp_draw.py` wraps

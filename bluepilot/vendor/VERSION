@@ -24,3 +24,18 @@ LICENSE is the repository's (MIT). Used by bluepilot/selfdrive/map_ahead.
 
 To update: when mapd_installer.py's VERSION moves, fetch that tag's offline.capnp, drop the Go lines, compare the
 structs, update this entry, run bluepilot/selfdrive/map_ahead/tests.
+
+dbus_next 0.2.3
+
+Source: the PyPI wheel dbus_next-0.2.3-py3-none-any.whl
+  sha256 58948f9aff9db08316734c0be2a120f6dc502124d9642f55e90ac82ffb16a18b
+The dbus_next folder is the wheel's package, unmodified; LICENSE (MIT) is the wheel's
+dbus_next-0.2.3.dist-info/LICENSE. Pure Python, no dependencies. Used by bluepilot/system/bluetooth/companion_gatt.py,
+which puts this folder on sys.path, to publish the Companion's GATT service on the system D-Bus.
+
+To update:
+  pip download dbus-next==<version> --no-deps
+  check the wheel's sha256 against PyPI
+  unzip it, replace bluepilot/vendor/dbus_next with its dbus_next folder,
+  copy dbus_next-<version>.dist-info/LICENSE to bluepilot/vendor/dbus_next/LICENSE,
+  update this file, run bluepilot/system/bluetooth/tests

@@ -71,6 +71,18 @@ class MainLayout(Widget):
 
     gui_app.push_widget(self)
 
+    # BluePilot: receive parked Companion terminal approval requests anywhere in the UI.
+    if is_bluepilot():
+      from openpilot.selfdrive.ui.bp.widgets.companion_terminal import register_terminal_prompt
+      register_terminal_prompt()
+    # End BluePilot
+
+    # BluePilot: the Companion page once, under the onboarding so it shows when the walkthrough finishes
+    if is_bluepilot():
+      from openpilot.selfdrive.ui.bp.widgets.companion_intro import push_companion_intro_tici
+      push_companion_intro_tici()
+    # End BluePilot
+
     # Start onboarding if terms or training not completed, make sure to push after self
     self._onboarding_window = OnboardingWindow()
     if not self._onboarding_window.completed:

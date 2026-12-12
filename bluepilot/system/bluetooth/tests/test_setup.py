@@ -1,0 +1,193 @@
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import call, patch
+
+from bluepilot.system.bluetooth import setup
+
+
+class TestBluetoothSetup(unittest.TestCase):
+  def test_radio_can_cross_ignition_only_with_an_enabled_saved_pairing(self):
+    with (tempfile.TemporaryDirectory() as directory,
+          patch.object(setup, "enabled", return_value=True) as enabled,
+          patch.object(setup, "available", return_value=True),
+          patch.object(setup, "LIVE_PREVIEW", Path(directory) / "live-preview") as preview,
+          patch.object(setup, "CAMERA_PREVIEW", Path(directory) / "camera-preview") as camera,
+          patch("bluepilot.system.bluetooth.bond.BOND_FILE", Path(directory) / "bond.json") as saved):
+      self.assertTrue(setup.should_run(False, None, None))
+      self.assertFalse(setup.should_run(True, None, None))
+      saved.touch()
+      camera.write_text("1")
+      self.assertFalse(setup.should_run(True, None, None))
+      self.assertFalse(setup.camera_preview_enabled())
+      preview.write_text("1")
+      self.assertTrue(setup.should_run(True, None, None))
+      self.assertTrue(setup.camera_preview_enabled())
+      enabled.return_value = False
+      self.assertFalse(setup.should_run(True, None, None))
+
+  def test_live_view_switches_change_only_while_parked_and_off_clears_the_camera(self):
+    with (tempfile.TemporaryDirectory() as directory,
+          patch.object(setup, "LIVE_PREVIEW", Path(directory) / "live-preview"),
+          patch.object(setup, "CAMERA_PREVIEW", Path(directory) / "camera-preview"),
+          patch.object(setup, "put", side_effect=lambda path, value: path.write_text(value))):
+      setup.set_live_preview(True, parked=False)
+      self.assertFalse(setup.live_preview_enabled())
+      setup.set_camera_preview(True, parked=True)
+      self.assertFalse(setup.camera_preview_enabled())
+      setup.set_live_preview(True, parked=True)
+      setup.set_camera_preview(True, parked=True)
+      self.assertTrue(setup.live_preview_enabled())
+      self.assertTrue(setup.camera_preview_enabled())
+      setup.set_live_preview(False, parked=False)
+      self.assertTrue(setup.live_preview_enabled())
+      setup.set_live_preview(False, parked=True)
+      self.assertFalse(setup.live_preview_enabled())
+      self.assertFalse(setup.CAMERA_PREVIEW.exists())
+
+  def test_available_needs_a_supported_comma_and_agnos_bluetooth(self):
+    with tempfile.TemporaryDirectory() as directory:
+      root = Path(directory)
+      with patch.multiple(setup, MODEL=root / "model", ATTACH_SERVICE=root / "btattach.service"):
+        self.assertFalse(setup.available())
+        setup.MODEL.write_bytes(b"comma tizi\0")
+        self.assertFalse(setup.available())
+        setup.ATTACH_SERVICE.touch()
+        self.assertTrue(setup.available())
+        setup.MODEL.write_bytes(b"comma mici\0")
+        self.assertTrue(setup.available())
+        setup.MODEL.write_bytes(b"comma tici\0")
+        self.assertFalse(setup.available())
+
+  def test_app_qr_only_accepts_the_app_store(self):
+    self.assertEqual(setup.app_url("https://apps.apple.com/us/app/bluepilot/id1"), "https://apps.apple.com/us/app/bluepilot/id1")
+    self.assertEqual(setup.app_url("https://apps.apple.com.example.org/id1"), "")
+    self.assertEqual(setup.app_url(""), "")
+
+  def test_toggle_requires_offroad_and_runs_nothing(self):
+    with tempfile.TemporaryDirectory() as directory:
+      root = Path(directory)
+      with (
+        patch.multiple(setup, STATE=root, ENABLED=root / "enabled", ERROR=root / "error"),
+        patch.object(setup, "available", return_value=True) as available,
+        patch.object(setup.subprocess, "run") as run,
+      ):
+        setup.ERROR.write_text("Bluetooth radio did not come up")
+        setup.request(True, parked=False)
+        self.assertFalse(setup.enabled())
+        setup.request(True, parked=True)
+        self.assertTrue(setup.enabled())
+        self.assertFalse(setup.ERROR.exists())
+        setup.request(False, parked=True)
+        self.assertFalse(setup.enabled())
+        available.return_value = False
+        setup.request(True, parked=True)
+        self.assertFalse(setup.enabled())
+        run.assert_not_called()
+
+  def test_status(self):
+    with tempfile.TemporaryDirectory() as directory:
+      root = Path(directory)
+      with (
+        patch.multiple(setup, ENABLED=root / "enabled", ERROR=root / "error", ADAPTER=root / "hci0"),
+        patch.object(setup, "available", return_value=False) as available,
+      ):
+        self.assertEqual(setup.status(), "Bluetooth needs sunnypilot AGNOS")
+        available.return_value = True
+        self.assertEqual(setup.status(), "Off")
+        setup.ENABLED.touch()
+        self.assertEqual(setup.status(), "Starting Bluetooth")
+        setup.ADAPTER.touch()
+        self.assertEqual(setup.status(), "Bluetooth is on")
+        setup.ERROR.write_text("Bluetooth radio stopped")
+        self.assertEqual(setup.status(), "Bluetooth radio stopped")
+
+  def test_radio_starts_attach_before_bluez_and_stops_in_reverse(self):
+    with patch.object(setup.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as run:
+      self.assertEqual(setup.radio("start"), 0)
+      setup.radio("stop")
+    self.assertEqual(run.call_args_list, [
+      call(["sudo", "-n", "systemctl", "start", "btattach.service", "bluetooth.service"], check=False),
+      call(["sudo", "-n", "systemctl", "stop", "bluetooth.service", "btattach.service"], check=False),
+    ])
+
+  def test_main_starts_the_radio_and_the_companion_bound_to_bluetoothd(self):
+    with tempfile.TemporaryDirectory() as directory:
+      root = Path(directory)
+      for name in setup.RETIRED:
+        (root / name).touch()
+      (root / "error").write_text("Could not start Bluetooth service")
+      adapter = root / "hci0"
+      phases = iter([True, True, True, False])
+      with (
+        patch.multiple(setup, STATE=root, ENABLED=root / "enabled", ERROR=root / "error", ADAPTER=adapter),
+        patch.object(setup, "available", return_value=True),
+        patch.object(setup, "pairing_available", return_value=True),
+        patch("bluepilot.system.bluetooth.pairing.parked", side_effect=lambda: next(phases)),
+        patch.object(setup, "radio", side_effect=lambda action: adapter.touch() or 0) as radio,
+        patch.object(setup, "companion_running", return_value=False),
+        patch.object(setup.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as run,
+        patch("time.sleep"),
+      ):
+        setup.main()
+      self.assertEqual(radio.call_args_list, [call("start"), call("stop")])
+      self.assertFalse((root / "error").exists())
+      self.assertFalse(any((root / name).exists() for name in setup.RETIRED))
+      run.assert_called_once()
+      command = run.call_args.args[0]
+      self.assertIn("--property=BindsTo=bluetooth.service", command)
+      self.assertIn("--setenv=PYTHONDONTWRITEBYTECODE=1", command)
+
+  def test_main_keeps_running_while_the_radio_retries_and_starts_it_again(self):
+    # The comma at boot: btattach.sh power-cycled the controller to retry, and hci0 went away for a moment
+    with tempfile.TemporaryDirectory() as directory:
+      root = Path(directory)
+      adapter = root / "hci0"
+      ticks = iter(range(100))
+      present = {*range(3), *range(70, 73)}
+
+      def tick(_):
+        if next(ticks) + 1 in present:
+          adapter.touch()
+        else:
+          adapter.unlink(missing_ok=True)
+
+      adapter.touch()
+      phases = iter([True] * 72 + [False])
+      with (
+        patch.multiple(setup, STATE=root, ENABLED=root / "enabled", ERROR=root / "error", ADAPTER=adapter),
+        patch.object(setup, "available", return_value=True),
+        patch.object(setup, "pairing_available", return_value=False),
+        patch("bluepilot.system.bluetooth.pairing.parked", side_effect=lambda: next(phases)),
+        patch.object(setup, "radio", return_value=0) as radio,
+        patch.object(setup, "fail", wraps=setup.fail) as failed,
+        patch("time.sleep", side_effect=tick),
+      ):
+        setup.main()
+      # missing from tick 3: started again at once and after RADIO_RETRY seconds, then stopped on the way out
+      self.assertEqual(radio.call_args_list, [call("start"), call("start"), call("start"), call("stop")])
+      failed.assert_any_call("Bluetooth radio did not come up")
+      self.assertFalse((root / "error").exists())
+
+  def test_main_starts_the_companion_again_when_it_exits(self):
+    with tempfile.TemporaryDirectory() as directory:
+      root = Path(directory)
+      adapter = root / "hci0"
+      adapter.touch()
+      clock = iter(range(0, 1000, 5))
+      phases = iter([True] * 6 + [False])
+      with (
+        patch.multiple(setup, STATE=root, ENABLED=root / "enabled", ERROR=root / "error", ADAPTER=adapter),
+        patch.object(setup, "available", return_value=True),
+        patch.object(setup, "pairing_available", return_value=True),
+        patch("bluepilot.system.bluetooth.pairing.parked", side_effect=lambda: next(phases)),
+        patch.object(setup, "radio", return_value=0),
+        # running at the first check, gone at the second, running again after the restart
+        patch.object(setup, "companion_running", side_effect=[True, False, True]),
+        patch.object(setup, "start_companion") as start,
+        patch("time.monotonic", side_effect=lambda: next(clock)),
+        patch("time.sleep"),
+      ):
+        setup.main()
+      start.assert_called_once()

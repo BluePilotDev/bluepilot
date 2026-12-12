@@ -1,12 +1,12 @@
-"""BluePilot: the checkout's submodules, for the Software panels.
+"""BluePilot: the checkout's submodules, for the Software panel and the Companion app.
 
 Lists each submodule with the commit the checkout pins, the commit it has checked out and whether it has local
 changes, and brings one or all of them to the pinned commit (`git submodule update --init --recursive`). Nothing
 here moves a pin: that is a commit to the superproject.
 
 The sync runs as its own process (`python -m bluepilot.system.updated.submodules sync PATH|all`), as the checkout's
-owner, so a caller running as root and the UI start the same job and leave no root-owned files behind. One job
-runs at a time (a lock in .git), and its progress is kept in .git/bp-submodules.json for every caller to read.
+owner, so the root Companion service and the UI start the same job and leave no root-owned files behind. One job
+runs at a time (a lock in .git), and its progress is kept in .git/bp-submodules.json for both to read.
 """
 import fcntl
 import json
