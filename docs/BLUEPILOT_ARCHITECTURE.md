@@ -124,7 +124,9 @@ parked; the ones that touch the staging area stop the updater and hold its overl
 3X's Repair & Utilities page (`openpilot/selfdrive/ui/bp/layouts/settings/utilities_dialog.py`) and its Reset to
 Origin page (`reset_dialog.py`) start them, as do the comma four's repair & tools page and its reset and submodules
 pages (`openpilot/selfdrive/ui/bp/mici/layouts/settings/repair_mici.py`), which confirm with a slider instead of a
-hold.
+hold. The Companion app's **Device → Software → Repair** starts them over Bluetooth through
+`bluepilot/system/bluetooth/repairs.py`, which arms each one and runs it on the phone's confirmation, as the
+Diagnostics device actions do.
 
 ## The Companion
 

@@ -836,6 +836,19 @@ class TestBluetoothSession(unittest.TestCase):
                session.ONROAD_EXPORT}
     self.assertFalse(claimed & {session.MAPS, session.MAPS_SELECT, session.MAPS_REQUEST})
 
+  def test_repair_commands_use_numbers_no_other_command_claims(self):
+    from bluepilot.system.bluetooth import diagnostic_tools, repairs, terminal
+
+    claimed = {*terminal.COMMANDS, *diagnostic_tools.COMMANDS, *session.SPAN_CAMERAS, *session.SETTINGS_READS, *session.SETTINGS_WRITES,
+               *session.MODEL_COMMANDS, session.PHONE_NAME, session.SUBMODULES, session.SUBMODULE_SYNC, session.ACCELERATOR_OVERVIEW,
+               session.ONROAD_EXPORT, session.MAPS, session.MAPS_SELECT, session.MAPS_REQUEST, *session.FRAGMENT_OPERATIONS}
+    self.assertFalse(claimed & set(repairs.COMMANDS))
+    self.assertTrue(session.EXTENDED_CAPABILITIES & session.REPAIRS_CAPABILITY)
+
+  def test_repair_commands_require_a_bond(self):
+    with self.assertRaises(PermissionError):
+      self.connection.command(self.request(1, 89, 0))
+
   def test_map_commands_require_a_bond_and_carry_the_region(self):
     trusted = bond.Bond(uuid4(), self.secret)
     region = b'{"country":"DE","countryTitle":"Germany"}'
