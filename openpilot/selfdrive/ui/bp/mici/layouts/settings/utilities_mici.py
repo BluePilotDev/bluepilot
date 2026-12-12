@@ -1,8 +1,10 @@
-"""BluePilot: the comma four's utilities page and its install guard, as the comma 3X's (layouts/settings/utilities_dialog.py).
+"""BluePilot: the comma four's repair & tools page and its install guard, as the comma 3X's Repair & Utilities
+(layouts/settings/utilities_dialog.py).
 
-The page, opened from the Software panel: a card with the GitHub SSH key's state in a few words (what needs doing, or
-when it was backed up) or the last job's result, then back up key, restore key (keep key for a key only in /home), test
-github and the Comma Utility download. A restore over a key already on the device asks with a slider.
+The page, opened from the Software panel: the repairs (repair_mici.py: restart updater, repair ownership, discard
+update, sync submodules, rebuild, reset to origin), then a card with the GitHub SSH key's state in a few words (what
+needs doing, or when it was backed up) or the last job's result, then back up key, restore key (keep key for a key only
+in /home), test github and the Comma Utility download. A restore over a key already on the device asks with a slider.
 
 The install guard: the Software panel's install now and the home's update alert reboot to install. When the update
 flashes AGNOS and the key's backup is missing or out of date, they ask with a slider to back the key up first.
@@ -14,6 +16,8 @@ from openpilot.common.hardware import HARDWARE
 from openpilot.selfdrive.ui.bp.lib import comma_utility as cu
 from openpilot.selfdrive.ui.bp.lib import github_key_jobs as kj
 from openpilot.selfdrive.ui.bp.lib import home_cards as hc
+from openpilot.selfdrive.ui.bp.lib import software_cards as sc
+from openpilot.selfdrive.ui.bp.mici.layouts.settings.repair_mici import RepairButtons
 from openpilot.selfdrive.ui.mici.layouts.settings.software import InstallUpdateButton
 from openpilot.selfdrive.ui.mici.widgets.button import BigButton
 from openpilot.selfdrive.ui.mici.widgets.dialog import BigConfirmationDialog, BigDialog
@@ -118,7 +122,10 @@ class UtilitiesMici(NavScroller):
     self._utility = BigButton(tr("comma utility"), "")
     self._utility.set_click_callback(cu.comma_utility.start)
     self._utility.set_enabled(cu.comma_utility.can_start)
-    self._scroller.add_widgets([self._status, self._backup, self._restore, self._test, self._utility])
+    self._reader = sc.RepairReader()
+    self._repairs = RepairButtons(self._reader)
+    self._scroller.add_widgets([*self._repairs.buttons.values(), self._status, self._backup, self._restore, self._test,
+                                self._utility])
 
   def _start(self, job: str) -> None:
     self._jobs.start(job)
@@ -131,6 +138,7 @@ class UtilitiesMici(NavScroller):
     if not self._jobs.running:
       self._jobs.message = ""
     self._state = self._jobs.state(force=True)
+    self._reader.force()
 
   def _restore_or_keep(self) -> None:
     if self._keep_instead():
@@ -149,6 +157,9 @@ class UtilitiesMici(NavScroller):
 
   def _update_state(self):
     super()._update_state()
+    if self.is_visible:
+      self._reader.poll(ui_state.is_offroad())
+    self._repairs.update()
     self._state = state = self._jobs.state()
     jobs = self._jobs
     result = tr(RUNNING[jobs.running]) if jobs.running else tr(RESULTS.get((jobs.last, jobs.tone), "")) if jobs.message else ""

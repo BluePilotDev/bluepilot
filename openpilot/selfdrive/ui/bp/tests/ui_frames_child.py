@@ -38,6 +38,7 @@ import numpy as np
 
 from openpilot.selfdrive.ui.bp.tests.test_ui_frames import COMPANION_BLUETOOTH_STATES, NO_WINDOW
 from openpilot.selfdrive.ui.bp.tests.ui_frames_cases import onroad_cases
+from openpilot.selfdrive.ui.bp.tests.ui_frames_repairs import draw_mici_repairs, draw_tici_repairs
 
 try:
   import raylib_nb as rl
@@ -1043,7 +1044,10 @@ def draw_home_software(layout, draw, attempt) -> None:
         tap(button.x + button.width / 2, button.y + button.height / 2)
       if layout._current_mode != MainState.HOME:
         raise AssertionError(f"a tap on the button left the home for {layout._current_mode!r}")
-      run.assert_called_once_with(["pkill", "-SIGUSR1", "-f", "openpilot.system.updated.updated"], check=False)
+      # the Software panel reads the submodules with git on a thread; only what the tap sent counts here
+      sent = [c for c in run.call_args_list if c.args and c.args[0][:1] != ["git"]]
+      if sent != [mock.call(["pkill", "-SIGUSR1", "-f", "openpilot.system.updated.updated"], check=False)]:
+        raise AssertionError(f"the button sent {sent}")
     finally:
       ui_state.prime_state.prime_type = real
       layout.open_settings(PanelType.DEVICE)
@@ -1440,7 +1444,7 @@ def draw_tici_software_panel(layout, draw, attempt, snap=lambda name: None) -> N
         if not isinstance(panel, sb.SoftwareLayoutBP):
           raise AssertionError(f"the Software panel is {type(panel).__name__}")
         panel._reader.force()
-        draw(layout, 3)
+        draw(layout, 3, last_frame=lambda: snap(f"software {name}"))
         v = panel._view
         if (v.title, v.action, v.action_enabled) != (want.title, want.action, want.action_enabled):
           got, said = (v.title, v.action, v.action_enabled), (want.title, want.action, want.action_enabled)
@@ -1467,7 +1471,8 @@ def draw_tici_software_panel(layout, draw, attempt, snap=lambda name: None) -> N
           raise AssertionError(f"history {len(want.history)} but its tap {'missing' if want.history else 'there'}")
         if name == "up to date":
           with mock.patch.object(sb, "_text", wraps=sb._text) as labels:
-            draw(panel, 1, rect=rl.Rectangle(0, 0, 680, gui_app.height))
+            # the update card spans the panel: at 384 wide its button is as narrow as at the old 680-wide panel's
+            draw(panel, 1, rect=rl.Rectangle(0, 0, 384, gui_app.height))
           button = next(rect for target, rect, _ in panel._targets if target == "main")
           button_lines = [call.args[:4] for call in labels.call_args_list
                           if rl.check_collision_point_rec(rl.Vector2(*call.args[1:3]), button)]
@@ -1491,9 +1496,9 @@ def draw_tici_software_panel(layout, draw, attempt, snap=lambda name: None) -> N
       panel._reader.force()  # the panel reads the key with the updater, once a second
       draw(layout, 3)
       name, _, action = next(target for target in panel._targets if target[0] == sb.UTILITIES)
-      label = next(label for n, label, _, _ in panel._actions() if n == name)
-      if label != (tr("Restore SSH Key") if key.needs_restore else tr("Utilities")):
-        raise AssertionError(f"Utilities reads {label!r} with {key}")
+      row = next(row for row in panel._rows() if row.name == name)
+      if row.title != tr("Repair & Utilities") or (row.value == tr("Restore the GitHub SSH key")) != key.needs_restore:
+        raise AssertionError(f"Repair & Utilities reads {row.title!r}, {row.value!r} with {key}")
       action()
       page = gui_app.get_active_widget()
       if not isinstance(page, ud.UtilitiesDialog):
@@ -1530,6 +1535,7 @@ def draw_tici_software_panel(layout, draw, attempt, snap=lambda name: None) -> N
         gui_app.pop_widget()
     attempt(f"settings/software utilities, {case}", run_key)
 
+  draw_tici_repairs(layout, draw, attempt, snap)
   layout.open_settings(PanelType.DEVICE)
 
 
@@ -1572,7 +1578,8 @@ def draw_tici_software_history(layout, draw, attempt) -> None:
     with updater_state("ready"):
       panel = open_panel()
       calls = []
-      with mock.patch.object(sb.subprocess, "run", lambda *a, **k: calls.append(a[0])):
+      # the panel's git reads of the submodules run on a thread: only what the tap sent counts
+      with mock.patch.object(sb.subprocess, "run", lambda *a, **k: a[0][:1] == ["git"] or calls.append(a[0])):
         tap(layout, panel_target(panel, sb.CHECK))
       if calls != [["pkill", "-SIGUSR1", "-f", sb.STOCK_TITLE]]:
         raise AssertionError(f"Refresh sent {calls}")
@@ -1680,7 +1687,7 @@ def draw_mici_software_panel(layout, draw, attempt, snap=lambda name: None) -> N
     panel = SoftwareLayoutMiciBP()
     items = panel._scroller._items
     names = [getattr(i, "text", type(i).__name__) for i in items]
-    if (items[1] is not panel._status or names[-3] != "restart updater"
+    if (items[1] is not panel._status or items[-3] is not panel._submodules_button
         or items[-2] is not panel._utility_button or "uninstall" not in names[-1]):
       raise AssertionError(f"items {names}")
   attempt("settings/software mici, order", order)
@@ -1730,7 +1737,7 @@ def draw_mici_software_panel(layout, draw, attempt, snap=lambda name: None) -> N
       button = panel._utility_button
       panel._update_state()
       draw(button, 3, rect=rl.Rectangle(0, 0, button.rect.width, button.rect.height))
-      want = "restore ssh key" if key.needs_restore else "ssh key, comma utility"
+      want = "restore ssh key" if key.needs_restore else "reset, rebuild, key"
       if button.get_value() != want:
         raise AssertionError(f"utilities reads {button.get_value()!r} with {key}")
       pushed: list = []
@@ -1804,6 +1811,8 @@ def draw_mici_software_panel(layout, draw, attempt, snap=lambda name: None) -> N
     finally:
       gui_app.pop_widgets_to(layout, instant=True)
   attempt("settings/software mici, install guard", install_guard)
+
+  draw_mici_repairs(layout, draw, attempt, snap)
 
 
 def steering_database_states() -> dict:

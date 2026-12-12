@@ -21,6 +21,12 @@ UPDATER_STATES = 11
 SOFTWARE_HISTORY = 3  # the 3X Software panel's Refresh, and its full history full and empty (draw_tici_software_history)
 COMMA_UTILITY_STATES = 4
 UTILITIES_KEY_STATES = 5  # the utilities page with the GitHub key in each state, on each device (draw_*_software_panel)
+REPAIR_STATES = 5  # the 3X Repair & Utilities page's repairs in each state (draw_tici_repairs)
+RESET_PHASES = 7 + 1  # the 3X Reset to Origin page in each phase, and a hold starting the reset
+SUBMODULE_STATES = 3  # the 3X Submodules page: all current, one out of sync, a sync running
+MICI_REPAIR_STATES = 7  # the comma four's repairs in each state (draw_mici_repairs)
+MICI_RESET_PHASES = 7 + 1  # the comma four's reset page in each phase, and its slider starting the reset
+MICI_SUBMODULE_STATES = 3  # the comma four's submodules page: all current, two out of sync, a sync running
 # the Companion page's Bluetooth states, on each device (ui_frames_child.draw_companion_bluetooth): setup.status(), whether
 # Bluetooth is on, and whether this AGNOS has the radio
 COMPANION_BLUETOOTH_STATES = {
@@ -86,7 +92,8 @@ class TestUiFrames(unittest.TestCase):
     # panel states and history, the Steering Database card's states and with the setting off, and the Big Model log view
     # with and without lines.
     self._check("tici", "settings/", 18 + 1 + 1 + 18 + JETSON_STATS_STATES + UPDATER_STATES + SOFTWARE_HISTORY +
-                COMMA_UTILITY_STATES + UTILITIES_KEY_STATES + STEERING_DATABASE_STATES + 1 + 2)
+                COMMA_UTILITY_STATES + UTILITIES_KEY_STATES + REPAIR_STATES + RESET_PHASES + SUBMODULE_STATES +
+                STEERING_DATABASE_STATES + 1 + 2)
 
   def test_tici_big_model_panel_drawn_in_each_state(self):
     self._check("tici", "settings/big model, ", 18)
@@ -110,9 +117,11 @@ class TestUiFrames(unittest.TestCase):
     # that moved there from the Vehicle page
     # the Companion entry adds 7 (its press, the page and presses on its five rows) and replaces the BP Portal's 3 (the
     # web routes server toggle, the QR code button and its dialog): 4 more
-    # the Software panel adds its utilities page in each key state and install now's key backup before AGNOS
+    # the Software panel adds its utilities page in each key state and install now's key backup before AGNOS, and its
+    # repairs, reset page and submodules page in each state
     self._check("mici", "settings/", 101 + 3 + 4 + JETSON_STATS_STATES + 1 + 7 + 2 + 4 + 4 + UPDATER_STATES +
-                COMMA_UTILITY_STATES + UTILITIES_KEY_STATES + 1)
+                COMMA_UTILITY_STATES + UTILITIES_KEY_STATES + 1 + MICI_REPAIR_STATES + MICI_RESET_PHASES +
+                MICI_SUBMODULE_STATES)
 
   def test_comma_utility_drawn_in_each_download_state(self):
     for family in ("tici", "mici"):
@@ -122,8 +131,14 @@ class TestUiFrames(unittest.TestCase):
     self._check("tici", "settings/software panel, ", UPDATER_STATES)
     self._check("tici", "settings/software history, ", SOFTWARE_HISTORY)
     self._check("tici", "settings/software utilities, ", UTILITIES_KEY_STATES)
+    self._check("tici", "settings/software repair, ", REPAIR_STATES)
+    self._check("tici", "settings/software reset, ", RESET_PHASES)
+    self._check("tici", "settings/software submodules, ", SUBMODULE_STATES)
     self._check("mici", "settings/software mici, ", 1 + UPDATER_STATES + 1)
     self._check("mici", "settings/software utilities mici, ", UTILITIES_KEY_STATES)
+    self._check("mici", "settings/software repair mici, ", MICI_REPAIR_STATES)
+    self._check("mici", "settings/software reset mici, ", MICI_RESET_PHASES)
+    self._check("mici", "settings/software submodules mici, ", MICI_SUBMODULE_STATES)
     self._check("tici", "home/software", 8 + UPDATER_STATES)
     self._check("tici", "home/cards", 2 + 1)  # paired, unpaired, and a tap on the Software card opening the panel
 

@@ -1,14 +1,14 @@
 """
 BluePilot: the comma four Software panel. Upstream's (version, check for update, install, branch, uninstall) with a
 status card after the version: what the updater is doing with the step's progress, or how this build stands against
-origin, or the last failure's reason. A tap on it opens the history. Restart updater and utilities sit before
-uninstall; utilities opens the GitHub SSH key's backup and restore and the Comma Utility download (utilities_mici.py),
-and reads "restore ssh key" when the key is gone and a backup can bring it back. Install now backs the key up first
-when the update flashes AGNOS.
+origin, or the last failure's reason. A tap on it opens the history. Submodules and repair & tools sit before
+uninstall: submodules opens a page per submodule with a sync (repair_mici.py); repair & tools opens the repairs, the
+GitHub SSH key's backup and restore and the Comma Utility download (utilities_mici.py), and reads "restore ssh key"
+when the key is gone and a backup can bring it back, or a repair's state. Install now backs the key up first when the
+update flashes AGNOS.
 
 The card shows updater_view.panel_view, read once a second by UpdaterReader, as the comma 3X panel does.
 """
-import subprocess
 import time
 from collections.abc import Callable
 
@@ -21,6 +21,8 @@ from openpilot.selfdrive.ui.bp.lib import github_key_jobs as kj
 from openpilot.selfdrive.ui.bp.lib.driving_models_draw import fit
 from openpilot.selfdrive.ui.bp.lib.updater_draw import TONES, draw_badge
 from openpilot.selfdrive.ui.bp.lib.updater_reader import UpdaterReader
+from openpilot.selfdrive.ui.bp.lib import software_cards as sc
+from openpilot.selfdrive.ui.bp.mici.layouts.settings import repair_mici as rm
 from openpilot.selfdrive.ui.bp.mici.layouts.settings.utilities_mici import InstallUpdateButtonBP, UtilitiesMici
 from openpilot.selfdrive.ui.mici.layouts.settings.software import InstallUpdateButton, SoftwareLayoutMici
 from openpilot.selfdrive.ui.mici.widgets.button import BigButton
@@ -41,7 +43,6 @@ BADGE_SIZE, BADGE_H = 32, 50
 TEXT_SIZE = 32
 BAR_H = 10
 SWEEP_S = 1.6
-STOCK_TITLE = "openpilot.system.updated.updated"
 
 
 class UpdaterStatusMici(Widget):
@@ -129,27 +130,33 @@ class SoftwareLayoutMiciBP(SoftwareLayoutMici):
   def __init__(self):
     super().__init__()
     self._status = UpdaterStatusMici(self._open_history)
-    restart = BigButton("restart updater", "", gui_app.texture("icons_mici/settings/device/reboot.png", 64, 64))
-    restart.set_click_callback(self._restart)
-    restart.set_enabled(lambda: ui_state.is_offroad() and not self._status.disabled)
-    self._utility_button = BigButton(tr("utilities"), tr("ssh key, comma utility"))
+    self._repairs = sc.RepairReader()
+    self._submodules_button = BigButton(tr("submodules"), "")
+    self._submodules_button.set_click_callback(lambda: gui_app.push_widget(rm.SubmodulesMici()))
+    self._utility_button = BigButton(tr("repair & tools"), tr("reset, rebuild, key"))
     self._utility_button.set_click_callback(lambda: gui_app.push_widget(UtilitiesMici()))
     items = [InstallUpdateButtonBP() if isinstance(i, InstallUpdateButton) else i for i in self._scroller._items]
     items.insert(1, self._status)                # after the version
-    items[-1:-1] = [restart, self._utility_button]  # before uninstall
+    items[-1:-1] = [self._submodules_button, self._utility_button]  # before uninstall
     self._scroller._items.clear()
     for item in items:
       self._scroller.add_widget(item)
 
+  def show_event(self):
+    super().show_event()
+    self._repairs.force()
+
   def _update_state(self):
     super()._update_state()
-    value = tr("restore ssh key") if kj.github_key_jobs.state().needs_restore else tr("ssh key, comma utility")
+    if self.is_visible:
+      self._repairs.poll(ui_state.is_offroad())
+    data = self._repairs.data
+    value = rm.summary(data, kj.github_key_jobs.state().needs_restore, st.wall_time())
     if self._utility_button.get_value() != value:
       self._utility_button.set_value(value)
+    value = rm.submodule_value(data.modules, data.sync_job)
+    if self._submodules_button.get_value() != value:
+      self._submodules_button.set_value(value)
 
   def _open_history(self) -> None:
     gui_app.push_widget(UpdaterHistoryMici(self._status.history))
-
-  def _restart(self) -> None:
-    self._status.force()
-    subprocess.run(["pkill", "-TERM", "-f", STOCK_TITLE], check=False)  # the manager starts it again

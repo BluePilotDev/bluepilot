@@ -6,8 +6,10 @@ here moves a pin: that is a commit to the superproject.
 
 The sync runs as its own process (`python -m bluepilot.system.updated.submodules sync PATH|all`), as the checkout's
 owner, so the root Companion service and the UI start the same job and leave no root-owned files behind. One job
-runs at a time (a lock in .git), and its progress is kept in .git/bp-submodules.json for both to read.
+runs at a time (a lock in .git), none while a Software repair runs (software_repair.py's lock), and its progress is
+kept in .git/bp-submodules.json for both to read.
 """
+import time
 import fcntl
 import json
 import os
@@ -22,6 +24,8 @@ SYNC_TIMEOUT = 30 * 60
 COMMIT = re.compile(r"[0-9a-f]{40}")
 CURRENT, DIFFERS, MISSING = "current", "differs", "missing"
 RUNNING, DONE, FAILED = "running", "done", "failed"
+LOCK_WAIT_S = 2.0  # how long a new sync waits for its lock: a reader's probe holds it for an instant
+REPAIR_LOCK = "bp-repair.lock"  # software_repair.py's
 
 
 def _basedir() -> Path:
@@ -152,10 +156,12 @@ def _lock_path(base: Path) -> Path:
   return _git_dir(base) / "bp-submodules.lock"
 
 
-def _locked(base: Path) -> bool:
-  # Read-only, so a root caller never creates the lock file the owner's sync has to open for writing.
+def held(path: Path) -> bool:
+  """Another process holds the lock at `path`. Probing takes it for an instant, so whoever takes it for a job waits
+  a moment for it (take())."""
+  # Read-only, so a root caller never creates the lock file the owner's job has to open for writing.
   try:
-    fd = os.open(_lock_path(base), os.O_RDONLY)
+    fd = os.open(path, os.O_RDONLY)
   except OSError:
     return False
   try:
@@ -168,11 +174,37 @@ def _locked(base: Path) -> bool:
     os.close(fd)
 
 
+def take(lock, wait_s: float) -> bool:
+  """Takes the lock on an open file for a job, trying for `wait_s`: a probe (held()) holds it only for an instant."""
+  deadline = time.monotonic() + wait_s
+  while True:
+    try:
+      fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+      return True
+    except BlockingIOError:
+      if time.monotonic() > deadline:
+        return False
+      time.sleep(0.05)
+
+
+def _locked(base: Path) -> bool:
+  return held(_lock_path(base))
+
+
+def repairing(base: Path | None = None) -> bool:
+  """A Software repair (software_repair.py) is running."""
+  return held(_git_dir(base or _basedir()) / REPAIR_LOCK)
+
+
 def _write_state(base: Path, state: dict) -> None:
   target = _state_file(base)
   temp = target.with_suffix(".new")
   temp.write_text(json.dumps(state, separators=(",", ":")))
   temp.replace(target)
+
+
+class Busy(PermissionError):
+  """A sync or a Software repair is running. Its own class, so a caller tells it from a real EPERM from Popen."""
 
 
 def start(target: str, base: Path | None = None) -> None:
@@ -181,8 +213,8 @@ def start(target: str, base: Path | None = None) -> None:
   paths = {path for _, path, _ in _declared(base)}
   if target != "all" and target not in paths:
     raise ValueError("Unknown submodule")
-  if _locked(base):
-    raise PermissionError("A submodule sync is already running")
+  if _locked(base) or repairing(base):
+    raise Busy("A repair or submodule sync is already running")
   subprocess.Popen([sys.executable, "-m", "bluepilot.system.updated.submodules", "sync", target], cwd=base,
                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                    start_new_session=True, **_as_owner(base))
@@ -194,11 +226,13 @@ def sync(target: str, base: Path | None = None) -> int:
   from bluepilot.system.updated.updated_bp import failure_reason, network_env
 
   with open(_lock_path(base), "a") as lock:
-    try:
-      fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-      return 1
     state = {"state": RUNNING, "target": target, "started": wall_time(), "finished": None, "error": ""}
+    if not take(lock, LOCK_WAIT_S):
+      return 1  # another sync holds it; its own state stays
+    if repairing(base):  # a repair that started first; one that starts later sees this sync's lock
+      state.update({"state": FAILED, "finished": state["started"], "error": "A Software repair is running"})
+      _write_state(base, state)
+      return 1
     _write_state(base, state)
     ssh_configured = subprocess.run(["git", "config", "core.sshCommand"], cwd=base, capture_output=True,
                                     check=False).returncode == 0

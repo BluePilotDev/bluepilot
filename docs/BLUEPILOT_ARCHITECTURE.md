@@ -117,6 +117,17 @@ what the wrapper depends on. The comma 3X's Software panel (`openpilot/selfdrive
 the comma four's (`openpilot/selfdrive/ui/bp/mici/layouts/settings/software_mici.py`) and the home's Software card all
 show it through `openpilot/selfdrive/ui/bp/lib/updater_view.py`.
 
+**Repairs.** `bluepilot/system/software_repair.py` holds the Software panel's repairs: repair file ownership, discard
+the downloaded update, rebuild on the next start, and reset to origin (which fetches the new submodule pins first,
+then saves everything it drops on a `bp-backup/<date>` branch, in each submodule with work in it too). Each runs as its own process as the checkout's owner, one at a time, and only while
+parked; the ones that touch the staging area stop the updater and hold its overlay lock while they work. The comma
+3X's Repair & Utilities page (`openpilot/selfdrive/ui/bp/layouts/settings/utilities_dialog.py`) and its Reset to
+Origin page (`reset_dialog.py`) start them, as do the comma four's repair & tools page and its reset and submodules
+pages (`openpilot/selfdrive/ui/bp/mici/layouts/settings/repair_mici.py`), which confirm with a slider instead of a
+hold. The Companion app's **Device → Software → Repair** starts them over Bluetooth through
+`bluepilot/system/bluetooth/repairs.py`, which arms each one and runs it on the phone's confirmation, as the
+Diagnostics device actions do.
+
 ## The Companion
 
 The BluePilot Companion is a phone app for drives, video, logs, live view and settings. It pairs with the comma once,

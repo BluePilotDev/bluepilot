@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from bluepilot.system.bluetooth import bond, diagnostic_tools, pairing, setup, terminal
+from bluepilot.system.bluetooth import bond, diagnostic_tools, pairing, repairs, setup, terminal
 
 if TYPE_CHECKING:
   from bluepilot.backend.recording_removal import RemovalReview, RemovalResult
@@ -49,7 +49,8 @@ SUBMODULES_CAPABILITY = 64
 PHONE_NAME_CAPABILITY = 128
 # The first capability byte is full; this second one is read only by apps that know it.
 MAPS_CAPABILITY = 1
-EXTENDED_CAPABILITIES = MAPS_CAPABILITY
+REPAIRS_CAPABILITY = 2  # the Software panel's repairs (repairs.py, commands 89 to 92)
+EXTENDED_CAPABILITIES = MAPS_CAPABILITY | REPAIRS_CAPABILITY
 PARKED_CAPABILITIES = (HOTSPOT_POLL_CAPABILITY | STORAGE_CAPABILITY | ROUTE_REFRESH_CAPABILITY | DIAGNOSTICS_CAPABILITY |
                        SUBMODULES_CAPABILITY | PHONE_NAME_CAPABILITY)
 SETTINGS = ("onroadBorder", "rainbowLines", "steeringWheelAnimation")
@@ -169,6 +170,7 @@ class Session:
     self._lan_media = None
     self._terminal = None
     self._diagnostics = None
+    self._repairs = None
     self._model_refresh: dict[str, float] = {}
     self._active_clips = {}
     self._active_route = None
@@ -1008,6 +1010,12 @@ class Session:
       if self._terminal is None:
         self._terminal = terminal.Terminal(lambda: self._media_authorized() and self._params.get_bool("IsOffroad"))
       result = self._terminal.command(operation, argument, fragment)
+    elif operation in repairs.COMMANDS:
+      if self._trusted is None:
+        raise PermissionError("Pair before repairing software")
+      if self._repairs is None:
+        self._repairs = repairs.Repairs(self._params, self._media_authorized)
+      result = self._repairs.command(operation, argument, self._start_document)
     elif operation in diagnostic_tools.COMMANDS:
       if self._trusted is None:
         raise PermissionError("Pair before reading diagnostics")
