@@ -1,5 +1,5 @@
-"""BluePilot MICI: Vehicle settings panel — vehicle picker, cluster UI, lane changes on the cluster, car GPS, 12V battery limit,
-Report Firmware Status (Fords only)."""
+"""BluePilot MICI: Vehicle settings panel — vehicle picker, pinion yaw sensor, car GPS, 12V battery limit, Report Firmware
+Status (Fords only). The cluster's BlueCruise display is on the BlueCruise Emulation panel (bluecruise_mici.py)."""
 
 import threading
 from collections.abc import Callable
@@ -8,7 +8,6 @@ from openpilot.bluepilot.system.car_gps_bp import car_gps_supported
 from openpilot.bluepilot.system.fw_status import report as fw_status_report
 from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
-from openpilot.selfdrive.ui.bp.lib.vehicle_support import cluster_display_supported
 from openpilot.selfdrive.ui.bp.mici.widgets.button_bp import BigButtonBP, BigParamControlBP
 from openpilot.selfdrive.ui.bp.mici.widgets.floatbutton import BigParamFloatControl
 from openpilot.selfdrive.ui.bp.mici.widgets.vehicle_select_mici import (VEHICLE_ICON, VEHICLE_ICON_SIZE, VehicleMakeSelectMici,
@@ -53,11 +52,6 @@ class VehicleLayoutMici(NavScroller):
     self.clear_vehicle_btn.set_click_callback(self._clear_vehicle)
     self.clear_vehicle_btn.set_visible(lambda: self._has_manual_vehicle)
 
-    self.show_hands_free_ui = BigParamControlBP("Show BlueCruise UI on Cluster", "send_hands_free_cluster_msg")
-    self.lane_change_cluster = BigParamControlBP("Show Lane Changes on Cluster", "BPLaneChangeCluster")
-    self._cluster_supported = True
-    self.show_hands_free_ui.set_enabled(lambda: self._cluster_supported)
-    self.lane_change_cluster.set_enabled(lambda: self._cluster_supported and self.show_hands_free_ui._checked)
     # Init-time param (read once at car init, mirrored into panda safety); takes effect after restart.
     # FORD_EDGE_MK2's pinion sensor only reports a relative angle -- the safety/control
     # layers already no-op this toggle there, so grey it out too (see values_ext.py
@@ -87,8 +81,6 @@ class VehicleLayoutMici(NavScroller):
     self._scroller.add_widgets([
       self.select_vehicle_btn,
       self.clear_vehicle_btn,
-      self.show_hands_free_ui,
-      self.lane_change_cluster,
       self.steer_angle_curvature,
       self.car_gps,
       self.vbatt_pause_charging,
@@ -96,8 +88,6 @@ class VehicleLayoutMici(NavScroller):
     ])
 
     self._refresh_toggles = (
-      ("send_hands_free_cluster_msg", self.show_hands_free_ui),
-      ("BPLaneChangeCluster", self.lane_change_cluster),
       ("FordPrefSteerAngleCurvature", self.steer_angle_curvature),
       ("BPCarGps", self.car_gps),
     )
@@ -120,10 +110,6 @@ class VehicleLayoutMici(NavScroller):
 
   def _update_toggles(self):
     ui_state.update_params()
-    self._cluster_supported = cluster_display_supported(ui_state.CP)
-    note = "" if self._cluster_supported else tr("not supported on this vehicle")
-    self.show_hands_free_ui.set_value(note)
-    self.lane_change_cluster.set_value(note)
     for key, item in self._refresh_toggles:
       item.set_checked(ui_state.params.get_bool(key))
     self.steer_angle_curvature.set_value("" if ui_state.is_offroad() else "Offroad only")

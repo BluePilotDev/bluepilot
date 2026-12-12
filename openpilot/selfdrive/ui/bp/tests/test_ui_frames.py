@@ -90,16 +90,17 @@ class TestUiFrames(unittest.TestCase):
     self._check("mici", "onroad/", 29 + 23 + 11 + 1)
 
   def test_mici_settings(self):
-    # the Lateral page's three sunnypilot lane change rows add a press each; the Ford lateral adds five: presses on
-    # Steering Support, Database Tuning and Hold Blinker Through Lane Change, and the restart notice on the Lateral and
-    # Vehicle pages
+    # the Lateral page's three sunnypilot lane change rows add a press each; the Ford lateral adds four: presses on
+    # Steering Support and Database Tuning, and the restart notice on the Lateral and Vehicle pages
     # the vehicle picker on the Vehicle page adds 7: presses on select and clear vehicle, the make and model pages, the
     # first make and first model pressed (the rest of each list is skipped), and the model's confirmation slider
     # Show Blendful Readout is gone from Visuals (sunnypilot removed the box it hid): one press fewer
     # Report Firmware Status on the Vehicle page adds 2: its press and its confirmation slider
+    # the BlueCruise Emulation page adds 4: its press, the page and presses on its four rows, less the two cluster rows
+    # that moved there from the Vehicle page
     # the Software panel adds its utilities page in each key state and install now's key backup before AGNOS
-    self._check("mici", "settings/", 101 + 3 + 5 + JETSON_STATS_STATES + 1 + 7 + 2 + UPDATER_STATES + COMMA_UTILITY_STATES +
-                UTILITIES_KEY_STATES + 1)
+    self._check("mici", "settings/", 101 + 3 + 4 + JETSON_STATS_STATES + 1 + 7 + 2 + 4 + UPDATER_STATES +
+                COMMA_UTILITY_STATES + UTILITIES_KEY_STATES + 1)
 
   def test_comma_utility_drawn_in_each_download_state(self):
     for family in ("tici", "mici"):
