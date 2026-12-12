@@ -10,6 +10,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from typing import cast
 from unittest import mock
 
 from openpilot.common.params import Params
@@ -17,6 +18,11 @@ from openpilot.common.test import OpenpilotTestCase
 from openpilot.bluepilot.system.updated import status as st
 from openpilot.bluepilot.system.updated import updated_bp as ub
 from openpilot.system.updated import updated as up
+
+
+def installed_hooks() -> ub.Hooks:
+  """The Hooks whose bound methods install() put on upstream's module."""
+  return cast(ub.Hooks, getattr(up.run, "__self__", None))
 
 GIT_ENV = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t",
            "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
@@ -265,6 +271,35 @@ class TestLeftoverUpdater(unittest.TestCase):
     self.assertIsNone(self.stop())
 
 
+class TestOwnership(unittest.TestCase):
+  def setUp(self):
+    self.tmp = tempfile.mkdtemp()
+    self.addCleanup(shutil.rmtree, self.tmp, True)
+    Path(self.tmp, "pkg", "__pycache__").mkdir(parents=True)
+    Path(self.tmp, "pkg", "__pycache__", "m.pyc").write_bytes(b"")
+
+  def test_a_tree_of_the_updater_s_own_files_needs_nothing(self):
+    self.assertFalse(ub.foreign_owned(self.tmp, os.getuid()))
+
+  def test_another_user_s_file_is_found(self):
+    self.assertTrue(ub.foreign_owned(self.tmp, os.getuid() + 1))
+
+  def test_repair_changes_only_other_users_paths_as_root(self):
+    with mock.patch.object(ub.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "a\nb\n")) as run:
+      self.assertEqual(ub.repair_ownership("/data/openpilot", 1000, 1000), ["a", "b"])
+    self.assertEqual(run.call_args.args[0], ["sudo", "-n", "find", "/data/openpilot", "-xdev", "!", "-uid", "1000", "-print",
+                                             "-exec", "chown", "-h", "1000:1000", "{}", "+"])
+    self.assertTrue(run.call_args.kwargs["check"])
+
+  def test_repair_runs_for_real_on_a_tree(self):
+    # without root only the updater's own ids can be given, so nothing is another user's and nothing changes
+    self.assertEqual(ub.repair_ownership(self.tmp, os.getuid(), os.getgid(), sudo=()), [])
+
+  def test_detail_names_the_count_and_the_first(self):
+    self.assertEqual(ub.ownership_detail(["/r/a/__pycache__", "/r/a/__pycache__/m.pyc"], "/r"), "2 paths, first a/__pycache__")
+    self.assertEqual(ub.ownership_detail(["/r/x"], "/r"), "1 path, first x")
+
+
 class UpdaterTest(OpenpilotTestCase):
   """The stock updater's steps on temporary repositories, with BluePilot's hooks installed as main() would."""
 
@@ -317,6 +352,48 @@ class UpdaterTest(OpenpilotTestCase):
 
 
 class TestUpdater(UpdaterTest):
+  def repair(self, foreign: bool, repaired=None):
+    """The ownership repair before an attempt, with the stock overlay steps recorded instead of run."""
+    init = Path(self.tmp, ".overlay_init")
+    init.touch()
+    calls = []
+    with (mock.patch.object(up, "OVERLAY_INIT", init),
+          mock.patch.object(up, "dismount_overlay", lambda: calls.append("dismount")),
+          mock.patch.object(ub, "foreign_owned", return_value=foreign),
+          mock.patch.object(ub, "repair_ownership", side_effect=repaired or [[]]) as repair):
+      installed_hooks().repair_ownership()
+    return calls, init.exists(), repair
+
+  def test_files_another_user_owns_are_repaired_and_the_overlay_made_again(self):
+    paths = [os.path.join(self.r.build, "pkg", "__pycache__"), os.path.join(self.r.build, "pkg", "__pycache__", "m.pyc")]
+    calls, init_kept, repair = self.repair(True, [paths])
+    self.assertEqual(calls, ["dismount"])
+    self.assertFalse(init_kept)  # the stock init_overlay makes the staging area again
+    self.assertEqual(repair.call_args.args, (self.r.build, os.getuid(), os.getgid()))
+    self.assertIn((st.REPAIRED, "File ownership repaired"), self.history())
+    self.assertEqual(st.read_history(self.params)[-1].detail, "2 paths, first pkg/__pycache__")
+
+  def test_a_checkout_of_the_updater_s_own_files_is_left(self):
+    calls, init_kept, repair = self.repair(False)
+    self.assertEqual(calls, [])
+    self.assertTrue(init_kept)
+    repair.assert_not_called()
+    self.assertNotIn(st.REPAIRED, [k for k, _ in self.history()])
+
+  def test_a_repair_that_fails_leaves_the_stock_path_to_run(self):
+    calls, init_kept, _ = self.repair(True, subprocess.CalledProcessError(1, "sudo"))
+    self.assertEqual(calls, ["dismount"])
+    self.assertFalse(init_kept)
+    self.assertNotIn(st.REPAIRED, [k for k, _ in self.history()])
+
+  def test_init_overlay_repairs_before_the_stock_step(self):
+    hooks = installed_hooks()
+    order = []
+    with (mock.patch.object(hooks, "repair_ownership", lambda: order.append("repair")),
+          mock.patch.object(hooks, "stock_init_overlay", lambda: order.append("stock"))):
+      up.init_overlay()
+    self.assertEqual(order, ["repair", "stock"])
+
   def test_main_s_names_are_the_wrapper_s(self):
     self.assertIsInstance(self.updater, ub.UpdaterBP)
     self.assertIsInstance(getattr(up.run, "__self__", None), ub.Hooks)

@@ -19,7 +19,8 @@ def _params(fn) -> list[str]:
 class TestStockUpdaterContract(unittest.TestCase):
   def test_module_names(self):
     for name in ("run", "init_overlay", "finalize_update", "handle_agnos_update", "set_consistent_flag", "main",
-                 "Updater", "WaitTimeHelper", "LOCK_FILE", "STAGING_ROOT", "OVERLAY_MERGED", "FINALIZED"):
+                 "Updater", "WaitTimeHelper", "LOCK_FILE", "STAGING_ROOT", "OVERLAY_MERGED", "FINALIZED",
+                 "dismount_overlay", "OVERLAY_INIT"):
       self.assertTrue(hasattr(up, name), f"updated.{name} is gone")
     self.assertEqual(_params(up.run), ["cmd", "cwd"])
     self.assertEqual(_params(up.set_consistent_flag), ["consistent"])
@@ -51,6 +52,14 @@ class TestStockUpdaterContract(unittest.TestCase):
     agnos = inspect.getsource(up.handle_agnos_update)
     self.assertIn("import flash_agnos_update", agnos)  # imported at call time: the wrapper's copy is the one used
     self.assertIn("AGNOS_VERSION", agnos)
+
+  def test_a_missing_init_file_makes_the_overlay_again(self):
+    """The ownership repair takes the overlay down and removes OVERLAY_INIT: the stock init_overlay must then make
+    the staging area again rather than reuse it."""
+    init = inspect.getsource(up.init_overlay)
+    self.assertIn("OVERLAY_INIT.is_file() and os.path.ismount(OVERLAY_MERGED)", init)
+    self.assertIn("dismount_overlay()", init)
+    self.assertIn('"mount", "-t", "overlay"', init)
 
   def test_agnos_flash_logs_each_partition(self):
     from openpilot.common.hardware.comma import agnos

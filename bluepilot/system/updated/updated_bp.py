@@ -12,6 +12,11 @@ The stock loop, overlay and install path run unchanged: main() hands off to the 
   the running build didn't come from origin (it isn't in origin/<branch>, as after a deploy by git push), origin's
   commit is not an update. The stock updater would download it and the next start would install it over the newer
   build. A build installed from origin still follows origin, a rollback included.
+- File ownership is repaired: the stock updater runs as comma and cleans the staging overlay with git clean, which
+  can't remove a file in a folder another user (root) owns. Before each attempt, anything in the checkout that isn't
+  the updater's own is given back to it (sudo, as the stock updater mounts the overlay), the overlay is taken down
+  first and the stock path makes it again. Upstream writes nothing into the checkout as root; a BluePilot process
+  run as root once did (Python bytecode), and every update failed until the folder was removed by hand.
 
 - Git never waits forever or for a person: no prompts (an SSH key or password it doesn't have fails at once), ssh
   gives up on a connection that stops answering, an HTTPS transfer that stalls is dropped, and asking origin what it
@@ -74,6 +79,7 @@ FAILURE_REASONS = (
   ("no space left on device", "The device is out of space"),
 )
 ORPHAN_STOP_S = 5.0
+OWNERSHIP_TIMEOUT = 120.0
 
 _PROGRESS = re.compile(r"^(?:remote: )?(?P<what>[A-Za-z][A-Za-z ]+):\s+(?P<pct>\d+)% \((?P<n>\d+)/(?P<total>\d+)\)"
                        + r"(?:, (?P<size>[\d.]+) (?P<unit>[KMG]?i?B))?(?: \| (?P<rate>[\d.]+) (?P<runit>[KMG]?i?B)/s)?")
@@ -297,6 +303,31 @@ def stop_leftover_updater(lock_file: str, proc: str = "/proc", proc_locks: str =
   return pid
 
 
+# -- file ownership ------------------------------------------------------------------------------------------------
+
+def foreign_owned(root: str, uid: int, timeout: float = OWNERSHIP_TIMEOUT) -> bool:
+  """Whether anything under root belongs to another user. Stops at the first one; a folder this user can't read is
+  still found, as itself."""
+  out = subprocess.run(["find", root, "-xdev", "!", "-uid", str(uid), "-print", "-quit"],
+                       capture_output=True, text=True, timeout=timeout, check=False)
+  return bool(out.stdout.strip())
+
+
+def repair_ownership(root: str, uid: int, gid: int, timeout: float = OWNERSHIP_TIMEOUT,
+                     sudo: tuple[str, ...] = ("sudo", "-n")) -> list[str]:
+  """Gives everything under root that another user owns to uid:gid, links themselves not their targets. Returns the
+  paths it changed. Only those are touched, so their times and everything else stay as they are."""
+  out = subprocess.run([*sudo, "find", root, "-xdev", "!", "-uid", str(uid), "-print",
+                        "-exec", "chown", "-h", f"{uid}:{gid}", "{}", "+"],
+                       capture_output=True, text=True, timeout=timeout, check=True)
+  return out.stdout.splitlines()
+
+
+def ownership_detail(paths: list[str], root: str) -> str:
+  first = os.path.relpath(paths[0], root) if paths else ""
+  return f"{len(paths)} path{'s' * (len(paths) != 1)}" + (f", first {first}" if first else "")
+
+
 # -- the wrapper ---------------------------------------------------------------------------------------------------
 
 class UpdaterBP(up.Updater):
@@ -458,7 +489,24 @@ class Hooks:
 
   def init_overlay(self) -> None:
     self._phase(st.PREPARING, "Preparing the staging area")
+    self.repair_ownership()
     self.stock_init_overlay()
+
+  def repair_ownership(self) -> None:
+    uid = os.getuid()
+    try:
+      if uid == 0 or not foreign_owned(BASEDIR, uid):
+        return
+      self._phase(st.PREPARING, "Repairing file ownership")
+      # overlayfs: the lower layer (this checkout) must not change under a mounted overlay. Take it down, and have
+      # the stock path make it again (as it does after a failed attempt).
+      up.dismount_overlay()
+      up.OVERLAY_INIT.unlink(missing_ok=True)
+      paths = repair_ownership(BASEDIR, uid, os.getgid())
+      cloudlog.event("updated_bp: file ownership repaired", count=len(paths), paths=paths[:20])
+      self.w.add_event(st.REPAIRED, "File ownership repaired", ownership_detail(paths, BASEDIR))
+    except Exception:
+      cloudlog.exception("updated_bp: file ownership repair")
 
   def finalize_update(self) -> None:
     self._phase(st.FINALIZING, "Preparing the new version to swap in")

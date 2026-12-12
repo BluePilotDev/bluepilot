@@ -110,8 +110,9 @@ BluePilot adds processes at the end of `openpilot/system/manager/process_config.
 upstream's `openpilot/system/updated/updated.py` and then calls its `main()`, so upstream's update logic runs
 unchanged. The wrapper writes what the updater is doing (phase, progress, the last check against origin, the last
 failure) to `BPUpdaterStatus` and a short history to `BPUpdaterHistory`; it stops a leftover updater that holds the
-update lock, and keeps a build that is ahead of origin rather than replacing it with origin's older commit. The
-manager starts it again if it dies. `test_updated_contract.py` beside it fails when upstream renames or reshapes
+update lock, gives back to the updater's user any file in the checkout another user (root) owns, which the stock
+`git clean` can't remove, and keeps a build that is ahead of origin rather than replacing it with origin's older
+commit. The manager starts it again if it dies. `test_updated_contract.py` beside it fails when upstream renames or reshapes
 what the wrapper depends on. The comma 3X's Software panel (`openpilot/selfdrive/ui/bp/layouts/settings/software_bp.py`),
 the comma four's (`openpilot/selfdrive/ui/bp/mici/layouts/settings/software_mici.py`) and the home's Software card all
 show it through `openpilot/selfdrive/ui/bp/lib/updater_view.py`.

@@ -47,6 +47,7 @@ FAILURE = "failure"
 RECOVERED = "recovered"
 LOCAL = "local"
 ORPHAN = "orphan"
+REPAIRED = "repaired"        # files in the checkout another user owned were given back to the updater
 AGNOS_EVENT = "agnos"
 
 VALID_TIME = 1_700_000_000  # before this the clock wasn't set (2023-11): the UI says "time unknown"
