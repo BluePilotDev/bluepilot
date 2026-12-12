@@ -27,19 +27,21 @@ website is [bluepilot.dev](https://bluepilot.dev).
 
 ## Where a change goes
 
-The public BluePilot project spans four repositories. Route changes to the repository that owns the code.
+The public BluePilot project spans five repositories. Route changes to the repository that owns the code.
 
 | The change touches | It belongs in | PR against |
 |---|---|---|
 | Ford steering: curvature and angle modes, the lateral CAN messages, lateral safety limits, lateral settings | [BluePilotDev/bluepilot-lateral](https://github.com/BluePilotDev/bluepilot-lateral) (the library) | `main` |
 | Ford car code: longitudinal, cruise buttons, cluster and HUD messages, car state, fingerprints, Ford panda safety | [ford-op/opendbc](https://github.com/ford-op/opendbc), folder `opendbc/sunnypilot/car/ford/bluepilot/` | `bp-full` |
+| Panda firmware outside the safety code: the board code in `panda/`, such as how the panda decides ignition | [BluePilotDev/bluepilot-panda](https://github.com/BluePilotDev/bluepilot-panda) | `bp-panda` |
 | CI workflow files shared with the sunnypilot + BluePilot-lateral build (`tests.yaml`, `bp-tests.yml`, `install-smoke.yml`) | [ford-op/bp-sunnypilot](https://github.com/ford-op/bp-sunnypilot) | `bp-sunnypilot` |
 | Everything else: the BluePilot UI, the portal, settings, BluePilot processes, the openpilot side of a Ford feature | this repo | `bp-dev` |
 
 How the pieces arrive here: `opendbc_repo` is a submodule pointing at one commit of ford-op/opendbc `bp-full` (the
 pin), which carries the library as its own nested submodule (`opendbc/bluepilot_lateral`, on the library's `release`
-branch). Sync jobs bring upstream in, as [How code reaches each branch](#how-code-reaches-each-branch) describes; leave
-that to them. A fix for upstream's own behavior goes to sunnypilot or comma, and reaches BluePilot through the sync.
+branch). `panda` points at one commit of BluePilotDev/bluepilot-panda `bp-panda`: sunnypilot's panda plus BluePilot's
+board changes, built against the safety code in `opendbc_repo`. Sync jobs bring upstream in, as
+[How code reaches each branch](#how-code-reaches-each-branch) describes; leave that to them. A fix for upstream's own behavior goes to sunnypilot or comma, and reaches BluePilot through the sync.
 
 Car code in opendbc never imports openpilot. A setting or value the car code needs is published to it from this repo,
 so a Ford feature is often two PRs: see the next section.
@@ -101,13 +103,14 @@ their public sources nightly. It is not active yet.
 
 ## Submodule pins
 
-A pin is the exact commit a submodule points at. Two pins are BluePilot's to move, and each must point at a commit
+A pin is the exact commit a submodule points at. Three pins are BluePilot's to move, and each must point at a commit
 that is **already merged** into the branch below it:
 
 | Pin | Set in | Must be a commit on |
 |---|---|---|
 | `opendbc_repo` | this repo: `bp-dev` and the `bp-X.Y` version branches | ford-op/opendbc `bp-full` |
 | `opendbc/bluepilot_lateral` (the library, inside opendbc) | ford-op/opendbc: `bp-full` and `bp-opendbc` | BluePilotDev/bluepilot-lateral `main` |
+| `panda` | this repo: `bp-dev` and the `bp-X.Y` version branches | BluePilotDev/bluepilot-panda `bp-panda` |
 
 "On" means the branch tip or an earlier commit of that branch. The `opendbc_repo` rule covers both levels: the opendbc
 commit you pin must be on `bp-full`, and the library commit inside it must be on the library's `main`.
@@ -125,17 +128,22 @@ commit you pin must be on `bp-full`, and the library commit inside it must be on
   the pin is on a merged commit.
 - **Don't move a pin your change doesn't need,** and never move one backward. A stale pin in your branch means your
   branch is behind: merge `bp-dev` in.
-- **Every other submodule** (`panda`, `msgq_repo`, `rednose_repo`, `teleoprtc_repo`, `tinygrad_repo`) is set by
-  upstream and arrives through the sync. `jetlink_repo` moves only in its own bump PR.
+- **`panda` follows sunnypilot's panda through `bp-panda`.** A sunnypilot panda update is merged into `bp-panda` first;
+  the pin here then moves to that merge commit. When the bp-sunnypilot sync moves upstream's panda pin, `panda`
+  conflicts in the sync PR: resolve it there with the `bp-panda` commit that contains upstream's pin.
+- **Every other submodule** (`msgq_repo`, `rednose_repo`, `teleoprtc_repo`, `tinygrad_repo`) is set by upstream and
+  arrives through the sync. `jetlink_repo` moves only in its own bump PR.
 
 **Check before you ask for review:**
 
 ```bash
 git -C opendbc_repo fetch origin bp-full
 git -C opendbc_repo merge-base --is-ancestor HEAD FETCH_HEAD && echo "pin is on bp-full"
+git -C panda fetch https://github.com/BluePilotDev/bluepilot-panda.git bp-panda
+git -C panda merge-base --is-ancestor HEAD FETCH_HEAD && echo "pin is on bp-panda"
 ```
 
-CI runs the same check on every PR as the `submodule pins` job, for both levels. Red means a pin is not on its
+CI runs the same check on every PR as the `submodule pins` job, for all three pins. Red means a pin is not on its
 branch yet; the message names the pin and the branch.
 
 ## A Ford feature in two repos

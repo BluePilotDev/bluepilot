@@ -17,10 +17,13 @@ with mock.patch.object(sys, "path", [str(Path(__file__).resolve().parents[2] / "
 
 ODBC_PIN = "1234567890abcdef1234567890abcdef12345678"
 LIB_PIN = "abcdef1234567890abcdef1234567890abcdef12"
+PANDA_PIN = "fedcba0987654321fedcba0987654321fedcba09"
 FIX = "merge the car code / library PR first, then move the pin to its merge commit"
+PANDA_FIX = "merge the panda PR into bp-panda first, then move the pin to its merge commit"
 ODBC_COMPARE = f"repos/ford-op/opendbc/compare/bp-full...{ODBC_PIN}"
 LIB_LOOKUP = f"repos/ford-op/opendbc/contents/opendbc/bluepilot_lateral?ref={ODBC_PIN}"
 LIB_COMPARE = f"repos/BluePilotDev/bluepilot-lateral/compare/main...{LIB_PIN}"
+PANDA_COMPARE = f"repos/BluePilotDev/bluepilot-panda/compare/bp-panda...{PANDA_PIN}"
 GIT_ENV = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
 
 
@@ -34,9 +37,10 @@ def fake_api(answers):
   return mock.patch.object(pin_check, "api", side_effect=api)
 
 
-def answers(odbc="behind", lib="identical", lookup=None):
+def answers(odbc="behind", lib="identical", lookup=None, panda="behind"):
   return {ODBC_COMPARE: {"status": odbc}, LIB_COMPARE: {"status": lib},
-          LIB_LOOKUP: {"type": "submodule", "sha": LIB_PIN} if lookup is None else lookup}
+          LIB_LOOKUP: {"type": "submodule", "sha": LIB_PIN} if lookup is None else lookup,
+          PANDA_COMPARE: panda if isinstance(panda, Exception) else {"status": panda}}
 
 
 class TestCheck(unittest.TestCase):
@@ -58,6 +62,11 @@ class TestCheck(unittest.TestCase):
         message = pin_check.check("opendbc_repo", ODBC_PIN, "ford-op/opendbc", "bp-full")
       self.assertRegex(str(message), rf"^opendbc_repo pin 123456789 is not on ford-op/opendbc bp-full \(compare status: .+\): {FIX}$")
 
+  def test_the_fix_hint_is_per_pin(self):
+    with fake_api(answers(panda="diverged")):
+      message = pin_check.check("panda", PANDA_PIN, "BluePilotDev/bluepilot-panda", "bp-panda", PANDA_FIX)
+    self.assertEqual(message, f"panda pin fedcba098 is not on BluePilotDev/bluepilot-panda bp-panda (compare status: diverged): {PANDA_FIX}")
+
 
 class TestLibraryPin(unittest.TestCase):
   def test_reads_the_nested_pointer_from_the_pinned_opendbc_commit(self):
@@ -71,12 +80,13 @@ class TestLibraryPin(unittest.TestCase):
 
 
 class TestMain(unittest.TestCase):
-  """main() reads opendbc_repo from a commit's tree, so no submodule has to be checked out."""
+  """main() reads opendbc_repo and panda from a commit's tree, so no submodule has to be checked out."""
   def setUp(self):
     tmp = tempfile.TemporaryDirectory()
     self.addCleanup(tmp.cleanup)
     self.repo = tmp.name
-    for args in (("init", "-q"), ("update-index", "--add", "--cacheinfo", f"160000,{ODBC_PIN},opendbc_repo"), ("commit", "-q", "-m", "pin")):
+    for args in (("init", "-q"), ("update-index", "--add", "--cacheinfo", f"160000,{ODBC_PIN},opendbc_repo"),
+                 ("update-index", "--add", "--cacheinfo", f"160000,{PANDA_PIN},panda"), ("commit", "-q", "-m", "pin")):
       subprocess.run(["git", "-c", "commit.gpgsign=false", *args], cwd=self.repo, check=True, capture_output=True, env={**os.environ, **GIT_ENV})
 
   def run_main(self, argv, api_answers):
@@ -85,18 +95,29 @@ class TestMain(unittest.TestCase):
       code = pin_check.main(argv)
     return code, out.getvalue().splitlines()
 
-  def test_both_pins_on_their_branches_pass(self):
+  def test_every_pin_on_its_branch_passes(self):
     code, out = self.run_main([], answers())
     self.assertEqual(code, 0)
     self.assertEqual(out, ["ok: opendbc_repo pin 123456789 is on ford-op/opendbc bp-full",
-                           "ok: library pin abcdef123 is on BluePilotDev/bluepilot-lateral main"])
+                           "ok: library pin abcdef123 is on BluePilotDev/bluepilot-lateral main",
+                           "ok: panda pin fedcba098 is on BluePilotDev/bluepilot-panda bp-panda"])
 
   def test_each_pin_off_its_branch_fails_with_an_error(self):
     code, out = self.run_main([], answers(odbc="ahead", lib="diverged"))
     self.assertEqual(code, 1)
     self.assertEqual(out, [f"::error file=opendbc_repo::opendbc_repo pin 123456789 is not on ford-op/opendbc bp-full (compare status: ahead): {FIX}",
                            "::error file=opendbc_repo::library pin abcdef123 is not on BluePilotDev/bluepilot-lateral main " +
-                           f"(compare status: diverged): {FIX}"])
+                           f"(compare status: diverged): {FIX}",
+                           "ok: panda pin fedcba098 is on BluePilotDev/bluepilot-panda bp-panda"])
+
+  def test_a_panda_pin_off_bp_panda_fails_on_its_own(self):
+    for panda in ("ahead", urllib.error.URLError("no route")):
+      code, out = self.run_main([], answers(panda=panda))
+      self.assertEqual(code, 1)
+      self.assertEqual(out[:2], ["ok: opendbc_repo pin 123456789 is on ford-op/opendbc bp-full",
+                                 "ok: library pin abcdef123 is on BluePilotDev/bluepilot-lateral main"])
+      self.assertRegex(out[2], r"^::error file=panda::panda pin fedcba098 is not on BluePilotDev/bluepilot-panda bp-panda " +
+                       rf"\(compare status: .+\): {PANDA_FIX}$")
 
   def test_an_unreadable_library_pointer_fails(self):
     code, out = self.run_main([], answers(lookup=urllib.error.URLError("no route")))
