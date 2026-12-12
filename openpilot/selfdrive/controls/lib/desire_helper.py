@@ -92,6 +92,10 @@ class DesireHelper:
                          (right_edge_detected and self.lane_change_direction == LaneChangeDirection.right))
 
         self.alc.update_lane_change(blindspot_detected, edge_detected, carstate.brakePressed, torque_applied)
+        # BluePilot: with one-tap lane changes on a car that holds the blinker, the tap is the go-ahead
+        if bp_hold:
+          self._bp_hold.authorize(self.alc, blindspot_detected, edge_detected, DT_MDL)
+        # End BluePilot
 
         # BluePilot: with the blinker held, the driver cancels by braking, the other blinker or steering against it
         if not one_blinker or below_lane_change_speed or \

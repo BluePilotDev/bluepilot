@@ -24,7 +24,7 @@ openpilot/selfdrive/car/card.py                                                 
 openpilot/selfdrive/car/cruise.py                                                      # ICBM target follows the Ford cluster set speed (#232)
 openpilot/selfdrive/controls/controlsd.py                                              # the Ford lateral accel cap on the plan; gap bars for five personalities (#572)
 openpilot/selfdrive/controls/lib/accel_boost.py                                        # YOLO and Texas take aggressive's accel boost (#572)
-openpilot/selfdrive/controls/lib/desire_helper.py                                      # blinker lane change pause
+openpilot/selfdrive/controls/lib/desire_helper.py                                      # blinker lane change pause, blinker hold, one-tap lane changes
 openpilot/selfdrive/controls/lib/drive_helpers.py                                      # clip_curvature takes the steering's lateral accel limit
 openpilot/selfdrive/controls/lib/longitudinal_mpc_lib/long_mpc.py                      # YOLO and Texas following times and jerk factor (#572)
 openpilot/selfdrive/controls/plannerd.py                                               # subscribes to controllerStateBP for the curve speed's lateral accel limit
