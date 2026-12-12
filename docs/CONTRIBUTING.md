@@ -69,14 +69,16 @@ jobs. Four jobs move the code, in this order:
 3. **public-sync** (checks every three hours, ford-op/bp-sunnypilot). Copies `bp-sunnypilot` to this repo's
    `bp-sunnypilot`, only when every check on its tip is green and no sync is pending.
 4. **bpx sync** (triggered by step 3, this repo). Merges the new car-code pin into `bp-full` when it isn't there, then
-   opens the sync PR into `bp-dev` with `opendbc_repo` at the `bp-full` commit that has it. It merges on green with a
-   merge commit; a conflict or a red check goes into one issue. When upstream changed a file on the hook list, a review
+   opens the sync PR into `bp-dev` with `opendbc_repo` at the `bp-full` commit that has it, and `panda` at the
+   BluePilotDev/bluepilot-panda `bp-panda` commit that has bp-sunnypilot's panda pin. It merges on green with a merge
+   commit; a conflict or a red check goes into one issue. When upstream changed a file on the hook list, a review
    comment reads those files first, and a review that doesn't start with "Good to merge", or no review, holds the PR:
    it gets the `sync-hold` label and the issue says what to look at. A held sync stays held through later upstream
    commits. To release it, a maintainer checks what the review names and merges the PR by hand with a merge commit;
    closing it is the no, and the next run starts a new sync PR from `bp-dev`. The job closes the issue once `bp-dev`
    has the sync. Removing the `sync-hold` label also releases the hold: the next run decides again from the current
-   review.
+   review. A sync that moves the `panda` pin is always held, whatever the review says: every device flashes the new
+   panda firmware, so a maintainer merges it by hand.
 
 A library release reaches the build separately: publishing it moves `release` and opens the pin-bump PRs in
 ford-op/opendbc and ford-op/bp-sunnypilot.
@@ -128,9 +130,12 @@ commit you pin must be on `bp-full`, and the library commit inside it must be on
   the pin is on a merged commit.
 - **Don't move a pin your change doesn't need,** and never move one backward. A stale pin in your branch means your
   branch is behind: merge `bp-dev` in.
-- **`panda` follows sunnypilot's panda through `bp-panda`.** A sunnypilot panda update is merged into `bp-panda` first;
-  the pin here then moves to that merge commit. When the bp-sunnypilot sync moves upstream's panda pin, `panda`
-  conflicts in the sync PR: resolve it there with the `bp-panda` commit that contains upstream's pin.
+- **`panda` follows sunnypilot's panda through `bp-panda`.** When bp-sunnypilot moves its panda pin, the bpx sync
+  job pins the `bp-panda` commit that contains the new upstream commit (keeping the current pin if it already has
+  it). If `bp-panda` doesn't have it yet, the job pushes nothing and opens its issue: a maintainer merges exactly the
+  sunnypilot panda commit bp-sunnypilot pins (not sunnypilot/panda's `master` tip) into `bp-panda` with a PR in
+  BluePilotDev/bluepilot-panda, the issue gives the commands, and the next run picks it up. The sync PR that then
+  moves `panda` is held for a maintainer to merge by hand.
 - **Every other submodule** (`msgq_repo`, `rednose_repo`, `teleoprtc_repo`, `tinygrad_repo`) is set by upstream and
   arrives through the sync. `jetlink_repo` moves only in its own bump PR.
 

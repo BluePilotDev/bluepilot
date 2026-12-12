@@ -94,3 +94,4 @@ tools/release/build_release.sh                                                  
 tools/release/check-submodules.sh                                                      # JetLink's pin must be a tagged release
 tools/release/release_files.py                                                         # ships only JetLink's device code
 tools/test_runner.py                                                                   # also collects bluepilot/ (#238)
+uv.lock                                                                                # pandacan's opendbc source is ford-op/opendbc bp-full, as in BluePilot's panda (bp-panda)
