@@ -35,6 +35,7 @@ SUBMODULES = 74
 SUBMODULE_SYNC = 75
 # The phone's name (UTF-8, in the command's data), shown on the comma's Companion panel.
 PHONE_NAME = 76
+MAPS, MAPS_SELECT, MAPS_REQUEST = 96, 97, 98
 MAX_PAYLOAD = 496
 DOCUMENT_LIMIT = 65_535
 MEDIA_LEASE_SECONDS = 120
@@ -46,6 +47,9 @@ TERMINAL_PTY_CAPABILITY = 16
 DIAGNOSTICS_CAPABILITY = 32
 SUBMODULES_CAPABILITY = 64
 PHONE_NAME_CAPABILITY = 128
+# The first capability byte is full; this second one is read only by apps that know it.
+MAPS_CAPABILITY = 1
+EXTENDED_CAPABILITIES = MAPS_CAPABILITY
 PARKED_CAPABILITIES = (HOTSPOT_POLL_CAPABILITY | STORAGE_CAPABILITY | ROUTE_REFRESH_CAPABILITY | DIAGNOSTICS_CAPABILITY |
                        SUBMODULES_CAPABILITY | PHONE_NAME_CAPABILITY)
 SETTINGS = ("onroadBorder", "rainbowLines", "steeringWheelAnimation")
@@ -58,7 +62,7 @@ SETTINGS_RESTORE = 74
 SETTINGS_COLOR = 75
 SETTINGS_TEXT = 76
 SETTINGS_WRITES = (SETTINGS_WRITE, SETTINGS_RESTORE, SETTINGS_COLOR, SETTINGS_TEXT)
-FRAGMENT_OPERATIONS = (48, 49, 70, 76, *SETTINGS_WRITES)
+FRAGMENT_OPERATIONS = (48, 49, 70, 76, MAPS_SELECT, *SETTINGS_WRITES)
 CAMERAS = ("lq", "front", "wide", "driver")
 SPAN_CAMERAS = {34: "lq", 37: "front", 38: "wide", 39: "driver"}
 MODEL_COMMANDS = (22, 23, 24, 25)
@@ -188,7 +192,7 @@ class Session:
 
   def hello(self):
     capabilities = PARKED_CAPABILITIES | (TERMINAL_CAPABILITY | TERMINAL_PTY_CAPABILITY if terminal.available() else 0)
-    return self.reply(self.settings() + bytes([capabilities]))
+    return self.reply(self.settings() + bytes([capabilities, EXTENDED_CAPABILITIES]))
 
   def _display_preferences(self, update=None):
     from bluepilot.backend.companion import display_settings, set_display_setting
@@ -934,6 +938,19 @@ class Session:
         raise PermissionError("Pair before naming the phone")
       bond.set_phone_name(self._trusted, fragment)
       result = b""
+    elif operation == MAPS and argument == 0:
+      from bluepilot.system.bluetooth.maps import snapshot
+
+      if self._trusted is None:
+        raise PermissionError("Pair before reading maps")
+      result = self._start_document(snapshot(self._params))
+    elif (operation == MAPS_SELECT and argument == 0) or (operation == MAPS_REQUEST and argument in (0, 1)):
+      from bluepilot.system.bluetooth import maps
+
+      with pairing.pairing_lock():
+        if self._trusted is None or not self.credential_valid():
+          raise PermissionError("Pair before changing maps")
+        result = bytes([maps.select(self._params, fragment) if operation == MAPS_SELECT else maps.request(self._params, argument)])
     elif operation == SUBMODULES and argument == 0:
       from bluepilot.system.bluetooth.software import submodule_listing
 

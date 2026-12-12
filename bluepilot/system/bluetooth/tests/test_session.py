@@ -70,7 +70,7 @@ class TestBluetoothSession(unittest.TestCase):
     original = self.connection.reply(self.connection.settings())
     self.assertEqual(self.decode(0, original), bytes([5]))
     self.assertEqual(original.hex(), "df28a1093d030d057dfe97831c57e3ac88")
-    self.assertEqual(self.decode(0, self.connection.hello()), bytes([5, session.PARKED_CAPABILITIES]))
+    self.assertEqual(self.decode(0, self.connection.hello()), bytes([5, session.PARKED_CAPABILITIES, session.EXTENDED_CAPABILITIES]))
     command = self.request(1, 1, 0)
     self.connection.command(command)
     self.params.put_bool.assert_called_once_with("BPHideOnroadBorder", True, block=True)
@@ -209,7 +209,7 @@ class TestBluetoothSession(unittest.TestCase):
         connection, reply = session.reconnect(saved, challenge, self.nonce + tag)
         key = hmac.digest(saved.secret, session.RESPONSE_KEY + challenge + self.nonce, "sha256")
         self.assertEqual(AESGCM(key).decrypt(bytes(12), reply, session.RESPONSE_AAD),
-                         bytes([5, session.PARKED_CAPABILITIES]))
+                         bytes([5, session.PARKED_CAPABILITIES, session.EXTENDED_CAPABILITIES]))
         with self.assertRaises(PermissionError):
           session.reconnect(saved, bytes(16), self.nonce + tag)
         with patch.object(session.pairing, "parked", return_value=False):
@@ -827,6 +827,39 @@ class TestBluetoothSession(unittest.TestCase):
         self.connection.command(self.request(2, 20, 2))
       self.assertEqual(self.decode(2, self.connection.command(self.request(2, 20, 1))), b"")
       self.assertEqual([call.args for call in request.call_args_list], [(self.params, 0, trusted.service), (self.params, 1, trusted.service)])
+
+  def test_map_commands_use_numbers_no_other_command_claims(self):
+    from bluepilot.system.bluetooth import diagnostic_tools, terminal
+
+    claimed = {*terminal.COMMANDS, *diagnostic_tools.COMMANDS, *session.SPAN_CAMERAS, *session.SETTINGS_READS, *session.SETTINGS_WRITES,
+               *session.MODEL_COMMANDS, session.PHONE_NAME, session.SUBMODULES, session.SUBMODULE_SYNC, session.ACCELERATOR_OVERVIEW,
+               session.ONROAD_EXPORT}
+    self.assertFalse(claimed & {session.MAPS, session.MAPS_SELECT, session.MAPS_REQUEST})
+
+  def test_map_commands_require_a_bond_and_carry_the_region(self):
+    trusted = bond.Bond(uuid4(), self.secret)
+    region = b'{"country":"DE","countryTitle":"Germany"}'
+    with (patch("bluepilot.system.bluetooth.pairing.pairing_lock", side_effect=nullcontext),
+          patch.object(bond, "saved", return_value=trusted),
+          patch("bluepilot.system.bluetooth.maps.snapshot", return_value={"revision": 1, "country": None}),
+          patch("bluepilot.system.bluetooth.maps.select", return_value=0) as select,
+          patch("bluepilot.system.bluetooth.maps.request", return_value=2) as request):
+      for operation, argument, fragment in ((session.MAPS, 0, b""), (session.MAPS_SELECT, 0, region), (session.MAPS_REQUEST, 1, b"")):
+        with self.subTest(operation=operation), self.assertRaises(PermissionError):
+          self.connection.command(self.request(1, operation, argument, fragment))
+      select.assert_not_called()
+      request.assert_not_called()
+
+      self.connection = session.Session(self.secret, self.nonce, self.params, trusted=trusted)
+      seq, status = self.document(1, session.MAPS, 0)
+      self.assertEqual(status, {"revision": 1, "country": None})
+      self.assertEqual(self.decode(seq, self.connection.command(self.request(seq, session.MAPS_SELECT, 0, region))), bytes([0]))
+      select.assert_called_once_with(self.params, region)
+      self.assertEqual(self.decode(seq + 1, self.connection.command(self.request(seq + 1, session.MAPS_REQUEST, 1))), bytes([2]))
+      request.assert_called_once_with(self.params, 1)
+      for operation, argument, fragment in ((session.MAPS_REQUEST, 2, b""), (session.MAPS_REQUEST, 0, b"x"), (session.MAPS, 1, b"")):
+        with self.subTest(operation=operation, argument=argument), self.assertRaises(ValueError):
+          self.connection.command(self.request(seq + 2, operation, argument, fragment))
 
   def test_export_acknowledgements_are_scoped_to_a_fresh_queue_read(self):
     trusted = bond.Bond(uuid4(), self.secret)

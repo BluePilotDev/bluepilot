@@ -53,7 +53,8 @@ class TestCompanionWifiSession(unittest.TestCase):
     self.assertEqual(status, 200)
     token, hello = reply[:16], reply[16:]
     response_key = hmac.digest(self.saved.secret, session.RESPONSE_KEY + transcript, "sha256")
-    self.assertEqual(AESGCM(response_key).decrypt(bytes(12), hello, session.RESPONSE_AAD)[-1], session.PARKED_CAPABILITIES)
+    self.assertEqual(AESGCM(response_key).decrypt(bytes(12), hello, session.RESPONSE_AAD)[-2:],
+                     bytes([session.PARKED_CAPABILITIES, session.EXTENDED_CAPABILITIES]))
 
     body = struct.pack(">II", 1, 0)
     command_key = hmac.digest(self.saved.secret, session.COMMAND_KEY + transcript, "sha256")
