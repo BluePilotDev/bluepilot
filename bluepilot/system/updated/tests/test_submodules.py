@@ -1,0 +1,69 @@
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from bluepilot.system.updated import submodules
+
+GIT_ENV = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com", "GIT_COMMITTER_NAME": "t",
+           "GIT_COMMITTER_EMAIL": "t@example.com", "GIT_CONFIG_COUNT": "1",
+           "GIT_CONFIG_KEY_0": "protocol.file.allow", "GIT_CONFIG_VALUE_0": "always"}
+
+
+def git(cwd, *args):
+  return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+
+
+class TestSubmodules(unittest.TestCase):
+  def setUp(self):
+    self.enterContext(patch.dict(os.environ, GIT_ENV))
+    root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+    library = root / "library"
+    library.mkdir()
+    git(library, "init", "-q", "-b", "main")
+    (library / "a.txt").write_text("one")
+    git(library, "add", ".")
+    git(library, "commit", "-qm", "one")
+    self.first = git(library, "rev-parse", "HEAD")
+    (library / "a.txt").write_text("two")
+    git(library, "commit", "-qam", "two")
+    self.second = git(library, "rev-parse", "HEAD")
+    self.base = root / "checkout"
+    self.base.mkdir()
+    git(self.base, "init", "-q", "-b", "main")
+    git(self.base, "submodule", "add", "-q", str(library), "lib")
+    git(self.base, "commit", "-qm", "add lib")
+
+  def test_listing_shows_the_pin_against_the_checked_out_commit(self):
+    git(self.base / "lib", "checkout", "-q", self.first)
+    (self.base / "lib" / "a.txt").write_text("edited")
+    module, = submodules.listing(self.base)["submodules"]
+    self.assertEqual((module["path"], module["pinned"], module["checkedOut"]), ("lib", self.second, self.first))
+    self.assertEqual(module["state"], submodules.DIFFERS)
+    self.assertTrue(module["dirty"])
+    self.assertTrue(module["pinnedPresent"])
+    self.assertTrue(module["url"].endswith("/library"))
+
+  def test_sync_brings_the_submodule_to_its_pin_and_records_the_job(self):
+    git(self.base / "lib", "checkout", "-q", self.first)
+    self.assertEqual(submodules.sync("lib", self.base), 0)
+    module, = submodules.listing(self.base)["submodules"]
+    self.assertEqual(module["state"], submodules.CURRENT)
+    job = submodules.job(self.base)
+    assert job is not None
+    self.assertEqual((job["state"], job["target"], job["error"]), (submodules.DONE, "lib", ""))
+
+  def test_unknown_targets_are_refused(self):
+    with self.assertRaises(ValueError):
+      submodules.start("not-a-submodule", self.base)
+
+  def test_urls_drop_schemes_users_and_credentials(self):
+    self.assertEqual(submodules.display_url("git@github.com:ford-op/repo.git"), "github.com/ford-op/repo")
+    self.assertEqual(submodules.display_url("https://user:token@github.com/a/b.git"), "github.com/a/b")
+    self.assertEqual(submodules.display_url("../repo.git"), "../repo.git")
+
+
+if __name__ == "__main__":
+  unittest.main()

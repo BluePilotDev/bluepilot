@@ -716,9 +716,9 @@ def main() -> None:
       draw_jetson_stats(draw, attempt)
 
     if FAMILY == "tici":
-      draw_tici_software_panel(layout, draw, attempt)
+      draw_tici_software_panel(layout, draw, attempt, lambda name: save_png(PNG_DIR, name) if PNG_DIR else None)
     else:
-      draw_mici_software_panel(layout, draw, attempt)
+      draw_mici_software_panel(layout, draw, attempt, lambda name: save_png(PNG_DIR, name) if PNG_DIR else None)
 
     # #285: the lateral settings with Blendful running (both Lanefull toggles locked off, with the reason), both modes
     def lanefull_locked():
@@ -1406,7 +1406,7 @@ def updater_state(name: str):
       params.remove(k)
 
 
-def draw_tici_software_panel(layout, draw, attempt) -> None:
+def draw_tici_software_panel(layout, draw, attempt, snap=lambda name: None) -> None:
   """BluePilot's Software panel on the 3X in each updater state: the title, the progress, the main button and the
   actions under the history match the status."""
   from unittest import mock
@@ -1465,17 +1465,56 @@ def draw_tici_software_panel(layout, draw, attempt) -> None:
     attempt(f"settings/software panel, {name}", run)
   draw_tici_software_history(layout, draw, attempt)
 
+  from openpilot.bluepilot.system import github_key as gk
+  from openpilot.selfdrive.ui.bp.layouts.settings import utilities_dialog as ud
+  from openpilot.selfdrive.ui.bp.lib import github_key_jobs as kj
+
+  def open_utilities(key: gk.KeyState, case: str = ""):
+    """The Software panel's Utilities button, then the page it opens, drawn with the key in `key`'s state."""
+    with mock.patch.object(kj.github_key_jobs, "state", return_value=key):
+      layout.open_settings(PanelType.SOFTWARE)
+      panel = settings._panels[PanelType.SOFTWARE].instance
+      panel._reader.force()  # the panel reads the key with the updater, once a second
+      draw(layout, 3)
+      name, _, action = next(target for target in panel._targets if target[0] == sb.UTILITIES)
+      label = next(label for n, label, _, _ in panel._actions() if n == name)
+      if label != (tr("Restore SSH Key") if key.needs_restore else tr("Utilities")):
+        raise AssertionError(f"Utilities reads {label!r} with {key}")
+      action()
+      page = gui_app.get_active_widget()
+      if not isinstance(page, ud.UtilitiesDialog):
+        raise AssertionError(f"Utilities opened {type(page).__name__}")
+      draw(page, 2, last_frame=lambda: snap(f"utilities {case}") if case else None)
+      return page
+
   for state in DownloadState:
     def run_utility(state=state):
       with mock.patch.object(comma_utility, "state", state):
-        layout.open_settings(PanelType.SOFTWARE)
-        draw(layout, 3)
-        panel = settings._panels[PanelType.SOFTWARE].instance
-        target = next((target for target in panel._targets if target[0] == sb.COMMA_UTILITY), None)
-        assert (target is not None) == (state is not DownloadState.DOWNLOADING)
-        if target is not None:
-          assert target[2] == comma_utility.start
+        page = open_utilities(gk.KeyState())
+        try:
+          assert (ud.DOWNLOAD in {job for _, job in page._targets}) == (state is not DownloadState.DOWNLOADING)
+        finally:
+          gui_app.pop_widget()
     attempt(f"settings/software comma utility, {state.name}", run_utility)
+
+  keys = {
+    "no key": gk.KeyState(),
+    "key not backed up": gk.KeyState(on_device=True, kept=True),
+    "key only in home": gk.KeyState(on_device=True, backed_up=True, backup_current=True, backup_date="2026-12-11 23:12:00"),
+    "key gone after AGNOS": gk.KeyState(backed_up=True, backup_date="2026-11-22 01:34:10"),
+    "key backed up": gk.KeyState(on_device=True, kept=True, backed_up=True, backup_current=True, backup_date="2026-12-11 23:12:00"),
+  }
+  for case, key in keys.items():
+    def run_key(key=key, case=case):
+      page = open_utilities(key, case)
+      try:
+        jobs = {job for _, job in page._targets}
+        want = {b[0] for b in ud.key_buttons(key, "", True) if b[2]}
+        if not want <= jobs:
+          raise AssertionError(f"{want - jobs} not drawn: {jobs}")
+      finally:
+        gui_app.pop_widget()
+    attempt(f"settings/software utilities, {case}", run_key)
 
   layout.open_settings(PanelType.DEVICE)
 
@@ -1574,10 +1613,12 @@ def draw_tici_software_history(layout, draw, attempt) -> None:
   attempt("settings/software history, empty", empty_history)
 
 
-def draw_mici_software_panel(layout, draw, attempt) -> None:
+def draw_mici_software_panel(layout, draw, attempt, snap=lambda name: None) -> None:
   """BluePilot's Software panel on the comma four: the status card after the version in each updater state, the restart
-  button before uninstall, and the history page it opens."""
+  button before uninstall, and the history page it opens; the utilities page in each download and key state, and
+  install now asking to back the GitHub key up before an AGNOS flash."""
   from openpilot.system.ui.lib.application import gui_app
+  from openpilot.selfdrive.ui.ui_state import ui_state
   from unittest import mock
   from openpilot.selfdrive.ui.bp.lib.comma_utility import DownloadState, comma_utility
   from openpilot.selfdrive.ui.bp.mici.layouts.settings.software_mici import SoftwareLayoutMiciBP, UpdaterHistoryMici
@@ -1624,18 +1665,93 @@ def draw_mici_software_panel(layout, draw, attempt) -> None:
           gui_app.pop_widgets_to(layout, instant=True)
     attempt(f"settings/software mici, {name}", run)
 
-  values = ("Download to /data", "Downloading…", "Saved to /data", "Failed. Tap to retry.")
+  from openpilot.bluepilot.system import github_key as gk
+  from openpilot.selfdrive.ui.bp.lib import github_key_jobs as kj
+  from openpilot.selfdrive.ui.bp.mici.layouts.settings import utilities_mici as um
+  from openpilot.selfdrive.ui.mici.widgets.dialog import BigConfirmationDialog
+  from openpilot.system.ui.lib.application import MousePos
+
+  def open_utilities(key: gk.KeyState, case: str = ""):
+    """The Software panel's utilities button, then the page it pushes, drawn with the key in `key`'s state."""
+    with mock.patch.object(kj.github_key_jobs, "state", return_value=key):
+      panel = SoftwareLayoutMiciBP()
+      button = panel._utility_button
+      panel._update_state()
+      draw(button, 3, rect=rl.Rectangle(0, 0, button.rect.width, button.rect.height))
+      want = "restore ssh key" if key.needs_restore else "ssh key, comma utility"
+      if button.get_value() != want:
+        raise AssertionError(f"utilities reads {button.get_value()!r} with {key}")
+      pushed: list = []
+      gui_app.push_widget = pushed.append  # ty: ignore[invalid-assignment]
+      try:
+        tap = button._click_callback
+        assert tap is not None, "utilities has no tap action"
+        tap()
+      finally:
+        gui_app.push_widget = real_push
+      if len(pushed) != 1 or not isinstance(pushed[0], um.UtilitiesMici):
+        raise AssertionError(f"utilities pushed {pushed}")
+      page = pushed[0]
+      real_push(page)
+      draw(page, 20, last_frame=lambda: snap(f"utilities {case}") if case else None)  # past the push animation
+      return page
+
+  values = ("download to /data", "downloading...", "saved to /data", "failed, tap to retry")
   for state, value in zip(DownloadState, values, strict=True):
     def run_utility(state=state, value=value):
       with mock.patch.object(comma_utility, "state", state):
-        panel = SoftwareLayoutMiciBP()
-        button = panel._utility_button
-        panel._update_state()
-        draw(button, 3, rect=rl.Rectangle(0, 0, button.rect.width, button.rect.height))
-        assert button.get_value() == value
-        assert button.enabled == (state is not DownloadState.DOWNLOADING)
-        assert button._click_callback == comma_utility.start
+        try:
+          button = open_utilities(gk.KeyState())._utility
+          assert button.get_value() == value, button.get_value()
+          assert button.enabled == (state is not DownloadState.DOWNLOADING)
+          assert button._click_callback == comma_utility.start
+        finally:
+          gui_app.pop_widgets_to(layout, instant=True)
     attempt(f"settings/software comma utility, {state.name}", run_utility)
+
+  keys = {  # (state, the second key button's label, which key buttons are enabled)
+    "no key": (gk.KeyState(), "restore key", (False, False, False)),
+    "key not backed up": (gk.KeyState(on_device=True, kept=True), "restore key", (True, False, True)),
+    "key only in home": (gk.KeyState(on_device=True, backed_up=True, backup_current=True), "keep key", (True, True, True)),
+    "key gone after AGNOS": (gk.KeyState(backed_up=True, backup_date="2026-11-22 01:34:10"), "restore key", (False, True, False)),
+    "key backed up": (gk.KeyState(on_device=True, kept=True, backed_up=True, backup_current=True), "restore key",
+                      (True, True, True)),
+  }
+  for case, (key, second, enabled) in keys.items():
+    def run_key(key=key, second=second, enabled=enabled, case=case):
+      try:
+        page = open_utilities(key, case)
+        buttons = (page._backup, page._restore, page._test)
+        if page._restore.text != second:
+          raise AssertionError(f"{page._restore.text!r}, want {second!r}")
+        if tuple(b.enabled for b in buttons) != enabled:
+          raise AssertionError(f"enabled {[b.enabled for b in buttons]}, want {enabled}")
+      finally:
+        gui_app.pop_widgets_to(layout, instant=True)
+    attempt(f"settings/software utilities mici, {case}", run_key)
+
+  def install_guard():
+    panel = SoftwareLayoutMiciBP()
+    install = next(i for i in panel._scroller._items if isinstance(i, um.InstallUpdateButton))
+    if not isinstance(install, um.InstallUpdateButtonBP):
+      raise AssertionError(f"install now is {type(install).__name__}")
+    pushed: list = []
+    gui_app.push_widget = pushed.append  # ty: ignore[invalid-assignment]
+    try:
+      with mock.patch.object(kj, "backup_due", return_value="20.7"), \
+           mock.patch.object(ui_state.params, "put_bool") as put_bool:
+        install._handle_mouse_release(MousePos(0, 0))
+        put_bool.assert_not_called()
+    finally:
+      gui_app.push_widget = real_push
+    if len(pushed) != 1 or not isinstance(pushed[0], BigConfirmationDialog):
+      raise AssertionError(f"install now pushed {pushed}")
+    real_push(pushed[0])
+    try:
+      draw(pushed[0], 20, last_frame=lambda: snap("install guard"))
+    finally:
+      gui_app.pop_widgets_to(layout, instant=True)
+  attempt("settings/software mici, install guard", install_guard)
 
 
 def steering_database_states() -> dict:

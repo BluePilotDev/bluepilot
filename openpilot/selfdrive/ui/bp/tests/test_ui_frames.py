@@ -19,6 +19,7 @@ NO_WINDOW = 77
 UPDATER_STATES = 11
 SOFTWARE_HISTORY = 3  # the 3X Software panel's Refresh, and its full history full and empty (draw_tici_software_history)
 COMMA_UTILITY_STATES = 4
+UTILITIES_KEY_STATES = 5  # the utilities page with the GitHub key in each state, on each device (draw_*_software_panel)
 STEERING_DATABASE_STATES = 12  # the comma 3X Steering Database card's states (ui_frames_child.steering_database_states())
 
 
@@ -73,7 +74,7 @@ class TestUiFrames(unittest.TestCase):
     # One per settings panel, radar overlay size, Lanefull locked, Big Model states, the Software panel states and history,
     # the Steering Database card's states and with the setting off, and the Big Model log view with and without lines.
     self._check("tici", "settings/", 18 + 1 + 1 + 18 + UPDATER_STATES + SOFTWARE_HISTORY + COMMA_UTILITY_STATES +
-                STEERING_DATABASE_STATES + 1 + 2)
+                UTILITIES_KEY_STATES + STEERING_DATABASE_STATES + 1 + 2)
 
   def test_tici_big_model_panel_drawn_in_each_state(self):
     self._check("tici", "settings/big model, ", 18)
@@ -94,7 +95,9 @@ class TestUiFrames(unittest.TestCase):
     # first make and first model pressed (the rest of each list is skipped), and the model's confirmation slider
     # Show Blendful Readout is gone from Visuals (sunnypilot removed the box it hid): one press fewer
     # Report Firmware Status on the Vehicle page adds 2: its press and its confirmation slider
-    self._check("mici", "settings/", 101 + 3 + 5 + 9 + 1 + 7 + 2 + UPDATER_STATES + COMMA_UTILITY_STATES)
+    # the Software panel adds its utilities page in each key state and install now's key backup before AGNOS
+    self._check("mici", "settings/", 101 + 3 + 5 + 9 + 1 + 7 + 2 + UPDATER_STATES + COMMA_UTILITY_STATES +
+                UTILITIES_KEY_STATES + 1)
 
   def test_comma_utility_drawn_in_each_download_state(self):
     for family in ("tici", "mici"):
@@ -103,7 +106,9 @@ class TestUiFrames(unittest.TestCase):
   def test_software_panels_and_home_card(self):
     self._check("tici", "settings/software panel, ", UPDATER_STATES)
     self._check("tici", "settings/software history, ", SOFTWARE_HISTORY)
-    self._check("mici", "settings/software mici, ", 1 + UPDATER_STATES)
+    self._check("tici", "settings/software utilities, ", UTILITIES_KEY_STATES)
+    self._check("mici", "settings/software mici, ", 1 + UPDATER_STATES + 1)
+    self._check("mici", "settings/software utilities mici, ", UTILITIES_KEY_STATES)
     self._check("tici", "home/software", 8 + UPDATER_STATES)
     self._check("tici", "home/cards", 2 + 1)  # paired, unpaired, and a tap on the Software card opening the panel
 
