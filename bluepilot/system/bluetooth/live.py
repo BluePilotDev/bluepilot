@@ -1,0 +1,265 @@
+"""Driving snapshots, and the settings the comma applies while driving, for an already paired phone.
+
+Commands are fixed size: sequence, operation and a 3-byte argument, then a 12-byte tag. A settings write (ops 6 and 8)
+adds the setting's 4-byte signed value. Ops 0-4: ping, snapshot and the live camera. Op 5 starts the settings document
+(companion_settings.Catalog.onroad_document). Op 6 writes one setting after every check a parked write makes, except
+parked, and starts a document of {"rows": [[handle, value, disabled reason], ...]} for every setting that may change
+while driving, or {"error": reason}. Op 8 is the same write after the driver confirmed it: the comma refuses op 6 for a
+setting marked confirm (companion_settings.CONFIRM_KEYS), so an app that does not ask cannot change one. Op 7 reads the
+current document on from an offset; a document is framed as the parked session's are: a 2-byte length, then the JSON.
+"""
+import hmac
+from ipaddress import IPv4Address
+import json
+import math
+import secrets
+import struct
+import time
+
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+from bluepilot.system.bluetooth import bond, pairing, setup
+
+DOMAIN = b"BluePilot Companion live v1"
+CHALLENGE_VERSION = 1
+STALE_MS = 500
+SETTINGS_LIST, SETTINGS_WRITE, SETTINGS_PAGE, SETTINGS_WRITE_CONFIRMED = 5, 6, 7, 8
+SETTINGS_WRITES = (SETTINGS_WRITE, SETTINGS_WRITE_CONFIRMED)
+OPERATIONS = (0, 1, 2, 3, 4, SETTINGS_LIST, SETTINGS_WRITE, SETTINGS_PAGE, SETTINGS_WRITE_CONFIRMED)
+MAX_REPLY = 496  # one Bluetooth reply, less the AES-GCM tag
+DOCUMENT_LIMIT = 60_000  # the 2-byte length in front of a document
+WRITE_INTERVAL = .25
+IDLE_SECONDS = 180
+SERVICES = ["carState", "selfdriveState", "modelV2", "radarState", "carStateBP"]
+DISTANCES = (5, 10, 15, 20, 30, 45, 60, 80)
+
+
+def challenge() -> bytes:
+  return bytes([CHALLENGE_VERSION]) + secrets.token_bytes(16)
+
+
+def _bounded(value, minimum, maximum, scale=1):
+  return round(value * scale) if math.isfinite(value) and minimum <= value <= maximum else None
+
+
+def _lateral_samples(line):
+  # Share a fixed forward grid. Gaps and the end of the observed line stay empty.
+  pairs = list(zip(line.x, line.y, strict=False))
+  values = []
+  cursor = 0
+  for forward in DISTANCES:
+    while cursor + 1 < len(pairs) and (not math.isfinite(pairs[cursor + 1][0]) or pairs[cursor + 1][0] < forward):
+      cursor += 1
+    if cursor + 1 < len(pairs):
+      x0, y0 = pairs[cursor]
+      x1, y1 = pairs[cursor + 1]
+      if x0 <= forward <= x1 and x1 > x0 and math.isfinite(y0) and math.isfinite(y1):
+        values.append(_bounded(y0 + (y1 - y0) * (forward - x0) / (x1 - x0), -100, 100, 100))
+        continue
+    values.append(None)
+  return values
+
+
+def snapshot(sm, now_ms, sequence, metric):
+  """Encode bounded fields with the original publisher's age in milliseconds."""
+  data = {"v": 1, "q": sequence, "t": now_ms, "m": metric}
+
+  def age(service):
+    value = now_ms - sm.logMonoTime[service] // 1_000_000
+    return value if sm.seen[service] and sm.valid[service] and sm.alive[service] and 0 <= value < STALE_MS else None
+
+  if (elapsed := age("carState")) is not None:
+    car = sm["carState"]
+    data["c"] = [elapsed, _bounded(car.vEgo, -30, 120, 100),
+                 _bounded(car.vCruiseCluster, .01, 254.99, 10)]
+  if (elapsed := age("selfdriveState")) is not None:
+    state = sm["selfdriveState"]
+    data["s"] = [elapsed, 2 if state.active else 1 if state.enabled else 0]
+  if (elapsed := age("modelV2")) is not None:
+    model = sm["modelV2"]
+    lanes = [_lateral_samples(model.laneLines[i]) if len(model.laneLines) > i and
+             len(model.laneLineProbs) > i and model.laneLineProbs[i] >= .35 else None for i in (1, 2)]
+    data["r"] = [elapsed, _lateral_samples(model.position), *lanes]
+  if (elapsed := age("radarState")) is not None:
+    lead = sm["radarState"].leadOne
+    # Radar lateral position uses the opposite sign to model space.
+    if lead.present and (distance := _bounded(lead.dRel, 0, 250, 10)) is not None:
+      data["l"] = [elapsed, distance, _bounded(-lead.yRel, -30, 30, 100)]
+  if (elapsed := age("carStateBP")) is not None:
+    battery = sm["carStateBP"].hybridBattery
+    if battery.dataAvailable and (charge := _bounded(battery.socActual, 0, 100)) is not None:
+      data["b"] = [elapsed, charge]
+  encoded = json.dumps(data, separators=(",", ":"), allow_nan=False).encode()
+  if len(encoded) > 496:
+    raise ValueError("Live snapshot exceeds one Bluetooth reply")
+  return encoded
+
+
+class LiveSession:
+  def __init__(self, identity, transcript):
+    self.identity = identity
+    self._key = hmac.digest(identity.secret, DOMAIN + b" command\0" + transcript, "sha256")
+    self._cipher = AESGCM(hmac.digest(identity.secret, DOMAIN + b" response\0" + transcript, "sha256"))
+    self._sequence = 0
+    self._streams = None
+    self._last_sample = -math.inf
+    self._metric = False
+    self._camera_server = None
+    self._camera_hotspot = None
+    self._document = b""
+    self._last_write = -math.inf
+    self.expires = time.monotonic() + IDLE_SECONDS
+
+  def credential_valid(self):
+    return pairing.onroad() and bond.saved() == self.identity
+
+  def _reply(self, body):
+    return self._cipher.encrypt(self._sequence.to_bytes(12, "big"), body, DOMAIN)
+
+  def command(self, request):
+    now = time.monotonic()
+    if now >= self.expires or len(request) not in (20, 24) or not self.credential_valid():
+      raise PermissionError("Live Bluetooth session unavailable")
+    body, tag = request[:-12], request[-12:]
+    sequence, word = struct.unpack(">II", body[:8])
+    operation, argument, data = word >> 24, word & 0xFFFFFF, body[8:]
+    takes_argument = operation in (*SETTINGS_WRITES, SETTINGS_PAGE)
+    if (not hmac.compare_digest(tag, hmac.digest(self._key, body, "sha256")[:12]) or sequence <= self._sequence
+        or operation not in OPERATIONS or (argument and not takes_argument)
+        or len(data) != (4 if operation in SETTINGS_WRITES else 0)):
+      raise PermissionError("Invalid live Bluetooth command")
+
+    result = b""
+    if operation == 1:
+      if now - self._last_sample < .075:
+        raise PermissionError("Live snapshot requested too soon")
+      if self._streams is None:
+        from openpilot.cereal import messaging
+        from openpilot.common.params import Params
+
+        self._streams = messaging.SubMaster(SERVICES, frequency=10)
+        self._metric = Params().get_bool("IsMetric")
+      self._streams.update(0)
+      result = snapshot(self._streams, time.monotonic_ns() // 1_000_000, sequence, self._metric)
+      self._last_sample = now
+    elif operation in (2, 4) and not setup.camera_preview_enabled():
+      result = b'{"error":"Live camera is disabled on this comma."}'
+    elif operation == 2:
+      result = self._start_camera()
+    elif operation == 3:
+      self._stop_camera()
+    elif operation == 4:
+      result = self._poll_camera_hotspot()
+    elif operation == SETTINGS_LIST:
+      result = self._start_document(self._catalog().onroad_document())
+    elif operation == SETTINGS_PAGE:
+      if not 0 < argument < len(self._document):
+        raise PermissionError("Invalid live settings page")
+      result = self._document[argument:argument + MAX_REPLY]
+    elif operation in SETTINGS_WRITES:
+      result = self._write_setting(argument, int.from_bytes(data, "big", signed=True), now,
+                                   confirmed=operation == SETTINGS_WRITE_CONFIRMED)
+    if not self.credential_valid():
+      raise PermissionError("Live Bluetooth session unavailable")
+    self._sequence = sequence
+    self.expires = now + IDLE_SECONDS
+    return self._reply(result)
+
+  def _catalog(self):
+    from openpilot.common.params import Params
+
+    from bluepilot.backend import companion_settings
+
+    return companion_settings.build(Params(), setup.read(setup.MODEL).rstrip("\x00"))
+
+  def _start_document(self, value):
+    body = json.dumps(value, separators=(",", ":"), allow_nan=False).encode()
+    if len(body) > DOCUMENT_LIMIT:
+      raise ValueError("Live settings exceed the transfer limit")
+    self._document = body
+    return len(body).to_bytes(2, "big") + body[:MAX_REPLY - 2]
+
+  def _write_setting(self, handle, wire, now, confirmed=False):
+    """The first page of the new state of every setting that may change while driving, or of {"error": reason}."""
+    from openpilot.common.params import Params
+
+    from bluepilot.backend import companion_settings
+
+    if now - self._last_write < WRITE_INTERVAL:
+      raise PermissionError("Settings changed too quickly")
+    self._last_write = now
+    params = Params()
+    model = setup.read(setup.MODEL).rstrip("\x00")
+    try:
+      with pairing.pairing_lock():
+        if not self.credential_valid():
+          raise PermissionError("Live Bluetooth session unavailable")
+        companion_settings.write(params, model, handle, wire, confirmed=confirmed)
+    except (PermissionError, ValueError) as error:
+      if not self.credential_valid():
+        raise
+      return self._start_document({"error": str(error)})
+    return self._start_document({"rows": companion_settings.build(params, model).onroad_state()})
+
+  def release_idle_streams(self):
+    if self._streams is not None and time.monotonic() - self._last_sample > 1:
+      self._streams = None
+    if self._camera_server is not None and self._camera_server.camera.expired:
+      self._stop_camera()
+
+  def _camera_authorized(self):
+    return time.monotonic() < self.expires and self.credential_valid() and setup.camera_preview_enabled()
+
+  def _start_camera(self):
+    from bluepilot.backend.network.utils import get_wifi_ip
+    from bluepilot.system.bluetooth.camera import CameraGrant, OFFER_SECONDS
+    from bluepilot.system.bluetooth.hotspot import WIFI_LEASE
+    from bluepilot.system.bluetooth.media import MediaServer
+
+    self._stop_camera()
+    if WIFI_LEASE.locked() or (self._camera_hotspot is not None and not self._camera_hotspot.finished):
+      return b'{"error":"The comma is restoring its Wi-Fi connection.","code":"wifi_restoring"}'
+    try:
+      address = IPv4Address(get_wifi_ip() or "0.0.0.0")
+      if not address.is_private or address.is_loopback or address.is_unspecified or address.is_link_local:
+        raise OSError("No local Wi-Fi")
+      grant = CameraGrant(self._camera_authorized)
+      self._camera_server = MediaServer((str(address), 0), self._camera_authorized, OFFER_SECONDS, camera=grant)
+    except (OSError, ValueError, RuntimeError):
+      return b'{"error":"The comma has no shared Wi-Fi connection.","code":"wifi_unavailable"}'
+    return json.dumps({"address": self._camera_server.origin, "key": grant.key.hex()}, separators=(",", ":")).encode()
+
+  def _stop_camera(self):
+    if self._camera_hotspot is not None:
+      self._camera_hotspot.cancel()
+    if self._camera_server is not None:
+      self._camera_server.close()
+      self._camera_server = None
+
+  def _poll_camera_hotspot(self):
+    from bluepilot.system.bluetooth.hotspot import HotspotWorker
+
+    previous = self._camera_hotspot
+    if previous is not None and previous.cancelled and not previous.finished:
+      return b'{"pending":true}'
+    if previous is None or previous.cancelled:
+      if self._camera_server is not None:
+        self._camera_server.close()
+        self._camera_server = None
+      self._camera_hotspot = HotspotWorker(self._camera_authorized, camera=True)
+    return json.dumps(self._camera_hotspot.result, separators=(",", ":")).encode()
+
+  def close(self):
+    self._streams = None
+    self._stop_camera()
+
+
+def reconnect(identity, offered, request):
+  if len(request) != 20 or len(offered) != 17 or offered[0] != CHALLENGE_VERSION or not pairing.onroad():
+    raise PermissionError("Invalid live Bluetooth proof")
+  transcript = offered + request[:8]
+  expected = hmac.digest(identity.secret, DOMAIN + b" reconnect\0" + transcript, "sha256")[:12]
+  if not hmac.compare_digest(expected, request[8:]) or bond.saved() != identity:
+    raise PermissionError("Invalid live Bluetooth proof")
+  connection = LiveSession(identity, transcript)
+  return connection, connection._reply(bytes([CHALLENGE_VERSION]))

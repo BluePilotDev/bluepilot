@@ -27,6 +27,16 @@ SUBMODULE_STATES = 3  # the 3X Submodules page: all current, one out of sync, a 
 MICI_REPAIR_STATES = 7  # the comma four's repairs in each state (draw_mici_repairs)
 MICI_RESET_PHASES = 7 + 1  # the comma four's reset page in each phase, and its slider starting the reset
 MICI_SUBMODULE_STATES = 3  # the comma four's submodules page: all current, two out of sync, a sync running
+# the Companion page's Bluetooth states, on each device (ui_frames_child.draw_companion_bluetooth): setup.status(), whether
+# Bluetooth is on, and whether this AGNOS has the radio
+COMPANION_BLUETOOTH_STATES = {
+  "off": ("Off", False, True),
+  "starting": ("Starting Bluetooth", True, True),
+  "on": ("Bluetooth is on", True, True),
+  "no AGNOS radio": ("Bluetooth needs sunnypilot AGNOS", False, False),
+  "radio did not come up": ("Bluetooth radio did not come up", True, True),
+  "companion did not start": ("Could not start Companion Bluetooth pairing", True, True),
+}
 STEERING_DATABASE_STATES = 12  # the comma 3X Steering Database card's states (ui_frames_child.steering_database_states())
 
 
@@ -105,9 +115,11 @@ class TestUiFrames(unittest.TestCase):
     # Report Firmware Status on the Vehicle page adds 2: its press and its confirmation slider
     # the BlueCruise Emulation page adds 4: its press, the page and presses on its four rows, less the two cluster rows
     # that moved there from the Vehicle page
+    # the Companion entry adds 7 (its press, the page and presses on its five rows) and replaces the BP Portal's 3 (the
+    # web routes server toggle, the QR code button and its dialog): 4 more
     # the Software panel adds its utilities page in each key state and install now's key backup before AGNOS, and its
     # repairs, reset page and submodules page in each state
-    self._check("mici", "settings/", 101 + 3 + 4 + JETSON_STATS_STATES + 1 + 7 + 2 + 4 + UPDATER_STATES +
+    self._check("mici", "settings/", 101 + 3 + 4 + JETSON_STATS_STATES + 1 + 7 + 2 + 4 + 4 + UPDATER_STATES +
                 COMMA_UTILITY_STATES + UTILITIES_KEY_STATES + 1 + MICI_REPAIR_STATES + MICI_RESET_PHASES +
                 MICI_SUBMODULE_STATES)
 
@@ -129,6 +141,10 @@ class TestUiFrames(unittest.TestCase):
     self._check("mici", "settings/software submodules mici, ", MICI_SUBMODULE_STATES)
     self._check("tici", "home/software", 8 + UPDATER_STATES)
     self._check("tici", "home/cards", 2 + 1)  # paired, unpaired, and a tap on the Software card opening the panel
+
+  def test_companion_bluetooth_drawn_in_each_state(self):
+    for family in ("tici", "mici"):
+      self._check(family, "companion/bluetooth, ", len(COMPANION_BLUETOOTH_STATES))
 
   def test_jetson_stats_drawn_in_each_state(self):
     for family in ("tici", "mici"):

@@ -87,11 +87,22 @@ class MiciMainLayout(Scroller):
 
     gui_app.add_nav_stack_tick(self._handle_transitions)
     gui_app.push_widget(self)
+    # BluePilot: receive parked Companion terminal approval requests anywhere in the UI.
+    if is_bluepilot():
+      from openpilot.selfdrive.ui.bp.widgets.companion_terminal import register_terminal_prompt
+      register_terminal_prompt()
+    # End BluePilot
 
     # Start onboarding if terms or training not completed, make sure to push after self
-    self._onboarding_window = OnboardingWindow(lambda: gui_app.pop_widgets_to(self))
+    # BluePilot: the Companion page once, after the walkthrough's exit animation or now if it already finished
+    from openpilot.selfdrive.ui.bp.widgets.companion_intro import push_companion_intro_mici
+    companion_intro = push_companion_intro_mici if is_bluepilot() else None
+    self._onboarding_window = OnboardingWindow(lambda: gui_app.pop_widgets_to(self, companion_intro))
     if not self._onboarding_window.completed:
       gui_app.push_widget(self._onboarding_window)
+    elif companion_intro is not None:
+      companion_intro()
+    # End BluePilot
 
     # initialize correct onroad layout
     self._on_body_changed()

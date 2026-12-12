@@ -30,7 +30,7 @@ if is_bluepilot():
   from openpilot.selfdrive.ui.bp.lib.bp_icon import BP_ICON
   from openpilot.selfdrive.ui.bp.layouts.settings.bluepilot import BluePilotLayout
   from openpilot.selfdrive.ui.bp.layouts.settings.software_bp import SoftwareLayoutBP
-  from openpilot.selfdrive.ui.bp.layouts.settings.bp_web_panel import BPWebPanel
+  from openpilot.selfdrive.ui.bp.layouts.settings.companion_panel import CompanionPanel
   # BluePilot: external GPU settings
   from openpilot.selfdrive.ui.bp.layouts.settings.big_model import BigModelLayout
   # End BluePilot
@@ -66,7 +66,7 @@ PanelType = IntEnum(
     "NAVIGATION",
     "TRIPS",
     "VEHICLE",
-  ] + (["BLUEPILOT", "BP_PORTAL", "BIG_MODEL"] if is_bluepilot() else []),  # BluePilot: settings panels
+  ] + (["BLUEPILOT", "COMPANION", "BIG_MODEL"] if is_bluepilot() else []),  # BluePilot: settings panels
   start=0,
 )
 OP.PanelType = PanelType  # type: ignore[assignment] # ty: ignore[invalid-assignment]
@@ -142,19 +142,19 @@ class SettingsLayoutSP(OP.SettingsLayout):
       PanelType.VEHICLE: PanelInfo(tr_noop("Vehicle"), VehicleLayout(), icon="../../sunnypilot/selfdrive/assets/offroad/icon_vehicle.png"),
       PanelType.FIREHOSE: PanelInfo(tr_noop("Firehose"), FirehoseLayout(), icon="../../sunnypilot/selfdrive/assets/offroad/icon_firehose.png"),
       PanelType.DEVELOPER: PanelInfo(tr_noop("Developer"), DeveloperLayoutSP(), icon="icons/shell.png"),
-      # BluePilot: Big Model (JetLink, chestnut), settings and portal panels
+      # BluePilot: Big Model (JetLink, chestnut), settings and phone Companion panels
       **(({PanelType.BIG_MODEL: PanelInfo(tr_noop("Big Model"), BigModelLayout(),
                                           icon="../../../bluepilot/assets/offroad/icon_big_model.png"),
            PanelType.BLUEPILOT: PanelInfo(tr_noop("BluePilot"), BluePilotLayout(), icon=BP_ICON),
-           PanelType.BP_PORTAL: PanelInfo(tr_noop("BP Portal"), BPWebPanel(), icon="icons/network.png")}) if is_bluepilot() else {}),
+           PanelType.COMPANION: PanelInfo(tr_noop("Companion"), CompanionPanel(), icon="icons/network.png")}) if is_bluepilot() else {}),
     }
-    # BluePilot: the sidebar order is this dict's. Big Model sits below Models, BluePilot above Visuals, BP Portal above
+    # BluePilot: the sidebar order is this dict's. Big Model sits below Models, BluePilot above Visuals, Companion above
     # Firehose. A panel not listed keeps its place, after the listed ones.
     if is_bluepilot():
       order = [PanelType.DEVICE, PanelType.NETWORK, PanelType.SUNNYLINK, PanelType.TOGGLES, PanelType.SOFTWARE,
                PanelType.MODELS, PanelType.BIG_MODEL, PanelType.STEERING, PanelType.CRUISE, PanelType.BLUEPILOT,
                PanelType.VISUALS, PanelType.DISPLAY, PanelType.OSM, PanelType.TRIPS, PanelType.VEHICLE,
-               PanelType.BP_PORTAL, PanelType.FIREHOSE, PanelType.DEVELOPER]
+               PanelType.COMPANION, PanelType.FIREHOSE, PanelType.DEVELOPER]
       rank = {panel: i for i, panel in enumerate(order)}
       self._panels = dict(sorted(self._panels.items(), key=lambda item: rank.get(item[0], len(order))))
     # BluePilot: the Big Model panel's SELECT opens the Models panel's big-model picker

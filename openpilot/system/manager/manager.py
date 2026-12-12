@@ -166,6 +166,13 @@ def manager_thread() -> None:
     started_prev = started
     ignition_prev = ignition
 
+    # BluePilot: the paired Companion can restart one process while offroad; ensure_running below starts it again
+    from openpilot.common.bluepilot import is_bluepilot
+    if is_bluepilot():
+      from openpilot.bluepilot.system.manager.companion_restart import handle_request
+      handle_request(params, managed_processes, started)
+    # End BluePilot
+
     ensure_running(managed_processes.values(), started, params=params, CP=sm['carParams'], not_run=ignore)
 
     running = ' '.join("{}{}\u001b[0m".format("\u001b[32m" if p.proc.is_alive() else "\u001b[31m", p.name)

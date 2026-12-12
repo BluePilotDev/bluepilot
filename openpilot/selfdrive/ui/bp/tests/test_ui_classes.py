@@ -2,8 +2,10 @@
 import ast
 import importlib
 import inspect
+import tempfile
 import textwrap
 import unittest
+from pathlib import Path
 from unittest import mock
 
 import raylib_nb as rl
@@ -146,13 +148,18 @@ class TestComma4SettingsPages(OpenpilotTestCase):
   (step controls through their -/+ handlers). Drawing isn't covered."""
 
   def test_every_page_opens_and_every_item_presses(self):
+    from openpilot.bluepilot.system.bluetooth import setup as bluetooth_setup
     pushed: list = []
+    # the Companion page's switches write their flags here instead of /data
+    flags = Path(self.enterContext(tempfile.TemporaryDirectory()))
     patches = (mock.patch.object(gui_app, "font", return_value=rl.Font()),
                mock.patch.object(gui_app, "texture", side_effect=sized_texture),
                mock.patch.object(gui_app, "push_widget", side_effect=pushed.append),
                mock.patch.object(gui_app, "pop_widget"),
                mock.patch("raylib_nb.get_time", return_value=0.0),
-               mock.patch("subprocess.run"), mock.patch("subprocess.Popen"), mock.patch("os.system"))
+               mock.patch("subprocess.run"), mock.patch("subprocess.Popen"), mock.patch("os.system"),
+               mock.patch.multiple(bluetooth_setup, STATE=flags, ENABLED=flags / "enabled", LIVE_PREVIEW=flags / "live-preview",
+                                   CAMERA_PREVIEW=flags / "camera-preview", ERROR=flags / "error"))
     for patch in patches:
       patch.start()
       self.addCleanup(patch.stop)

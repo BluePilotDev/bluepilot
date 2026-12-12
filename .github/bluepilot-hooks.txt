@@ -40,12 +40,12 @@ openpilot/selfdrive/selfdrived/selfdrived.py                                    
 openpilot/selfdrive/test/process_replay/test_processes.py                              # a replay difference fails the step, not only an error
 openpilot/selfdrive/ui/layouts/main.py                                                 # BluePilot sidebar (debug, network, BluePilot settings buttons), home, onroad view, debug panel; Driving Models card opens Models
 openpilot/selfdrive/ui/layouts/settings/toggles.py                                     # five driving personalities, closest first (#572)
-openpilot/selfdrive/ui/mici/layouts/main.py                                            # BluePilot home and onroad view; Driving Models page right of home while a big model is in play (comma four); update alert backs up the GitHub SSH key before AGNOS
+openpilot/selfdrive/ui/mici/layouts/main.py                                            # BluePilot home and onroad view; Driving Models page right of home while a big model is in play (comma four); Companion intro and terminal approval prompt; update alert backs up the GitHub SSH key before AGNOS
 openpilot/selfdrive/ui/mici/layouts/settings/device/prime.py                           # pairing on the selected connect backend
 openpilot/selfdrive/ui/mici/layouts/settings/driving.py                                # five driving personalities, closest first (#572)
 openpilot/selfdrive/ui/mici/onroad/long_indicator.py                                   # three arcs for five personalities (#572)
 openpilot/selfdrive/ui/mici/widgets/button.py                                          # a saved option this build doesn't offer shows the default, not a UI crash (#565); goes when upstream has the fix
-openpilot/selfdrive/ui/sunnypilot/layouts/settings/settings.py                         # BluePilot, Big Model and portal settings panels
+openpilot/selfdrive/ui/sunnypilot/layouts/settings/settings.py                         # BluePilot, Big Model and Companion settings panels
 openpilot/selfdrive/ui/sunnypilot/layouts/settings/vehicle/__init__.py                 # BluePilot platform selector
 openpilot/selfdrive/ui/sunnypilot/mici/layouts/settings.py                             # BluePilot settings button; Models panel shared with the Driving Models page, BluePilot's with Camera Offset (comma four)
 openpilot/selfdrive/ui/sunnypilot/model_info.py                                        # JetLink's default big model in the pickers
@@ -80,9 +80,10 @@ openpilot/system/athena/athenad.py                                              
 openpilot/system/athena/registration.py                                                # dongle ID per connect backend
 openpilot/system/hardware/fan_controller.py                                            # fan setpoint 77C
 openpilot/system/hardware/hardwared.py                                                 # JetLink's host powers off before the comma does
-openpilot/system/manager/manager.py                                                    # crash reporting
+openpilot/system/loggerd/deleter.py                                                    # apply Companion recording priority and coordinate recording mutations
+openpilot/system/manager/manager.py                                                    # crash reporting; Companion process restart
 openpilot/system/manager/process.py                                                    # crash reporting
-openpilot/system/manager/process_config.py                                             # BluePilot soundd, portal, route preprocessor and map-ahead publisher, VIN rules downloader
+openpilot/system/manager/process_config.py                                             # BluePilot soundd, Companion Bluetooth and drive place names, map-ahead publisher, VIN rules downloader
 openpilot/system/qcomgpsd/qcomgpsd.py                                                  # all GNSS constellations, diag-port fault recovery, car GPS fallback
 openpilot/system/tombstoned.py                                                         # crash reporting
 openpilot/system/ubloxd/ubloxd.py                                                      # car GPS fallback
