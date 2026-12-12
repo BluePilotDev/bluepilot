@@ -16,6 +16,8 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from bluepilot.system import recording_retention
 from bluepilot.system.bluetooth import bond, session
+# Loaded before any test patches media.MediaServer: a module first imported under that patch keeps the mock.
+from bluepilot.system.bluetooth import hotspot
 from openpilot.system.loggerd import deleter
 
 
@@ -462,8 +464,6 @@ class TestBluetoothSession(unittest.TestCase):
       lease.return_value.close.assert_called_once()
 
   def test_hotspot_video_grant_carries_the_active_network_proof(self):
-    from bluepilot.system.bluetooth import hotspot
-
     identity = bond.Bond(uuid4(), self.secret)
     connection = session.Session(self.secret, self.nonce, self.params, trusted=identity)
     self.addCleanup(connection.close)
@@ -862,7 +862,7 @@ class TestBluetoothSession(unittest.TestCase):
     self.assertTrue(session.EXTENDED_CAPABILITIES & session.SCREEN_CAPABILITY)
 
   def test_parked_cameras_need_the_camera_opt_in_and_shared_wifi(self):
-    from bluepilot.system.bluetooth import camera, hotspot, parked_cameras
+    from bluepilot.system.bluetooth import camera, parked_cameras
 
     with (patch.object(self.connection, "_media_authorized", return_value=True),
           patch.object(session.setup, "camera_preview_enabled", return_value=False) as opted_in,

@@ -11,6 +11,8 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from openpilot.cereal import messaging
 
 from bluepilot.system.bluetooth import bond, live, pairing, session
+# Loaded before any test patches media.MediaServer: a module first imported under that patch keeps the mock.
+from bluepilot.system.bluetooth import hotspot  # noqa: F401
 
 
 class TestLiveTelemetry(unittest.TestCase):
