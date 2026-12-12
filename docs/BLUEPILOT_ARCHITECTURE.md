@@ -38,7 +38,7 @@ arrive here as git submodules under `opendbc_repo/`.
 | Ford steering (lateral control and its safety code) | [BluePilotDev/bluepilot-lateral](https://github.com/BluePilotDev/bluepilot-lateral) |
 | Ford car code (CAN messages, speed control, cluster, hybrid data) | [ford-op/opendbc](https://github.com/ford-op/opendbc), branch `bp-full` |
 | sunnypilot plus Ford steering only, no BluePilot UI | [ford-op/bp-sunnypilot](https://github.com/ford-op/bp-sunnypilot) |
-| Everything else: UI, Companion app, settings, sounds, crash reporting | this repo, branch `bp-dev` |
+| Everything else: UI, the Companion's device side, settings, sounds, crash reporting | this repo, branch `bp-dev` |
 
 [How code reaches each branch](CONTRIBUTING.md#how-code-reaches-each-branch) shows how upstream changes move through
 these repos and which sync job moves each one.
@@ -49,7 +49,7 @@ these repos and which sync job moves each one.
 |---|---|
 | `openpilot/selfdrive/ui/bp/` | The driving-screen and settings UI. `onroad/`, `layouts/`, `widgets/` are the comma 3X; `mici/` is the comma four; `lib/` is shared (theme packs, sounds, icon styles). |
 | `bluepilot/ui/` | The comma 3X home screen, sidebar and the onroad debug panels. |
-| `bluepilot/mobile/`, `bluepilot/system/bluetooth/`, `bluepilot/backend/` | The Companion: the phone app, its Bluetooth service on the device, and the drive, media and settings code that service uses. |
+| `bluepilot/system/bluetooth/`, `bluepilot/backend/` | The Companion's device side: its Bluetooth service and the drive, media and settings code that service uses. The phone app isn't in this repository. |
 | `bluepilot/selfdrive/` | BluePilot logic that runs inside openpilot's processes: the extra log messages, the cluster set speed, blinker pause. |
 | `bluepilot/system/` | Crash reporting (`sentry.py`, to glitchtip.bluepilot.dev), the updater wrapper, recording cleanup and Wi-Fi helpers. |
 | `bluepilot/backend_switch.py` | Where the device sends drives: comma connect, Konik, or nowhere (offline). |
@@ -133,8 +133,7 @@ Diagnostics device actions do.
 The BluePilot Companion is a phone app for drives, video, logs, live view and settings. It pairs with the comma once,
 by scanning a one-time code, and then connects over Bluetooth.
 
-- **App:** `bluepilot/mobile/`, React and TypeScript in a Capacitor shell for iOS and Android. Its
-  [README](../bluepilot/mobile/README.md) covers the build and the parked test checklist.
+- **App:** the iOS and Android app isn't in this repository; this one holds what runs on the comma.
 - **Device service:** `bluepilot/system/bluetooth/`, run by the `bp_bluetooth` process. It handles pairing, the
   authenticated Bluetooth link and the device operations, and it runs while parked; while driving it runs only for
   the live view, when a phone is paired and the live view is on. Video and other large files go over a separate
@@ -160,7 +159,6 @@ by scanning a one-time code, and then connects over Bluetooth.
 | A BluePilot setting | `params_keys.h`, then the settings files named under "Settings" above, for both devices |
 | The comma 3X home screen or sidebar | `bluepilot/ui/layouts/home_bp.py`, `bluepilot/ui/widgets/sidebar.py` |
 | Which class draws a part of the screen | the two `layouts/main.py` files |
-| A Companion screen | `bluepilot/mobile/src/` |
 | A Companion device operation | `bluepilot/system/bluetooth/`, then `bluepilot/backend/` |
 | A new log field | `openpilot/cereal/custom.capnp`, `bluepilot/selfdrive/car/bp_card_publisher.py` |
 | A new process | `openpilot/system/manager/process_config.py` (BluePilot block at the end) |

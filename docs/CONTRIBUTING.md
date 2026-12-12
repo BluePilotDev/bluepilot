@@ -36,8 +36,8 @@ To run a branch on a comma device, push it to your fork and install it from
 ## Requirements by type of change
 
 - [Coding standards and tests](CODING_STANDARDS.md) cover code placement, upstream hooks, checks, and local validation.
-- [Architecture](BLUEPILOT_ARCHITECTURE.md) maps the UI, the Companion app, and other components. For Companion work,
-  also read the [app guide](../bluepilot/mobile/README.md) and [backend guide](../bluepilot/backend/README.md).
+- [Architecture](BLUEPILOT_ARCHITECTURE.md) maps the UI, the Companion's device side, and other components. For
+  Companion work, also read the [backend guide](../bluepilot/backend/README.md).
 - [Safety](SAFETY.md#driving-changes-in-bluepilot) covers driving changes and the evidence reviewers need.
 - [Release operations](RELEASING.md) cover the changelog, version files, release branches, and tags.
 - [AI policy](AI_POLICY.md) covers which tools can contribute, disclosure, and AI-assisted review. AI agents also
@@ -54,7 +54,7 @@ The public BluePilot project spans five repositories. Route changes to the repos
 | Ford car code: longitudinal, cruise buttons, cluster and HUD messages, car state, fingerprints, Ford panda safety | [ford-op/opendbc](https://github.com/ford-op/opendbc), folder `opendbc/sunnypilot/car/ford/bluepilot/` | `bp-full` |
 | Panda firmware outside the safety code: the board code in `panda/`, such as how the panda decides ignition | [BluePilotDev/bluepilot-panda](https://github.com/BluePilotDev/bluepilot-panda) | `bp-panda` |
 | CI workflow files shared with the sunnypilot + BluePilot-lateral build (`tests.yaml`, `bp-tests.yml`, `install-smoke.yml`) | [ford-op/bp-sunnypilot](https://github.com/ford-op/bp-sunnypilot) | `bp-sunnypilot` |
-| Everything else: the BluePilot UI, the Companion app, settings, BluePilot processes, the openpilot side of a Ford feature | this repo | `bp-dev` |
+| Everything else: the BluePilot UI, the Companion's device side, settings, BluePilot processes, the openpilot side of a Ford feature | this repo | `bp-dev` |
 
 How the pieces arrive here: `opendbc_repo` is a submodule pointing at one commit of ford-op/opendbc `bp-full` (the
 pin), which carries the library as its own nested submodule (`opendbc/bluepilot_lateral`, on the library's `release`

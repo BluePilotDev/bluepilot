@@ -6,7 +6,6 @@ where new code goes.
 
 | Folder | What it holds |
 |---|---|
-| `mobile/` | The BluePilot Companion phone app (iOS and Android, Capacitor). [Build and test](mobile/README.md). |
 | `system/bluetooth/` | The Companion service on the comma (`bp_bluetooth`): pairing, the authenticated Bluetooth link, settings, diagnostics, live view and the Wi-Fi media session. |
 | `backend/` | Recorded drives, clip downloads and exports, settings and drive place names for the Companion. [Backend guide](backend/README.md). |
 | `system/` | Other device-side processes and helpers: crash reporting (`sentry.py`), the updater wrapper (`updated/`), recording cleanup and retention, the car's GPS fallback, Jetson stats, Wi-Fi helpers. |

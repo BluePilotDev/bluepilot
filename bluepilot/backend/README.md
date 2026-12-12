@@ -1,6 +1,6 @@
 # BluePilot Companion backend
 
-Device-side code for the [BluePilot Companion](../mobile/README.md) phone app: recorded drives, clip downloads and
+Device-side code for the BluePilot Companion phone app: recorded drives, clip downloads and
 exports, settings, and drive place names. Most of it runs inside the Bluetooth service (`bp_bluetooth`,
 [`bluepilot/system/bluetooth/`](../system/bluetooth/)), which handles pairing, the authenticated Bluetooth link and
 the Wi-Fi media session. This package has no server of its own.
