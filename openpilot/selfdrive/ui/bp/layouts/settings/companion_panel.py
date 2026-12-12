@@ -65,8 +65,8 @@ class CompanionPanel(Widget):
     self._live = toggle_item(tr("Live view while driving"),
                              tr("Keeps Bluetooth on while driving for the phone's live view. Read-only; change it while parked."),
                              initial_state=setup.live_preview_enabled(), callback=self._toggle_live)
-    self._camera = toggle_item(tr("Road camera in live view"),
-                               tr("Adds the road camera to the phone's live view while driving, over Wi-Fi."),
+    self._camera = toggle_item(tr("Cameras in live view"),
+                               tr("Adds the cameras to the phone's live view while driving, over Wi-Fi."),
                                initial_state=setup.camera_preview_enabled(), callback=self._toggle_camera)
     self._scroller = self._child(Scroller([self._bluetooth, self._pair_phone, self._forget_phone, self._live, self._camera],
                                           spacing=0, line_separator=True))

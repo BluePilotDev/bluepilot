@@ -58,7 +58,9 @@ MAPS_CAPABILITY = 1
 REPAIRS_CAPABILITY = 2  # the Software panel's repairs (repairs.py, commands 89 to 92)
 SCREEN_CAPABILITY = 4  # the screen mirror: SCREEN_GRANT here, live.SCREEN_START while driving
 PARKED_CAMERAS_CAPABILITY = 8  # CAMERA_START and CAMERA_STOP
-EXTENDED_CAPABILITIES = MAPS_CAPABILITY | REPAIRS_CAPABILITY | SCREEN_CAPABILITY | PARKED_CAMERAS_CAPABILITY
+LIVE_CAMERAS_CAPABILITY = 16  # live.py's camera ops take a camera: road, wide road or cabin while driving
+EXTENDED_CAPABILITIES = (MAPS_CAPABILITY | REPAIRS_CAPABILITY | SCREEN_CAPABILITY | PARKED_CAMERAS_CAPABILITY |
+                         LIVE_CAMERAS_CAPABILITY)
 PARKED_CAPABILITIES = (HOTSPOT_POLL_CAPABILITY | STORAGE_CAPABILITY | ROUTE_REFRESH_CAPABILITY | DIAGNOSTICS_CAPABILITY |
                        SUBMODULES_CAPABILITY | PHONE_NAME_CAPABILITY)
 SETTINGS = ("onroadBorder", "rainbowLines", "steeringWheelAnimation")
@@ -713,7 +715,8 @@ class Session:
     return {"address": origin, "proofKey": proof_key.hex(), **self._screen.credentials()}
 
   def _cameras_authorized(self):
-    return self._media_authorized() and setup.camera_preview_enabled()
+    # The paired phone may already download every recording parked, cabin video included; watching needs no more.
+    return self._media_authorized()
 
   def _start_parked_camera(self, name):
     from bluepilot.backend.network.utils import get_wifi_ip
@@ -724,8 +727,6 @@ class Session:
 
     if not self._media_authorized():
       raise PermissionError("Pair before watching the cameras")
-    if not setup.camera_preview_enabled():
-      return {"error": "Live camera is disabled on this comma.", "code": "camera_disabled"}
     self._stop_parked_cameras(name, release=False)
     self.close_expired_networks()
     if self._hotspot is not None and not self._hotspot.finished and self._hotspot.origin:

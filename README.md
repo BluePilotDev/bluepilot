@@ -454,7 +454,7 @@ Pairs the BluePilot Companion phone app, which connects over Bluetooth while the
 | Pair phone | button | Shows a one-time code to scan in the app. |
 | Paired phone | button: Forget | Forgets the paired phone; the app has to pair again. |
 | Live view while driving | toggle, off | Keeps Bluetooth on while driving so the paired phone's Live view can show speed, the road and alerts. Read-only. Change it while parked. |
-| Road camera in live view | toggle, off | Adds the road camera to the phone's Live view while driving, over Wi-Fi. Needs Live view while driving. |
+| Cameras in live view | toggle, off | Adds the road, wide and cabin cameras to the phone's Live view while driving, over Wi-Fi. Needs Live view while driving. Parked, a paired phone can watch the cameras without it. |
 
 When the build carries the app's App Store link, the panel also shows its QR code (on the C3X, only until a phone is paired).
 

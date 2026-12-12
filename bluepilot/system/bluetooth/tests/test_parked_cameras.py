@@ -39,6 +39,14 @@ class TestParkedCameras(unittest.TestCase):
     parked_cameras.stop(self.path)
     self.assertFalse(self.watching(later))
 
+  def test_driving_asks_do_not_count_toward_the_parked_limit(self):
+    start = 1_000 * SECOND
+    now = start
+    while now - start <= parked_cameras.MAX_SECONDS * SECOND + 60 * SECOND:
+      now += 5 * SECOND
+      self.assertTrue(parked_cameras.request(self.path, now_ns=now, limited=False))
+    self.assertTrue(self.watching(now + SECOND))
+
   def test_a_link_in_place_of_the_request_is_replaced_not_followed(self):
     target = Path(self.path).with_name("target")
     target.write_text("keep")
@@ -47,12 +55,13 @@ class TestParkedCameras(unittest.TestCase):
     self.assertEqual(target.read_text(), "keep")
     self.assertFalse(os.path.islink(self.path))
 
-  def test_the_manager_runs_the_cameras_parked_only(self):
+  def test_the_manager_runs_the_cameras_while_a_phone_watches_parked_or_driving(self):
     with patch.object(parked_cameras, "watching", return_value=True):
       self.assertTrue(parked_cameras.wanted(False, None, None))
-      self.assertFalse(parked_cameras.wanted(True, None, None))
+      self.assertTrue(parked_cameras.wanted(True, None, None))
     with patch.object(parked_cameras, "watching", return_value=False):
       self.assertFalse(parked_cameras.wanted(False, None, None))
+      self.assertFalse(parked_cameras.wanted(True, None, None))
 
   def test_the_manager_hook_reaches_camerad_and_the_stream_encoder(self):
     # The manager imports this module by its openpilot.bluepilot name.

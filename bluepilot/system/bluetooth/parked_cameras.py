@@ -1,10 +1,12 @@
-"""The comma's cameras for a paired phone while parked.
+"""The comma's cameras for a paired phone, parked or driving.
 
-Parked, the manager runs neither the cameras nor their encoders. While a phone watches, the Companion service keeps
-REQUEST fresh, and wanted() (a process_config hook) keeps camerad and the livestream encoder (stream_encoderd: road,
-wide road and cabin, H.264 at 1152x720 on the comma 3X) running. They stop within ACTIVE_SECONDS once the phone stops,
-when the car starts, or after MAX_SECONDS of one continuous watch: cameras running while parked draw on the car's
-battery. Only a REQUEST written by root, as the Companion service runs, counts.
+Parked, the manager runs neither the cameras nor their encoders; driving, it runs the cameras but not the livestream
+encoder (stream_encoderd: road, wide road and cabin, H.264 at 1152x720 on the comma 3X). While a phone watches, the
+Companion service keeps REQUEST fresh, and wanted() (a process_config hook) keeps camerad and that encoder running, as
+upstream's own live stream (IsLiveStreaming) does while driving. They stop within ACTIVE_SECONDS once the phone stops.
+Parked, one continuous watch also stops after MAX_SECONDS: cameras running while parked draw on the car's battery. The
+driving session asks with limited=False, which the time limit does not count. Only a REQUEST written by root, as the
+Companion service runs, counts.
 
 Upstream's own parked stream (IsLiveStreaming) is left alone: webrtcd clears it 30 seconds after starting unless its own
 viewer connected, which would stop the cameras under a Companion viewer.
@@ -32,13 +34,13 @@ def _read(path):
     os.close(fd)
 
 
-def request(path=None, now_ns=None):
-  """Keep the cameras running for ACTIVE_SECONDS more. Returns False once this watch has run MAX_SECONDS."""
+def request(path=None, now_ns=None, limited=True):
+  """Keep the cameras running for ACTIVE_SECONDS more. Returns False once a limited watch has run MAX_SECONDS."""
   path = path or REQUEST
   now = time.monotonic_ns() if now_ns is None else now_ns
   try:
     _owner, (latest, first) = _read(path)
-    if now - latest > ACTIVE_SECONDS * 1e9:
+    if now - latest > ACTIVE_SECONDS * 1e9 or not limited:
       first = now
   except (OSError, struct.error):
     first = now
@@ -75,5 +77,5 @@ def watching(path=None, root_uid=0, now_ns=None):
 
 
 def wanted(started, params, CP):
-  """process_config: camerad and stream_encoderd while parked and a phone watches."""
-  return not started and watching()
+  """process_config: camerad and stream_encoderd while a phone watches, parked or driving."""
+  return watching()
