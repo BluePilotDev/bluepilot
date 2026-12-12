@@ -7,7 +7,6 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.ui.bp.mici.widgets.button_bp import (
   BigButtonBP, BigParamControlBP, BigMultiParamToggleBP,
 )
-from openpilot.selfdrive.ui.bp.mici.widgets.web_server_qr_dialog import WebServerQRDialog
 from openpilot.selfdrive.ui.bp.mici.widgets.preferred_network_select import PreferredNetworkSelectMici
 from openpilot.selfdrive.ui.bp.mici.widgets.connect_backend_select import ConnectBackendSelectMici
 from bluepilot.backend_switch import BACKEND_LABELS, BACKENDS
@@ -26,6 +25,7 @@ from openpilot.selfdrive.ui.bp.mici.layouts.settings.longitudinal_mici import Lo
 from openpilot.selfdrive.ui.bp.mici.layouts.settings.lateral_mici import LateralLayoutMici
 from openpilot.selfdrive.ui.bp.lib.bp_icon import bp_icon
 from openpilot.selfdrive.ui.bp.mici.layouts.settings.jetlink_mici import JetlinkLayoutMici
+from openpilot.selfdrive.ui.bp.widgets.companion_setup import open_companion_setup
 
 
 class BluePilotBigButton(BigButtonBP):
@@ -50,15 +50,12 @@ class BluePilotLayoutMici(NavScroller):
     self._wifi_manager.add_callbacks(networks_updated=self._on_network_updated)
 
     # System inline items
-    self.enable_web_routes = BigParamControlBP("web routes server", "EnableWebRoutesServer")
     self.preferred_network_btn = BigButtonBP(
       tr("pref. wifi net"), "", bp_icon("preferred_wifi"), icon_size=80,
     )
     self.preferred_network_btn.set_click_callback(self._select_preferred_network)
-    self.show_web_routes_qr = BigButtonBP(
-      "QR code", "", bp_icon("qr"), icon_size=80,
-    )
-    self.show_web_routes_qr.set_click_callback(self._show_qr_dialog)
+    companion = BigButtonBP(tr("companion"), "", bp_icon("qr"), icon_size=80)
+    companion.set_click_callback(open_companion_setup)
     self.clear_model_cache = BigButtonBP(
       "clear crashed model", "", bp_icon("clear_model"), icon_size=80,
     )
@@ -125,8 +122,7 @@ class BluePilotLayoutMici(NavScroller):
     jetlink_btn.set_click_callback(lambda: gui_app.push_widget(jetlink_panel))
 
     self._scroller.add_widgets([
-      self.enable_web_routes,
-      self.show_web_routes_qr,
+      companion,
       self.preferred_network_btn,
       vehicle_btn,
       bluecruise_btn,
@@ -143,7 +139,6 @@ class BluePilotLayoutMici(NavScroller):
     ])
 
     self._refresh_toggles = (
-      ("EnableWebRoutesServer", self.enable_web_routes),
       ("BPUIDebugLog", self.ui_debug_log),
     )
 
@@ -318,20 +313,9 @@ class BluePilotLayoutMici(NavScroller):
     )
     gui_app.push_widget(dialog)
 
-  def _show_qr_dialog(self):
-    if not self._params.get_bool("EnableWebRoutesServer"):
-      return
-    try:
-      qr_dialog = WebServerQRDialog(back_callback=gui_app.pop_widget)
-      gui_app.push_widget(qr_dialog)
-    except Exception as e:
-      cloudlog.warning(f"Failed to show QR dialog: {e}")
-
   # --- State sync ---
 
   def _update_buttons(self):
-    server_enabled = ui_state.params.get_bool("EnableWebRoutesServer")
-    self.show_web_routes_qr.set_enabled(server_enabled)
     self.preferred_network_btn.set_enabled(len(self._saved_networks) > 0)
     self.preferred_network_btn.set_value(self._get_preferred_network_display())
 

@@ -1,0 +1,1052 @@
+"""Authenticated, parked Companion commands over the pairing characteristic."""
+from base64 import b64encode
+from concurrent.futures import CancelledError, Future, ThreadPoolExecutor
+from dataclasses import dataclass
+import hmac
+from ipaddress import ip_address
+import json
+from pathlib import Path
+import secrets
+import struct
+from threading import Event
+import time
+from typing import TYPE_CHECKING
+
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+from bluepilot.system.bluetooth import bond, diagnostic_tools, pairing, setup, terminal
+
+if TYPE_CHECKING:
+  from bluepilot.backend.recording_removal import RemovalReview, RemovalResult
+
+SESSION_REQUEST = b"BluePilot Companion v2 session\0"
+RECONNECT_REQUEST = b"BluePilot Companion v2 reconnect\0"
+COMMAND_KEY = b"BluePilot Companion v2 command\0"
+RESPONSE_KEY = b"BluePilot Companion v2 response\0"
+RESPONSE_AAD = b"BluePilot Companion v2"
+ROUTE_QUERY_KEY = b"BluePilot Companion v2 route query\0"
+ROUTE_QUERY_AAD = b"BluePilot Companion v2 route query"
+MAX_ROUTE_QUERY = 2048
+IDLE_SECONDS = 180
+# Queue an export of the comma's own onroad screen over the selected range (rendered from the full log).
+ONROAD_EXPORT = 73
+# The checkout's submodules (a document), and a sync of one (its 1-based place) or all (0) to the pinned commits.
+SUBMODULES = 74
+SUBMODULE_SYNC = 75
+# The phone's name (UTF-8, in the command's data), shown on the comma's Companion panel.
+PHONE_NAME = 76
+MAPS, MAPS_SELECT, MAPS_REQUEST = 96, 97, 98
+MAX_PAYLOAD = 496
+DOCUMENT_LIMIT = 65_535
+MEDIA_LEASE_SECONDS = 120
+HOTSPOT_POLL_CAPABILITY = 1
+STORAGE_CAPABILITY = 2
+ROUTE_REFRESH_CAPABILITY = 4
+TERMINAL_CAPABILITY = 8
+TERMINAL_PTY_CAPABILITY = 16
+DIAGNOSTICS_CAPABILITY = 32
+SUBMODULES_CAPABILITY = 64
+PHONE_NAME_CAPABILITY = 128
+# The first capability byte is full; this second one is read only by apps that know it.
+MAPS_CAPABILITY = 1
+EXTENDED_CAPABILITIES = MAPS_CAPABILITY
+PARKED_CAPABILITIES = (HOTSPOT_POLL_CAPABILITY | STORAGE_CAPABILITY | ROUTE_REFRESH_CAPABILITY | DIAGNOSTICS_CAPABILITY |
+                       SUBMODULES_CAPABILITY | PHONE_NAME_CAPABILITY)
+SETTINGS = ("onroadBorder", "rainbowLines", "steeringWheelAnimation")
+EXTRA_SETTINGS = (*SETTINGS, "seasonalTheme", "laneChangeAnimation")
+# Catalog revision 2 (companion_settings.REVISION): 17 reads the panel index (argument 0) or one panel (its number),
+# 61 the values, 60 arms one write. A write names the 24-bit handle in its argument and carries the 4-byte value.
+SETTINGS_READS = (17, 61)
+SETTINGS_WRITE = 73
+SETTINGS_RESTORE = 74
+SETTINGS_COLOR = 75
+SETTINGS_TEXT = 76
+SETTINGS_WRITES = (SETTINGS_WRITE, SETTINGS_RESTORE, SETTINGS_COLOR, SETTINGS_TEXT)
+FRAGMENT_OPERATIONS = (48, 49, 70, 76, MAPS_SELECT, *SETTINGS_WRITES)
+CAMERAS = ("lq", "front", "wide", "driver")
+SPAN_CAMERAS = {34: "lq", 37: "front", 38: "wide", 39: "driver"}
+MODEL_COMMANDS = (22, 23, 24, 25)
+ACCELERATOR_OVERVIEW = 52
+TIMELINE_WORKER = ThreadPoolExecutor(max_workers=1, thread_name_prefix="companion-timeline")
+STORAGE_WORKER = ThreadPoolExecutor(max_workers=1, thread_name_prefix="companion-route-storage")
+REMOVAL_REVIEW_SECONDS = 60
+
+
+@dataclass
+class _PendingRemoval:
+  token: int
+  review: "RemovalReview"
+  expires: float
+  cancelled: Event | None = None
+  future: "Future[RemovalResult] | None" = None
+
+
+def _index_route_page(clips, cancelled):
+  from bluepilot.backend.companion import clip_timing
+
+  page = []
+  for number, (path, cameras) in clips:
+    if cancelled.is_set() or not pairing.parked():
+      raise PermissionError("Park and keep the recording open to index its timeline")
+    page.append({"number": number, **clip_timing(path, cameras)})
+  return page
+
+
+def _review_route_storage(route, expected, opened_external_volume, cancelled):
+  from bluepilot.backend.companion import external_recording_root
+  from bluepilot.backend.config import ROUTES_DIR
+  from bluepilot.backend.recording_storage import review_storage
+
+  def check():
+    if cancelled.is_set() or not pairing.parked():
+      raise PermissionError("Park and keep the recording open to check storage")
+
+  return review_storage(ROUTES_DIR, external_recording_root(), route, expected, check, opened_external_volume=opened_external_volume)
+
+
+def authenticate(grant, request):
+  if len(request) != 20:
+    raise PermissionError("Invalid session proof")
+  nonce, tag = request[:8], request[8:]
+  expected = hmac.digest(grant.secret, SESSION_REQUEST + nonce, "sha256")[:12]
+  if not hmac.compare_digest(expected, tag):
+    raise PermissionError("Invalid session proof")
+  from bluepilot.system.bluetooth.service_params import ServiceParams
+
+  with pairing.pairing_lock():
+    if pairing.active_grant() != grant:
+      raise PermissionError("Pairing code is no longer available")
+    connection = Session(grant.secret, nonce, ServiceParams(), enrollment=grant.service)
+    reply = connection.hello()
+    pairing.PAIRING.unlink()
+    return connection, reply
+
+
+def is_session_proof(grant, request):
+  if len(request) != 20:
+    return False
+  nonce, tag = request[:8], request[8:]
+  expected = hmac.digest(grant.secret, SESSION_REQUEST + nonce, "sha256")[:12]
+  return hmac.compare_digest(expected, tag)
+
+
+def reconnect(value, challenge, request):
+  if len(request) != 20 or not pairing.parked():
+    raise PermissionError("Invalid reconnect proof")
+  nonce, tag = request[:8], request[8:]
+  transcript = challenge + nonce
+  expected = hmac.digest(value.secret, RECONNECT_REQUEST + transcript, "sha256")[:12]
+  if not hmac.compare_digest(expected, tag) or bond.saved() != value:
+    raise PermissionError("Invalid reconnect proof")
+  from bluepilot.system.bluetooth.service_params import ServiceParams
+
+  connection = Session(value.secret, transcript, ServiceParams(), trusted=value)
+  return connection, connection.hello()
+
+
+class Session:
+  def __init__(self, secret, nonce, params, enrollment=None, trusted=None):
+    self._params = params
+    self._command_key = hmac.digest(secret, COMMAND_KEY + nonce, "sha256")
+    self._cipher = AESGCM(hmac.digest(secret, RESPONSE_KEY + nonce, "sha256"))
+    self._route_cipher = AESGCM(hmac.digest(secret, ROUTE_QUERY_KEY + nonce, "sha256"))
+    self._sequence = 0
+    self._routes = None
+    self._route_search = None
+    self._route_request = None
+    self._trim_start = None
+    self._span_start = None
+    self._export_id = None
+    self._export_receipts: dict[int, tuple[int, float]] = {}
+    self._next_export_receipt = 1
+    self._settings_values: dict[int, tuple] = {}
+    self._settings_revision = 0
+    self._settings_guard_sequence = None
+    self._settings_catalog = None
+    self._models = None
+    self._accelerator = None
+    self._hotspot = None
+    self._lan_media = None
+    self._terminal = None
+    self._diagnostics = None
+    self._model_refresh: dict[str, float] = {}
+    self._active_clips = {}
+    self._active_route = None
+    self._opened_external_volume = None
+    self._timeline_job = None
+    self._route_storage_job = None
+    self._removal_review_job: tuple[Event, Future[RemovalReview]] | None = None
+    self._pending_removal: _PendingRemoval | None = None
+    self._next_removal_token = 1
+    self._document = b""
+    self._enrollment = enrollment
+    self._trusted = trusted
+    self._revoked = False
+    self.expires = time.monotonic() + IDLE_SECONDS
+
+  def settings(self):
+    from bluepilot.backend.companion import display_settings
+
+    values = display_settings(self._params, True)["values"]
+    return bytes([sum(int(values[key]) << index for index, key in enumerate(SETTINGS))])
+
+  def hello(self):
+    capabilities = PARKED_CAPABILITIES | (TERMINAL_CAPABILITY | TERMINAL_PTY_CAPABILITY if terminal.available() else 0)
+    return self.reply(self.settings() + bytes([capabilities, EXTENDED_CAPABILITIES]))
+
+  def _display_preferences(self, update=None):
+    from bluepilot.backend.companion import display_settings, set_display_setting
+
+    supported = EXTRA_SETTINGS if setup.read(setup.MODEL).rstrip("\x00") == "comma tizi" else EXTRA_SETTINGS[:-1]
+    if update is not None:
+      index, value = divmod(update, 2)
+      if index >= len(supported) or not self._params.get_bool("IsOffroad"):
+        raise PermissionError("Setting unavailable on this device")
+      if not pairing.parked():
+        raise PermissionError("Park the comma before editing display settings")
+      set_display_setting(self._params, supported[index], bool(value))
+    current = display_settings(self._params, True, supported)["values"]
+    mask = (1 << len(supported)) - 1
+    values = sum(int(current[key]) << index for index, key in enumerate(supported))
+    return bytes([mask, values])
+
+  def credential_valid(self):
+    return self._trusted is None or self._revoked or bond.saved() == self._trusted
+
+  def reply(self, data):
+    if len(data) > MAX_PAYLOAD:
+      raise ValueError("Response is too large for Bluetooth")
+    return self._cipher.encrypt(self._sequence.to_bytes(12, "big"), data, RESPONSE_AAD)
+
+  def _route_page(self, offset):
+    from bluepilot.backend.companion import external_recording_root, recording_index
+    from bluepilot.backend.config import ROUTES_DIR
+
+    if self._routes is None or offset == 0:
+      self._routes = recording_index(ROUTES_DIR, external=external_recording_root())
+    page = []
+    end = offset
+    response = b'{"routes":[],"nextOffset":null,"thumbnails":true,"search":true}'
+    for row in self._routes[offset:offset + 4]:
+      candidate = [*page, {**row, "cameras": sorted(row["cameras"])}]
+      next_offset = end + 1 if end + 1 < len(self._routes) else None
+      encoded = json.dumps({"routes": candidate, "nextOffset": next_offset, "thumbnails": True, "search": True}, separators=(",", ":")).encode()
+      if len(encoded) > MAX_PAYLOAD:
+        if not page:
+          raise ValueError("Route entry is too large for Bluetooth")
+        break
+      page, response = candidate, encoded
+      end += 1
+    return response
+
+  def _search_route_page(self, sequence, operation, argument, fragment):
+    from cryptography.exceptions import InvalidTag
+
+    from bluepilot.backend.companion import external_recording_root, recording_index
+    from bluepilot.backend.companion_catalog import RouteSearch
+    from bluepilot.backend.config import ROUTES_DIR
+
+    if self._trusted is None:
+      raise PermissionError("Pair before searching recordings")
+    if operation == 48:
+      self._route_request = None
+      if not 16 < argument <= MAX_ROUTE_QUERY:
+        raise ValueError("Invalid route search size")
+      self._route_request = sequence, argument, bytearray()
+    if self._route_request is None:
+      raise ValueError("Start a route search before continuing")
+    initial, size, sealed = self._route_request
+    remaining = size - len(sealed)
+    if operation == 49:
+      if fragment and argument:
+        self._route_request = None
+        raise ValueError("Invalid route search fragment")
+      if not fragment:
+        fragment = argument.to_bytes(3, "big")[:remaining]
+    if len(fragment) > remaining:
+      self._route_request = None
+      raise ValueError("Invalid route search fragment")
+    sealed.extend(fragment)
+    if len(sealed) < size:
+      return b""
+    self._route_request = None
+    try:
+      query = json.loads(self._route_cipher.decrypt(initial.to_bytes(12, "big"), bytes(sealed), ROUTE_QUERY_AAD))
+    except InvalidTag as error:
+      raise ValueError("Invalid route search authentication") from error
+    if self._route_search is None:
+      self._route_search = RouteSearch(self._routes if self._routes is not None else recording_index(ROUTES_DIR, external=external_recording_root()))
+    matches, offset = self._route_search.matches(query)
+
+    def encode(rows, next_offset):
+      return json.dumps({"routes": rows, "nextOffset": next_offset, "total": len(matches), "thumbnails": True},
+                        separators=(",", ":")).encode()
+
+    rows = []
+    response = encode(rows, None)
+    for index in matches[offset:offset + 4]:
+      candidate = [*rows, self._route_search.row(index)]
+      end = offset + len(candidate)
+      encoded = encode(candidate, end if end < len(matches) else None)
+      if len(encoded) > MAX_PAYLOAD:
+        if not rows:
+          raise ValueError("Route entry is too large for Bluetooth")
+        break
+      rows, response = candidate, encoded
+    return response
+
+  def _route_name(self, index):
+    from bluepilot.backend.companion_catalog import SEARCH_HANDLE_BASE
+
+    if self._route_search is not None and index >= SEARCH_HANDLE_BASE:
+      return self._route_search.name(index)
+    if self._routes is None or index >= len(self._routes):
+      raise ValueError("Route is not in the Bluetooth catalog")
+    return self._routes[index]["baseName"]
+
+  def _refresh_route_search(self):
+    from bluepilot.backend.companion import external_recording_root, recording_index
+    from bluepilot.backend.companion_catalog import RouteSearch
+    from bluepilot.backend.config import ROUTES_DIR
+
+    if self._trusted is None:
+      raise PermissionError("Pair before refreshing recordings")
+    routes = recording_index(ROUTES_DIR, external=external_recording_root())
+    if self._route_search is None:
+      self._route_search = RouteSearch(routes)
+    else:
+      self._route_search.refresh(routes)
+    # The earlier numeric list indexes still refer to the previous op 4 page.
+    return b""
+
+  def _start_document(self, value, *, limit=DOCUMENT_LIMIT):
+    self._document = b""
+    body = json.dumps(value, separators=(",", ":"), allow_nan=False).encode()
+    if len(body) > limit:
+      raise ValueError("Bluetooth document exceeds the transfer limit")
+    self._document = body
+    return len(body).to_bytes(2, "big") + body[:MAX_PAYLOAD - 2]
+
+  def _route_index(self, index):
+    from bluepilot.backend.companion import cached_route_summary, external_recording_root, full_log, route_clips
+    from bluepilot.backend.companion_download import full_resolution_available
+    from bluepilot.backend.config import FFMPEG_BINARY, FFPROBE_BINARY, ROUTES_DIR
+    from bluepilot.backend.recording_storage import volume_identity
+    from bluepilot.system.recording_retention import is_prioritized
+
+    self._trim_start = None
+    self._span_start = None
+    self._export_id = None
+    self._cancel_route_timing()
+    self._cancel_route_storage()
+    self._cancel_route_removal()
+    self._active_clips = {}
+    self._active_route = None
+    self._opened_external_volume = None
+    name = self._route_name(index)
+    external = external_recording_root()
+    external_volume = volume_identity(external)
+    clips = route_clips(ROUTES_DIR, name, external=external)
+    if not clips:
+      raise ValueError("Recording is no longer available")
+    metric = self._params.get_bool("IsMetric")
+    supports_clips = bool(FFMPEG_BINARY and FFPROBE_BINARY)
+    camera_tracks = CAMERAS if supports_clips and full_resolution_available() else ["lq"] if supports_clips else []
+    result = self._start_document({
+      "route": name,
+      "clips": [{"number": number, "cameras": cameras, **(
+        {"drivingOverlay": True} if supports_clips and "lq" in cameras and full_log(path) else {}
+      )} for number, (path, cameras) in clips.items()],
+      "metric": metric,
+      "timeline": True,
+      "activityTimeline": True,
+      "routeMetrics": True,
+      **({"logExport": True, "storageReview": True, "removalReview": True, "clipThumbnails": True} if self._trusted is not None else {}),
+      "clipSpans": supports_clips,
+      "exportJobs": supports_clips,
+      "exportCameras": camera_tracks,
+      "previewCameras": camera_tracks,
+      **({"keepLonger": is_prioritized(name)} if self._trusted is not None else {}),
+      "details": cached_route_summary(name, clips, metric),
+    })
+    self._active_clips = clips
+    self._active_route = name
+    self._opened_external_volume = external_volume
+    return result
+
+  def _route_timing(self, offset):
+    if not self._active_clips or offset >= len(self._active_clips):
+      raise ValueError("Open a recording before reading its timeline")
+    job = self._timeline_job
+    if job is None or job[0] != offset:
+      self._cancel_route_timing()
+      cancelled = Event()
+      requested = list(self._active_clips)[offset:offset + 6]
+      clips = list(self._resolve_active_clips(requested).items())
+      job = self._timeline_job = offset, cancelled, TIMELINE_WORKER.submit(_index_route_page, clips, cancelled)
+    _, _, future = job
+    if not future.done():
+      return self._start_document({"route": self._active_route, "clips": [], "nextOffset": offset, "pending": True})
+    try:
+      page = future.result()
+    except CancelledError as error:
+      raise PermissionError("Recording timeline was closed") from error
+    except (OSError, ValueError, RuntimeError):
+      self._cancel_route_timing()
+      raise
+    end = offset + 6
+    return self._start_document({"route": self._active_route, "clips": page, "nextOffset": end if end < len(self._active_clips) else None})
+
+  def _cancel_route_timing(self):
+    if self._timeline_job is not None:
+      _, cancelled, future = self._timeline_job
+      cancelled.set()
+      future.cancel()
+      self._timeline_job = None
+
+  def _resolve_active_clips(self, numbers):
+    from bluepilot.backend.companion import external_recording_root, recording_directory
+    from bluepilot.backend.config import ROUTES_DIR
+
+    external = external_recording_root()
+    clips = {}
+    for number in numbers:
+      if number in self._active_clips:
+        source, cameras = self._active_clips[number]
+        if (path := recording_directory(ROUTES_DIR, source.name, external=external)) is not None:
+          clips[number] = path, cameras
+    return clips
+
+  def _clip(self, selector):
+    from bluepilot.backend.companion import clip_telemetry
+
+    number, camera = selector >> 2, CAMERAS[selector & 3]
+    if number not in self._active_clips:
+      raise ValueError("Clip is not in the selected route")
+    if (clip := self._resolve_active_clips([number]).get(number)) is None:
+      raise ValueError("Clip is no longer available")
+    return self._start_document(clip_telemetry(clip[0], camera))
+
+  def _route_thumbnail(self, index):
+    from bluepilot.backend.companion import external_recording_root, route_thumbnail
+    from bluepilot.backend.config import ROUTES_DIR
+
+    if self._trusted is None:
+      raise PermissionError("Pair before requesting thumbnails")
+    route = self._route_name(index)
+    image = route_thumbnail(ROUTES_DIR, route, external=external_recording_root())
+    return self._start_document({"route": route, "jpeg": b64encode(image).decode("ascii") if image else None})
+
+  def _clip_thumbnail(self, number):
+    from bluepilot.backend.companion import clip_thumbnail
+
+    if not self._media_authorized():
+      raise PermissionError("Park and pair before requesting clip thumbnails")
+    clip = self._resolve_active_clips([number]).get(number)
+    if clip is None:
+      raise ValueError("Clip is no longer available")
+    image = clip_thumbnail(clip[0])
+    return self._start_document({"route": self._active_route, "clip": number, "jpeg": b64encode(image).decode("ascii") if image else None})
+
+  def _route_log(self, number, kind=None):
+    from bluepilot.backend.companion_download import LOG_NAMES, grant_clip, route_log
+
+    if not self._media_authorized():
+      raise PermissionError("Park and pair before exporting logs")
+    clip = self._resolve_active_clips([number]).get(number)
+    if clip is None or self._active_route is None:
+      raise ValueError("Clip is no longer available")
+    directory, _ = clip
+    if kind is None:
+      files = {name: log.metadata() for name in LOG_NAMES if (log := route_log(directory, name)) is not None}
+      return self._start_document({"route": self._active_route, "clip": number, "files": files})
+    log = route_log(directory, kind)
+    if log is None:
+      raise ValueError("Recording log unavailable")
+    origin, proof_key = self._download_peer()
+    if origin is None or proof_key is None:
+      return self._start_document({"address": None})
+    grant = grant_clip(directory, self._trusted, log)
+    return self._start_document({"address": origin, "proofKey": proof_key.hex(), "route": self._active_route, "clip": number, **grant})
+
+  def _set_recording_retention(self, index, keep):
+    from bluepilot.system.recording_retention import prioritize
+
+    route = self._route_name(index)
+    with pairing.pairing_lock():
+      if not self._media_authorized() or not self._params.get_bool("IsOffroad"):
+        raise PermissionError("Park and pair before changing recording priority")
+      if route != self._active_route or not self._resolve_active_clips(self._active_clips):
+        raise ValueError("Reopen this recording before changing its priority")
+      return json.dumps({"route": route, "keepLonger": prioritize(route, keep)}, separators=(",", ":")).encode()
+
+  def _route_storage(self, index):
+    if not self._media_authorized() or not self._params.get_bool("IsOffroad"):
+      raise PermissionError("Park and pair before checking recording storage")
+    route = self._route_name(index)
+    if route != self._active_route or not self._active_clips:
+      raise ValueError("Reopen this recording before checking its storage")
+    if self._route_storage_job is None:
+      cancelled = Event()
+      future = STORAGE_WORKER.submit(_review_route_storage, route, set(self._active_clips), self._opened_external_volume, cancelled)
+      self._route_storage_job = cancelled, future
+    _, future = self._route_storage_job
+    if not future.done():
+      return self._start_document({"route": route, "pending": True})
+    self._route_storage_job = None
+    return self._start_document(future.result())
+
+  def _cancel_route_storage(self):
+    if self._route_storage_job is not None:
+      cancelled, future = self._route_storage_job
+      cancelled.set()
+      future.cancel()
+      self._route_storage_job = None
+
+  def _check_removal(self, cancelled=None):
+    if (cancelled is not None and cancelled.is_set()) or not self._media_authorized() or not self._params.get_bool("IsOffroad"):
+      raise PermissionError("Park and pair before removing a recording")
+
+  def _prepare_removal(self, index):
+    from bluepilot.backend.companion import external_recording_root
+    from bluepilot.backend.config import ROUTES_DIR
+    from bluepilot.backend.recording_removal import prepare_removal
+
+    self._check_removal()
+    route = self._route_name(index)
+    if route != self._active_route or not self._active_clips:
+      raise ValueError("Reopen this recording before reviewing removal")
+    if self._pending_removal is not None and self._pending_removal.future is not None and not self._pending_removal.future.done():
+      return self._start_document({"route": route, "error": "Recording removal is already in progress."})
+    if self._removal_review_job is None:
+      self._pending_removal = None
+      cancelled = Event()
+      future = STORAGE_WORKER.submit(prepare_removal, ROUTES_DIR, external_recording_root(), route, set(self._active_clips),
+                                     lambda: self._check_removal(cancelled), opened_external_volume=self._opened_external_volume)
+      self._removal_review_job = cancelled, future
+    _, future = self._removal_review_job
+    if not future.done():
+      return self._start_document({"route": route, "pending": True})
+    self._removal_review_job = None
+    try:
+      review = future.result()
+    except BlockingIOError:
+      return self._start_document({"route": route, "error": "Recording storage is busy. Try again."})
+    except ValueError as error:
+      return self._start_document({"route": route, "error": str(error)})
+    except OSError:
+      return self._start_document({"route": route, "error": "Could not verify recording storage. Reopen the drive and try again."})
+    if self._next_removal_token >= 1 << 24:
+      raise ValueError("Reconnect before reviewing another recording")
+    token = self._next_removal_token
+    self._next_removal_token += 1
+    self._pending_removal = _PendingRemoval(token, review, time.monotonic() + REMOVAL_REVIEW_SECONDS)
+    copies = [copy for volume in review.volumes for copy in volume.copies]
+    return self._start_document({"route": route, "token": token, "segments": len({copy.number for copy in copies}),
+                                 "copies": len(copies), "bytes": sum(copy.bytes for copy in copies), "expiresIn": REMOVAL_REVIEW_SECONDS})
+
+  def _confirm_removal(self, token):
+    from bluepilot.backend.companion import external_recording_root
+    from bluepilot.backend.config import ROUTES_DIR
+    from bluepilot.backend.recording_removal import remove_reviewed_recording
+
+    self._check_removal()
+    pending = self._pending_removal
+    if pending is None or pending.token != token or pending.review.route != self._active_route:
+      raise ValueError("Review the current recording before confirming removal")
+    route = pending.review.route
+    if pending.future is None:
+      if time.monotonic() >= pending.expires:
+        self._pending_removal = None
+        return self._start_document({"route": route, "error": "The removal review expired. Review the drive again."})
+      self._cancel_route_timing()
+      self._cancel_route_storage()
+      pending.cancelled = cancelled = Event()
+      pending.future = STORAGE_WORKER.submit(remove_reviewed_recording, ROUTES_DIR, external_recording_root, pending.review,
+                                             lambda: self._check_removal(cancelled))
+    if not pending.future.done():
+      return self._start_document({"route": route, "pending": True})
+    try:
+      result = pending.future.result()
+    except BlockingIOError:
+      return self._start_document({"route": route, "error": "Recording storage is busy. Review the drive and try again."})
+    except ValueError as error:
+      return self._start_document({"route": route, "error": str(error)})
+    except OSError:
+      return self._start_document({"route": route, "error": "Could not remove the reviewed recording. Reopen the drive and check its storage."})
+    return self._start_document({"route": route, "removed": result.removed, "reviewed": result.reviewed})
+
+  def _cancel_route_removal(self):
+    if self._removal_review_job is not None:
+      cancelled, future = self._removal_review_job
+      cancelled.set()
+      future.cancel()
+      self._removal_review_job = None
+    if self._pending_removal is not None:
+      pending, self._pending_removal = self._pending_removal, None
+      if pending.cancelled is not None:
+        pending.cancelled.set()
+      if pending.future is not None:
+        pending.future.cancel()
+
+  def close(self):
+    self.close_terminal()
+    if self._diagnostics is not None:
+      self._diagnostics.close()
+    self._cancel_route_timing()
+    self._cancel_route_storage()
+    self._cancel_route_removal()
+    self._stop_hotspot(wait=True)
+    self._close_lan_media()
+
+  def maintain_terminal(self):
+    if self._terminal is not None:
+      self._terminal.maintain()
+
+  def terminal_active(self):
+    return self._terminal is not None and self._terminal.state in (terminal.WAITING, terminal.RUNNING)
+
+  def close_terminal(self):
+    if self._terminal is not None:
+      self._terminal.close()
+      self._terminal = None
+
+  def _stop_hotspot(self, wait=False):
+    if self._hotspot is None:
+      return True
+    self._hotspot.cancel()
+    if wait:
+      self._hotspot.wait_for_stop(8)
+    if self._hotspot.finished:
+      self._hotspot = None
+      return True
+    return False
+
+  def _close_lan_media(self):
+    if self._lan_media is not None:
+      self._lan_media.close()
+      self._lan_media = None
+
+  def network_expired(self):
+    return self._lan_media is not None and self._lan_media.origin is None
+
+  def close_expired_networks(self):
+    if self.network_expired():
+      self._close_lan_media()
+
+  def _media_authorized(self):
+    return (self._trusted is not None and not self._revoked and pairing.parked()
+            and time.monotonic() < self.expires and self.credential_valid())
+
+  def _start_hotspot(self, polling=False):
+    from bluepilot.system.bluetooth.hotspot import HotspotWorker
+
+    if not self._media_authorized():
+      raise PermissionError("Pair before starting the hotspot")
+    self.close_expired_networks()
+    previous = self._hotspot
+    if previous is not None:
+      if previous.cancelled and not previous.finished:
+        return b'{"pending":true}' if polling else b'{"error":"The comma is restoring its Wi-Fi connection."}'
+      if previous.finished and (previous.cancelled or previous.activated):
+        self._hotspot = None
+    if self._hotspot is None:
+      self._close_lan_media()
+      self._hotspot = HotspotWorker(self._media_authorized, params=self._params)
+    return json.dumps(self._hotspot.result if polling else self._hotspot.wait_for_start(20)).encode()
+
+  def _download_peer(self):
+    from bluepilot.backend.network.utils import get_wifi_ip
+    from bluepilot.system.bluetooth.hotspot import WIFI_LEASE
+    from bluepilot.system.bluetooth.media import MediaServer
+
+    self.close_expired_networks()
+    if self._hotspot is not None and not self._hotspot.finished:
+      origin = self._hotspot.origin
+      return origin, self._hotspot.proof_key if origin else None
+    if WIFI_LEASE.locked():
+      return None, None
+    address = get_wifi_ip()
+    if address and not ip_address(address).is_private:
+      address = None
+    if self._lan_media is not None and self._lan_media.server_address[0] != address:
+      self._close_lan_media()
+    if not address:
+      return None, None
+    if self._lan_media is None:
+      try:
+        self._lan_media = MediaServer((address, 0), self._media_authorized, MEDIA_LEASE_SECONDS, secrets.token_bytes(32))
+      except (OSError, RuntimeError):
+        return None, None
+    else:
+      self._lan_media.renew(MEDIA_LEASE_SECONDS)
+    return self._lan_media.origin, self._lan_media.proof_key
+
+  def _download(self, number, bounds=None, overlay_units=None):
+    from bluepilot.backend.companion_download import CameraPreview, ClipSpan, full_resolution_available, grant_clip
+
+    camera = bounds.camera if isinstance(bounds, (ClipSpan, CameraPreview)) else "lq"
+    clip = self._resolve_active_clips([number]).get(number) if self._media_authorized() else None
+    if clip is None or camera not in clip[1]:
+      raise ValueError("Camera recording unavailable")
+    if isinstance(bounds, CameraPreview) and not full_resolution_available():
+      raise ValueError("Camera previews are unavailable on this comma")
+    origin, proof_key = self._download_peer()
+    if not origin:
+      return b'{"address":null}'
+    grant = grant_clip(clip[0], self._trusted, bounds, overlay_units)
+    if proof_key is not None:
+      grant["proofKey"] = proof_key.hex()
+    return json.dumps({"address": origin, **grant}, separators=(",", ":")).encode()
+
+  def _settings_command(self, operation, argument, sequence, fragment=b""):
+    from bluepilot.backend import companion_settings
+
+    model = setup.read(setup.MODEL).rstrip("\x00")
+    if operation in SETTINGS_WRITES:
+      if operation != SETTINGS_TEXT and len(fragment) != 4:
+        raise ValueError("Invalid settings write")
+      if operation == SETTINGS_TEXT and len(fragment) > companion_settings.MAX_TEXT_BYTES:
+        raise ValueError("Invalid settings write")
+      value = int.from_bytes(fragment, "big", signed=True) if operation != SETTINGS_TEXT else 0
+      with pairing.pairing_lock():
+        if not pairing.parked() or not self.credential_valid() or self._trusted is None:
+          raise PermissionError("Park and pair before editing device settings")
+        catalog = companion_settings.build(self._params, model)
+        if argument not in catalog.items:
+          raise PermissionError(companion_settings.UNAVAILABLE)
+        expected = self._settings_values.get(argument)
+        if sequence != self._settings_guard_sequence or expected is None or expected != catalog.item_state(argument):
+          return self._start_document(None)
+        self._settings_guard_sequence = None
+        if operation == SETTINGS_COLOR:
+          companion_settings.write_custom_color(self._params, model, argument, value, catalog=catalog)
+        elif operation == SETTINGS_TEXT:
+          companion_settings.write_text(self._params, model, argument, fragment, catalog=catalog)
+        else:
+          companion_settings.write(self._params, model, argument, value, restoring=operation == SETTINGS_RESTORE, catalog=catalog)
+    if operation == 17 and argument:
+      # One panel of the catalog the index read built, so every panel matches the values it returned.
+      catalog = self._settings_catalog or companion_settings.build(self._params, model)
+      if argument > len(catalog.panels):
+        raise ValueError("Unknown settings panel")
+      return self._start_document(catalog.panel(argument - 1))
+    self._settings_revision += 1
+    catalog = companion_settings.build(self._params, model)
+    rows = catalog.state()
+    self._settings_values = {row[0]: (row[1], row[2]) for row in rows}
+    if operation == 17:
+      self._settings_catalog = catalog
+      return self._start_document({**catalog.index(), "writeRevision": self._settings_revision})
+    return self._start_document({"writeRevision": self._settings_revision, "values": rows})
+
+  def _model_command(self, operation, argument):
+    from bluepilot.system.bluetooth.models import ModelCatalog, SOURCES
+
+    if self._trusted is None:
+      raise PermissionError("Pair before managing models")
+    if self._models is None:
+      self._models = ModelCatalog(self._params)
+    if operation == 22:
+      offset, slot = divmod(argument, len(SOURCES))
+      return self._start_document(self._models.page(SOURCES[slot], offset))
+    if operation == 24 and argument == 0:
+      return self._start_document(self._models.status())
+    with pairing.pairing_lock():
+      def can_write():
+        return pairing.parked() and self._params.get_bool("IsOffroad") and self.credential_valid()
+
+      if operation == 23:
+        self._models.select(argument, can_write)
+      elif operation == 25 and argument < len(SOURCES):
+        source = SOURCES[argument]
+        now = time.monotonic()
+        if now - self._model_refresh.get(source, -float("inf")) < 20:
+          raise PermissionError("Wait for the comma to refresh its models")
+        self._models.refresh(source, can_write)
+        self._model_refresh[source] = now
+      else:
+        raise ValueError("Unknown model command")
+    return b""
+
+  def command(self, request):
+    if (self._revoked or not pairing.parked() or not self.credential_valid() or time.monotonic() >= self.expires
+        or not 20 <= len(request) <= 512):
+      raise PermissionError("Bluetooth session unavailable")
+    body, tag = request[:-12], request[-12:]
+    expected = hmac.digest(self._command_key, body, "sha256")[:12]
+    sequence, operation = struct.unpack(">IB", body[:5])
+    if not hmac.compare_digest(tag, expected) or sequence <= self._sequence:
+      raise PermissionError("Invalid Bluetooth command")
+    argument = int.from_bytes(body[5:8], "big")
+    fragment = body[8:]
+    if fragment and operation not in FRAGMENT_OPERATIONS:
+      raise ValueError("Unexpected Bluetooth command data")
+
+    if operation == 0 and argument == 0:
+      result = self.settings()
+    elif 1 <= operation <= len(SETTINGS) and argument in (0, 1):
+      from bluepilot.backend.companion import set_display_setting
+
+      if not pairing.parked() or not self._params.get_bool("IsOffroad"):
+        raise PermissionError("Park the comma before editing display settings")
+      set_display_setting(self._params, SETTINGS[operation - 1], bool(argument))
+      result = self.settings()
+    elif operation == 4:
+      result = self._route_page(argument)
+    elif operation == 6 and argument == 0 and self._enrollment is not None:
+      if self._trusted is None:
+        self._trusted = bond.enroll(self._enrollment)
+      result = json.dumps(self._trusted.payload()).encode()
+    elif operation == 7 and argument == 0 and self._trusted is not None:
+      bond.forget(self._trusted)
+      self._revoked = True
+      self.close()
+      result = b""
+    elif operation == 8 and argument == 0:
+      from bluepilot.system.bluetooth.diagnostics import device_status
+
+      result = self._start_document(device_status())
+    elif operation == 9:
+      result = self._route_index(argument)
+    elif operation == 10:
+      result = self._clip(argument)
+    elif operation == 11 and 0 < argument < len(self._document):
+      result = self._document[argument:argument + MAX_PAYLOAD]
+    elif operation == 12 and argument == 0:
+      result = self._display_preferences()
+    elif operation == 13:
+      result = self._display_preferences(argument)
+    elif operation == 14:
+      result = self._download(argument)
+    elif operation == 15:
+      number, offset = argument >> 9, argument & 511
+      self._trim_start = (number, offset) if number in self._active_clips else None
+      if self._trim_start is None:
+        raise ValueError("Clip is not in the selected route")
+      result = b""
+    elif operation in (16, 32) and self._trim_start is not None:
+      from bluepilot.backend.companion_download import validate_range
+
+      number, start = self._trim_start
+      self._trim_start = None
+      bounds = validate_range(start, argument)
+      if operation == 32:
+        units = "metric" if self._params.get_bool("IsMetric") else "imperial"
+        result = self._download(number, bounds, units)
+      else:
+        result = self._download(number, bounds)
+    elif operation in SPAN_CAMERAS:
+      from bluepilot.backend.companion_download import full_resolution_available
+
+      number, frame = divmod(argument, 2048)
+      self._span_start = None
+      if not self._media_authorized() or number not in self._active_clips:
+        raise PermissionError("Pair and open a recording before trimming")
+      camera = SPAN_CAMERAS[operation]
+      if camera not in self._active_clips[number][1] or (camera != "lq" and not full_resolution_available()):
+        raise ValueError("Camera export is unavailable")
+      self._span_start = number, frame, camera
+      result = b""
+    elif operation == 40 and argument and self._media_authorized():
+      self._export_id = argument
+      result = b""
+    elif operation in (35, 36, 41, 42, ONROAD_EXPORT) and self._span_start is not None:
+      from bluepilot.backend.companion_download import MAX_SPAN_FILES, span_for_recording
+
+      first, start, camera = self._span_start
+      self._span_start = None
+      export_id, self._export_id = self._export_id, None
+      if not self._media_authorized():
+        raise PermissionError("Park and pair before trimming recordings")
+      overlay = operation in (36, 42)
+      if (overlay or operation == ONROAD_EXPORT) and camera != "lq":
+        raise ValueError("Driving overlay requires low-bandwidth road footage")
+      last, end = divmod(argument, 2048)
+      clips = self._resolve_active_clips(range(first, min(last + 1, first + MAX_SPAN_FILES)))
+      units = ("metric" if self._params.get_bool("IsMetric") else "imperial") if overlay else None
+      if operation in (41, 42, ONROAD_EXPORT):
+        from bluepilot.backend.companion_exports import submit
+
+        if export_id is None:
+          raise ValueError("Select an export identifier first")
+        try:
+          bounds = span_for_recording(clips, first, start, last, end, camera)
+          job = submit(export_id, bounds, clips[first][0], self._trusted, units,
+                       render="onroad" if operation == ONROAD_EXPORT else None)
+        except ValueError as error:
+          job = {"error": str(error)}
+        result = json.dumps(job, separators=(",", ":")).encode()
+      else:
+        bounds = span_for_recording(clips, first, start, last, end, camera)
+        result = self._download(first, bounds, units)
+    elif operation == 43 and argument == 0:
+      from bluepilot.backend.companion_exports import list_exports
+
+      document = list_exports(self._trusted)
+      self._export_receipts.clear()
+      for job in document["jobs"]:
+        if job["state"] == "ready" and self._next_export_receipt < 1 << 24:
+          handle = self._next_export_receipt
+          self._next_export_receipt += 1
+          self._export_receipts[handle] = job["id"], job["created"]
+          job["receipt"] = handle
+      result = self._start_document(document)
+    elif operation == 44 and self._media_authorized():
+      from bluepilot.backend.companion_download import grant_clip
+      from bluepilot.backend.companion_exports import download_source
+
+      clip = download_source(argument, self._trusted)
+      origin, proof_key = self._download_peer()
+      document = {"address": origin}
+      if origin:
+        document.update(grant_clip(Path(clip), self._trusted, export_id=argument))
+        if proof_key is not None:
+          document["proofKey"] = proof_key.hex()
+      result = json.dumps(document, separators=(",", ":")).encode()
+    elif operation in (45, 46):
+      from bluepilot.backend.companion_exports import finish
+
+      finish(argument, self._trusted, saved=operation == 46)
+      result = b""
+    elif operation == 56 and argument in self._export_receipts:
+      from bluepilot.backend.companion_exports import finish
+
+      job_id, created = self._export_receipts[argument]
+      finish(job_id, self._trusted, saved=True, expected_created=created)
+      result = b""
+    elif (operation == 17 and argument < 256) or (operation == 61 and argument == 0) or operation in SETTINGS_WRITES:
+      result = self._settings_command(operation, argument, sequence, fragment)
+    elif operation == 60:
+      armed = self._trusted is not None and 0 < argument == self._settings_revision
+      self._settings_guard_sequence = sequence + 1 if armed else None
+      result = bytes([armed])
+    elif operation == 19 and argument == 0:
+      from bluepilot.system.bluetooth.software import snapshot
+
+      result = self._start_document(snapshot(self._params, self._trusted.service if self._trusted else None))
+    elif operation == 20 and argument in (0, 1):
+      from bluepilot.system.bluetooth.software import request_update
+
+      with pairing.pairing_lock():
+        if self._trusted is None or not self.credential_valid():
+          raise PermissionError("Pair before requesting an update")
+        request_update(self._params, argument, self._trusted.service)
+      result = b""
+    elif operation == PHONE_NAME and argument == 0:
+      if self._trusted is None or not self.credential_valid() or len(fragment) > 4 * bond.MAX_PHONE_NAME:
+        raise PermissionError("Pair before naming the phone")
+      bond.set_phone_name(self._trusted, fragment)
+      result = b""
+    elif operation == MAPS and argument == 0:
+      from bluepilot.system.bluetooth.maps import snapshot
+
+      if self._trusted is None:
+        raise PermissionError("Pair before reading maps")
+      result = self._start_document(snapshot(self._params))
+    elif (operation == MAPS_SELECT and argument == 0) or (operation == MAPS_REQUEST and argument in (0, 1)):
+      from bluepilot.system.bluetooth import maps
+
+      with pairing.pairing_lock():
+        if self._trusted is None or not self.credential_valid():
+          raise PermissionError("Pair before changing maps")
+        result = bytes([maps.select(self._params, fragment) if operation == MAPS_SELECT else maps.request(self._params, argument)])
+    elif operation == SUBMODULES and argument == 0:
+      from bluepilot.system.bluetooth.software import submodule_listing
+
+      if self._trusted is None:
+        raise PermissionError("Pair before reading submodules")
+      result = self._start_document(submodule_listing())
+    elif operation == SUBMODULE_SYNC and argument < 64:
+      from bluepilot.system.bluetooth.software import sync_submodules
+
+      with pairing.pairing_lock():
+        if self._trusted is None or not self.credential_valid():
+          raise PermissionError("Pair before syncing submodules")
+      sync_submodules(self._params, argument)
+      result = b""
+    elif operation == 21 and argument == 0:
+      from bluepilot.system.bluetooth.big_model import snapshot
+
+      if self._trusted is None:
+        raise PermissionError("Pair before reading accelerator diagnostics")
+      result = self._start_document(snapshot(self._params))
+    elif operation in MODEL_COMMANDS:
+      result = self._model_command(operation, argument)
+    elif operation == 26 and argument in (0, 1):
+      result = self._start_hotspot(polling=argument == 1)
+    elif operation == 27 and argument == 0:
+      self.close()
+      result = b""
+    elif operation == 27 and argument == 1:
+      result = b'{}' if self._stop_hotspot() else b'{"pending":true}'
+    elif operation == 28:
+      result = self._route_thumbnail(argument)
+    elif operation == 33:
+      result = self._route_timing(argument)
+    elif operation == 72:
+      result = self._clip_thumbnail(argument)
+    elif operation in (48, 49):
+      result = self._search_route_page(sequence, operation, argument, fragment)
+    elif operation == 62 and argument == 0:
+      result = self._refresh_route_search()
+    elif operation == 63:
+      number, log_type = divmod(argument, 2)
+      result = self._route_log(number, "rlog" if log_type else "qlog")
+    elif operation == 64:
+      result = self._route_log(argument)
+    elif operation == 65:
+      result = self._route_storage(argument)
+    elif operation == 66:
+      result = self._prepare_removal(argument)
+    elif operation == 67:
+      result = self._confirm_removal(argument)
+    elif operation in terminal.COMMANDS:
+      if not terminal.available() or not self._media_authorized() or not self._params.get_bool("IsOffroad"):
+        self.close_terminal()
+        raise PermissionError("Park and pair before using the terminal")
+      if self._terminal is None:
+        self._terminal = terminal.Terminal(lambda: self._media_authorized() and self._params.get_bool("IsOffroad"))
+      result = self._terminal.command(operation, argument, fragment)
+    elif operation in diagnostic_tools.COMMANDS:
+      if self._trusted is None:
+        raise PermissionError("Pair before reading diagnostics")
+      if self._diagnostics is None:
+        self._diagnostics = diagnostic_tools.DiagnosticTools(self._params, self._media_authorized, self._start_document, self._download_peer)
+      result = self._diagnostics.command(operation, argument)
+    elif operation in (50, 51):
+      result = self._set_recording_retention(argument, keep=operation == 50)
+    elif operation == ACCELERATOR_OVERVIEW and argument == 0:
+      from bluepilot.system.bluetooth import accelerator
+
+      if self._trusted is None:
+        raise PermissionError("Pair before reading accelerator status")
+      if self._accelerator is None:
+        self._accelerator = accelerator.OverviewReader(self._params)
+      result = self._start_document(self._accelerator.snapshot(), limit=accelerator.DOCUMENT_LIMIT)
+    elif operation == 53 and argument == 0:
+      from bluepilot.system.bluetooth.diagnostics import SUPPORT_LIMIT, support_report
+
+      if self._trusted is None:
+        raise PermissionError("Pair before collecting support details")
+      result = self._start_document(support_report(self._params), limit=SUPPORT_LIMIT)
+    elif operation == 54:
+      from bluepilot.backend.companion_download import CameraPreview
+
+      result = self._download(argument >> 2, CameraPreview(CAMERAS[argument & 3]))
+    elif operation == 55 and argument in (0, 1):
+      from bluepilot.system.bluetooth.storage import report
+
+      if argument == 1 and not self._params.get_bool("IsOffroad"):
+        raise PermissionError("Park the comma before clearing previews")
+      result = self._start_document(report(self._trusted, clear_previews=argument == 1))
+    else:
+      raise ValueError("Unknown Bluetooth command")
+
+    if not pairing.parked() or not self.credential_valid():
+      if operation in (21, 22, 24):
+        self._document = b""
+      raise PermissionError("Bluetooth session unavailable")
+    self._sequence = sequence
+    self.expires = time.monotonic() + (3 if operation == 7 else IDLE_SECONDS)
+    return self.reply(result)

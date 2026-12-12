@@ -339,6 +339,11 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"FordLateralSupport", {PERSISTENT, JSON}},
     {"Offroad_FordLateralSupport", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, JSON}},
 
+    // BluePilot: a manager process the paired Companion asked to restart while offroad (bluepilot/system/manager/companion_restart.py)
+    {"BPCompanionRestartProcess", {CLEAR_ON_MANAGER_START, STRING}},
+    // BluePilot: the Companion page has been shown once at boot (openpilot/selfdrive/ui/bp/widgets/companion_intro.py)
+    {"BPCompanionIntroShown", {PERSISTENT, BOOL, "0"}},
+
     // BluePilot (BPx): BluePilot's own settings
     {"ShowBlindspotOverlay", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"send_hands_free_cluster_msg", {PERSISTENT | BACKUP, BOOL, "0"}},
@@ -409,8 +414,6 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     // End BluePilot
     {"Blindspot", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"BlinkerPauseLaneChange", {PERSISTENT | BACKUP, BOOL, "0"}},
-    {"EnableWebRoutesServer", {PERSISTENT | BACKUP, BOOL, "0"}},
-    {"BPPortalPort", {PERSISTENT | BACKUP, INT, "8088"}},
     {"BPConnectBackend", {PERSISTENT | BACKUP, INT, "0"}},
     {"BPUseKonik", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"BPActiveBackend", {PERSISTENT, STRING}},

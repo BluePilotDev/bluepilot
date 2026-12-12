@@ -187,16 +187,19 @@ procs += [
   PythonProcess("gps_fuser", "openpilot.sunnypilot.selfdrive.locationd.gps_fuser", only_onroad),
 ]
 
-# BluePilot: portal and route preprocessor processes
+# BluePilot: Companion drive place names, while parked once a phone is paired
 if is_bluepilot():
-  def _bp_portal_enabled(started, params, CP):
-    return params.get_bool("EnableWebRoutesServer")
-  def _bp_route_preprocessor_enabled(started, params, CP):
-    return params.get_bool("EnableWebRoutesServer") and only_offroad(started, params, CP)
+  def _bp_route_places_enabled(started, params, CP):
+    from openpilot.bluepilot.system.bluetooth.bond import BOND_FILE
+    return only_offroad(started, params, CP) and BOND_FILE.is_file()
   procs += [
-    PythonProcess("bp_portal", "bluepilot.backend.bp_portal", _bp_portal_enabled),
-    PythonProcess("bp_route_preprocessor", "bluepilot.backend.routes.preprocessor", _bp_route_preprocessor_enabled),
+    PythonProcess("bp_route_places", "bluepilot.backend.route_places", _bp_route_places_enabled),
   ]
+
+  # BluePilot: run Bluetooth while parked, with an explicit read-only live preview gate.
+  from openpilot.bluepilot.system.bluetooth import setup as bluetooth_setup
+  procs += [PythonProcess("bp_bluetooth", bluetooth_setup.__name__, bluetooth_setup.should_run, enabled=COMMA_HARDWARE)]
+  # End BluePilot
 
   # BluePilot: JetLink's gadget owner, after models_manager. Onroad and offroad while the link is on: a gadget whose
   # owner exits drops off the bus. Restarted if it dies; selfdrived leaves it out of processNotRunning

@@ -69,7 +69,6 @@ def _refresh_settings_cache() -> dict:
     # --- System ---
     "bmsUiDebugLogging":               _get_bool(p, "BPUIDebugLog"),
     "bmsConnectBackend":               _get_int(p, "BPConnectBackend", 0),
-    "bmsWebRoutesServerEnabled":       _get_bool(p, "EnableWebRoutesServer"),
     "bmsPreferredWifiNetwork":         _get_str(p, "WifiFavoriteSSID"),
     # --- Vehicle ---
     "bmsShowBlueCruiseUiOnCluster":    _get_bool(p, "send_hands_free_cluster_msg"),

@@ -17,8 +17,10 @@ import json
 import math
 import os
 import sys
+import tempfile
 import time
 import traceback
+from pathlib import Path
 from typing import Any
 
 FAMILY = sys.argv[1]
@@ -34,7 +36,7 @@ os.environ.setdefault("SCALE", "1")
 
 import numpy as np
 
-from openpilot.selfdrive.ui.bp.tests.test_ui_frames import NO_WINDOW
+from openpilot.selfdrive.ui.bp.tests.test_ui_frames import COMPANION_BLUETOOTH_STATES, NO_WINDOW
 from openpilot.selfdrive.ui.bp.tests.ui_frames_cases import onroad_cases
 
 try:
@@ -317,11 +319,19 @@ def reset_theme_caches() -> None:
   theme_scene._scene_cache.update(key=None, scene=None, checked_at=0.0)
 
 
+def bluetooth_flags(folder: str) -> None:
+  """The Companion page's switches write their flags under folder instead of /data."""
+  from openpilot.bluepilot.system.bluetooth import setup
+  setup.STATE = Path(folder)
+  for name in ("ENABLED", "LIVE_PREVIEW", "CAMERA_PREVIEW", "ERROR"):
+    setattr(setup, name, setup.STATE / getattr(setup, name).name)
+
+
 def main() -> None:
   results: dict = {}
   calls: collections.Counter = collections.Counter()
 
-  with OpenpilotPrefix():
+  with OpenpilotPrefix(), contextlib.ExitStack() as stack:
     from openpilot.selfdrive.ui.tests.diff.replay import setup_state
     setup_state()
     from openpilot.common.params import Params
@@ -330,6 +340,8 @@ def main() -> None:
       d = params.get_default_value(k)
       if d is not None and params.get(k) is None:
         params.put(k, d, block=True)
+    flags = stack.enter_context(tempfile.TemporaryDirectory(prefix="bp-ui-frames-bluetooth-"))
+    bluetooth_flags(flags)
 
     rl.set_config_flags(rl.ConfigFlags.FLAG_WINDOW_HIDDEN)
     from openpilot.system.ui.lib.application import gui_app
@@ -720,6 +732,7 @@ def main() -> None:
       draw_tici_software_panel(layout, draw, attempt, lambda name: save_png(PNG_DIR, name) if PNG_DIR else None)
     else:
       draw_mici_software_panel(layout, draw, attempt, lambda name: save_png(PNG_DIR, name) if PNG_DIR else None)
+    draw_companion_bluetooth(layout, draw, attempt, lambda name: save_png(PNG_DIR, name) if PNG_DIR else None)
 
     # #285: the lateral settings with Blendful running (both Lanefull toggles locked off, with the reason), both modes
     def lanefull_locked():
@@ -1612,6 +1625,44 @@ def draw_tici_software_history(layout, draw, attempt) -> None:
       if dialog._entries:
         raise AssertionError(f"entries {dialog._entries}")
   attempt("settings/software history, empty", empty_history)
+
+
+def draw_companion_bluetooth(layout, draw, attempt, snap=lambda name: None) -> None:
+  """The Companion page with Bluetooth in each state setup.status() reports: the comma 3X panel's status line, the
+  comma four page's Bluetooth row. The radio is AGNOS's own, so there is no install state."""
+  from unittest import mock
+  from openpilot.bluepilot.system.bluetooth import setup
+  from openpilot.system.ui.lib.application import gui_app
+
+  for name, (status, enabled, available) in COMPANION_BLUETOOTH_STATES.items():
+    def run(name=name, status=status, enabled=enabled, available=available):
+      with (mock.patch.object(setup, "status", return_value=status), mock.patch.object(setup, "enabled", return_value=enabled),
+            mock.patch.object(setup, "available", return_value=available),
+            mock.patch.object(setup, "pairing_available", return_value=status == "Bluetooth is on")):
+        if FAMILY == "tici":
+          from openpilot.selfdrive.ui.bp.layouts.settings.companion_panel import CompanionPanel
+          panel = CompanionPanel()
+          draw(panel, 3, last_frame=lambda: snap(f"companion {name}"))
+          if panel._status != status:
+            raise AssertionError(f"status line {panel._status!r}, setup says {status!r}")
+        else:
+          from openpilot.selfdrive.ui.bp.widgets.companion_setup import CompanionSetup, short_status
+          page = CompanionSetup()
+          gui_app.push_widget(page)
+          try:
+            draw(page, 20, last_frame=lambda: snap(f"companion {name}"))  # past the push animation
+            row = page._bluetooth
+            if row.get_value() != short_status(status) or row.enabled != (enabled or available):
+              raise AssertionError(f"bluetooth row {row.get_value()!r} enabled={row.enabled} for {status!r}")
+            # one line, as tall as a one-word value: a wrapped value shrinks the row's title
+            width = row._width_hint()
+            height = row._sub_label.get_content_height(width)
+            row._sub_label.set_text("Off")
+            if height > row._sub_label.get_content_height(width):
+              raise AssertionError(f"bluetooth row {short_status(status)!r} wraps")
+          finally:
+            gui_app.pop_widgets_to(layout, instant=True)
+    attempt(f"companion/bluetooth, {name}", run)
 
 
 def draw_mici_software_panel(layout, draw, attempt, snap=lambda name: None) -> None:
