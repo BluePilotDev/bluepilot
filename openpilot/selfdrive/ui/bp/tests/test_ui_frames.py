@@ -16,6 +16,7 @@ import unittest
 
 CHILD = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ui_frames_child.py")
 NO_WINDOW = 77
+JETSON_STATS_STATES = 9  # the states ui_frames_child.jetson_stats_states() draws, on each device
 UPDATER_STATES = 11
 SOFTWARE_HISTORY = 3  # the 3X Software panel's Refresh, and its full history full and empty (draw_tici_software_history)
 COMMA_UTILITY_STATES = 4
@@ -71,10 +72,11 @@ class TestUiFrames(unittest.TestCase):
     self._check("tici", "onroad/", 42 + 23 + 11 + 3)
 
   def test_tici_settings(self):
-    # One per settings panel, radar overlay size, Lanefull locked, Big Model states, the Software panel states and history,
-    # the Steering Database card's states and with the setting off, and the Big Model log view with and without lines.
-    self._check("tici", "settings/", 18 + 1 + 1 + 18 + UPDATER_STATES + SOFTWARE_HISTORY + COMMA_UTILITY_STATES +
-                UTILITIES_KEY_STATES + STEERING_DATABASE_STATES + 1 + 2)
+    # One per settings panel, radar overlay size, Lanefull locked, Big Model states, the Jetson stats states, the Software
+    # panel states and history, the Steering Database card's states and with the setting off, and the Big Model log view
+    # with and without lines.
+    self._check("tici", "settings/", 18 + 1 + 1 + 18 + JETSON_STATS_STATES + UPDATER_STATES + SOFTWARE_HISTORY +
+                COMMA_UTILITY_STATES + UTILITIES_KEY_STATES + STEERING_DATABASE_STATES + 1 + 2)
 
   def test_tici_big_model_panel_drawn_in_each_state(self):
     self._check("tici", "settings/big model, ", 18)
@@ -96,7 +98,7 @@ class TestUiFrames(unittest.TestCase):
     # Show Blendful Readout is gone from Visuals (sunnypilot removed the box it hid): one press fewer
     # Report Firmware Status on the Vehicle page adds 2: its press and its confirmation slider
     # the Software panel adds its utilities page in each key state and install now's key backup before AGNOS
-    self._check("mici", "settings/", 101 + 3 + 5 + 9 + 1 + 7 + 2 + UPDATER_STATES + COMMA_UTILITY_STATES +
+    self._check("mici", "settings/", 101 + 3 + 5 + JETSON_STATS_STATES + 1 + 7 + 2 + UPDATER_STATES + COMMA_UTILITY_STATES +
                 UTILITIES_KEY_STATES + 1)
 
   def test_comma_utility_drawn_in_each_download_state(self):
@@ -112,8 +114,10 @@ class TestUiFrames(unittest.TestCase):
     self._check("tici", "home/software", 8 + UPDATER_STATES)
     self._check("tici", "home/cards", 2 + 1)  # paired, unpaired, and a tap on the Software card opening the panel
 
-  def test_mici_jetson_stats_drawn_in_each_state(self):
-    self._check("mici", "settings/jetson stats, ", 9)
+  def test_jetson_stats_drawn_in_each_state(self):
+    for family in ("tici", "mici"):
+      with self.subTest(family=family):
+        self._check(family, "settings/jetson stats, ", JETSON_STATS_STATES)
 
   def test_mici_home_pages(self):
     # the page order, the Driving Models page in each state, the page gone while in view, its tap
