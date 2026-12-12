@@ -146,9 +146,9 @@ class TouchReader:
     if magic != MAGIC:
       return []
     if self._seen is None or count < self._seen:
-      # A queue the UI has not read yet, or one the service started over: only touches from now on.
-      self._seen = count
-      return []
+      # A queue the UI has not read yet, or one the service started over: the age check below keeps only touches
+      # from the last MAX_AGE_SECONDS, so the tap that made the queue still lands and nothing older replays.
+      self._seen = 0
     first = max(self._seen, count - RING)
     self._seen = count
     events = []

@@ -39,9 +39,10 @@ class TestScreenTouch(unittest.TestCase):
 
   def test_a_tap_and_a_drag_reach_the_ui_as_touches_on_the_screen(self):
     now = 100 * SECOND
-    screen_touch.write([(0, .5, .5, 0)], self.queue, now_ns=now)
-    # The UI's first look only notes where the queue is: nothing from before it started replays.
-    self.assertEqual(self.reader.read(2160, 1080, now_ns=now), [])
+    screen_touch.write([(0, .5, .5, 0)], self.queue, now_ns=now - 2 * SECOND)
+    screen_touch.write([(0, .5, .5, 0), (2, .5, .5, 0)], self.queue, now_ns=now)
+    # The UI's first look takes the tap that made the queue, not one from before the last second.
+    self.assertEqual([event[:3] for event in self.reader.read(2160, 1080, now_ns=now)], [(True, False, True), (False, True, False)])
     screen_touch.write([(0, .25, .5, 60), (1, .3, .5, 30), (2, .35, .5, 0)], self.queue, now_ns=now + SECOND // 10)
     events = self.reader.read(2160, 1080, now_ns=now + SECOND // 10)
     self.assertEqual([event[:3] for event in events], [(True, False, True), (False, False, True), (False, True, False)])
@@ -56,7 +57,7 @@ class TestScreenTouch(unittest.TestCase):
   def test_old_touches_are_dropped_and_the_ring_keeps_the_newest(self):
     now = 100 * SECOND
     screen_touch.write([(0, .1, .1, 0)], self.queue, now_ns=now)
-    self.reader.read(536, 240, now_ns=now)
+    self.assertEqual(len(self.reader.read(536, 240, now_ns=now)), 1)
     screen_touch.write([(1, .2, .2, 0)], self.queue, now_ns=now)
     self.assertEqual(self.reader.read(536, 240, now_ns=now + 2 * SECOND), [])
     screen_touch.write([(1, index / 100, .5, 0) for index in range(screen_touch.RING + 10)], self.queue, now_ns=now)
@@ -67,9 +68,8 @@ class TestScreenTouch(unittest.TestCase):
   def test_only_a_queue_owned_by_root_counts(self):
     screen_touch.write([(0, .5, .5, 0)], self.queue)
     other = screen_touch.TouchReader(self.queue, root_uid=os.getuid() + 1)
-    other.read(100, 100)
-    screen_touch.write([(0, .5, .5, 0)], self.queue)
     self.assertEqual(other.read(100, 100), [])
+    self.assertEqual(len(self.reader.read(100, 100)), 1)
 
   def test_the_queue_never_follows_a_link(self):
     target = self.directory / "target"
