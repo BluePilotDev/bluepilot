@@ -22,6 +22,15 @@ from openpilot.system.ui.lib.multilang import FONT_FALLBACK_LANGUAGES, TRANSLATI
 from openpilot.common.realtime import Ratekeeper
 
 from openpilot.system.ui.sunnypilot.lib.application import GuiApplicationExt
+
+# BluePilot: a paired Companion phone may touch this screen while parked (bluepilot/system/bluetooth/screen_touch.py)
+from openpilot.common.bluepilot import is_bluepilot
+SCREEN_TOUCH = None
+if is_bluepilot():
+  from openpilot.bluepilot.system.bluetooth.screen_touch import TouchReader
+  SCREEN_TOUCH = TouchReader()
+# End BluePilot
+
 if TYPE_CHECKING:
   from openpilot.system.ui.widgets import Widget
 
@@ -600,6 +609,11 @@ class GuiApplication(GuiApplicationExt):
 
         # Store all mouse events for the current frame
         self._mouse_events = self._mouse.get_events()
+        # BluePilot: the phone's touches, as touches on the first slot
+        if SCREEN_TOUCH is not None:
+          self._mouse_events += [MouseEvent(MousePos(x, y), 0, pressed, released, down, t)
+                                 for pressed, released, down, x, y, t in SCREEN_TOUCH.read(self._width, self._height)]
+        # End BluePilot
         # ignore additional fingers to avoid jumping
         for mouse_event in self._mouse_events:
           if mouse_event.slot == 0:

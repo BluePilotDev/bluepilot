@@ -11,9 +11,18 @@ dark=1 asks for the comma's own screen to go dark while driving. The UI honors i
 and alerts still light the screen (openpilot/selfdrive/ui/bp/lib/screen_mirror.py).
 
 The UI copies frames (screen_frames.py); the encoding runs here, about 12 ms a frame on the comma 3X.
+
+A parked grant may also touch the screen (screen_touch.py): POST /api/companion/screen/touch with the token and a JSON
+body {"sealed": base64 of the 12-byte nonce then the touches' JSON sealed with the response key under
+screen_touch.TOUCH_AAD}: JSON, because the phone's native HTTP carries text bodies, not raw bytes. Each request's counter must
+rise, so a request seen on the network cannot be sent again. 204 when the touches were queued, 403 for a grant that
+may not touch.
 """
+import base64
+import binascii
 from io import BytesIO
 import hmac
+import json
 import secrets
 from threading import Lock
 import time
@@ -21,7 +30,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from bluepilot.system.bluetooth import screen_frames
+from bluepilot.system.bluetooth import screen_frames, screen_touch
 
 SCREEN_AAD = b"BluePilot Companion screen"
 WAIT_SECONDS = 1.0
@@ -34,15 +43,39 @@ _ENCODED: tuple[int, bytes] | None = None
 
 
 class ScreenGrant:
-  def __init__(self, authorized):
+  def __init__(self, authorized, touch=None):
     self.authorized = authorized
+    # Only the parked session passes one: a driving phone may watch the screen, never touch it.
+    self.touch = touch
+    self._touch_counter = 0
+    self._touch_lock = Lock()
     self.token = secrets.token_bytes(32)
     self.key = secrets.token_bytes(32)
     with _LOCK:
       _GRANTS[self.token] = self
 
   def credentials(self):
-    return {"token": self.token.hex(), "key": self.key.hex()}
+    return {"token": self.token.hex(), "key": self.key.hex(), "touch": self.touch is not None}
+
+  def may_touch(self):
+    return self.touch is not None and self.authorized() and self.touch()
+
+  def open_touch(self, body):
+    """The touches of a sealed request, once: ValueError for one that does not open or repeats a counter."""
+    from cryptography.exceptions import InvalidTag
+
+    if len(body) < 13:
+      raise ValueError("Invalid touch request")
+    try:
+      payload = AESGCM(self.key).decrypt(body[:12], body[12:], screen_touch.TOUCH_AAD)
+    except InvalidTag:
+      raise ValueError("Invalid touch request") from None
+    counter, touches = screen_touch.parse(payload)
+    with self._touch_lock:
+      if counter <= self._touch_counter:
+        raise ValueError("Repeated touch request")
+      self._touch_counter = counter
+    return touches
 
   def close(self):
     with _LOCK:
@@ -102,6 +135,36 @@ def next_frame(after, dark, wait):
     if time.monotonic() >= deadline:
       return None
     time.sleep(.02)
+
+
+MAX_TOUCH_BYTES = 4096
+
+
+def serve_touch(handler):
+  """POST /api/companion/screen/touch on the Companion media listener."""
+  grant = _granted(handler.headers.get("X-Companion-Token"))
+  if grant is None or not grant.may_touch():
+    handler.send_json_response({"error": "Unauthorized"}, 403)
+    return
+  try:
+    length = int(handler.headers.get("Content-Length", "0"))
+    if not 13 <= length <= MAX_TOUCH_BYTES:
+      raise ValueError("Invalid touch request")
+    sealed = json.loads(handler.rfile.read(length)).get("sealed")
+    if not isinstance(sealed, str):
+      raise ValueError("Invalid touch request")
+    touches = grant.open_touch(base64.b64decode(sealed, validate=True))
+  except (ValueError, AttributeError, binascii.Error):
+    handler.send_json_response({"error": "Invalid touch request"}, 400)
+    return
+  if not grant.may_touch():
+    handler.send_json_response({"error": "Unauthorized"}, 403)
+    return
+  screen_touch.write(touches)
+  handler.server.renew(LEASE_SECONDS)
+  handler.send_response(204)
+  handler.send_header("Cache-Control", "no-store")
+  handler.end_headers()
 
 
 def serve_http(handler):

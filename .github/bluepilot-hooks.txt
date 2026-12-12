@@ -88,7 +88,7 @@ openpilot/system/manager/process_config.py                                      
 openpilot/system/qcomgpsd/qcomgpsd.py                                                  # all GNSS constellations, diag-port fault recovery, car GPS fallback
 openpilot/system/tombstoned.py                                                         # crash reporting
 openpilot/system/ubloxd/ubloxd.py                                                      # car GPS fallback
-openpilot/system/ui/lib/application.py                                                 # guard against 0x0 images
+openpilot/system/ui/lib/application.py                                                 # guard against 0x0 images; a paired phone may touch the screen while parked
 openpilot/system/ui/lib/networkmanager.py                                              # WPA2/WPA3 cipher flags
 openpilot/system/ui/lib/wifi_manager.py                                                # WPA2/WPA3 networks
 openpilot/system/ui/spinner.py                                                         # loads BluePilot's spinner logo (#255)

@@ -711,7 +711,8 @@ class Session:
     if origin is None or proof_key is None:
       return {"address": None}
     if self._screen is None:
-      self._screen = ScreenGrant(self._media_authorized)
+      # Parked, the phone may touch the screen too (screen_touch.py); _media_authorized holds only while parked.
+      self._screen = ScreenGrant(self._media_authorized, touch=self._media_authorized)
     return {"address": origin, "proofKey": proof_key.hex(), **self._screen.credentials()}
 
   def _cameras_authorized(self):

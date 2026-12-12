@@ -58,6 +58,14 @@ class MediaRequest(BaseHTTPRequestHandler):
     self.send_json_response({"error": "Unavailable"}, 404)
 
   def do_POST(self):
+    if self.path == "/api/companion/screen/touch":
+      if self.server.origin is None:
+        self.send_json_response({"error": "Companion media session ended"}, 403)
+        return
+      from bluepilot.system.bluetooth.screen import serve_touch
+
+      serve_touch(self)
+      return
     camera = self.server.camera
     if self.path != "/api/companion/camera" or camera is None:
       self.send_json_response({"error": "Unavailable"}, 404)
