@@ -6,7 +6,7 @@
 .codespellignore                                                                        # GitHub GraphQL field names used by BluePilot CI
 .gitattributes                                                                         # BluePilot's own binaries are plain git files, not LFS
 .gitignore                                                                             # local agent docs and tools
-.gitmodules                                                                            # JetLink submodule (jetlink_repo)
+.gitmodules                                                                            # JetLink submodule (jetlink_repo); panda from BluePilotDev/bluepilot-panda (bp-panda), not sunnypilot's
 README.md                                                                              # BluePilot's README
 docs/AI_POLICY.md                                                                      # BluePilot model, disclosure, and review requirements
 docs/CONTRIBUTING.md                                                                   # BluePilot's contributing guide
@@ -87,6 +87,7 @@ openpilot/system/ui/lib/networkmanager.py                                       
 openpilot/system/ui/lib/wifi_manager.py                                                # WPA2/WPA3 networks
 openpilot/system/ui/spinner.py                                                         # loads BluePilot's spinner logo (#255)
 openpilot/system/ui/sunnypilot/widgets/screen_saver.py                                 # screensaver text is BluePilot (#255)
+panda                                                                                  # points at BluePilotDev/bluepilot-panda bp-panda: sunnypilot's panda plus the 16-byte F-150's CAN-only ignition
 pyproject.toml                                                                         # lint and spelling skip bluepilot/vendor
 scripts/lint/lint.sh                                                                   # ruff also lints bluepilot/ (#306)
 tools/release/build_release.sh                                                         # JetLink on the release build's PYTHONPATH

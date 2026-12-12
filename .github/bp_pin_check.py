@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""BluePilot: fail a PR whose opendbc_repo pin isn't on ford-op/opendbc bp-full, or whose pinned opendbc commit points
-the nested library at a commit that isn't on BluePilotDev/bluepilot-lateral main (#520).
+"""BluePilot: fail a PR whose opendbc_repo pin isn't on ford-op/opendbc bp-full, whose pinned opendbc commit points
+the nested library at a commit that isn't on BluePilotDev/bluepilot-lateral main (#520), or whose panda pin isn't on
+BluePilotDev/bluepilot-panda bp-panda.
 
 A pin on an open PR branch can vanish when that branch is rebased or deleted, and it skips that repo's own review and
 checks. GitHub's compare API answers reachability without a clone: compare/<branch>...<pin> is `behind` or `identical`
@@ -14,7 +15,9 @@ import urllib.request
 
 ODBC, ODBC_BRANCH = "ford-op/opendbc", "bp-full"
 LIBRARY, LIBRARY_BRANCH, LIBRARY_PATH = "BluePilotDev/bluepilot-lateral", "main", "opendbc/bluepilot_lateral"
+PANDA, PANDA_BRANCH = "BluePilotDev/bluepilot-panda", "bp-panda"
 FIX = "merge the car code / library PR first, then move the pin to its merge commit"
+PANDA_FIX = "merge the panda PR into bp-panda first, then move the pin to its merge commit"
 
 
 def api(path: str):
@@ -25,7 +28,7 @@ def api(path: str):
     return json.load(r)
 
 
-def check(name: str, pin: str, repo: str, branch: str) -> str | None:
+def check(name: str, pin: str, repo: str, branch: str, fix: str = FIX) -> str | None:
   """None when pin is reachable from repo's branch, else the failure message."""
   try:
     status = api(f"repos/{repo}/compare/{branch}...{pin}")["status"]
@@ -33,7 +36,7 @@ def check(name: str, pin: str, repo: str, branch: str) -> str | None:
     status = f"unknown: {e!r}"
   if status in ("behind", "identical"):
     return None
-  return f"{name} pin {pin[:9]} is not on {repo} {branch} (compare status: {status}): {FIX}"
+  return f"{name} pin {pin[:9]} is not on {repo} {branch} (compare status: {status}): {fix}"
 
 
 def library_pin(odbc_pin: str) -> str:
@@ -50,16 +53,20 @@ def gitlink(ref: str, path: str) -> str:
 
 
 def main(argv: list[str]) -> int:
-  odbc_pin = gitlink(argv[0] if argv else "HEAD", "opendbc_repo")
-  results = [("opendbc_repo", odbc_pin, ODBC, ODBC_BRANCH, check("opendbc_repo", odbc_pin, ODBC, ODBC_BRANCH))]
+  ref = argv[0] if argv else "HEAD"
+  odbc_pin = gitlink(ref, "opendbc_repo")
+  results = [("opendbc_repo", "opendbc_repo", odbc_pin, ODBC, ODBC_BRANCH, check("opendbc_repo", odbc_pin, ODBC, ODBC_BRANCH))]
   try:
     lib_pin = library_pin(odbc_pin)
-    results.append(("library", lib_pin, LIBRARY, LIBRARY_BRANCH, check("library", lib_pin, LIBRARY, LIBRARY_BRANCH)))
+    results.append(("opendbc_repo", "library", lib_pin, LIBRARY, LIBRARY_BRANCH, check("library", lib_pin, LIBRARY, LIBRARY_BRANCH)))
   except Exception as e:
-    results.append(("library", "", LIBRARY, LIBRARY_BRANCH, f"library pin in {ODBC} {odbc_pin[:9]} could not be read ({e!r}): {FIX}"))
+    results.append(("opendbc_repo", "library", "", LIBRARY, LIBRARY_BRANCH,
+                    f"library pin in {ODBC} {odbc_pin[:9]} could not be read ({e!r}): {FIX}"))
+  panda_pin = gitlink(ref, "panda")
+  results.append(("panda", "panda", panda_pin, PANDA, PANDA_BRANCH, check("panda", panda_pin, PANDA, PANDA_BRANCH, PANDA_FIX)))
 
-  for name, pin, repo, branch, error in results:
-    print(f"::error file=opendbc_repo::{error}" if error else f"ok: {name} pin {pin[:9]} is on {repo} {branch}")
+  for path, name, pin, repo, branch, error in results:
+    print(f"::error file={path}::{error}" if error else f"ok: {name} pin {pin[:9]} is on {repo} {branch}")
   return 1 if any(error for *_, error in results) else 0
 
 

@@ -30,8 +30,9 @@ jobs:
     - run: git fetch --no-tags origin +refs/heads/bp-sunnypilot:refs/remotes/origin/bp-sunnypilot
     - run: python3 .github/bluepilot_hooks.py origin/bp-sunnypilot
 
-  # opendbc_repo must be on ford-op/opendbc bp-full and its library pointer on the library's main (#520). Its own job so
-  # a failure shows on the PR by name. Not a required check yet: add `submodule pins` to the required checks to enforce it.
+  # opendbc_repo must be on ford-op/opendbc bp-full, its library pointer on the library's main (#520), and panda on
+  # BluePilotDev/bluepilot-panda bp-panda. Its own job so a failure shows on the PR by name. Not a required check yet: add
+  # `submodule pins` to the required checks to enforce it.
   submodule-pins:
     name: submodule pins
     if: github.repository == 'BluePilotDev/bluepilot'
