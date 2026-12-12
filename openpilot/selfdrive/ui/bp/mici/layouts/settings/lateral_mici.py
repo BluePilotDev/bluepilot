@@ -107,7 +107,6 @@ class LateralLayoutMici(NavScroller):
     self.auto_lane_change = AutoLaneChangeControl()
     self.lane_change_bsm_delay = BigParamControlBP("Auto Lane Change: Delay with Blind Spot", "AutoLaneChangeBsmDelay")
     self.lane_change_road_edge = BigParamControlBP("Block Lane Change: Road Edge Detection", "RoadEdgeLaneChangeEnabled")
-    self.lane_change_blinker_hold = BigParamControlBP("Hold Blinker Through Lane Change", "BPLaneChangeBlinkerHold")
 
     # --- Curvature-mode-only items ---
     self.lane_change_factor_high_curv = BigParamFloatControl(
@@ -152,7 +151,6 @@ class LateralLayoutMici(NavScroller):
       self.disable_lane_change_under_speed,
       self.blinker_min_speed,
       self.auto_lane_change,
-      self.lane_change_blinker_hold,
       self.lane_change_bsm_delay,
       self.lane_change_road_edge,
       self.lane_change_factor_high_curv,
@@ -179,7 +177,6 @@ class LateralLayoutMici(NavScroller):
       ("enable_lane_full_mode_ang", self.enable_lane_full_mode_ang),
       ("FordPrefFirmwareLateral", self.firmware_lateral),
       ("BpShowLateralControl", self.show_lateral_control),
-      ("BPLaneChangeBlinkerHold", self.lane_change_blinker_hold),
       ("AutoLaneChangeBsmDelay", self.lane_change_bsm_delay),
       ("RoadEdgeLaneChangeEnabled", self.lane_change_road_edge),
     )

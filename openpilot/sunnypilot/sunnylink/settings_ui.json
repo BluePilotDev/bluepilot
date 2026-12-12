@@ -2956,19 +2956,38 @@
         {
           "key": "send_hands_free_cluster_msg",
           "widget": "toggle",
-          "title": "[Vehicle] Show BlueCruise UI on Cluster",
+          "title": "[BlueCruise Emulation] Show BlueCruise UI on Cluster",
           "description": "Display BlueCruise UI on the cluster for supported vehicles."
         },
         {
           "key": "BPLaneChangeCluster",
           "widget": "toggle",
           "needs_onroad_cycle": true,
-          "title": "[Vehicle] Show Lane Changes on Cluster",
+          "title": "[BlueCruise Emulation] Show Lane Changes on Cluster",
           "description": "Show the BlueCruise lane-change arrows and animation on the cluster while BluePilot steers. Needs Show BlueCruise UI on Cluster. CAN FD Fords. Applies the next time the car starts.",
           "enablement": [
             {
               "type": "param",
               "key": "send_hands_free_cluster_msg",
+              "equals": true
+            }
+          ]
+        },
+        {
+          "key": "BPLaneChangeBlinkerHold",
+          "widget": "toggle",
+          "title": "[BlueCruise Emulation] Hold Blinker Through Lane Change",
+          "description": "One tap of the turn signal keeps the blinker on through the whole lane change, the way BlueCruise does, instead of 3 flashes. Brake, signal the other way or steer against it to cancel. 2025-26 F-150."
+        },
+        {
+          "key": "BPLaneChangeOnTap",
+          "widget": "toggle",
+          "title": "[BlueCruise Emulation] Change Lanes After One Tap",
+          "description": "One tap of the turn signal is the go-ahead. If the blind spot on that side is occupied it waits, up to 30 seconds, then changes lanes on its own a second after it clears, with no nudge. Brake, signal the other way or steer against it to cancel. Only the blind spot monitor decides the lane is clear, so check your mirror. Needs Hold Blinker Through Lane Change.",
+          "enablement": [
+            {
+              "type": "param",
+              "key": "BPLaneChangeBlinkerHold",
               "equals": true
             }
           ]

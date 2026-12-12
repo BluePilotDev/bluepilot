@@ -19,6 +19,7 @@ from openpilot.system.ui.lib.wifi_manager import WifiManager, Network
 from openpilot.selfdrive.ui.mici.widgets.dialog import BigConfirmationDialog
 from openpilot.system.ui.widgets.scroller import NavScroller
 from openpilot.selfdrive.ui.bp.mici.layouts.settings.vehicle_mici import VehicleLayoutMici
+from openpilot.selfdrive.ui.bp.mici.layouts.settings.bluecruise_mici import BlueCruiseLayoutMici
 from openpilot.selfdrive.ui.bp.mici.layouts.settings.audio_mici import AudioLayoutMici
 from openpilot.selfdrive.ui.bp.mici.layouts.settings.visuals_mici import VisualsLayoutMici
 from openpilot.selfdrive.ui.bp.mici.layouts.settings.longitudinal_mici import LongitudinalLayoutMici
@@ -87,6 +88,12 @@ class BluePilotLayoutMici(NavScroller):
     )
     vehicle_btn.set_click_callback(lambda: gui_app.push_widget(vehicle_panel))
 
+    bluecruise_panel = BlueCruiseLayoutMici()
+    bluecruise_btn = BluePilotBigButton(
+      tr("bluecruise"), "", bp_icon("lane_change"), icon_size=80,
+    )
+    bluecruise_btn.set_click_callback(lambda: gui_app.push_widget(bluecruise_panel))
+
     audio_panel = AudioLayoutMici()
     audio_btn = BluePilotBigButton(
       tr("audio"), "", bp_icon("speaker"), icon_size=80,
@@ -122,6 +129,7 @@ class BluePilotLayoutMici(NavScroller):
       self.show_web_routes_qr,
       self.preferred_network_btn,
       vehicle_btn,
+      bluecruise_btn,
       audio_btn,
       visuals_btn,
       self.primary_lateral_control,
