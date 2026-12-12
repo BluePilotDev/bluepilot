@@ -21,7 +21,7 @@ Leave VINs, home locations and keys out of the report unless the vulnerability i
 
 | The vulnerability is in | Report it to |
 |---|---|
-| BluePilot's code in this repo: the UI, the Companion app and its device service, BluePilot processes, crash reporting | this repo, as above |
+| BluePilot's code in this repo: the UI, the Companion's device service, BluePilot processes, crash reporting | this repo, as above |
 | Ford steering ([bluepilot-lateral](https://github.com/BluePilotDev/bluepilot-lateral)) or BluePilot's Ford car code and panda safety ([ford-op/opendbc](https://github.com/ford-op/opendbc)) | this repo, as above; the maintainers route it |
 | sunnypilot's own code | [sunnypilot](https://github.com/sunnypilot/sunnypilot/security) |
 | openpilot, panda, AGNOS or comma's servers | comma: `security@comma.ai` |

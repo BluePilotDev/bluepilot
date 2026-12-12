@@ -446,7 +446,7 @@ Experimental: the big driving model on a computer on the comma's USB-C port. See
 
 ### Companion
 
-Pairs the [BluePilot Companion](bluepilot/mobile/README.md) phone app, which connects over Bluetooth while the car is parked, and while driving only for the live view if that is turned on in the app. On the C3X it is its own **Companion** panel in `Settings`; on the C4 it is the `companion` entry in the BluePilot menu.
+Pairs the BluePilot Companion phone app, which connects over Bluetooth while the car is parked, and while driving only for the live view if that is turned on in the app. On the C3X it is its own **Companion** panel in `Settings`; on the C4 it is the `companion` entry in the BluePilot menu.
 
 | Setting | Type | Description |
 |---|---|---|
@@ -737,7 +737,6 @@ By becoming a sponsor, you will gain access to exclusive content, early access t
 
 ### BluePilot Companion (technical)
 
-* [bluepilot/mobile](bluepilot/mobile/README.md): the iOS and Android app (Capacitor), its build and the parked test checklist
 * `bluepilot/system/bluetooth/`: the Companion service on the comma (`bp_bluetooth`): pairing, the authenticated Bluetooth link, and the Wi-Fi media session (shared Wi-Fi, or the comma's hotspot)
 * [bluepilot/backend](bluepilot/backend/README.md): recorded drives, clip downloads and exports, settings, and drive place names (`bp_route_places`)
 
@@ -757,15 +756,6 @@ Contributing code? Start with [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md); the 
 ```bash
 python tools/test_runner.py bluepilot/backend/tests
 python tools/test_runner.py bluepilot/system/bluetooth/tests
-```
-
-**Companion app (Node.js 22.18 or newer):**
-```bash
-cd bluepilot/mobile
-npm ci
-npm test
-npm run dev      # browser preview; open the local URL with ?demo=1
-npm run sync     # copy the build into the iOS and Android projects
 ```
 
 </details>

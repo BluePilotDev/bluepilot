@@ -20,7 +20,7 @@ this repository. The [AI policy](docs/AI_POLICY.md#model-policy) is the source o
 |---|---|
 | Changes anything | [Contributing](docs/CONTRIBUTING.md) for the owning repo, branch and PR rules, and the [AI policy](docs/AI_POLICY.md) |
 | Writes or changes code | [Coding standards](docs/CODING_STANDARDS.md), including [Things that have already gone wrong](docs/CODING_STANDARDS.md#things-that-have-already-gone-wrong) |
-| Is your first look at the code, or touches the UI or the Companion app | [Architecture](docs/BLUEPILOT_ARCHITECTURE.md); for the Companion also [the app](bluepilot/mobile/README.md) and [backend](bluepilot/backend/README.md) |
+| Is your first look at the code, or touches the UI or the Companion | [Architecture](docs/BLUEPILOT_ARCHITECTURE.md); for the Companion also [the backend](bluepilot/backend/README.md) |
 | Changes the onroad UI and needs a look or timing on a device | [UI simulation](bluepilot/tools/ui_sim/README.md): a logged drive replayed into the UI on a parked comma, and a headless bench for the rendered road |
 | Changes an upstream file (one that also exists on the `bp-sunnypilot` branch) | [The hook rule](docs/CODING_STANDARDS.md#changing-an-upstream-file-the-hook-rule) |
 | Changes what the car does | [Driving changes](docs/SAFETY.md#driving-changes-in-bluepilot) and [component ownership](docs/CONTRIBUTING.md#where-a-change-goes) |
