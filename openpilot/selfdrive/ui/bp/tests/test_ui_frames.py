@@ -21,6 +21,9 @@ UPDATER_STATES = 11
 SOFTWARE_HISTORY = 3  # the 3X Software panel's Refresh, and its full history full and empty (draw_tici_software_history)
 COMMA_UTILITY_STATES = 4
 UTILITIES_KEY_STATES = 5  # the utilities page with the GitHub key in each state, on each device (draw_*_software_panel)
+REPAIR_STATES = 5  # the 3X Repair & Utilities page's repairs in each state (draw_tici_repairs)
+RESET_PHASES = 7 + 1  # the 3X Reset to Origin page in each phase, and a hold starting the reset
+SUBMODULE_STATES = 3  # the 3X Submodules page: all current, one out of sync, a sync running
 STEERING_DATABASE_STATES = 12  # the comma 3X Steering Database card's states (ui_frames_child.steering_database_states())
 
 
@@ -76,7 +79,8 @@ class TestUiFrames(unittest.TestCase):
     # panel states and history, the Steering Database card's states and with the setting off, and the Big Model log view
     # with and without lines.
     self._check("tici", "settings/", 18 + 1 + 1 + 18 + JETSON_STATS_STATES + UPDATER_STATES + SOFTWARE_HISTORY +
-                COMMA_UTILITY_STATES + UTILITIES_KEY_STATES + STEERING_DATABASE_STATES + 1 + 2)
+                COMMA_UTILITY_STATES + UTILITIES_KEY_STATES + REPAIR_STATES + RESET_PHASES + SUBMODULE_STATES +
+                STEERING_DATABASE_STATES + 1 + 2)
 
   def test_tici_big_model_panel_drawn_in_each_state(self):
     self._check("tici", "settings/big model, ", 18)
@@ -110,6 +114,9 @@ class TestUiFrames(unittest.TestCase):
     self._check("tici", "settings/software panel, ", UPDATER_STATES)
     self._check("tici", "settings/software history, ", SOFTWARE_HISTORY)
     self._check("tici", "settings/software utilities, ", UTILITIES_KEY_STATES)
+    self._check("tici", "settings/software repair, ", REPAIR_STATES)
+    self._check("tici", "settings/software reset, ", RESET_PHASES)
+    self._check("tici", "settings/software submodules, ", SUBMODULE_STATES)
     self._check("mici", "settings/software mici, ", 1 + UPDATER_STATES + 1)
     self._check("mici", "settings/software utilities mici, ", UTILITIES_KEY_STATES)
     self._check("tici", "home/software", 8 + UPDATER_STATES)

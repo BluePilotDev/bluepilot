@@ -1030,7 +1030,10 @@ def draw_home_software(layout, draw, attempt) -> None:
         tap(button.x + button.width / 2, button.y + button.height / 2)
       if layout._current_mode != MainState.HOME:
         raise AssertionError(f"a tap on the button left the home for {layout._current_mode!r}")
-      run.assert_called_once_with(["pkill", "-SIGUSR1", "-f", "openpilot.system.updated.updated"], check=False)
+      # the Software panel reads the submodules with git on a thread; only what the tap sent counts here
+      sent = [c for c in run.call_args_list if c.args and c.args[0][:1] != ["git"]]
+      if sent != [mock.call(["pkill", "-SIGUSR1", "-f", "openpilot.system.updated.updated"], check=False)]:
+        raise AssertionError(f"the button sent {sent}")
     finally:
       ui_state.prime_state.prime_type = real
       layout.open_settings(PanelType.DEVICE)
@@ -1427,7 +1430,7 @@ def draw_tici_software_panel(layout, draw, attempt, snap=lambda name: None) -> N
         if not isinstance(panel, sb.SoftwareLayoutBP):
           raise AssertionError(f"the Software panel is {type(panel).__name__}")
         panel._reader.force()
-        draw(layout, 3)
+        draw(layout, 3, last_frame=lambda: snap(f"software {name}"))
         v = panel._view
         if (v.title, v.action, v.action_enabled) != (want.title, want.action, want.action_enabled):
           got, said = (v.title, v.action, v.action_enabled), (want.title, want.action, want.action_enabled)
@@ -1454,7 +1457,8 @@ def draw_tici_software_panel(layout, draw, attempt, snap=lambda name: None) -> N
           raise AssertionError(f"history {len(want.history)} but its tap {'missing' if want.history else 'there'}")
         if name == "up to date":
           with mock.patch.object(sb, "_text", wraps=sb._text) as labels:
-            draw(panel, 1, rect=rl.Rectangle(0, 0, 680, gui_app.height))
+            # the update card spans the panel: at 384 wide its button is as narrow as at the old 680-wide panel's
+            draw(panel, 1, rect=rl.Rectangle(0, 0, 384, gui_app.height))
           button = next(rect for target, rect, _ in panel._targets if target == "main")
           button_lines = [call.args[:4] for call in labels.call_args_list
                           if rl.check_collision_point_rec(rl.Vector2(*call.args[1:3]), button)]
@@ -1478,9 +1482,9 @@ def draw_tici_software_panel(layout, draw, attempt, snap=lambda name: None) -> N
       panel._reader.force()  # the panel reads the key with the updater, once a second
       draw(layout, 3)
       name, _, action = next(target for target in panel._targets if target[0] == sb.UTILITIES)
-      label = next(label for n, label, _, _ in panel._actions() if n == name)
-      if label != (tr("Restore SSH Key") if key.needs_restore else tr("Utilities")):
-        raise AssertionError(f"Utilities reads {label!r} with {key}")
+      row = next(row for row in panel._rows() if row.name == name)
+      if row.title != tr("Repair & Utilities") or (row.value == tr("Restore the GitHub SSH key")) != key.needs_restore:
+        raise AssertionError(f"Repair & Utilities reads {row.title!r}, {row.value!r} with {key}")
       action()
       page = gui_app.get_active_widget()
       if not isinstance(page, ud.UtilitiesDialog):
@@ -1517,7 +1521,162 @@ def draw_tici_software_panel(layout, draw, attempt, snap=lambda name: None) -> N
         gui_app.pop_widget()
     attempt(f"settings/software utilities, {case}", run_key)
 
+  draw_tici_repairs(layout, draw, attempt, snap)
   layout.open_settings(PanelType.DEVICE)
+
+
+MODULES = [{"name": n, "path": n, "url": f"github.com/example/{n}", "pinned": "c94c58e3" + "0" * 32,
+            "checkedOut": "c94c58e3" + "0" * 32, "state": "current", "dirty": False, "pinnedPresent": True}
+           for n in ("opendbc_repo", "panda", "jetlink_repo", "msgq_repo", "rednose_repo", "teleoprtc_repo",
+                     "tinygrad_repo", "openpilot/sunnypilot/neural_network_data")]
+PREVIEW = {"branch": "bp-8.0-tony-dev", "url": "github.com/example/bluepilot", "head": "8482dbe4" + "0" * 32,
+           "target": "6dda9787" + "0" * 32, "ahead": 2, "behind": 3, "changed": 3, "staged": True}
+
+
+def draw_tici_repairs(layout, draw, attempt, snap) -> None:
+  """The 3X Repair & Utilities page's repairs in each state, the Reset to Origin page in each phase (and a hold that
+  starts the reset), and the Submodules page's cards."""
+  from unittest import mock
+  from openpilot.bluepilot.system import software_repair as sr
+  from openpilot.bluepilot.system.updated import status as st
+  from openpilot.selfdrive.ui.bp.layouts.settings import reset_dialog as rd
+  from openpilot.selfdrive.ui.bp.layouts.settings import submodules_dialog as sd
+  from openpilot.selfdrive.ui.bp.layouts.settings import utilities_dialog as ud
+  from openpilot.selfdrive.ui.bp.lib import software_cards as sc
+  from openpilot.selfdrive.ui.ui_state import ui_state
+  from openpilot.system.ui.lib.application import gui_app, MouseEvent, MousePos
+
+  now = st.wall_time()
+  differs = [dict(m) for m in MODULES]
+  differs[1].update(state="differs", checkedOut="2d71f0b1" + "0" * 32, dirty=True)
+  job = {"state": sr.RUNNING, "step": "Repairing file ownership", "started": now, "finished": None, "error": "", "result": {}}
+  repairs = {
+    "all clear": (sc.RepairData(MODULES, None, None), False),
+    "update downloaded, a submodule differs": (sc.RepairData(differs, None, None), True),
+    "repairing": (sc.RepairData(differs, None, {**job, "action": sr.OWNERSHIP}, busy=True), True),
+    "reset failed": (sc.RepairData(MODULES, None, {**job, "action": sr.RESET, "state": sr.FAILED, "finished": now,
+                                                    "error": "Origin didn't answer within 30 s"}), False),
+    "prebuilt, submodules syncing": (sc.RepairData(differs, {"state": "running", "target": "all"}, None, prebuilt=True,
+                                                    busy=True), False),
+  }
+
+  class Reader:
+    def __init__(self, data):
+      self.data = data
+
+    def poll(self):
+      pass
+
+    def force(self):
+      pass
+
+  for case, (data, downloaded) in repairs.items():
+    def run_repairs(case=case, data=data, downloaded=downloaded):
+      ui_state.params.put_bool("UpdateAvailable", downloaded)
+      page = ud.UtilitiesDialog()
+      gui_app.push_widget(page)
+      try:
+        page._repairs = Reader(data)
+        draw(page, 2, last_frame=lambda: snap(f"repair {case}"))
+        jobs = {job for _, job in page._targets}
+        rows = page._rows()
+        if [r.job for r in rows] != [ud.RESTART, ud.OWNERSHIP, ud.DISCARD, ud.SYNC, ud.REBUILD, ud.RESET]:
+          raise AssertionError([r.job for r in rows])
+        want = {r.job for r in rows if r.enabled}
+        if {j for j in jobs if j in {r.job for r in rows}} != want:
+          raise AssertionError(f"pressable {jobs}, want {want}")
+        if (ud.DISCARD in want) != (downloaded and not data.busy):
+          raise AssertionError(f"Discard {'on' if ud.DISCARD in want else 'off'} with downloaded={downloaded}")
+        if data.repair_job and data.repair_job["action"] == sr.OWNERSHIP and \
+           next(r for r in rows if r.job == ud.OWNERSHIP).detail != "Repairing file ownership...":
+          raise AssertionError("the running repair isn't on its row")
+        if data.prebuilt and ud.REBUILD in want:
+          raise AssertionError("Rebuild offered on a prebuilt build")
+      finally:
+        gui_app.pop_widget()
+        ui_state.params.remove("UpdateAvailable")
+    attempt(f"settings/software repair, {case}", run_repairs)
+
+  preview = {"action": sr.PREVIEW, "state": sr.DONE, "step": "", "started": now, "finished": now, "error": "",
+             "result": PREVIEW}
+  reset = {"action": sr.RESET, "state": sr.RUNNING, "step": "Saving a backup", "started": now, "finished": None,
+           "error": "", "result": {"branch": PREVIEW["branch"], "target": PREVIEW["target"],
+                                   "backup": "bp-backup/2026-12-11-214000"}}
+  phases = {
+    "asking": (None, False, set()),
+    "ready": (preview, False, {rd.CANCEL, rd.HOLD}),
+    "ready, matches origin": ({**preview, "result": {**PREVIEW, "ahead": 0, "behind": 0, "changed": 0, "staged": False}},
+                              False, {rd.CANCEL, rd.HOLD}),
+    "origin unreachable": ({**preview, "state": sr.FAILED, "error": "Could not resolve github.com"}, False,
+                           {rd.CANCEL, rd.RETRY}),
+    "resetting": (reset, True, set()),
+    "reset failed": ({**reset, "state": sr.FAILED, "error": "git reset failed"}, True, {rd.CANCEL}),
+    "rebooting": ({**reset, "state": sr.DONE, "step": "Rebooting"}, True, set()),
+  }
+  for case, (job_state, resetting, want) in phases.items():
+    def run_reset(case=case, job_state=job_state, resetting=resetting, want=want):
+      with mock.patch.object(rd.sr, "start"), mock.patch.object(rd.sr, "job", return_value=job_state):
+        page = rd.ResetDialog()
+        gui_app.push_widget(page)
+        try:
+          page._requested_at, page._resetting = now - 1, resetting
+          draw(page, 2, last_frame=lambda: snap(f"reset {case}"))
+          names = {name for _, name in page._targets}
+          if names != want:
+            raise AssertionError(f"{page.phase}: buttons {names}, want {want}")
+        finally:
+          gui_app.pop_widget()
+    attempt(f"settings/software reset, {case}", run_reset)
+
+  def hold_to_reset():
+    clock = [1000.0]  # a quarter second a frame
+    with mock.patch.object(rd.sr, "start") as start, mock.patch.object(rd.sr, "job", return_value=preview), \
+         mock.patch.object(rd.time, "monotonic", lambda: clock[0]):
+      page = rd.ResetDialog()
+      gui_app.push_widget(page)
+      try:
+        page._requested_at = now - 1
+        draw(page, 2)
+        start.reset_mock()
+        hold = page._hold_rect()
+        pos = MousePos(hold.x + hold.width / 2, hold.y + hold.height / 2)
+        for i in range(12):  # held for 12 frames, 3 s by the patched clock
+          gui_app.mouse_events.append(MouseEvent(pos, 0, i == 0, False, True, clock[0]))
+          try:
+            draw(page, 1)
+          finally:
+            gui_app.mouse_events.clear()
+          clock[0] += 0.25
+          if i == 6 and start.called:
+            raise AssertionError("the reset started before the hold finished")
+        start.assert_called_once_with(sr.RESET, PREVIEW["target"])
+      finally:
+        gui_app.pop_widget()
+  attempt("settings/software reset, hold starts the reset", hold_to_reset)
+
+  submodule_cases = {
+    "all current": (MODULES, None),
+    "one differs": (differs, None),
+    "syncing": (differs, {"state": "running", "target": "all", "started": now, "finished": None, "error": ""}),
+  }
+  for case, (modules, sync) in submodule_cases.items():
+    def run_submodules(case=case, modules=modules, sync=sync):
+      with mock.patch.object(sd.submodules, "listing", return_value={"submodules": modules, "job": sync}):
+        page = sd.SubmodulesDialog()
+        gui_app.push_widget(page)
+        try:
+          page._read()
+          page._read_at = float("inf")
+          draw(page, 2, last_frame=lambda: snap(f"submodules {case}"))
+          targets = {t for _, t in page._targets}
+          want = set() if sync else {m["path"] for m in modules if m["state"] != "current"}
+          if want:
+            want.add("all")
+          if targets != want:
+            raise AssertionError(f"Sync on {targets}, want {want}")
+        finally:
+          gui_app.pop_widget()
+    attempt(f"settings/software submodules, {case}", run_submodules)
 
 
 def draw_tici_software_history(layout, draw, attempt) -> None:
@@ -1559,7 +1718,8 @@ def draw_tici_software_history(layout, draw, attempt) -> None:
     with updater_state("ready"):
       panel = open_panel()
       calls = []
-      with mock.patch.object(sb.subprocess, "run", lambda *a, **k: calls.append(a[0])):
+      # the panel's git reads of the submodules run on a thread: only what the tap sent counts
+      with mock.patch.object(sb.subprocess, "run", lambda *a, **k: a[0][:1] == ["git"] or calls.append(a[0])):
         tap(layout, panel_target(panel, sb.CHECK))
       if calls != [["pkill", "-SIGUSR1", "-f", sb.STOCK_TITLE]]:
         raise AssertionError(f"Refresh sent {calls}")

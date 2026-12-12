@@ -1,8 +1,10 @@
-"""Full-screen submodule list on the comma 3X: each one's pinned and checked-out commit, and a sync to the pin.
+"""Full-screen submodule list on the comma 3X: a card per submodule, two to a row, with its state, its pinned and
+checked-out commits and where it comes from, and a sync to the pin on one that differs. Sync All is in the footer.
 
 The list is read by a worker thread (git takes a moment per submodule) and refreshed every few seconds while open.
 A sync runs as its own process (bluepilot.system.updated.submodules), so leaving the page doesn't stop it.
 """
+import math
 import threading
 import time
 
@@ -29,7 +31,9 @@ BUTTON_DOWN = rl.Color(255, 255, 255, 40)
 BUTTON_LINE = rl.Color(255, 255, 255, 40)
 PAD = 36
 GAP = 28
-ROW_H = 150
+COLUMNS = 2
+CELL_GAP = 16
+CELL_MIN_H = 170
 NAME_SIZE = 44
 DETAIL_SIZE = 34
 BADGE_SIZE, BADGE_H = 34, 56
@@ -159,51 +163,65 @@ class SubmodulesDialog(FullscreenPage):
     self._targets = []
     with self._lock:
       data = self._data
-    list_rect = rl.Rectangle(rect.x, rect.y, rect.width, rect.height - FOOTER_H - GAP)
-    rl.draw_rectangle_rounded(list_rect, _roundness(list_rect, 28), 12, CARD)
-    x, w = list_rect.x + PAD, list_rect.width - 2 * PAD
-    if data is None:
-      _text(tr("Reading submodules..."), x, list_rect.y + PAD, NAME_SIZE, DIM)
-      self._render_footer(rl.Rectangle(rect.x, rect.y + rect.height - FOOTER_H, rect.width, FOOTER_H), None, [])
+    grid = rl.Rectangle(rect.x, rect.y, rect.width, rect.height - FOOTER_H - GAP)
+    if data is None or not data.get("submodules"):
+      rl.draw_rectangle_rounded(grid, _roundness(grid, 28), 12, CARD)
+      message = tr("Reading submodules...") if data is None else data.get("error") or tr("This build has no submodules.")
+      _text(message, grid.x + PAD, grid.y + PAD, NAME_SIZE, DIM)
+      self._render_footer(rl.Rectangle(rect.x, rect.y + rect.height - FOOTER_H, rect.width, FOOTER_H),
+                          (data or {}).get("job"), [])
       return
-    modules = data.get("submodules", [])
-    if not modules:
-      _text(data.get("error") or tr("This build has no submodules."), x, list_rect.y + PAD, NAME_SIZE, DIM)
-
+    modules = data["submodules"]
     can_sync = self._can_sync()
-    view = rl.Rectangle(list_rect.x, list_rect.y + 8, list_rect.width, list_rect.height - 16)
-    offset = self._scroll.update(view, rl.Rectangle(view.x, view.y, view.width, len(modules) * ROW_H))
-    rl.begin_scissor_mode(int(view.x), int(view.y), int(view.width), int(view.height))
-    font = gui_app.font(FontWeight.MEDIUM)
-    bold = gui_app.font(FontWeight.SEMI_BOLD)
+    rows = math.ceil(len(modules) / COLUMNS)
+    cell_h = max(CELL_MIN_H, (grid.height - (rows - 1) * CELL_GAP) / rows)
+    cell_w = (grid.width - (COLUMNS - 1) * CELL_GAP) / COLUMNS
+    offset = self._scroll.update(grid, rl.Rectangle(grid.x, grid.y, grid.width, rows * cell_h + (rows - 1) * CELL_GAP))
+    rl.begin_scissor_mode(int(grid.x), int(grid.y), int(grid.width), int(grid.height))
     for i, module in enumerate(modules):
-      y = view.y + offset + i * ROW_H
-      if y > view.y + view.height or y + ROW_H < view.y:
+      cell = rl.Rectangle(grid.x + (i % COLUMNS) * (cell_w + CELL_GAP), grid.y + offset + (i // COLUMNS) * (cell_h + CELL_GAP),
+                          cell_w, cell_h)
+      if cell.y > grid.y + grid.height or cell.y + cell.height < grid.y:
         continue
-      label, tone = STATES[module["state"]]
-      badge_w = measure_text_cached(bold, label, BADGE_SIZE).x + BADGE_SIZE
-      button = rl.Rectangle(x + w - BUTTON_W, y + (ROW_H - BUTTON_H) / 2, BUTTON_W, BUTTON_H)
-      badge = rl.Rectangle(button.x - GAP - badge_w, y + (ROW_H - BADGE_H) / 2, badge_w, BADGE_H)
-      text_w = badge.x - GAP - x
-      _text(fit(bold, module["path"], NAME_SIZE, text_w), x, y + 22, NAME_SIZE, rl.WHITE, FontWeight.SEMI_BOLD)
-      # The font has no middle dot or dash: plain separators only.
-      pinned = module["pinned"][:8] or "-"
-      checked = module["checkedOut"][:8] or tr("none")
-      detail = tr("pin {}, here {}").format(pinned, checked) if module["state"] != submodules.CURRENT else tr("at {}").format(pinned)
-      detail_y = y + 22 + NAME_SIZE + 14
-      detail_x = x
-      if module["dirty"]:
-        dirty = tr("Local changes") + "   "
-        _text(dirty, x, detail_y, DETAIL_SIZE, TONES[hc.BAD])
-        detail_x += measure_text_cached(font, dirty, DETAIL_SIZE).x
-      _text(fit(font, f"{detail}   {module['url']}", DETAIL_SIZE, x + text_w - detail_x), detail_x, detail_y, DETAIL_SIZE, DIM)
-      draw_badge(label, tone, badge, BADGE_SIZE)
-      if module["state"] != submodules.CURRENT:
-        self._button(button, tr("Sync"), can_sync, module["path"])
-      if i < len(modules) - 1:
-        rl.draw_line_ex(rl.Vector2(x, y + ROW_H), rl.Vector2(x + w, y + ROW_H), 2, DIVIDER)
+      self._draw_module(cell, module, can_sync)
     rl.end_scissor_mode()
     self._render_footer(rl.Rectangle(rect.x, rect.y + rect.height - FOOTER_H, rect.width, FOOTER_H), data.get("job"), modules)
+
+  def _draw_module(self, cell: rl.Rectangle, module: dict, can_sync: bool) -> None:
+    """One submodule: its name and state, the pinned and checked-out commits, where it comes from, and Sync."""
+    label, tone = STATES[module["state"]]
+    current = module["state"] == submodules.CURRENT
+    rl.draw_rectangle_rounded(cell, _roundness(cell, 28), 12, CARD)
+    if not current:
+      rl.draw_rectangle_rounded_lines_ex(cell, _roundness(cell, 28), 12, 3, tint(TONES[tone], 110))
+    font, bold = gui_app.font(FontWeight.MEDIUM), gui_app.font(FontWeight.SEMI_BOLD)
+    x = cell.x + PAD
+    right = cell.x + cell.width - PAD
+    if not current:
+      button = rl.Rectangle(right - BUTTON_W, cell.y + (cell.height - BUTTON_H) / 2, BUTTON_W, BUTTON_H)
+      self._button(button, tr("Sync"), can_sync, module["path"])
+      right = button.x - GAP
+    lines = 3
+    block = NAME_SIZE * 1.2 + (lines - 1) * (DETAIL_SIZE * 1.2 + 6)
+    y = cell.y + (cell.height - block) / 2
+    badge_w = measure_text_cached(bold, label, BADGE_SIZE).x + BADGE_SIZE
+    name = fit(bold, module["path"], NAME_SIZE, right - x - GAP - badge_w)
+    _text(name, x, y, NAME_SIZE, rl.WHITE, FontWeight.SEMI_BOLD)
+    name_w = measure_text_cached(bold, name, NAME_SIZE).x
+    draw_badge(label, tone, rl.Rectangle(x + name_w + GAP, y + (NAME_SIZE * 1.2 - BADGE_H) / 2, badge_w, BADGE_H), BADGE_SIZE)
+    y += NAME_SIZE * 1.2 + 6
+    # The font has no middle dot or dash: plain separators only.
+    pinned = module["pinned"][:7] or "-"
+    checked = module["checkedOut"][:7] or tr("none")
+    detail = tr("at {}").format(pinned) if current else tr("pin {}, here {}").format(pinned, checked)
+    detail_x = x
+    if module["dirty"]:
+      dirty = tr("Local changes") + "   "
+      _text(dirty, x, y, DETAIL_SIZE, TONES[hc.BAD])
+      detail_x += measure_text_cached(font, dirty, DETAIL_SIZE).x
+    _text(fit(font, detail, DETAIL_SIZE, right - detail_x), detail_x, y, DETAIL_SIZE, MUTED if not current else DIM)
+    y += DETAIL_SIZE * 1.2 + 6
+    _text(fit(font, module["url"], DETAIL_SIZE, right - x), x, y, DETAIL_SIZE, DIM)
 
   def _render_footer(self, rect: rl.Rectangle, job: dict | None, modules: list[dict]) -> None:
     rl.draw_rectangle_rounded(rect, _roundness(rect, 28), 12, CARD)

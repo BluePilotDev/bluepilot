@@ -117,6 +117,13 @@ what the wrapper depends on. The comma 3X's Software panel (`openpilot/selfdrive
 the comma four's (`openpilot/selfdrive/ui/bp/mici/layouts/settings/software_mici.py`) and the home's Software card all
 show it through `openpilot/selfdrive/ui/bp/lib/updater_view.py`.
 
+**Repairs.** `bluepilot/system/software_repair.py` holds the Software panel's repairs: repair file ownership, discard
+the downloaded update, rebuild on the next start, and reset to origin (which first saves everything it drops on a
+`bp-backup/<date>` branch). Each runs as its own process as the checkout's owner, one at a time, and only while
+parked; the ones that touch the staging area stop the updater and hold its overlay lock while they work. The comma
+3X's Repair & Utilities page (`openpilot/selfdrive/ui/bp/layouts/settings/utilities_dialog.py`) and its Reset to
+Origin page (`reset_dialog.py`) start them.
+
 ## The portal
 
 The portal is a website the device serves on your Wi-Fi at `http://<device-ip>:8088` for browsing and exporting

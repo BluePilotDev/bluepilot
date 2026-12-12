@@ -1,11 +1,12 @@
 """
 BluePilot: the comma 3X Software panel, drawn as cards.
 
-Left: update status, progress and actions, with the installed build and check details below. Right: a preview of
-recent events that opens full history, followed by branch, restart, release notes, submodules, utilities and uninstall
-actions. Utilities opens a page with the GitHub SSH key's backup and restore and the Comma Utility download; it reads
-Restore SSH Key when the key is gone and a backup can bring it back (after an AGNOS update). Install backs the key up
-first when the update flashes AGNOS (lib/github_key_jobs.py).
+Across the top, the update: its status, progress, Refresh and the main action. Below on the left, the installed build
+with its facts, the automatic-updates switch (advanced controls) and Uninstall. On the right, a row for each place to
+go, with its state underneath: Branch, What's New, History (the latest event), Submodules (how many match their pins)
+and Repair & Utilities (the repairs, the GitHub SSH key's backup and restore, the Comma Utility). That row asks to
+restore the key when it is gone and a backup can bring it back (after an AGNOS update), and shows a running or
+just-finished repair. Install backs the key up first when the update flashes AGNOS (lib/github_key_jobs.py).
 
 It subclasses sunnypilot's panel and keeps its flows (the branch picker, Disable Updates with its reboot prompt,
 upstream's uninstall prompt); it only draws them differently. What it shows is updater_view.panel_view, read once a
@@ -15,11 +16,14 @@ import math
 import subprocess
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 
 import raylib_nb as rl
 
 from openpilot.bluepilot.system.updated import status as st
 from openpilot.selfdrive.ui.bp.lib import home_cards as hc
+from openpilot.selfdrive.ui.bp.lib import software_cards as sc
+from openpilot.selfdrive.ui.bp.lib import software_icons as icons
 from openpilot.selfdrive.ui.bp.lib import updater_view as uv
 from openpilot.selfdrive.ui.bp.layouts.settings.submodules_dialog import SubmodulesDialog
 from openpilot.selfdrive.ui.bp.layouts.settings.updater_history import UpdaterHistoryDialog
@@ -49,7 +53,7 @@ MUTED = rl.Color(200, 200, 200, 255)
 GAP = 24
 PAD = 36
 RADIUS = 28
-SIDE_W = 600                # the right column: history, then the actions
+SIDE_W = 700                # the right column: the rows
 HEADER_SIZE = 48
 BADGE_SIZE, BADGE_H = 50, 76
 TEXT_SIZE = 42
@@ -60,16 +64,17 @@ ACTION_SIZE = 38
 MAIN_BUTTON_W, BUTTON_H = 420, 100
 CHECK_BUTTON_W = 300        # Refresh, beside Download or Install
 BUTTON_PAD_X, BUTTON_PAD_Y = 20, 10
-ACTION_H, ACTION_GAP = 96, 16
+ROW_H, ROW_GAP = 132, 14
+FACT_ROW_H, FACT_SIZE = 66, 40
+FOOT_H = 92                 # the switch and Uninstall
+UNINSTALL_W = 260
+SWITCH_W, SWITCH_H = 104, 56
 BAR_H = 16
-HISTORY_ROW_H = 112
-HISTORY_BADGE_H = 58
-HISTORY_LINK_H = 78
 SWEEP_S = 1.6
 UPDATED_TIMEOUT = 10.0      # as upstream's panel: how long a press waits for updated to answer
 STOCK_TITLE = "openpilot.system.updated.updated"
 
-BRANCH, RESTART, NOTES, UNINSTALL, UPDATES = "branch", "restart", "notes", "uninstall", "updates"
+BRANCH, NOTES, UNINSTALL, UPDATES = "branch", "notes", "uninstall", "updates"
 CHECK, HISTORY = "check", "history"
 UTILITIES = "utilities"
 SUBMODULES = "submodules"
@@ -128,6 +133,17 @@ def _draw_button_label(rect: rl.Rectangle, label: str, color: rl.Color, size: in
     _text(line, rect.x + (rect.width - measured.x) / 2, center_y + i * line_h - measured.y / 2, size, color, weight)
 
 
+@dataclass(frozen=True)
+class Row:
+  name: str
+  icon: str
+  title: str
+  value: str
+  tone: str
+  action: Callable[[], None]
+  enabled: bool
+
+
 class SoftwareLayoutBP(SoftwareLayoutSP):
   def __init__(self):
     super().__init__()
@@ -136,6 +152,7 @@ class SoftwareLayoutBP(SoftwareLayoutSP):
     self._waiting_since = 0.0
     self._advanced = False
     self._key = kj.github_key_jobs.state()
+    self._repairs = sc.RepairReader()
     # what a tap can hit, as drawn last frame: (name, rect, action); the names are for the tests
     self._targets: list[tuple[str, rl.Rectangle, Callable[[], None]]] = []
 
@@ -144,6 +161,7 @@ class SoftwareLayoutBP(SoftwareLayoutSP):
   def show_event(self):
     super().show_event()
     self._reader.force()
+    self._repairs.force()
 
   def _waiting(self) -> bool:
     s, p = self._reader.status, self._reader.params
@@ -154,6 +172,8 @@ class SoftwareLayoutBP(SoftwareLayoutSP):
 
   def _update_state(self):
     # not super()'s: upstream's reads the params every frame for list rows this panel doesn't draw
+    if self.is_visible:
+      self._repairs.poll()
     if not self._reader.due():
       return
     self._reader.read(ui_state.sm)
@@ -199,14 +219,6 @@ class SoftwareLayoutBP(SoftwareLayoutSP):
   def _utilities(self) -> None:
     gui_app.push_widget(UtilitiesDialog())
 
-  def _restart(self) -> None:
-    def confirm(result: DialogResult):
-      if result == DialogResult.CONFIRM:
-        self._reader.force()
-        subprocess.run(["pkill", "-TERM", "-f", STOCK_TITLE], check=False)  # the manager starts it again
-    gui_app.push_widget(ConfirmDialog(tr("Restart the updater? A download in progress starts over."), tr("Restart"),
-                                      callback=confirm))
-
   def _notes(self) -> None:
     gui_app.push_widget(ConfirmDialog(self._view.notes or tr("No release notes."), tr("OK"), cancel_text=""))
 
@@ -223,20 +235,32 @@ class SoftwareLayoutBP(SoftwareLayoutSP):
   def _handle_reboot(self, result: DialogResult) -> None:
     super()._handle_reboot(result if ui_state.is_offroad() else DialogResult.CANCEL)
 
-  def _actions(self) -> list[tuple[str, str, Callable[[], None], bool]]:
-    """(name, label, action, enabled) for the buttons under the history."""
-    offroad = not ui_state.is_onroad()
-    actions = [(BRANCH, tr("Branch"), self._on_select_branch, offroad),
-               (RESTART, tr("Restart"), self._restart, offroad and not self._reader.params.disabled)]
-    if self._view.notes:
-      actions.append((NOTES, tr("What's New"), self._notes, True))
-    actions.append((SUBMODULES, tr("Submodules"), self._submodules, offroad))
-    if self._advanced:
-      actions.append((UPDATES, tr("Updates On") if self._reader.params.disabled else tr("Updates Off"),
-                      self._toggle_updates, offroad))
-    actions.append((UTILITIES, tr("Restore SSH Key") if self._key.needs_restore else tr("Utilities"), self._utilities, True))
-    actions.append((UNINSTALL, tr("Uninstall"), self._on_uninstall, True))
-    return actions
+  def _rows(self) -> list[Row]:
+    """The rows beside the build: what each opens, with its state underneath."""
+    v, offroad = self._view, not ui_state.is_onroad()
+    facts = {f.label: f for f in v.facts}
+    branch = facts["Branch"].value if "Branch" in facts else ""
+    nxt = facts.get("Next branch")
+    rows = [Row(BRANCH, icons.BRANCH, tr("Branch"), tr("Next: {}").format(nxt.value) if nxt else branch,
+                hc.INFO if nxt else hc.IDLE, self._on_select_branch, offroad)]
+    if v.notes:
+      rows.append(Row(NOTES, icons.NOTES, tr("What's New"), tr("Release notes"), hc.IDLE, self._notes, True))
+    if v.history:
+      latest = v.history[0]
+      rows.append(Row(HISTORY, icons.HISTORY, tr("History"), f"{tr(latest.title)}, {latest.when}", hc.IDLE, self._history, True))
+    else:
+      rows.append(Row(HISTORY, icons.HISTORY, tr("History"), tr("Nothing yet"), hc.IDLE, self._history, False))
+    text, tone = sc.submodule_summary(self._repairs.data.modules)
+    rows.append(Row(SUBMODULES, icons.SUBMODULES, tr("Submodules"), text, tone, self._submodules, offroad))
+    status = sc.repair_status(self._repairs.data.repair_job, st.wall_time())
+    if self._key.needs_restore:
+      value, tone = tr("Restore the GitHub SSH key"), hc.WORK
+    elif status is not None:
+      value, tone = status
+    else:
+      value, tone = tr("Reset, rebuild, SSH key"), hc.IDLE
+    rows.append(Row(UTILITIES, icons.REPAIR, tr("Repair & Utilities"), value, tone, self._utilities, True))
+    return rows
 
   def _down(self, rect: rl.Rectangle) -> bool:
     """A finger is on rect."""
@@ -253,10 +277,8 @@ class SoftwareLayoutBP(SoftwareLayoutSP):
 
   def _render(self, rect: rl.Rectangle):
     self._targets = []
-    side_w = min(SIDE_W, rect.width * 0.4)
-    left_w = rect.width - side_w - GAP
     v = self._view
-    content_w = left_w - 2 * PAD
+    content_w = rect.width - 2 * PAD
     bold = _font(FontWeight.BOLD)
     action_w = math.ceil(measure_text_cached(bold, tr(v.action_text), BUTTON_SIZE).x) + 2 * BUTTON_PAD_X
     main_room = content_w
@@ -277,15 +299,14 @@ class SoftwareLayoutBP(SoftwareLayoutSP):
         hero_h += GAP + TEXT_SIZE * FONT_SCALE
       if v.action_text or v.progress is not None:
         hero_h += GAP + BUTTON_H
-    self._draw_hero(rl.Rectangle(rect.x, rect.y, left_w, hero_h), button_w, check_w, inline)
-    self._draw_facts(rl.Rectangle(rect.x, rect.y + hero_h + GAP, left_w, rect.height - hero_h - GAP))
+    self._draw_hero(rl.Rectangle(rect.x, rect.y, rect.width, hero_h), button_w, check_w, inline)
 
-    actions = self._actions()
-    rows = math.ceil(len(actions) / 2)
-    actions_h = rows * ACTION_H + (rows - 1) * ACTION_GAP
-    side_x = rect.x + left_w + GAP
-    self._draw_history(rl.Rectangle(side_x, rect.y, side_w, rect.height - actions_h - GAP))
-    self._draw_actions(actions, rl.Rectangle(side_x, rect.y + rect.height - actions_h, side_w, actions_h))
+    body_y = rect.y + hero_h + GAP
+    body_h = rect.y + rect.height - body_y
+    side_w = min(SIDE_W, rect.width * 0.45)
+    left_w = rect.width - side_w - GAP
+    self._draw_facts(rl.Rectangle(rect.x, body_y, left_w, body_h))
+    self._draw_rows(self._rows(), rl.Rectangle(rect.x + left_w + GAP, body_y, side_w, body_h))
 
   def _draw_hero(self, rect: rl.Rectangle, button_w: float, check_w: float, inline: bool) -> None:
     v = self._view
@@ -342,69 +363,57 @@ class SoftwareLayoutBP(SoftwareLayoutSP):
       self._targets.append(("main", b, self._main_action))
 
   def _draw_facts(self, rect: rl.Rectangle) -> None:
-    _card(rect)
+    """The installed build as a heading, then each fact as a line (the branch is on its row), then the switch for
+    automatic updates (advanced controls) and Uninstall."""
+    sc.card(rect)
     x, y = rect.x + PAD, rect.y + PAD
     w = rect.width - 2 * PAD
-    installed, branch, *facts = self._view.facts
-    _text(tr(installed.label), x, y, LABEL_SIZE, DIM)
+    installed, *facts = self._view.facts
+    facts = [f for f in facts if f.label != "Branch"]
+    _text(fit(_font(), tr(installed.label), LABEL_SIZE, w), x, y, LABEL_SIZE, DIM)
     y += LABEL_SIZE * FONT_SCALE + 4
-    _text(fit(_font(FontWeight.SEMI_BOLD), installed.value, HEADER_SIZE, w), x, y, HEADER_SIZE, rl.WHITE,
-          FontWeight.SEMI_BOLD)
-    y += HEADER_SIZE * FONT_SCALE + 4
-    _text(fit(_font(), branch.value, TEXT_SIZE, w), x, y, TEXT_SIZE, MUTED)
-    y += TEXT_SIZE * FONT_SCALE + GAP
-    rl.draw_line_ex(rl.Vector2(x, y), rl.Vector2(x + w, y), 2, TRACK)
-    y += GAP
-    col_w = (w - GAP) / 2
-    rows = math.ceil(len(facts) / 2)
-    cell_h = min(126, (rect.y + rect.height - PAD - y) / max(rows, 1))
-    value_size = min(VALUE_SIZE, max(1, int((cell_h - 4) / FONT_SCALE) - LABEL_SIZE))
+    _text(fit(_font(FontWeight.BOLD), installed.value, HEADER_SIZE, w), x, y, HEADER_SIZE, rl.WHITE, FontWeight.BOLD)
+    y += HEADER_SIZE * FONT_SCALE + GAP / 2
+
+    bottom_y = rect.y + rect.height - PAD - FOOT_H
+    line_h = min(FACT_ROW_H, (bottom_y - GAP / 2 - y) / max(len(facts), 1))
+    size = min(FACT_SIZE, max(1, int(line_h / FONT_SCALE) - 8))
+    medium, semi = _font(), _font(FontWeight.SEMI_BOLD)
     for i, fact in enumerate(facts):
-      cx = x + (i % 2) * (col_w + GAP)
-      cy = y + (i // 2) * cell_h
-      _text(fit(_font(), tr(fact.label), LABEL_SIZE, col_w), cx, cy, LABEL_SIZE, DIM)
-      color = rl.WHITE if fact.tone == hc.IDLE else TONES[fact.tone]
-      _text(fit(_font(FontWeight.SEMI_BOLD), fact.value, value_size, col_w), cx, cy + LABEL_SIZE * FONT_SCALE + 4,
-            value_size, color, FontWeight.SEMI_BOLD)
+      fy = y + i * line_h
+      rl.draw_line_ex(rl.Vector2(x, fy), rl.Vector2(x + w, fy), 2, sc.DIVIDER)
+      label = fit(medium, tr(fact.label), size, w * 0.45)
+      value = fit(semi, fact.value, size, w * 0.55 - GAP)
+      measured = measure_text_cached(semi, value, size)
+      ty = fy + (line_h - size * FONT_SCALE) / 2
+      _text(label, x, ty, size, DIM)
+      _text(value, x + w - measured.x, ty, size, rl.WHITE if fact.tone == hc.IDLE else TONES[fact.tone], FontWeight.SEMI_BOLD)
 
-  def _draw_history(self, rect: rl.Rectangle) -> None:
-    _card(rect)
-    x, w = rect.x + PAD, rect.width - 2 * PAD
-    y = rect.y + PAD
-    _text(tr("History"), x, y, HEADER_SIZE, rl.WHITE, FontWeight.BOLD)
-    rows = self._view.history[:3]
-    y += HEADER_SIZE * FONT_SCALE + GAP
-    if not rows:
-      for i, line in enumerate(wrap_text(_font(), tr(uv.HISTORY_EMPTY), TEXT_SIZE, int(w))):
-        _text(line, x, y + i * TEXT_SIZE * FONT_SCALE, TEXT_SIZE, DIM)
-      return
-    self._targets.append((HISTORY, rect, self._history))
-    link = rl.Rectangle(x, rect.y + rect.height - PAD - HISTORY_LINK_H, w, HISTORY_LINK_H)
-    _card(link, BUTTON_DOWN if self._down(rect) else BUTTON, 24)
-    label = fit(_font(FontWeight.SEMI_BOLD), tr("View history"), ACTION_SIZE, w - 32)
-    size = measure_text_cached(_font(FontWeight.SEMI_BOLD), label, ACTION_SIZE)
-    _text(label, x + (w - size.x) / 2, link.y + (link.height - size.y) / 2, ACTION_SIZE, BPColors.ACCENT,
-          FontWeight.SEMI_BOLD)
-    for row in rows:
-      if y + HISTORY_ROW_H > link.y:
-        break
-      draw_badge(tr(row.title), row.tone, rl.Rectangle(x, y, w, HISTORY_BADGE_H), LABEL_SIZE)
-      sub = f"{row.commit}{uv.DETAIL_SEPARATOR}{row.when}" if row.commit else row.when
-      _text(fit(_font(), sub, LABEL_SIZE, w - LABEL_SIZE / 2), x + LABEL_SIZE / 2, y + HISTORY_BADGE_H, LABEL_SIZE, MUTED)
-      y += HISTORY_ROW_H
+    uninstall_w = max(UNINSTALL_W, measure_text_cached(semi, tr("Uninstall"), ACTION_SIZE).x + 2 * BUTTON_PAD_X)
+    uninstall = rl.Rectangle(x + w - uninstall_w, bottom_y, uninstall_w, FOOT_H)
+    sc.button(uninstall, tr("Uninstall"), True, self._down(uninstall), "danger", ACTION_SIZE)
+    self._targets.append((UNINSTALL, uninstall, self._on_uninstall))
+    if self._advanced:
+      self._draw_updates_switch(rl.Rectangle(x, bottom_y, uninstall.x - GAP - x, FOOT_H))
 
-  def _draw_actions(self, actions: list[tuple[str, str, Callable[[], None], bool]], rect: rl.Rectangle) -> None:
-    w = (rect.width - ACTION_GAP) / 2
-    for i, (name, label, action, enabled) in enumerate(actions):
-      b = rl.Rectangle(rect.x + (i % 2) * (w + ACTION_GAP), rect.y + (i // 2) * (ACTION_H + ACTION_GAP), w, ACTION_H)
-      if len(actions) % 2 and i == len(actions) - 1:
-        b.width = rect.width  # an odd last one takes the row
-      pressed = enabled and self._down(b)
-      _card(b, BUTTON_DOWN if pressed else (BUTTON if enabled else tint(rl.WHITE, 8)), 24)
-      rl.draw_rectangle_rounded_lines_ex(b, _roundness(b, 24), 12, 2, BUTTON_LINE)
-      color = DIM
-      if enabled:
-        color = TONES[hc.BAD] if name == UNINSTALL else TONES[hc.WORK] if name == UTILITIES and self._key.needs_restore else rl.WHITE
-      _draw_button_label(b, label, color, ACTION_SIZE, FontWeight.SEMI_BOLD)
-      if enabled:
-        self._targets.append((name, b, action))
+  def _draw_updates_switch(self, rect: rl.Rectangle) -> None:
+    on, enabled = not self._reader.params.disabled, ui_state.is_offroad()
+    track = rl.Rectangle(rect.x, rect.y + (rect.height - SWITCH_H) / 2, SWITCH_W, SWITCH_H)
+    color = TONES[hc.GOOD] if on else TRACK
+    sc.card(track, color if enabled else tint(color, 90), SWITCH_H / 2)
+    knob = SWITCH_H - 12
+    kx = track.x + track.width - 6 - knob if on else track.x + 6
+    rl.draw_circle_v(rl.Vector2(kx + knob / 2, track.y + SWITCH_H / 2), knob / 2, rl.WHITE)
+    label_x = track.x + track.width + 20
+    _text(fit(_font(), tr("Automatic updates"), LABEL_SIZE, rect.x + rect.width - label_x), label_x,
+          rect.y + (rect.height - LABEL_SIZE * FONT_SCALE) / 2, LABEL_SIZE, MUTED if enabled else DIM)
+    if enabled:
+      self._targets.append((UPDATES, rect, self._toggle_updates))
+
+  def _draw_rows(self, rows: list[Row], rect: rl.Rectangle) -> None:
+    row_h = min(ROW_H, (rect.height - (len(rows) - 1) * ROW_GAP) / max(len(rows), 1))
+    for i, row in enumerate(rows):
+      r = rl.Rectangle(rect.x, rect.y + i * (row_h + ROW_GAP), rect.width, row_h)
+      sc.nav_row(r, row.icon, row.title, row.value, row.tone, row.enabled, row.enabled and self._down(r))
+      if row.enabled:
+        self._targets.append((row.name, r, row.action))
