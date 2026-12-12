@@ -3,10 +3,16 @@ BluePilot: the lane change animation, for the comma 3X camera view and the rende
 
 A thin blue line curves from your car into the center of the lane you are moving to, then runs on along that lane.
 While openpilot waits to change lanes (preLaneChange) it pulses, red while the blind spot on that side is occupied,
-and shows the move ahead of you. Once the change starts, the curve's end is where openpilot's plan reaches the new
-lane's center, so the line is the way the car is about to go: it starts at the car every frame, and as the car
-moves over the curve straightens under it. A light runs along it toward the new lane. Once you cross the line, it
+and shows the move ahead of you. The curve is as long as a car takes to move over comfortably at your speed: a
+minimum-jerk move whose sideways acceleration stays under LANE_CHANGE_ACCEL, so at highway speed it reaches the new
+lane about a hundred meters on, not a few car lengths. Once the change starts, its end is a spot on the road that
+comes nearer as you drive, or where openpilot's plan reaches the new lane's center when that is farther; it is
+never nearer than the rest of the move over still needs, before or after you cross the line. It starts at the car
+every frame, and as the car moves over the curve straightens under it. A light runs along it toward the new lane. Once you cross the line, it
 fades out. The new lane is tinted faintly under it.
+
+The camera view starts the curve along the driving path's heading and eases one highlight along it as the maneuver
+starts.
 
 The lane is held by its two lines: the one you cross and the next one out. The model numbers its lane lines from
 your lane, so once you are over the line it renumbers them: your old lane's line becomes the new lane's, and the
@@ -50,7 +56,7 @@ JUMP_WINDOW = 10        # model frames (0.5 s) the jump may take
 LOST_PROB, BACK_PROB = 0.2, 0.4  # your lane's lines are lost while you straddle the line, and back once over it
 MIN_LANE_M = 1.5       # m: narrower than this is not a lane
 DEFAULT_LANE_M = 3.6   # m: the lane's width when the next line out is not seen
-LANE_NEAR_X, LANE_FAR_X = 0.0, 60.0
+LANE_NEAR_X, LANE_FAR_X = 0.0, 130.0
 REF_X = 10.0           # m ahead: where lines are matched from frame to frame
 LINE_INSET = 0.12      # m: keep the fill off the painted lines
 
@@ -59,11 +65,21 @@ GLOW_HALF_W = 0.75     # m: the soft glow around it
 RUNNER_HALF_W = 0.34   # m: the light that runs along it: the line, brighter
 RUNNER_LIGHTEN = 0.4   # how far toward white the light is
 CURVE_SAMPLES = 40
-MERGE_S = 3.0          # s of driving the curve takes to reach the new lane's center before the change starts
-MERGE_MIN_X, MERGE_MAX_X = 12.0, 70.0  # m ahead the curve reaches the new lane's center
+LANE_CHANGE_ACCEL = 1.5  # m/s^2: the most sideways acceleration the curve's move over asks for (a comfortable change)
+MIN_JERK_PEAK = 10.0 / 3.0 ** 0.5  # peak second derivative of smootherstep: its peak acceleration per unit move
+MERGE_MIN_X, MERGE_MAX_X = 12.0, 110.0  # m ahead the curve reaches the new lane's center
 MERGE_TAU = 0.3        # s: how slowly the curve's end follows the plan
 MERGE_TOL = 0.35       # m: the plan is in the new lane once it is this close to the lane's center
 TAIL_X = 25.0          # m the line runs on along the new lane past where it reaches it
+CAMERA_RIBBON_SCALE = 1.5
+CAMERA_ANCHOR_MIN_X, CAMERA_ANCHOR_MAX_X = 1.0, 12.0
+CAMERA_DEFAULT_NEAR_X = 2.0
+CAMERA_MERGE_TAU = 0.5  # s: settle into changes in the model's estimated merge distance
+CAMERA_APPROACH_M = 3.0
+CAMERA_SWEEP_S = 3.2
+CAMERA_LIGHT_PROFILE = (0.0, 1.0, 0.55, 0.0)  # opacity from the front to the back of the moving highlight
+
+Projector = Callable[[np.ndarray], np.ndarray]  # (N,3) model-frame points to (N,2) screen points, NaN where hidden
 
 
 @dataclass
@@ -74,6 +90,7 @@ class Ribbon:
   color: tuple[int, int, int, int]
   fade: bool = True        # the far end fades out
   over_path: bool = False  # drawn over the driving path
+  alpha_profile: tuple[float, ...] = ()
 
 
 class HeldLine:
@@ -101,9 +118,16 @@ def smootherstep(t: np.ndarray) -> np.ndarray:
   return t * t * t * (t * (6.0 * t - 15.0) + 10.0)
 
 
-def merge_preview(v_ego: float) -> float:
-  """m ahead the curve reaches the new lane before the change starts: MERGE_S of driving."""
-  return float(np.clip(max(v_ego, 0.0) * MERGE_S, MERGE_MIN_X, MERGE_MAX_X))
+def merge_distance(v_ego: float, offset: float) -> float:
+  """m of driving a smooth move `offset` m sideways takes at v_ego m/s with its sideways acceleration held to
+  LANE_CHANGE_ACCEL (a smootherstep move of d over T peaks at MIN_JERK_PEAK * d / T^2)."""
+  duration = (MIN_JERK_PEAK * abs(offset) / LANE_CHANGE_ACCEL) ** 0.5
+  return float(np.clip(max(v_ego, 0.0) * duration, MERGE_MIN_X, MERGE_MAX_X))
+
+
+def merge_preview(v_ego: float, width: float = DEFAULT_LANE_M) -> float:
+  """m ahead the curve reaches the new lane before the change starts: a whole lane's move over."""
+  return merge_distance(v_ego, width)
 
 
 class LaneChangeOverlay:
@@ -117,6 +141,8 @@ class LaneChangeOverlay:
     self.crossed = False    # you are over the line, in the new lane
     self.level = 0.0        # 0..1: how visible the whole animation is
     self.merge_x = merge_preview(0.0)  # m ahead: where the curve reaches the new lane's center
+    self._camera_merge_x = self.merge_x
+    self._camera_sweep_time = 0.0
     self._t = 0.0           # animation clock (s)
     self._since_cross = 0.0
     self._cross: HeldLine | None = None  # the line you cross
@@ -156,6 +182,11 @@ class LaneChangeOverlay:
       self._plan_merge = self._find_plan_merge(path)
 
     self._update_merge(v_ego, dt)
+    self._camera_merge_x += (dt / (CAMERA_MERGE_TAU + dt)) * (self.merge_x - self._camera_merge_x)
+    if self.waiting:
+      self._camera_sweep_time = 0.0
+    elif not self.blocked and (self._camera_sweep_time > 0.0 or (self.changing and not self.crossed)):
+      self._camera_sweep_time = min(CAMERA_SWEEP_S, self._camera_sweep_time + dt)
     self._t += dt
     if self.crossed:
       self._since_cross += dt
@@ -176,13 +207,15 @@ class LaneChangeOverlay:
     self._centers = []
     self._lines_lost = False
     self._plan_merge = None
-    self.merge_x = merge_preview(v_ego)
-    if lines is None:
-      return
-    a, b = (1, 0) if side < 0 else (2, 3)  # your lane's line on that side, and the next one out
-    self._cross, self._outer = HeldLine(lines[a]), HeldLine(lines[b])
-    width = side * (self._outer.ref - self._cross.ref)
-    self._width = width if width > MIN_LANE_M else DEFAULT_LANE_M
+    self._width = DEFAULT_LANE_M
+    if lines is not None:
+      a, b = (1, 0) if side < 0 else (2, 3)  # your lane's line on that side, and the next one out
+      self._cross, self._outer = HeldLine(lines[a]), HeldLine(lines[b])
+      width = side * (self._outer.ref - self._cross.ref)
+      self._width = width if width > MIN_LANE_M else DEFAULT_LANE_M
+    self.merge_x = merge_preview(v_ego, self._width)
+    self._camera_merge_x = self.merge_x
+    self._camera_sweep_time = 0.0
 
   def _follow(self, lines: list[np.ndarray], probs, dt: float) -> None:
     assert self._cross is not None
@@ -228,24 +261,49 @@ class LaneChangeOverlay:
     near = np.abs(path[keep, 1] - self._center(px)[:, 0]) < MERGE_TOL
     return float(px[int(np.argmax(near))]) if np.any(near) else None
 
+  def _remaining(self) -> float:
+    """m you still have to move over: from your car to the new lane's center, where you are."""
+    if self._cross is None:
+      return self._width
+    return abs(float(self._center(np.zeros(1, dtype=np.float32))[0, 0]))
+
   def _update_merge(self, v_ego: float, dt: float) -> None:
-    """Move the curve's end: ahead by MERGE_S of driving while waiting; where the plan reaches the new lane once the
-    change starts, or, until the plan turns, nearer by what you drive; near you once you are over."""
+    """Move the curve's end: a whole lane's comfortable move over ahead while waiting. Once the change starts, a spot
+    on the road that comes nearer by what you drive, or where the plan reaches the new lane when that is farther,
+    but never nearer than the rest of the move over needs at your speed, so the curve never bends in sharply."""
     if self.waiting:
-      goal = merge_preview(v_ego)
-    elif self.changing and not self.crossed:
-      if self._plan_merge is None:  # a spot on the road: it comes nearer by what you drive, at once
-        self.merge_x = max(MERGE_MIN_X, self.merge_x - max(v_ego, 0.0) * dt)
-        return
-      goal = self._plan_merge
+      goal = merge_preview(v_ego, self._width)
     else:
-      goal = MERGE_MIN_X
+      floor = merge_distance(v_ego, self._remaining())
+      if self._plan_merge is None:  # a spot on the road: it comes nearer by what you drive, at once
+        self.merge_x = float(np.clip(max(floor, self.merge_x - max(v_ego, 0.0) * dt), MERGE_MIN_X, MERGE_MAX_X))
+        return
+      goal = max(self._plan_merge, floor)
     goal = float(np.clip(goal, MERGE_MIN_X, MERGE_MAX_X))
     self.merge_x += (dt / (MERGE_TAU + dt)) * (goal - self.merge_x)
 
-  def shapes(self, near_x: float = LANE_NEAR_X, far_x: float = LANE_FAR_X, start_y: float = 0.0) -> list[Ribbon]:
+  def camera_shapes(self, path: np.ndarray, project: Projector, anchor_y: float) -> list[Ribbon]:
+    """Start the wider ribbon where the projected driving path meets the bottom of the camera view."""
+    if not self.visible:
+      return []
+
+    xs = np.linspace(CAMERA_ANCHOR_MIN_X, CAMERA_ANCHOR_MAX_X, 32)
+    ys = np.interp(xs, path[:, 0], path[:, 1]) if len(path) >= 2 else np.zeros_like(xs)
+    camera_y = project(_pts(xs, ys, self._center(xs)[:, 1]))[:, 1]
+    crossings = np.flatnonzero((camera_y[:-1] >= anchor_y) & (camera_y[1:] <= anchor_y))
+    near = CAMERA_DEFAULT_NEAR_X
+    if crossings.size:
+      i = int(crossings[0])
+      near = float(np.interp(anchor_y, camera_y[i:i + 2][::-1], xs[i:i + 2][::-1]))
+    start_y = float(np.interp(near, xs, ys))
+    approach_y = float(np.interp(near + CAMERA_APPROACH_M, path[:, 0], path[:, 1])) if len(path) >= 2 else start_y
+    approach_slope = (approach_y - start_y) / CAMERA_APPROACH_M
+    return self.shapes(near_x=near, start_y=start_y, ribbon_scale=CAMERA_RIBBON_SCALE, approach_slope=approach_slope)
+
+  def shapes(self, near_x: float = LANE_NEAR_X, far_x: float = LANE_FAR_X, start_y: float = 0.0,
+             *, ribbon_scale: float = 1.0, approach_slope: float | None = None) -> list[Ribbon]:
     """The animation's shapes for this frame, in the order they are drawn: the lane's tint, then the curve's glow,
-    the curve and the light running along it. start_y: m right where your car is at near_x (the path's start)."""
+    the curve and the light running along it. The camera view supplies the tangent of the model path at its start."""
     if not self.visible:
       return []
     assert self._cross is not None
@@ -271,62 +329,73 @@ class LaneChangeOverlay:
     if fill_a > 0:
       out.append(Ribbon(_pts(xs, left + LINE_INSET, z), _pts(xs, right - LINE_INSET, z), (*rgb, fill_a)))
 
-    curve = self._curve(near_x, far, start_y)
+    curve = self._curve(near_x, far, start_y, approach_slope)
     if curve is None:
       return out
     pts, merge_i = curve
     glow_a = int(255 * GLOW_ALPHA * self.level * pulse)
     line_a = int(255 * CURVE_ALPHA * self.level * pulse)
     if glow_a > 0:
-      out.append(Ribbon(*_widen(pts, GLOW_HALF_W), (*rgb, glow_a), over_path=True))
+      out.append(Ribbon(*_widen(pts, GLOW_HALF_W * ribbon_scale), (*rgb, glow_a), over_path=True))
     if line_a > 0:
-      out.append(Ribbon(*_widen(pts, CURVE_HALF_W), (*rgb, line_a), over_path=True))
-    if self.changing and not self.crossed and merge_i >= 3:
-      out += self._runner(pts[:merge_i + 1], rgb)
+      out.append(Ribbon(*_widen(pts, CURVE_HALF_W * ribbon_scale), (*rgb, line_a), over_path=True))
+    if approach_slope is None and self.changing and not self.crossed:
+      out += self._runner(pts[:merge_i + 1], rgb, ribbon_scale)
+    elif approach_slope is not None and not self.blocked and 0.0 < self._camera_sweep_time < CAMERA_SWEEP_S:
+      progress = self._camera_sweep_time / CAMERA_SWEEP_S
+      sweep = 0.5 - 0.5 * float(np.cos(np.pi * progress))
+      out += self._runner(pts[:merge_i + 1], rgb, ribbon_scale, sweep=sweep)
     return out
 
-  def _curve(self, near_x: float, far_x: float, start_y: float) -> tuple[np.ndarray, int] | None:
+  def _curve(self, near_x: float, far_x: float, start_y: float, approach_slope: float | None) -> tuple[np.ndarray, int] | None:
     """The curve's points, (N,3) near to far, and the index where it reaches the new lane's center. It follows the
     new lane's center, offset at the start to where you are, the offset dying away to nothing at merge_x."""
-    end = min(far_x, self.merge_x + TAIL_X)
+    merge_x = self.merge_x if approach_slope is None else self._camera_merge_x
+    end = min(far_x, merge_x + TAIL_X)
     if end <= near_x + 1.0:
       return None
-    merge = float(np.clip(self.merge_x, near_x + 1.0, end))
+    merge = float(np.clip(merge_x, near_x + 1.0, end))
     # half the samples up to the merge, where it bends; the rest along the lane after it
     n0 = CURVE_SAMPLES // 2 + 1
     xs = np.concatenate([np.linspace(near_x, merge, n0), np.linspace(merge, end, CURVE_SAMPLES - n0 + 2)[1:]])
     xs = xs.astype(np.float32)
     center = self._center(xs)
     offset = start_y - float(center[0, 0])
-    ys = center[:, 0] + (1.0 - smootherstep((xs - near_x) / max(merge - near_x, 1e-3))) * offset
+    progress = np.clip((xs - near_x) / max(merge - near_x, 1e-3), 0.0, 1.0)
+    if approach_slope is not None:
+      # Use the model path's heading where it closes the gap without carrying the ribbon past the destination.
+      dest_slope = float((center[1, 0] - center[0, 0]) / (xs[1] - xs[0]))
+      closing_slope = -offset / (merge - near_x)
+      slope = np.clip(approach_slope - dest_slope, min(0.0, closing_slope), max(0.0, closing_slope))
+      offset += slope * (xs - near_x)
+    ys = center[:, 0] + (1.0 - smootherstep(progress)) * offset
     return _pts(xs, ys, center[:, 1]), n0 - 1
 
-  def _runner(self, pts: np.ndarray, rgb) -> list[Ribbon]:
-    """A brighter stretch of the line that runs along it from your car to the new lane, every RUN_S: its back half
-    dimmer than its head, so it reads as light moving along the line rather than a block on the road."""
+  def _runner(self, pts: np.ndarray, rgb, ribbon_scale: float, sweep: float | None = None) -> list[Ribbon]:
+    """A brighter stretch of the line. The camera supplies a one-shot sweep with softened ends."""
     seg = np.hypot(np.diff(pts[:, 0]), np.diff(pts[:, 1]))
     s = np.concatenate([[0.0], np.cumsum(seg)])
     total = float(s[-1])
     if total <= 1.0:
       return []
-    head = ((self._t / RUN_S) % 1.0) * (1.0 + RUN_LEN) * total
+    phase = (self._t / RUN_S) % 1.0 if sweep is None else sweep
+    head = phase * (1.0 + RUN_LEN) * total
     r, g, b = (int(c + (255 - c) * RUNNER_LIGHTEN) for c in rgb)
     out = []
-    for length, alpha in ((RUN_LEN, 0.45), (RUN_LEN / 2, 1.0)):
+    bands = ((RUN_LEN, 0.45), (RUN_LEN / 2, 1.0)) if sweep is None else ((RUN_LEN, 1.0),)
+    profile = () if sweep is None else CAMERA_LIGHT_PROFILE
+    for length, alpha in bands:
       lo, hi = max(0.0, head - length * total), min(total, head)
       if hi - lo < 0.3:
         continue
       ss = np.linspace(lo, hi, 6)
       part = np.stack([np.interp(ss, s, pts[:, i]) for i in range(3)], axis=-1).astype(np.float32)
-      out.append(Ribbon(*_widen(part, RUNNER_HALF_W), (r, g, b, int(255 * RUNNER_ALPHA * alpha * self.level)),
-                        fade=False, over_path=True))
+      out.append(Ribbon(*_widen(part, RUNNER_HALF_W * ribbon_scale), (r, g, b, int(255 * RUNNER_ALPHA * alpha * self.level)),
+                        fade=False, over_path=True, alpha_profile=profile))
     return out
 
   def _pulse(self) -> float:
     return 0.35 + 0.65 * float(np.sin(np.pi * PULSE_HZ * self._t)) ** 2
-
-
-Projector = Callable[[np.ndarray], np.ndarray]  # (N,3) model-frame points to (N,2) screen points, NaN where hidden
 
 
 def draw_ribbons(rect: rl.Rectangle, ribbons: list[Ribbon], project: Projector) -> None:
@@ -339,7 +408,7 @@ def draw_ribbons(rect: rl.Rectangle, ribbons: list[Ribbon], project: Projector) 
     left, right = left[keep], right[keep]
     points = np.vstack([left, right[::-1]]).astype(np.float32)
     color = rl.Color(*rb.color)
-    if not rb.fade or rect.height <= 0:
+    if (not rb.fade and not rb.alpha_profile) or rect.height <= 0:
       draw_polygon(rect, points, color)
       continue
     near = float((left[0, 1] + right[0, 1]) / 2 - rect.y) / rect.height
@@ -347,8 +416,9 @@ def draw_ribbons(rect: rl.Rectangle, ribbons: list[Ribbon], project: Projector) 
     if abs(near - far) < 1e-3:
       draw_polygon(rect, points, color)
       continue
-    faded = rl.Color(rb.color[0], rb.color[1], rb.color[2], int(rb.color[3] * 0.15))
-    draw_polygon(rect, points, gradient=vertical_gradient(rect, far, near, [faded, color], [0.0, 1.0]))
+    profile = rb.alpha_profile or (0.15, 1.0)
+    colors = [rl.Color(*rb.color[:3], int(rb.color[3] * alpha)) for alpha in profile]
+    draw_polygon(rect, points, gradient=vertical_gradient(rect, far, near, colors, []))
 
 
 def _widen(pts: np.ndarray, half_w: float) -> tuple[np.ndarray, np.ndarray]:

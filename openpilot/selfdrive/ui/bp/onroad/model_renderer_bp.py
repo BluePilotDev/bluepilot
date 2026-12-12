@@ -38,7 +38,8 @@ VISION_OVERLAY_LATERAL_SMOOTHING_S = 0.2
 
 # BluePilot: Overlay size scale factors (Small=0, Medium=1, Large=2)
 OVERLAY_SCALE_FACTORS = {0: 0.6, 1: 1.0, 2: 1.5}
-LANE_CHANGE_NEAR_X = 2.0  # m: the camera view's lane change animation starts here (nearer is below the view)
+LANE_CHANGE_NEAR_X = 2.0  # m: where the minimal view's lane change ribbon starts
+CAMERA_LANE_CHANGE_ANCHOR = 0.985  # fraction down the camera viewport, just inside the bottom edge
 FRAME_DT_MAX = 0.15       # s: a longer gap (a pause, the first frame onroad) moves the animations on by this at most
 LANE_LINE_WIDTH = 0.05
 MINIMAL_VIEW_LANE_LINE_WIDTH = 0.075
@@ -50,7 +51,7 @@ MINIMAL_VIEW_NEUTRAL_LANE_COLOR = rl.Color(185, 205, 225, 255)
 # BluePilot: Rad Racer 8-bit theme road styling
 # BluePilot: Rad Racer road constants + drawing methods moved to rad_racer_road.py so the
 # comma four (MICI) renderer can share them; values unchanged.
-from openpilot.selfdrive.ui.bp.onroad.lane_change_bp import LaneChangeOverlay, draw_ribbons
+from openpilot.selfdrive.ui.bp.onroad.lane_change_bp import LaneChangeOverlay, Ribbon, draw_ribbons
 from openpilot.selfdrive.ui.bp.onroad.rad_racer_road import (
   RadRacerRoadMixin, RAD_RACER_ROAD_EDGE_WIDTH, RAD_RACER_DASH_LEN_M, RAD_RACER_GAP_LEN_M,
 )
@@ -411,27 +412,27 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
                              lines, probs, self._frame_dt(), path=path, v_ego=v_ego)
     return self._lane_change if self._lane_change.visible else None
 
-  def _lane_change_shapes(self, lane_change: LaneChangeOverlay) -> list:
-    """The lane change animation's shapes for the camera view, the curve starting at the path's start."""
+  def _lane_change_shapes(self, lane_change: LaneChangeOverlay) -> list[Ribbon]:
     path = self._path.raw_points
+    if not self._hide_camera_view:
+      anchor_y = self._rect.y + CAMERA_LANE_CHANGE_ANCHOR * self._rect.height
+      return lane_change.camera_shapes(path, self._project_lane_change, anchor_y)
     start_y = float(np.interp(LANE_CHANGE_NEAR_X, path[:, 0], path[:, 1])) if path.shape[0] >= 2 else 0.0
     return lane_change.shapes(near_x=LANE_CHANGE_NEAR_X, start_y=start_y)
 
-  def _draw_lane_change(self, shapes: list) -> None:
-    """The lane change animation in the camera view, projected through the road camera like the lane lines."""
+  def _project_lane_change(self, points: np.ndarray) -> np.ndarray:
     clip = self._clip_region
+    proj = self._car_space_transform @ points.T
+    out = np.full((points.shape[0], 2), np.nan, dtype=np.float32)
+    ok = proj[2] > 1e-3
+    out[ok] = (proj[:2, ok] / proj[2, ok]).T
+    inside = ((out[:, 0] >= clip.x) & (out[:, 0] <= clip.x + clip.width) &
+              (out[:, 1] >= clip.y) & (out[:, 1] <= clip.y + clip.height))
+    out[~inside] = np.nan
+    return out
 
-    def project(points: np.ndarray) -> np.ndarray:
-      proj = self._car_space_transform @ points.T
-      out = np.full((points.shape[0], 2), np.nan, dtype=np.float32)
-      ok = proj[2] > 1e-3
-      out[ok] = (proj[:2, ok] / proj[2, ok]).T
-      inside = ((out[:, 0] >= clip.x) & (out[:, 0] <= clip.x + clip.width) &
-                (out[:, 1] >= clip.y) & (out[:, 1] <= clip.y + clip.height))
-      out[~inside] = np.nan
-      return out
-
-    draw_ribbons(self._rect, shapes, project)
+  def _draw_lane_change(self, shapes: list[Ribbon]) -> None:
+    draw_ribbons(self._rect, shapes, self._project_lane_change)
 
   def _update_lead_radar_status(self, radar_state):
     """Track whether each lead is radar-sourced for coloring."""
