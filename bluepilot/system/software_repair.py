@@ -270,9 +270,27 @@ def _pins(repo: Path, commit: str) -> list[tuple[str, str]]:
   return pins
 
 
+def _urls(repo: Path, commit: str) -> dict[str, str]:
+  """path: url for each submodule in `commit`'s .gitmodules; relative URLs left out (they follow the remote)."""
+  try:
+    out = _git(repo, "config", "--blob", f"{commit}:.gitmodules", "--get-regexp", r"^submodule\..*\.(path|url)$")
+  except RepairError:
+    return {}
+  paths: dict[str, str] = {}
+  urls: dict[str, str] = {}
+  for line in out.splitlines():
+    key, _, value = line.partition(" ")
+    name, field = key.removeprefix("submodule.").rsplit(".", 1)
+    (paths if field == "path" else urls)[name] = value
+  return {path: urls[name] for name, path in paths.items() if name in urls and not urls[name].startswith(("./", "../"))}
+
+
 def fetch_pins(repo: Path, commit: str, env: dict) -> None:
   """Brings each checked-out submodule's pin at `commit` into that submodule, nested ones too, so the reset's own
-  submodule update needs no network for them."""
+  submodule update needs no network for them. It fetches from the URL `commit` gives the submodule, which may have
+  moved since the checkout's was set. Best effort: a pin it can't get is left to the update, and a failure there
+  takes the checkout back to its old commit."""
+  urls = _urls(repo, commit)
   for path, pinned in _pins(repo, commit):
     sub = repo / path
     if not (sub / ".git").exists():
@@ -280,7 +298,10 @@ def fetch_pins(repo: Path, commit: str, env: dict) -> None:
     try:
       _git(sub, "cat-file", "-e", f"{pinned}^{{commit}}")
     except RepairError:
-      _git(sub, "fetch", "--no-tags", "-q", "origin", pinned, env=env, timeout=SUBMODULE_TIMEOUT)
+      try:
+        _git(sub, "fetch", "--no-tags", "-q", urls.get(path, "origin"), pinned, env=env, timeout=SUBMODULE_TIMEOUT)
+      except RepairError:
+        continue
     fetch_pins(sub, pinned, env)
 
 
@@ -404,12 +425,9 @@ class Job:
 def run(action: str, arg: str = "", base: Path | None = None, device: Device | None = None) -> int:
   base = base or sm._basedir()
   with open(_lock_path(base), "a") as lock:
-    job = Job(action, base, device or Device())
     if not sm.take(lock, LOCK_WAIT_S):
-      job.state.update({"state": FAILED, "finished": job.state["started"], "error": "Another repair is running"})
-      job.write()
-      return 1
-    return job.run(arg)
+      return 1  # the job holding the lock owns the state file; start() refuses while it runs
+    return Job(action, base, device or Device()).run(arg)
 
 
 if __name__ == "__main__":

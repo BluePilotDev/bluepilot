@@ -185,14 +185,15 @@ class TestSoftwareRepair(unittest.TestCase):
       self.assertEqual(sr.run(sr.PREVIEW, base=self.base, device=FakeDevice()), 0)
     self.assertEqual(self._job()["state"], sr.DONE)
 
-  def test_a_job_that_cannot_get_its_lock_says_so(self):
+  def test_a_job_that_cannot_get_its_lock_leaves_the_running_jobs_state(self):
     import fcntl
 
+    sr.run(sr.PREVIEW, base=self.base, device=FakeDevice())
+    before = sr._state_file(self.base).read_text()
     with open(sr._lock_path(self.base), "a") as other, patch.object(sr, "LOCK_WAIT_S", 0.1):
       fcntl.flock(other, fcntl.LOCK_EX)
       self.assertEqual(sr.run(sr.DISCARD, base=self.base, device=FakeDevice()), 1)
-    job = self._job()
-    self.assertEqual((job["action"], job["state"], job["error"]), (sr.DISCARD, sr.FAILED, "Another repair is running"))
+    self.assertEqual(sr._state_file(self.base).read_text(), before)
 
   def test_a_root_owned_checkout_is_not_given_to_root(self):
     root_owned = os.stat_result((0o40755, 0, 0, 1, 0, 0, 0, 0, 0, 0))
@@ -263,16 +264,49 @@ class TestResetWithSubmodules(unittest.TestCase):
     self.assertEqual(sr.run(sr.RESET, self.target, base=self.base, device=FakeDevice()), 0)
     self.assertEqual(git(self.sub, "branch", "--list", "bp-backup/*"), "")
 
-  def test_an_unreachable_pin_fails_before_anything_is_reset(self):
+  def test_a_pin_is_fetched_from_where_the_target_says_the_submodule_lives(self):
+    moved = self.sub_origin.parent / "sub-moved"
+    git(self.sub_origin.parent, "clone", "-q", str(self.sub_origin), str(moved))
+    (moved / "s.txt").write_text("only at the new home")
+    git(moved, "commit", "-qam", "moved")
+    pin = git(moved, "rev-parse", "HEAD")
+    git(self.origin, "config", "-f", ".gitmodules", "submodule.sub.url", str(moved))
+    git(self.origin / "sub", "fetch", "-q", str(moved), "main")
+    git(self.origin / "sub", "checkout", "-q", pin)
+    git(self.origin, "commit", "-qam", "the submodule moved")
+    target = git(self.origin, "rev-parse", "HEAD")
+    git(self.base, "fetch", "-q", "--no-recurse-submodules", "origin")
+
+    sr.fetch_pins(self.base, target, dict(os.environ))  # the checkout's sub still points at the old home
+    git(self.sub, "cat-file", "-e", f"{pin}^{{commit}}")
+    self.assertEqual(sr.run(sr.RESET, target, base=self.base, device=FakeDevice()), 0)
+    self.assertEqual(git(self.sub, "rev-parse", "HEAD"), pin)
+
+  def test_a_pin_it_cannot_fetch_is_left_to_the_update_which_rolls_back(self):
     (self.base / "mine.txt").write_text("untracked")
     with patch.object(sr, "_pins", return_value=[("sub", "f" * 40)]):
+      sr.fetch_pins(self.base, self.target, dict(os.environ))  # no error: best effort
+    real_git = sr._git
+
+    def unreachable(base, *args, **kwargs):
+      if args[:2] == ("submodule", "update") and kwargs.get("env") is not None:
+        raise sr.RepairError("not our ref")
+      return real_git(base, *args, **kwargs)
+
+    with patch.object(sr, "_git", unreachable):
+      self.assertEqual(sr.run(sr.RESET, self.target, base=self.base, device=FakeDevice()), 1)
+    self.assertEqual(git(self.base, "rev-parse", "HEAD"), self.old_head)
+    backup = sr.job(self.base)
+    assert backup is not None
+    self.assertEqual(git(self.base, "show", f"{backup['result']['backup']}:mine.txt"), "untracked")
+
+  def test_a_failure_before_the_backup_names_none(self):
+    with patch.object(sr, "fetch_pins", side_effect=sr.RepairError("no network")):
       self.assertEqual(sr.run(sr.RESET, self.target, base=self.base, device=FakeDevice()), 1)
     job = sr.job(self.base)
     assert job is not None
-    self.assertEqual(job["state"], sr.FAILED)
-    self.assertNotIn("backup", job["result"])  # no backup was made, so none is named
+    self.assertNotIn("backup", job["result"])
     self.assertEqual(git(self.base, "rev-parse", "HEAD"), self.old_head)
-    self.assertTrue((self.base / "mine.txt").exists())
 
   def test_a_failed_submodule_update_goes_back_to_the_old_commit(self):
     real_git = sr._git
@@ -286,7 +320,7 @@ class TestResetWithSubmodules(unittest.TestCase):
       self.assertEqual(sr.run(sr.RESET, self.target, base=self.base, device=FakeDevice()), 1)
     job = sr.job(self.base)
     assert job is not None
-    self.assertIn("back on its old commit", job["error"])
+    self.assertTrue("back on its old commit" in job["error"], job["error"])
     self.assertTrue(job["result"]["backup"].startswith(sr.BACKUP_PREFIX))
     self.assertEqual(git(self.base, "rev-parse", "HEAD"), self.old_head)
     self.assertEqual(git(self.base, "status", "--porcelain"), "")
