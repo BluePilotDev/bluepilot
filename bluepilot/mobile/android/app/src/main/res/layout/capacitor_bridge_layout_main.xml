@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical">
+
+    <com.getcapacitor.CapacitorWebView
+        android:id="@+id/webview"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1" />
+
+    <RadioGroup
+        android:id="@+id/companion_tabs"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@drawable/companion_navigation_background"
+        android:orientation="horizontal">
+
+        <RadioButton
+            android:id="@+id/companion_home"
+            style="@style/CompanionTab"
+            android:drawableTop="@drawable/companion_home"
+            android:text="@string/companion_home" />
+
+        <RadioButton
+            android:id="@+id/companion_device"
+            style="@style/CompanionTab"
+            android:drawableTop="@drawable/companion_device"
+            android:text="@string/companion_device" />
+
+        <RadioButton
+            android:id="@+id/companion_routes"
+            style="@style/CompanionTab"
+            android:drawableTop="@drawable/companion_routes"
+            android:text="@string/companion_routes" />
+
+        <RadioButton
+            android:id="@+id/companion_logs"
+            style="@style/CompanionTab"
+            android:drawableTop="@drawable/companion_logs"
+            android:text="@string/companion_logs" />
+
+        <RadioButton
+            android:id="@+id/companion_settings"
+            style="@style/CompanionTab"
+            android:drawableTop="@drawable/companion_settings"
+            android:text="@string/companion_settings" />
+    </RadioGroup>
+</LinearLayout>

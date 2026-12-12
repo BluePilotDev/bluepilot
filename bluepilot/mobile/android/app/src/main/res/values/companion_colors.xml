@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Companion theme colors; keep in step with the tokens in src/style.css. -->
+    <color name="companion_background">#03070F</color>
+    <color name="companion_navigation">#040A16</color>
+    <color name="companion_navigation_top">#071022</color>
+    <color name="companion_accent">#6CC2FF</color>
+    <color name="companion_inactive">#8B9CBC</color>
+</resources>

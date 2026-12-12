@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="theme-color" content="#050c1a">
+    <meta name="color-scheme" content="dark">
+    <style>
+      html { background: #03070f; }
+      /* Continues the native launch screen: same colour, logo centred at 78% of the width, at most 420px. */
+      #splash { position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center; background: #03070f;
+                transition: opacity .35s ease; }
+      #splash img { width: min(78vw, 420px); height: auto; }
+      #splash.leaving { opacity: 0; pointer-events: none; }
+      @media (prefers-reduced-motion: reduce) { #splash { transition: none; } }
+    </style>
+    <title>BluePilot Companion</title>
+  </head>
+  <body>
+    <div id="splash" aria-hidden="true"><img src="/src/assets/bluepilot-logo.png" alt=""></div>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

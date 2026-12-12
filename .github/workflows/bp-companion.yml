@@ -1,0 +1,70 @@
+name: BluePilot Companion mobile builds
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/bp-companion.yml'
+      - 'bluepilot/mobile/**'
+  push:
+    branches:
+      - bp-dev
+    paths:
+      - '.github/workflows/bp-companion.yml'
+      - 'bluepilot/mobile/**'
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: bluepilot/mobile
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: bluepilot/mobile/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: temurin
+      - run: npm ci
+      - run: npm test
+      - run: npm run build && npx cap sync android
+      - run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
+      - run: ./gradlew --no-daemon :app:assembleDebug
+        working-directory: bluepilot/mobile/android
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bluepilot-companion-android-debug
+          path: bluepilot/mobile/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+  ios:
+    runs-on: macos-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: bluepilot/mobile
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: bluepilot/mobile/package-lock.json
+      - run: npm ci
+      - run: npm run build && npx cap sync ios
+      - run: >
+          xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Debug
+          -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/companion-ios"
+          CODE_SIGNING_ALLOWED=NO build

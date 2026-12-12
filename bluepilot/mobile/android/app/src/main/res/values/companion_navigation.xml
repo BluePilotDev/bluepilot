@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="companion_home">Home</string>
+    <string name="companion_device">Device</string>
+    <string name="companion_routes">Routes</string>
+    <string name="companion_logs">Logs</string>
+    <string name="companion_settings">Settings</string>
+
+    <style name="CompanionTab" parent="Widget.AppCompat.CompoundButton.RadioButton">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:minHeight">68dp</item>
+        <item name="android:gravity">center</item>
+        <item name="android:button">@null</item>
+        <item name="android:background">@drawable/companion_tab_background</item>
+        <item name="android:drawableTint">@color/companion_tab_label</item>
+        <item name="android:textColor">@color/companion_tab_label</item>
+        <item name="android:textSize">12sp</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:paddingTop">10dp</item>
+        <item name="android:paddingBottom">8dp</item>
+        <item name="android:drawablePadding">5dp</item>
+    </style>
+</resources>

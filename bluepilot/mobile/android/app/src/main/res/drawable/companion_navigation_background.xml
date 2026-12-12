@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item><shape><gradient android:angle="90" android:startColor="@color/companion_navigation" android:endColor="@color/companion_navigation_top" /></shape></item>
+    <item android:height="1dp" android:gravity="top"><shape><solid android:color="#1F6CC2FF" /></shape></item>
+</layer-list>
