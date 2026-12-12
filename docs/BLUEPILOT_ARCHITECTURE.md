@@ -122,7 +122,9 @@ the downloaded update, rebuild on the next start, and reset to origin (which fir
 `bp-backup/<date>` branch). Each runs as its own process as the checkout's owner, one at a time, and only while
 parked; the ones that touch the staging area stop the updater and hold its overlay lock while they work. The comma
 3X's Repair & Utilities page (`openpilot/selfdrive/ui/bp/layouts/settings/utilities_dialog.py`) and its Reset to
-Origin page (`reset_dialog.py`) start them.
+Origin page (`reset_dialog.py`) start them, as do the comma four's repair & tools page and its reset and submodules
+pages (`openpilot/selfdrive/ui/bp/mici/layouts/settings/repair_mici.py`), which confirm with a slider instead of a
+hold.
 
 ## The portal
 

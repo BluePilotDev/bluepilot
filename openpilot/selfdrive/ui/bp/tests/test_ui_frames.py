@@ -24,6 +24,9 @@ UTILITIES_KEY_STATES = 5  # the utilities page with the GitHub key in each state
 REPAIR_STATES = 5  # the 3X Repair & Utilities page's repairs in each state (draw_tici_repairs)
 RESET_PHASES = 7 + 1  # the 3X Reset to Origin page in each phase, and a hold starting the reset
 SUBMODULE_STATES = 3  # the 3X Submodules page: all current, one out of sync, a sync running
+MICI_REPAIR_STATES = 7  # the comma four's repairs in each state (draw_mici_repairs)
+MICI_RESET_PHASES = 7 + 1  # the comma four's reset page in each phase, and its slider starting the reset
+MICI_SUBMODULE_STATES = 3  # the comma four's submodules page: all current, two out of sync, a sync running
 STEERING_DATABASE_STATES = 12  # the comma 3X Steering Database card's states (ui_frames_child.steering_database_states())
 
 
@@ -102,9 +105,11 @@ class TestUiFrames(unittest.TestCase):
     # Report Firmware Status on the Vehicle page adds 2: its press and its confirmation slider
     # the BlueCruise Emulation page adds 4: its press, the page and presses on its four rows, less the two cluster rows
     # that moved there from the Vehicle page
-    # the Software panel adds its utilities page in each key state and install now's key backup before AGNOS
+    # the Software panel adds its utilities page in each key state and install now's key backup before AGNOS, and its
+    # repairs, reset page and submodules page in each state
     self._check("mici", "settings/", 101 + 3 + 4 + JETSON_STATS_STATES + 1 + 7 + 2 + 4 + UPDATER_STATES +
-                COMMA_UTILITY_STATES + UTILITIES_KEY_STATES + 1)
+                COMMA_UTILITY_STATES + UTILITIES_KEY_STATES + 1 + MICI_REPAIR_STATES + MICI_RESET_PHASES +
+                MICI_SUBMODULE_STATES)
 
   def test_comma_utility_drawn_in_each_download_state(self):
     for family in ("tici", "mici"):
@@ -119,6 +124,9 @@ class TestUiFrames(unittest.TestCase):
     self._check("tici", "settings/software submodules, ", SUBMODULE_STATES)
     self._check("mici", "settings/software mici, ", 1 + UPDATER_STATES + 1)
     self._check("mici", "settings/software utilities mici, ", UTILITIES_KEY_STATES)
+    self._check("mici", "settings/software repair mici, ", MICI_REPAIR_STATES)
+    self._check("mici", "settings/software reset mici, ", MICI_RESET_PHASES)
+    self._check("mici", "settings/software submodules mici, ", MICI_SUBMODULE_STATES)
     self._check("tici", "home/software", 8 + UPDATER_STATES)
     self._check("tici", "home/cards", 2 + 1)  # paired, unpaired, and a tap on the Software card opening the panel
 

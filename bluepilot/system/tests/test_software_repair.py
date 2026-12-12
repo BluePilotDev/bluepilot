@@ -55,6 +55,12 @@ class FakeDevice(sr.Device):
 
 
 class TestSoftwareRepair(unittest.TestCase):
+  def _job(self) -> dict:
+    job = sr.job(self.base)
+    self.assertIsNotNone(job, "no job state written")
+    assert job is not None
+    return job
+
   def setUp(self):
     self.enterContext(patch.dict(os.environ, GIT_ENV))
     root = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -83,7 +89,7 @@ class TestSoftwareRepair(unittest.TestCase):
   def test_preview_says_what_a_reset_removes(self):
     device = FakeDevice()
     self.assertEqual(sr.run(sr.PREVIEW, base=self.base, device=device), 0)
-    job = sr.job(self.base)
+    job = self._job()
     self.assertEqual(job["state"], sr.DONE)
     result = job["result"]
     self.assertEqual((result["branch"], result["target"], result["ahead"], result["behind"]), ("main", self.target, 1, 1))
@@ -102,7 +108,7 @@ class TestSoftwareRepair(unittest.TestCase):
     self.assertTrue((self.base / "build" / "out.o").exists())  # ignored files (the build) stay
     self.assertEqual(device.calls, ["updater stopped", "clear staging", "ownership", "updater released", "update gone",
                                     "reboot"])
-    backup = sr.job(self.base)["result"]["backup"]
+    backup = self._job()["result"]["backup"]
     self.assertTrue(backup.startswith(sr.BACKUP_PREFIX))
     # the backup holds the local commit, the edit and the untracked file
     self.assertEqual(git(self.base, "rev-parse", f"{backup}^"), self.local_head)
@@ -115,12 +121,12 @@ class TestSoftwareRepair(unittest.TestCase):
     (self.base / "new.txt").unlink()
     sr.run(sr.PREVIEW, base=self.base, device=FakeDevice())
     self.assertEqual(sr.run(sr.RESET, self.target, base=self.base, device=FakeDevice()), 0)
-    self.assertEqual(git(self.base, "rev-parse", sr.job(self.base)["result"]["backup"]), self.local_head)
+    self.assertEqual(git(self.base, "rev-parse", self._job()["result"]["backup"]), self.local_head)
 
   def test_nothing_runs_onroad(self):
     device = FakeDevice(offroad=False)
     self.assertEqual(sr.run(sr.RESET, self.target, base=self.base, device=device), 1)
-    job = sr.job(self.base)
+    job = self._job()
     self.assertEqual((job["state"], job["error"]), (sr.FAILED, "Park first"))
     self.assertEqual(device.calls, [])
     self.assertEqual(git(self.base, "rev-parse", "HEAD"), self.local_head)
@@ -128,14 +134,14 @@ class TestSoftwareRepair(unittest.TestCase):
   def test_reset_to_a_commit_that_isnt_here_changes_nothing(self):
     device = FakeDevice()
     self.assertEqual(sr.run(sr.RESET, "0" * 40, base=self.base, device=device), 1)
-    self.assertTrue(sr.job(self.base)["error"].endswith("check again"))
+    self.assertTrue(self._job()["error"].endswith("check again"))
     self.assertEqual(device.calls, [])
     self.assertEqual(git(self.base, "rev-parse", "HEAD"), self.local_head)
 
   def test_a_detached_checkout_is_refused(self):
     git(self.base, "checkout", "-q", "--detach")
     self.assertEqual(sr.run(sr.PREVIEW, base=self.base, device=FakeDevice()), 1)
-    self.assertEqual(sr.job(self.base)["error"], "The checkout isn't on a branch")
+    self.assertEqual(self._job()["error"], "The checkout isn't on a branch")
 
   def test_discard_and_ownership_hold_the_updater(self):
     device = FakeDevice()
@@ -144,7 +150,7 @@ class TestSoftwareRepair(unittest.TestCase):
     device = FakeDevice()
     self.assertEqual(sr.run(sr.OWNERSHIP, base=self.base, device=device), 0)
     self.assertEqual(device.calls, ["updater stopped", "dismount", "ownership", "updater released"])
-    self.assertEqual(sr.job(self.base)["result"], {"paths": 3})
+    self.assertEqual(self._job()["result"], {"paths": 3})
 
   def test_rebuild_clears_the_build_and_reboots_unless_prebuilt(self):
     device = FakeDevice()
@@ -165,7 +171,7 @@ class TestSoftwareRepair(unittest.TestCase):
 
   def test_a_job_that_died_reads_as_failed(self):
     sr.Job(sr.DISCARD, self.base, FakeDevice()).write()
-    job = sr.job(self.base)
+    job = self._job()
     self.assertEqual((job["state"], job["error"]), (sr.FAILED, "The job stopped before it finished"))
 
 

@@ -43,6 +43,7 @@ GIT_TIMEOUT = 120
 SUBMODULE_TIMEOUT = 30 * 60
 UPDATER_STOP_S = 20.0
 BACKUP_PREFIX = "bp-backup/"
+BACKUP_DATE = "%Y-%m-%d-%H%M%S"  # the backup branch's name after the prefix: when it was made
 BACKUP_IDENTITY = {"GIT_AUTHOR_NAME": "BluePilot", "GIT_AUTHOR_EMAIL": "bluepilot@localhost",
                    "GIT_COMMITTER_NAME": "BluePilot", "GIT_COMMITTER_EMAIL": "bluepilot@localhost"}
 
@@ -218,7 +219,7 @@ def branch(base: Path) -> str:
 
 
 def backup_name(now: float) -> str:
-  return BACKUP_PREFIX + time.strftime("%Y-%m-%d-%H%M%S", time.localtime(now))
+  return BACKUP_PREFIX + time.strftime(BACKUP_DATE, time.localtime(now))
 
 
 def save_backup(base: Path, name: str) -> str:
