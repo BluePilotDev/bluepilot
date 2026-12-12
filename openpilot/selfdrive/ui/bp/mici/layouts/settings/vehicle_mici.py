@@ -1,5 +1,5 @@
-"""BluePilot MICI: Vehicle settings panel — vehicle picker, pinion yaw sensor, car GPS, 12V battery limit, Report Firmware
-Status (Fords only). The cluster's BlueCruise display is on the BlueCruise Emulation panel (bluecruise_mici.py)."""
+"""BluePilot MICI: Vehicle settings panel — vehicle picker, pinion yaw sensor, car GPS, Ford Radar Leads, 12V battery
+limit, Report Firmware Status (Fords only). The cluster's BlueCruise display is on the BlueCruise Emulation panel (bluecruise_mici.py)."""
 
 import threading
 from collections.abc import Callable
@@ -8,6 +8,7 @@ from openpilot.bluepilot.system.car_gps_bp import car_gps_supported
 from openpilot.bluepilot.system.fw_status import report as fw_status_report
 from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
+from openpilot.selfdrive.ui.bp.lib.vehicle_support import canfd_radar_supported
 from openpilot.selfdrive.ui.bp.mici.widgets.button_bp import BigButtonBP, BigParamControlBP
 from openpilot.selfdrive.ui.bp.mici.widgets.floatbutton import BigParamFloatControl
 from openpilot.selfdrive.ui.bp.mici.widgets.vehicle_select_mici import (VEHICLE_ICON, VEHICLE_ICON_SIZE, VehicleMakeSelectMici,
@@ -65,6 +66,11 @@ class VehicleLayoutMici(NavScroller):
     # Read every few seconds by ubloxd/qcomgpsd, so it applies without a restart
     self.car_gps = BigParamControlBP("Use Car GPS", "BPCarGps")
     self.car_gps.set_enabled(lambda: car_gps_supported(ui_state.CP))
+    # Ford Radar Leads: the CAN FD front radar's own leads (opendbc radar_canfd.py). Read at car start: changed offroad
+    # only; grayed with a note on a car that can't use it (vehicle_support.py)
+    self.canfd_radar_leads = BigParamControlBP("Ford Radar Leads", "FordPrefCanFdRadarLeads")
+    self._radar_supported = True
+    self.canfd_radar_leads.set_enabled(lambda: self._radar_supported and ui_state.is_offroad())
     self.vbatt_pause_charging = BigParamFloatControl("12V Battery Limit", "vbatt_pause_charging", min=11.0, max=14.0, step=0.1)
 
     # Report Firmware Status: the steering module's part numbers to the BluePilot developers (fw_status/report.py), the
@@ -83,6 +89,7 @@ class VehicleLayoutMici(NavScroller):
       self.clear_vehicle_btn,
       self.steer_angle_curvature,
       self.car_gps,
+      self.canfd_radar_leads,
       self.vbatt_pause_charging,
       self.fw_report_btn,
     ])
@@ -90,6 +97,7 @@ class VehicleLayoutMici(NavScroller):
     self._refresh_toggles = (
       ("FordPrefSteerAngleCurvature", self.steer_angle_curvature),
       ("BPCarGps", self.car_gps),
+      ("FordPrefCanFdRadarLeads", self.canfd_radar_leads),
     )
 
     ui_state.add_offroad_transition_callback(self._update_toggles)
@@ -113,6 +121,11 @@ class VehicleLayoutMici(NavScroller):
     for key, item in self._refresh_toggles:
       item.set_checked(ui_state.params.get_bool(key))
     self.steer_angle_curvature.set_value("" if ui_state.is_offroad() else "Offroad only")
+    self._radar_supported = canfd_radar_supported(ui_state.CP)
+    if not self._radar_supported:
+      self.canfd_radar_leads.set_value(tr("not supported on this vehicle"))
+    else:
+      self.canfd_radar_leads.set_value("" if ui_state.is_offroad() else "Offroad only")
     self._refresh_vehicle()
 
   def _refresh_vehicle(self):

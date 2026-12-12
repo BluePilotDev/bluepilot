@@ -119,9 +119,10 @@ class TestUiFrames(unittest.TestCase):
     # web routes server toggle, the QR code button and its dialog): 4 more
     # the Software panel adds its utilities page in each key state and install now's key backup before AGNOS, and its
     # repairs, reset page and submodules page in each state
+    # Ford Radar Leads on the Vehicle page adds its press: 1
     self._check("mici", "settings/", 101 + 3 + 4 + JETSON_STATS_STATES + 1 + 7 + 2 + 4 + 4 + UPDATER_STATES +
                 COMMA_UTILITY_STATES + UTILITIES_KEY_STATES + 1 + MICI_REPAIR_STATES + MICI_RESET_PHASES +
-                MICI_SUBMODULE_STATES)
+                MICI_SUBMODULE_STATES + 1)
 
   def test_comma_utility_drawn_in_each_download_state(self):
     for family in ("tici", "mici"):
