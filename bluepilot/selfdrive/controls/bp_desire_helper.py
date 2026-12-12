@@ -39,16 +39,26 @@ class BPLaneChangeHold:
     new tap (DesireHelper starts one only on the blinker coming on).
   If the column module ignores the request (it can't be proven off the road), the blinker ends after its flashes and
   the lane change ends with it, as before.
+
+  With BPLaneChangeOnTap too (one-tap lane changes, as BlueCruise does them) the tap is the go-ahead: the change starts
+  on its own once the blind spot on that side has been clear for CLEAR_BEFORE_CHANGE, with no nudge and whatever the
+  auto lane change timer is set to, and the tap waits up to ONE_TAP_TIMEOUT for it. A road edge on that side still
+  holds it, and the driver cancels as above.
   """
   PRE_LANE_CHANGE_TIMEOUT = 10.0  # s
+  ONE_TAP_TIMEOUT = 30.0  # s: how long a one-tap lane change waits for the lane to clear
+  CLEAR_BEFORE_CHANGE = 1.0  # s the blind spot stays clear, after the tap, before a one-tap lane change starts
 
-  def __init__(self, param: str = "BPLaneChangeBlinkerHold"):
+  def __init__(self, param: str = "BPLaneChangeBlinkerHold", one_tap_param: str = "BPLaneChangeOnTap"):
     self.params = Params()
     self.param = param
+    self.one_tap_param = one_tap_param
     self.holds_blinker = self.car_holds_blinker(self.params)
     self.enabled = False
+    self.on_tap = False
     self.param_read_counter = 0
     self.wait = 0.0
+    self.clear = 0.0
     self.read_params()
 
   @staticmethod
@@ -65,6 +75,7 @@ class BPLaneChangeHold:
 
   def read_params(self) -> None:
     self.enabled = self.params.get_bool(self.param)
+    self.on_tap = self.params.get_bool(self.one_tap_param)
 
   def update_params(self) -> None:
     if self.param_read_counter % 50 == 0:
@@ -75,6 +86,11 @@ class BPLaneChangeHold:
   def active(self) -> bool:
     return self.holds_blinker and self.enabled
 
+  @property
+  def one_tap(self) -> bool:
+    """A tap authorizes the lane change: the hold keeps the request alive while it waits for the lane to clear."""
+    return self.active and self.on_tap
+
   def cancel_pre_lane_change(self, carstate, direction, dt: float) -> bool:
     """Called every model frame while the lane change waits to start. True ends it."""
     if not self.active:
@@ -83,8 +99,20 @@ class BPLaneChangeHold:
     left = direction == log.LaneChangeDirection.left
     other_blinker = carstate.rightBlinker if left else carstate.leftBlinker
     against = carstate.steeringPressed and ((carstate.steeringTorque < 0) if left else (carstate.steeringTorque > 0))
-    return self.wait > self.PRE_LANE_CHANGE_TIMEOUT or carstate.brakePressed or other_blinker or against
+    timeout = self.ONE_TAP_TIMEOUT if self.one_tap else self.PRE_LANE_CHANGE_TIMEOUT
+    return self.wait > timeout or carstate.brakePressed or other_blinker or against
+
+  def authorize(self, alc, blindspot_detected: bool, edge_detected: bool, dt: float) -> None:
+    """Called every model frame while the lane change waits to start, after the auto lane change controller. With
+    one-tap lane changes, allows the change once the blind spot has been clear for CLEAR_BEFORE_CHANGE; the
+    controller's block (blind spot, or a road edge without a nudge) still applies."""
+    if not self.one_tap:
+      return
+    self.clear = 0.0 if blindspot_detected else self.clear + dt
+    if self.clear >= self.CLEAR_BEFORE_CHANGE and not edge_detected:
+      alc.auto_lane_change_allowed = True
 
   def update_state(self, lane_change_state) -> None:
     if lane_change_state != log.LaneChangeState.preLaneChange:
       self.wait = 0.0
+      self.clear = 0.0

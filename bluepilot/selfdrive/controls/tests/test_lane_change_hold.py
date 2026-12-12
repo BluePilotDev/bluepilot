@@ -16,11 +16,12 @@ V_EGO = 30.   # m/s
 
 
 class Truck:
-  def __init__(self, hold: bool, timer: int = AutoLaneChangeMode.TWO_SECONDS, bsm_delay: bool = False):
+  def __init__(self, hold: bool, timer: int = AutoLaneChangeMode.TWO_SECONDS, bsm_delay: bool = False, one_tap: bool = False):
     params = Params()
     params.put("AutoLaneChangeTimer", timer)
     params.put_bool("AutoLaneChangeBsmDelay", bsm_delay)
     params.put_bool("BPLaneChangeBlinkerHold", True)
+    params.put_bool("BPLaneChangeOnTap", one_tap)
     self.DH = DesireHelper()
     self.DH._bp_hold.holds_blinker = hold
     self.t = 0.
@@ -29,6 +30,7 @@ class Truck:
     self.lane_change_prob = 0.
     self.cs = {"steeringPressed": False, "steeringTorque": 0., "brakePressed": False, "leftBlindspot": False, "rightBlindspot": False}
     self.log = []
+    self.edges = {}
 
   def tap_stalk(self, direction):
     self.tap = (direction, self.t)
@@ -49,7 +51,7 @@ class Truck:
       # the model: its lane change probability rises while openpilot asks for a lane change, then falls
       if self.DH.lane_change_state == LaneChangeState.laneChangeStarting:
         self.lane_change_prob = 0.9 if self.DH.lane_change_timer < 2.0 else 0.0
-      self.DH.update(carstate, True, self.lane_change_prob)
+      self.DH.update(carstate, True, self.lane_change_prob, **self.edges)
       # the column module holds the blinker while the state isn't off (controlsd -> CarControl blinker -> 0x3CA)
       self.held = self.DH._bp_hold.active and self.DH.lane_change_state != LaneChangeState.off
       self.log.append((round(self.t, 2), self.DH.lane_change_state, self.DH.lane_change_direction, left, right))
@@ -152,3 +154,67 @@ class TestLaneChangeHold(OpenpilotTestCase):
 
   def test_only_on_a_tron_ford(self):
     self.assertFalse(type(DesireHelper()._bp_hold).car_holds_blinker(NS(get=lambda key: None)))
+
+
+class TestOneTapLaneChange(OpenpilotTestCase):
+  """BPLaneChangeOnTap: with the blinker held, the tap authorizes the lane change, as BlueCruise does it."""
+
+  def test_the_tap_waits_out_the_blind_spot_and_goes_without_a_nudge(self):
+    truck = Truck(hold=True, timer=AutoLaneChangeMode.NUDGE, one_tap=True)
+    truck.tap_stalk("left")
+    self.assertEqual(truck.run(20., leftBlindspot=True), LaneChangeState.preLaneChange)  # past the 10 s limit
+    self.assertEqual(truck.run(0.9, leftBlindspot=False), LaneChangeState.preLaneChange)  # a second of clear first
+    self.assertEqual(truck.run(0.2), LaneChangeState.laneChangeStarting)
+    self.assertEqual(truck.DH.lane_change_direction, LaneChangeDirection.left)
+    self.assertFalse(truck.cs["steeringPressed"])
+
+  def test_a_clear_lane_goes_a_second_after_the_tap(self):
+    truck = Truck(hold=True, timer=AutoLaneChangeMode.THREE_SECONDS, one_tap=True)
+    truck.tap_stalk("right")
+    self.assertEqual(truck.run(0.9), LaneChangeState.preLaneChange)
+    self.assertEqual(truck.run(0.3), LaneChangeState.laneChangeStarting)
+
+  def test_the_blind_spot_coming_back_restarts_the_second(self):
+    truck = Truck(hold=True, timer=AutoLaneChangeMode.NUDGE, one_tap=True)
+    truck.tap_stalk("left")
+    truck.run(2., leftBlindspot=True)
+    truck.run(0.6, leftBlindspot=False)
+    truck.run(0.2, leftBlindspot=True)
+    self.assertEqual(truck.run(0.9, leftBlindspot=False), LaneChangeState.preLaneChange)
+    self.assertEqual(truck.run(0.2), LaneChangeState.laneChangeStarting)
+
+  def test_gives_up_after_thirty_seconds(self):
+    truck = Truck(hold=True, one_tap=True)
+    truck.tap_stalk("left")
+    truck.run(29., leftBlindspot=True)
+    self.assertEqual(truck.DH.lane_change_state, LaneChangeState.preLaneChange)
+    truck.run(1.5)
+    self.assertEqual(truck.DH.lane_change_state, LaneChangeState.off)
+    self.assertNotIn(LaneChangeState.laneChangeStarting, truck.states())
+
+  def test_braking_cancels_the_wait(self):
+    truck = Truck(hold=True, one_tap=True)
+    truck.tap_stalk("left")
+    truck.run(2., leftBlindspot=True)
+    truck.run(0.1, brakePressed=True)
+    truck.run(2., brakePressed=False, leftBlindspot=False)
+    self.assertNotIn(LaneChangeState.laneChangeStarting, truck.states())
+    self.assertEqual(truck.DH.lane_change_state, LaneChangeState.off)
+
+  def test_a_road_edge_on_that_side_holds_it(self):
+    truck = Truck(hold=True, timer=AutoLaneChangeMode.NUDGE, one_tap=True)
+    truck.edges = {"left_edge_detected": True}
+    truck.tap_stalk("left")
+    self.assertEqual(truck.run(4.), LaneChangeState.preLaneChange)
+
+  def test_needs_the_hold(self):
+    truck = Truck(hold=False, timer=AutoLaneChangeMode.NUDGE, one_tap=True)
+    self.assertFalse(truck.DH._bp_hold.one_tap)
+    truck.tap_stalk("left")
+    truck.run(3.)
+    self.assertNotIn(LaneChangeState.laneChangeStarting, truck.states())
+
+  def test_off_keeps_the_nudge(self):
+    truck = Truck(hold=True, timer=AutoLaneChangeMode.NUDGE)
+    truck.tap_stalk("right")
+    self.assertEqual(truck.run(4.), LaneChangeState.preLaneChange)
