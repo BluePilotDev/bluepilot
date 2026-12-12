@@ -1,7 +1,10 @@
 """
 BluePilot: the comma four Software panel. Upstream's (version, check for update, install, branch, uninstall) with a
 status card after the version: what the updater is doing with the step's progress, or how this build stands against
-origin, or the last failure's reason. A tap on it opens the history. A restart updater button sits before uninstall.
+origin, or the last failure's reason. A tap on it opens the history. Restart updater and utilities sit before
+uninstall; utilities opens the GitHub SSH key's backup and restore and the Comma Utility download (utilities_mici.py),
+and reads "restore ssh key" when the key is gone and a backup can bring it back. Install now backs the key up first
+when the update flashes AGNOS.
 
 The card shows updater_view.panel_view, read once a second by UpdaterReader, as the comma 3X panel does.
 """
@@ -14,11 +17,12 @@ import raylib_nb as rl
 from openpilot.bluepilot.system.updated import status as st
 from openpilot.selfdrive.ui.bp.lib import home_cards as hc
 from openpilot.selfdrive.ui.bp.lib import updater_view as uv
-from openpilot.selfdrive.ui.bp.lib.comma_utility import DownloadState, comma_utility
+from openpilot.selfdrive.ui.bp.lib import github_key_jobs as kj
 from openpilot.selfdrive.ui.bp.lib.driving_models_draw import fit
 from openpilot.selfdrive.ui.bp.lib.updater_draw import TONES, draw_badge
 from openpilot.selfdrive.ui.bp.lib.updater_reader import UpdaterReader
-from openpilot.selfdrive.ui.mici.layouts.settings.software import SoftwareLayoutMici
+from openpilot.selfdrive.ui.bp.mici.layouts.settings.utilities_mici import InstallUpdateButtonBP, UtilitiesMici
+from openpilot.selfdrive.ui.mici.layouts.settings.software import InstallUpdateButton, SoftwareLayoutMici
 from openpilot.selfdrive.ui.mici.widgets.button import BigButton
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.lib.application import FontWeight, gui_app
@@ -128,10 +132,9 @@ class SoftwareLayoutMiciBP(SoftwareLayoutMici):
     restart = BigButton("restart updater", "", gui_app.texture("icons_mici/settings/device/reboot.png", 64, 64))
     restart.set_click_callback(self._restart)
     restart.set_enabled(lambda: ui_state.is_offroad() and not self._status.disabled)
-    self._utility_button = BigButton(tr("Comma Utility"), tr("Download to /data"))
-    self._utility_button.set_click_callback(comma_utility.start)
-    self._utility_button.set_enabled(comma_utility.can_start)
-    items = self._scroller._items.copy()
+    self._utility_button = BigButton(tr("utilities"), tr("ssh key, comma utility"))
+    self._utility_button.set_click_callback(lambda: gui_app.push_widget(UtilitiesMici()))
+    items = [InstallUpdateButtonBP() if isinstance(i, InstallUpdateButton) else i for i in self._scroller._items]
     items.insert(1, self._status)                # after the version
     items[-1:-1] = [restart, self._utility_button]  # before uninstall
     self._scroller._items.clear()
@@ -140,12 +143,7 @@ class SoftwareLayoutMiciBP(SoftwareLayoutMici):
 
   def _update_state(self):
     super()._update_state()
-    value = {
-      DownloadState.READY: tr("Download to /data"),
-      DownloadState.DOWNLOADING: tr("Downloading…"),
-      DownloadState.SAVED: tr("Saved to /data"),
-      DownloadState.FAILED: tr("Failed. Tap to retry."),
-    }[comma_utility.state]
+    value = tr("restore ssh key") if kj.github_key_jobs.state().needs_restore else tr("ssh key, comma utility")
     if self._utility_button.get_value() != value:
       self._utility_button.set_value(value)
 

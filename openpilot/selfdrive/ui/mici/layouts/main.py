@@ -73,6 +73,9 @@ class MiciMainLayout(Scroller):
       self._scroller.add_widget(self._models_page)
       pages = self._scroller.items
       pages.insert(pages.index(self._home_layout) + 1, pages.pop())
+      # the update alert backs the GitHub SSH key up before an install that flashes AGNOS
+      from openpilot.selfdrive.ui.bp.mici.layouts.settings.utilities_mici import guard_update_alert
+      guard_update_alert(self._alerts_layout)
     # End BluePilot
     self._scroller.set_reset_scroll_at_show(False)
 

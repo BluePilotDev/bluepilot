@@ -9,7 +9,8 @@ Close and a Reboot and Update button). It fills the home's content area with two
   skips over, from its CHANGELOG.md) and, when the build has openpilot release notes, OP (from its RELEASES.md).
 
 The notes come from updated's finalized copy of the new build (lib/update_notes.py), read on a thread once per update,
-never per frame. Reboot and Update does what upstream's does: reboot, and the manager swaps in the new build.
+never per frame. Reboot and Update does what upstream's does: reboot, and the manager swaps in the new build. When the
+update flashes AGNOS and the GitHub SSH key's backup is missing or out of date, it offers the backup first.
 """
 import threading
 from collections.abc import Callable
@@ -19,6 +20,7 @@ import raylib_nb as rl
 from openpilot.common.basedir import BASEDIR
 from openpilot.common.hardware import HARDWARE
 from openpilot.common.swaglog import cloudlog
+from openpilot.selfdrive.ui.bp.lib import github_key_jobs as kj
 from openpilot.selfdrive.ui.bp.lib import home_cards as hc
 from openpilot.selfdrive.ui.bp.lib import update_notes as un
 from openpilot.selfdrive.ui.bp.lib.driving_models_draw import fit, tint
@@ -149,8 +151,11 @@ class UpdateAlertBP(UpdateAlert):
   # -- state ---------------------------------------------------------------------------------------------------------
 
   def _install_update(self) -> None:
+    def reboot():
+      if ui_state.is_offroad() and self.params.get_bool("UpdateAvailable"):
+        HARDWARE.reboot()
     if ui_state.is_offroad() and self.params.get_bool("UpdateAvailable"):
-      HARDWARE.reboot()
+      kj.install_update(reboot, None)  # asks only to back up the GitHub key before an AGNOS flash
 
   def set_dismiss_callback(self, callback):
     super().set_dismiss_callback(callback)

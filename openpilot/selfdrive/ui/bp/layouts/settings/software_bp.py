@@ -2,7 +2,10 @@
 BluePilot: the comma 3X Software panel, drawn as cards.
 
 Left: update status, progress and actions, with the installed build and check details below. Right: a preview of
-recent events that opens full history, followed by branch, restart, release notes, utility and uninstall actions.
+recent events that opens full history, followed by branch, restart, release notes, submodules, utilities and uninstall
+actions. Utilities opens a page with the GitHub SSH key's backup and restore and the Comma Utility download; it reads
+Restore SSH Key when the key is gone and a backup can bring it back (after an AGNOS update). Install backs the key up
+first when the update flashes AGNOS (lib/github_key_jobs.py).
 
 It subclasses sunnypilot's panel and keeps its flows (the branch picker, Disable Updates with its reboot prompt,
 upstream's uninstall prompt); it only draws them differently. What it shows is updater_view.panel_view, read once a
@@ -18,8 +21,10 @@ import raylib_nb as rl
 from openpilot.bluepilot.system.updated import status as st
 from openpilot.selfdrive.ui.bp.lib import home_cards as hc
 from openpilot.selfdrive.ui.bp.lib import updater_view as uv
+from openpilot.selfdrive.ui.bp.layouts.settings.submodules_dialog import SubmodulesDialog
 from openpilot.selfdrive.ui.bp.layouts.settings.updater_history import UpdaterHistoryDialog
-from openpilot.selfdrive.ui.bp.lib.comma_utility import DownloadState, comma_utility
+from openpilot.selfdrive.ui.bp.layouts.settings.utilities_dialog import UtilitiesDialog
+from openpilot.selfdrive.ui.bp.lib import github_key_jobs as kj
 from openpilot.selfdrive.ui.bp.lib.driving_models_draw import fit, tint
 from openpilot.selfdrive.ui.bp.lib.updater_draw import TONES, draw_badge
 from openpilot.selfdrive.ui.bp.lib.updater_reader import UpdaterReader
@@ -66,7 +71,8 @@ STOCK_TITLE = "openpilot.system.updated.updated"
 
 BRANCH, RESTART, NOTES, UNINSTALL, UPDATES = "branch", "restart", "notes", "uninstall", "updates"
 CHECK, HISTORY = "check", "history"
-COMMA_UTILITY = "comma_utility"
+UTILITIES = "utilities"
+SUBMODULES = "submodules"
 
 
 def _font(weight: FontWeight = FontWeight.MEDIUM) -> rl.Font:
@@ -129,6 +135,7 @@ class SoftwareLayoutBP(SoftwareLayoutSP):
     self._view = uv.panel_view(hc.UpdaterParams(), None, [], None, False, st.wall_time(), "never")
     self._waiting_since = 0.0
     self._advanced = False
+    self._key = kj.github_key_jobs.state()
     # what a tap can hit, as drawn last frame: (name, rect, action); the names are for the tests
     self._targets: list[tuple[str, rl.Rectangle, Callable[[], None]]] = []
 
@@ -151,6 +158,7 @@ class SoftwareLayoutBP(SoftwareLayoutSP):
       return
     self._reader.read(ui_state.sm)
     self._advanced = ui_state.params.get_bool("ShowAdvancedControls")
+    self._key = kj.github_key_jobs.state()
     p = self._reader.params
     self.disable_updates_toggle.action_item.set_state(p.disabled)
     now = st.wall_time()
@@ -172,10 +180,10 @@ class SoftwareLayoutBP(SoftwareLayoutSP):
     elif v.action == hc.DOWNLOAD:
       self._signal("SIGHUP")
     elif v.action == uv.INSTALL:
-      def confirm(result: DialogResult):
-        if result == DialogResult.CONFIRM and ui_state.is_offroad():
+      def reboot():
+        if ui_state.is_offroad():
           ui_state.params.put_bool("DoReboot", True, block=True)
-      gui_app.push_widget(ConfirmDialog(tr("Install the update and reboot now?"), tr("Reboot"), callback=confirm))
+      kj.install_update(reboot, tr("Install the update and reboot now?"))
 
   def _check(self) -> None:
     """Refresh: check origin again with an update already found or downloaded (a check never fetches)."""
@@ -184,6 +192,12 @@ class SoftwareLayoutBP(SoftwareLayoutSP):
 
   def _history(self) -> None:
     gui_app.push_widget(UpdaterHistoryDialog())
+
+  def _submodules(self) -> None:
+    gui_app.push_widget(SubmodulesDialog())
+
+  def _utilities(self) -> None:
+    gui_app.push_widget(UtilitiesDialog())
 
   def _restart(self) -> None:
     def confirm(result: DialogResult):
@@ -216,16 +230,11 @@ class SoftwareLayoutBP(SoftwareLayoutSP):
                (RESTART, tr("Restart"), self._restart, offroad and not self._reader.params.disabled)]
     if self._view.notes:
       actions.append((NOTES, tr("What's New"), self._notes, True))
+    actions.append((SUBMODULES, tr("Submodules"), self._submodules, offroad))
     if self._advanced:
       actions.append((UPDATES, tr("Updates On") if self._reader.params.disabled else tr("Updates Off"),
                       self._toggle_updates, offroad))
-    utility_label = {
-      DownloadState.READY: tr("Utilities"),
-      DownloadState.DOWNLOADING: tr("Saving..."),
-      DownloadState.SAVED: tr("Saved"),
-      DownloadState.FAILED: tr("Retry Utility"),
-    }[comma_utility.state]
-    actions.append((COMMA_UTILITY, utility_label, comma_utility.start, comma_utility.can_start()))
+    actions.append((UTILITIES, tr("Restore SSH Key") if self._key.needs_restore else tr("Utilities"), self._utilities, True))
     actions.append((UNINSTALL, tr("Uninstall"), self._on_uninstall, True))
     return actions
 
@@ -393,7 +402,9 @@ class SoftwareLayoutBP(SoftwareLayoutSP):
       pressed = enabled and self._down(b)
       _card(b, BUTTON_DOWN if pressed else (BUTTON if enabled else tint(rl.WHITE, 8)), 24)
       rl.draw_rectangle_rounded_lines_ex(b, _roundness(b, 24), 12, 2, BUTTON_LINE)
-      color = (TONES[hc.BAD] if name == UNINSTALL else rl.WHITE) if enabled else DIM
+      color = DIM
+      if enabled:
+        color = TONES[hc.BAD] if name == UNINSTALL else TONES[hc.WORK] if name == UTILITIES and self._key.needs_restore else rl.WHITE
       _draw_button_label(b, label, color, ACTION_SIZE, FontWeight.SEMI_BOLD)
       if enabled:
         self._targets.append((name, b, action))
