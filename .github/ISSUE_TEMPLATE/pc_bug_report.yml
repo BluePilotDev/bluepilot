@@ -1,22 +1,19 @@
 name: PC bug report
-description: For issues with running openpilot on PC
-labels: ["PC"]
+description: Something wrong when building or running BluePilot on a computer
+labels: ["bug"]
 body:
 
   - type: markdown
     attributes:
       value: >
-        Before creating a **bug report**, please check the following:
-          * Ensure you're running the latest openpilot release.
-          * Ensure there isn't an existing issue for your bug. If there is, leave a comment on the existing issue.
-          * Ensure you're running stock openpilot. We cannot look into bug reports from forks.
-
-        If you're unsure whether you've hit a bug, check out the #installation-help channel in the [community Discord server](https://discord.comma.ai).
+        Search the [open issues](https://github.com/BluePilotDev/bluepilot/issues) first. Follow the setup in
+        [Contributing](https://github.com/BluePilotDev/bluepilot/blob/bp-dev/docs/CONTRIBUTING.md#set-up), and check that
+        the problem is not in sunnypilot or openpilot as well.
 
   - type: textarea
     attributes:
       label: Describe the bug
-      description: Also include a description of how to reproduce the bug
+      description: What you ran, what happened, and the full error.
     validations:
       required: true
 
@@ -31,12 +28,11 @@ body:
   - type: input
     id: version
     attributes:
-      label: openpilot version or commit
-      placeholder: bd36f2ec8d3559909678eff2690c10a520938367
+      label: BluePilot branch and commit
+      placeholder: bp-dev 112186ef87
     validations:
-      required: false
+      required: true
 
   - type: textarea
     attributes:
       label: Additional info
-

@@ -5,9 +5,13 @@
 
 .codespellignore                                                                        # GitHub GraphQL field names used by BluePilot CI
 .gitattributes                                                                         # BluePilot's own binaries are plain git files, not LFS
+.github/ISSUE_TEMPLATE/bug_report.yml                                                  # BluePilot's bug report form
+.github/ISSUE_TEMPLATE/config.yml                                                      # BluePilot's issue links: Discussions, Discord, private vulnerability reports
+.github/ISSUE_TEMPLATE/pc_bug_report.yml                                               # BluePilot's PC bug report form
 .gitignore                                                                             # local agent docs and tools
 .gitmodules                                                                            # JetLink submodule (jetlink_repo); panda from BluePilotDev/bluepilot-panda (bp-panda), not sunnypilot's
 README.md                                                                              # BluePilot's README
+SECURITY.md                                                                            # BluePilot's vulnerability reporting and routing
 docs/AI_POLICY.md                                                                      # BluePilot model, disclosure, and review requirements
 docs/CONTRIBUTING.md                                                                   # BluePilot's contributing guide
 docs/SAFETY.md                                                                         # BluePilot driving change validation

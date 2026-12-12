@@ -16,6 +16,23 @@ website is [bluepilot.dev](https://bluepilot.dev).
 3. **Send upstream fixes upstream.** A bug in sunnypilot's or openpilot's own code is fixed there, and reaches
    BluePilot with the next sync.
 
+## Set up
+
+Linux and macOS are supported; on Windows use WSL with Ubuntu 24.04. [tools/README.md](../tools/README.md) has the
+detail.
+
+```bash
+git clone https://github.com/BluePilotDev/bluepilot.git
+cd bluepilot
+tools/op.sh setup          # submodules, Python dependencies, LFS files
+source .venv/bin/activate
+scons -u                   # build
+```
+
+The clone starts on `bp-dev`. Run the [required checks](CODING_STANDARDS.md#required-checks) locally before pushing.
+To run a branch on a comma device, push it to your fork and install it from
+`installer.comma.ai/<your GitHub user>/<branch>`.
+
 ## Requirements by type of change
 
 - [Coding standards and tests](CODING_STANDARDS.md) cover code placement, upstream hooks, checks, and local validation.
@@ -23,7 +40,9 @@ website is [bluepilot.dev](https://bluepilot.dev).
   [backend guide](../bluepilot/backend/README.md) and [web guide](../bluepilot/web/README.md).
 - [Safety](SAFETY.md#driving-changes-in-bluepilot) covers driving changes and the evidence reviewers need.
 - [Release operations](RELEASING.md) cover the changelog, version files, release branches, and tags.
-- [AI policy](AI_POLICY.md) covers which tools can contribute, disclosure, and AI-assisted review.
+- [AI policy](AI_POLICY.md) covers which tools can contribute, disclosure, and AI-assisted review. AI agents also
+  follow [AGENTS.md](../AGENTS.md).
+- [Security policy](../SECURITY.md) covers reporting a vulnerability privately. Do not open a public issue for one.
 
 ## Where a change goes
 
@@ -229,7 +248,7 @@ Follow the [release guide](RELEASING.md#release-scope) to verify the candidate a
 
 Open the PR against the branch in [Where a change goes](#where-a-change-goes) and fill in the
 [PR template](../.github/pull_request_template.md). When using `gh pr create --body`, copy the template
-sections into the description. For environment setup, see [tools/](../tools/).
+sections into the description.
 
 Link a BluePilot tracking issue in every PR. Use the GitHub **Development** sidebar, `Closes #123` if the
 PR completes the issue, or `Refs #123` on its own line when the issue tracks several PRs. For release
@@ -258,8 +277,9 @@ A pull request that gets merged has:
   and the [driving requirements](SAFETY.md#driving-changes-in-bluepilot). Mark manual checks after completing them.
 - **An author who can explain the change.** Follow the [AI policy](AI_POLICY.md) for testing and disclosure.
 
-Keep formatting changes with the code they affect. Keep BluePilot additions in BluePilot files where possible.
-Keep existing tests and lint rules in place. Review the validation cost of risky changes before expanding scope.
+Keep formatting changes with the code they affect; no repo-wide reformatting. Keep BluePilot additions in BluePilot
+files where possible. Do not weaken, skip or delete a test or lint rule to make a check pass. Review the validation
+cost of risky changes before expanding scope.
 
 ### Device impact
 
@@ -335,8 +355,12 @@ See the [docs-only auto-merge proposal](proposals/docs-only-auto-merge.md).
 
 ## Contributing without code
 
-* Report bugs in [GitHub issues](https://github.com/BluePilotDev/bluepilot/issues) with your car, model year, device,
-  BluePilot version and, for a driving problem, the route.
+* Report bugs with the [bug report form](https://github.com/BluePilotDev/bluepilot/issues/new/choose). It asks for
+  your car, model year, device, BluePilot version and, for a driving problem, the route. Check for an existing issue
+  first and add to it.
+* Ask questions and suggest ideas in [Discussions](https://github.com/BluePilotDev/bluepilot/discussions) or on
+  Discord before opening a feature request.
+* Report a vulnerability privately, as the [security policy](../SECURITY.md) describes.
 * Test a new build before it is released and report what you find. Owners of Fords the maintainers don't drive are
   the only way those cars get checked.
 
