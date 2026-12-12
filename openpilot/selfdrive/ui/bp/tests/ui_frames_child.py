@@ -55,6 +55,7 @@ COUNTED = {
     ("openpilot.selfdrive.ui.bp.onroad.model_renderer_bp", "ModelRendererBP", "_draw_lane_lines"),
     ("openpilot.selfdrive.ui.bp.onroad.model_renderer_bp", "ModelRendererBP", "_draw_path"),
     ("openpilot.selfdrive.ui.bp.onroad.model_renderer_bp", "ModelRendererBP", "_draw_lane_change"),
+    ("openpilot.selfdrive.ui.bp.onroad.lane_change_bp", "LaneChangeOverlay", "camera_shapes"),
     ("openpilot.selfdrive.ui.bp.onroad.lane_change_bp", "LaneChangeOverlay", "shapes"),
     ("openpilot.selfdrive.ui.bp.onroad.model_renderer_bp", "ModelRendererBP", "_update_leads"),
     ("openpilot.selfdrive.ui.bp.onroad.model_renderer_bp", "ModelRendererBP", "_draw_lead_indicator"),
