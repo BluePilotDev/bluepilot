@@ -26,6 +26,9 @@ def load_script():
 
 bpx = load_script()
 PIN_OLD, PIN_UP, PIN_OURS, Q = ("1" * 40), ("2" * 40), ("3" * 40), ("4" * 40)
+PANDA_OLD, PANDA_UP, PANDA_OURS, PANDA_R = ("5" * 40), ("6" * 40), ("7" * 40), ("8" * 40)
+GITMODULES = '[submodule "panda"]\n  path = panda\n  url = https://github.com/BluePilotDev/bluepilot-panda.git\n'
+SUNNYPILOT_GITMODULES = '[submodule "panda"]\n  path = panda\n  url = https://github.com/sunnyhaibin/panda.git\n'
 
 
 class Repo:
@@ -169,6 +172,148 @@ class TestPlan(SyncRepo):
     self.assertEqual(self.pin(plan.commit), "6" * 40)
 
 
+class TestPickR(unittest.TestCase):
+  def setUp(self):
+    # a panda history: sunnypilot's panda moves to U, bp-panda (main) has BluePilot's commit, then merges U
+    self.r = Repo(self)
+    self.old = self.r.commit("sunnypilot panda", {"board.c": "1\n"})
+    self.r.branch("sunnypilot")
+    self.u = self.r.commit("sunnypilot moves on", {"board.c": "2\n"})
+    self.r.checkout("main")
+    self.pin = self.r.commit("bluepilot ignition", {"ignition.c": "1\n"})
+
+  def test_none_while_bp_panda_lacks_u(self):
+    self.assertIsNone(bpx.pick_r(self.r.git, self.u, self.pin, self.pin))
+
+  def test_bp_panda_tip_once_it_has_u(self):
+    self.r.run("merge", "-q", "--no-ff", "-m", "merge U", self.u)
+    tip = self.r.run("rev-parse", "HEAD")
+    self.assertEqual(bpx.pick_r(self.r.git, self.u, self.pin, tip), tip)
+
+  def test_a_pin_that_has_u_stays(self):
+    self.r.run("merge", "-q", "--no-ff", "-m", "merge U", self.u)
+    merged = self.r.run("rev-parse", "HEAD")
+    tip = self.r.commit("later bluepilot panda work", {"ignition.c": "2\n"})
+    self.assertEqual(bpx.pick_r(self.r.git, self.u, merged, tip), merged)
+    self.assertEqual(bpx.pick_r(self.r.git, self.old, self.pin, tip), self.pin)
+
+
+class PandaSyncRepo(unittest.TestCase):
+  """A target that takes panda from bluepilot-panda; it and the mirror both moved opendbc_repo and panda since their merge base."""
+  def setUp(self):
+    self.r = Repo(self)
+    self.r.commit("base", {"shared.py": "a = 1\n", ".gitmodules": SUNNYPILOT_GITMODULES, ".github/bluepilot-hooks.txt": "panda\n"}, pin=PIN_OLD)
+    self.set_panda(PANDA_OLD, "base panda")
+    self.r.branch("bp-sunnypilot")
+    self.r.commit("upstream", {"shared.py": "a = 1\nb = 2\n"}, pin=PIN_UP)
+    self.t = self.set_panda(PANDA_UP, "upstream moves panda")
+    self.r.checkout("main")
+    self.r.commit("bluepilot", {"bluepilot/x.py": "x = 1\n", ".gitmodules": GITMODULES}, pin=PIN_OURS)
+    self.target = self.set_panda(PANDA_OURS, "bluepilot moves panda to bp-panda")
+
+  def set_panda(self, sha, message):
+    self.r.run("update-index", "--add", "--cacheinfo", f"160000,{sha},panda")
+    self.r.run("commit", "-q", "-m", message)
+    return self.r.run("rev-parse", "HEAD")
+
+  def plan(self, r=PANDA_R, target=None, branch=None):
+    return bpx.plan(self.r.git, "main", target or self.target, self.t, Q, branch, r)
+
+  def gitlink(self, commit, path):
+    return self.r.run("rev-parse", f"{commit}:{path}")
+
+
+class TestPandaManaged(PandaSyncRepo):
+  def test_only_a_target_that_takes_panda_from_bluepilot_panda(self):
+    self.assertTrue(bpx.panda_managed(self.r.git, self.target))
+    self.assertFalse(bpx.panda_managed(self.r.git, self.t))  # sunnypilot's own panda
+    root = Repo(self)
+    self.assertFalse(bpx.panda_managed(root.git, root.commit("no .gitmodules", {"a.py": "1\n"})))
+
+
+class TestPandaPlan(PandaSyncRepo):
+  def test_a_panda_conflict_is_resolved_to_r(self):
+    plan = self.plan()
+    self.assertEqual((plan.action, plan.conflicts, plan.pin_conflicted, plan.panda_conflicted), ("ready", [], True, True))
+    self.assertEqual((self.gitlink(plan.commit, "opendbc_repo"), self.gitlink(plan.commit, "panda")), (Q, PANDA_R))
+    self.assertEqual(self.r.run("show", f"{plan.commit}:.gitmodules"), GITMODULES.strip())  # BluePilot's URL survives the merge
+    self.assertTrue(self.r.run("log", "-1", "--format=%B", plan.commit).count(f"panda: BluePilotDev/bluepilot-panda bp-panda {PANDA_R[:8]}."))
+
+  def test_without_r_a_panda_conflict_stops_as_before(self):
+    plan = self.plan(r=None)
+    self.assertEqual((plan.action, plan.conflicts), ("conflict", ["panda"]))
+
+  def test_a_repeated_run_after_the_merge_does_nothing_until_r_moves(self):
+    merged = self.plan().commit
+    self.assertEqual(self.plan(target=merged).action, "nothing")
+    again = self.plan(r="9" * 40, target=merged)
+    self.assertEqual((again.action, self.gitlink(again.commit, "panda")), ("ready", "9" * 40))
+
+
+class TestPandaIssueBody(unittest.TestCase):
+  T, U = "b" * 40, PANDA_UP
+
+  def test_says_to_merge_the_pinned_commit_into_bp_panda_by_pr(self):
+    body = bpx.panda_issue_body(target="bp-dev", t=self.T, u=self.U, pin=PANDA_OURS)
+    self.assertTrue(body.count("Step 2 (bp-dev) is waiting"))
+    self.assertTrue(body.count(f"[`{self.U[:8]}`](https://github.com/sunnypilot/panda/commit/{self.U})"))
+    self.assertTrue(body.count("not sunnypilot/panda's `master` tip"))
+    commands = body.split("```sh\n")[1].split("```")[0].splitlines()
+    self.assertEqual(commands, [
+      "git clone https://github.com/BluePilotDev/bluepilot-panda.git && cd bluepilot-panda",
+      f"git fetch https://github.com/sunnypilot/panda.git {self.U}",
+      f"git checkout -b sync/panda-{self.U[:8]} origin/bp-panda",
+      f"git merge --no-ff {self.U}",
+      "# resolve any conflicts with BluePilot's panda changes and git add them, then git commit, and:",
+      f"git push origin sync/panda-{self.U[:8]}",
+      f"gh pr create -R BluePilotDev/bluepilot-panda --base bp-panda --head sync/panda-{self.U[:8]}",
+    ])
+
+
+class TestPreparePanda(PandaSyncRepo):
+  """prepare picks R for a target that takes panda from bluepilot-panda, or stops with an issue when bp-panda lacks U."""
+  def setUp(self):
+    super().setUp()
+    self.origin = Repo(self)
+
+  def prepare(self, r):
+    gh = FakeGh({("pr", "list"): "", ("issue", "list"): "", ("pr", "create"): "https://github.com/o/r/pull/9",
+                 ("issue", "create"): "https://github.com/o/r/issues/31"})
+    with tempfile.NamedTemporaryFile("r", suffix=".out") as out, mock.patch.object(bpx, "gh", gh), \
+         mock.patch.dict(os.environ, {"BP_TOKEN": "tok", "GITHUB_OUTPUT": out.name}), \
+         mock.patch.object(bpx, "Git", return_value=self.r.git), mock.patch.object(bpx, "mirror", return_value=(self.t, "a" * 40)), \
+         mock.patch.object(bpx, "remote_branch", side_effect=lambda git, name: {"main": self.target, "bpx-sync/main": None}[name]), \
+         mock.patch.object(bpx, "push_url", return_value=str(self.origin.path)), \
+         mock.patch.object(bpx, "library_tags", return_value={}), mock.patch.object(bpx, "library_label", return_value="`lib`"), \
+         mock.patch.object(bpx, "opendbc"), mock.patch.object(bpx, "ensure"), mock.patch.object(bpx, "pick_q", return_value=Q), \
+         mock.patch.object(bpx, "panda_repo"), mock.patch.object(bpx, "ensure_panda"), \
+         mock.patch.object(bpx, "pick_r", return_value=r) as pick_r:
+      self.gh = gh
+      rc = bpx.prepare("main")
+      self.out = out.read()
+    self.pick_r_args = pick_r.call_args.args[1:3]
+    return rc
+
+  def calls(self, *prefix):
+    return [c for c in self.gh.calls if c[:len(prefix)] == prefix]
+
+  def test_bp_panda_without_u_stops_with_the_panda_issue_and_pushes_nothing(self):
+    self.assertEqual(self.prepare(None), 1)
+    self.assertEqual(self.pick_r_args, (PANDA_UP, PANDA_OURS))
+    body = next(c[c.index("--body") + 1] for c in self.calls("issue", "create"))
+    self.assertTrue(body.count(f"git merge --no-ff {PANDA_UP}"))
+    self.assertEqual(self.calls("pr", "create"), [])
+    self.assertFalse(self.origin.git.ok("rev-parse", "-q", "--verify", "refs/heads/bpx-sync/main"))
+
+  def test_r_is_pinned_flagged_and_handed_to_the_merge_step(self):
+    self.assertEqual(self.prepare(PANDA_R), 0)
+    head = self.origin.run("rev-parse", "refs/heads/bpx-sync/main")
+    self.assertEqual(self.gitlink(head, "panda"), PANDA_R)
+    body = next(c[c.index("--body") + 1] for c in self.calls("pr", "create"))
+    self.assertTrue(body.count("| ⚠️ | Panda pin | moves "))
+    self.assertRegex(self.out, r"panda_moved<<(\w+)\nyes\n\1\n")
+    self.assertFalse(body.count("- `panda`\n"))  # on the hook list, but the job's to resolve: not overlap
+
 class TestPrBody(SyncRepo):
   HOOKS = "# comment\nshared.py   # a hook\nhooked.py  # another\nopendbc_repo  # bp-full\n"
 
@@ -226,6 +371,19 @@ class TestPrBody(SyncRepo):
     body = bpx.pr_body(self.summary(firmware=["opendbc/safety/modes/honda.h"]))
     self.assertTrue(self.row(body, "Panda firmware").startswith("| ✅ | Panda firmware | upstream safety changes only"))
 
+  def test_a_panda_move_is_flagged_and_its_conflict_listed(self):
+    body = bpx.pr_body(self.summary(panda_old=PANDA_OURS, panda_new=PANDA_R, panda_conflicted=True))
+    self.assertTrue(self.row(body, "Panda pin").startswith("| ⚠️ | Panda pin | moves "))
+    self.assertTrue(self.row(body, "Panda pin").count(f"https://github.com/BluePilotDev/bluepilot-panda/commit/{PANDA_R}"))
+    self.assertEqual(self.row(body, "Conflicts"),
+                     f"| ✅ | Conflicts | `opendbc_repo` (→ `{Q[:8]}`), `panda` (→ `{PANDA_R[:8]}`), resolved by the job |")
+    self.assertTrue(body.split("### Conflicts\n")[1].count(
+      f"- `panda`: both sides moved it; the job set it to BluePilotDev/bluepilot-panda `bp-panda` `{PANDA_R[:8]}`"))
+
+  def test_no_panda_row_when_it_stays(self):
+    for kw in ({}, {"panda_old": PANDA_OURS, "panda_new": PANDA_OURS}):
+      self.assertFalse(bpx.pr_body(self.summary(**kw)).count("| Panda pin |"))
+
   def test_a_subject_with_a_fence_cannot_close_the_block(self):
     commits = bpx.pr_body(self.summary(commits=["abc ``` Fixes #3"])).split("### Upstream commits\n")[1]
     self.assertTrue(commits.startswith("````text\nabc ``` Fixes #3\n````\n"))
@@ -277,6 +435,11 @@ class TestIssueBody(unittest.TestCase):
       "git commit",
       "git push origin bpx-sync/bp-7.1-dev",
     ])
+
+  def test_step_two_conflict_sets_panda_to_r_too(self):
+    commands = self.commands(self.body(step=2, fix="merge", files=["a.py"], r=PANDA_R))
+    self.assertEqual(commands[3:5], [f"git update-index --cacheinfo 160000,{Q},opendbc_repo",
+                                     f"git update-index --cacheinfo 160000,{PANDA_R},panda"])
 
   def test_step_two_conflict_from_the_target_may_replace_a_refused_branch(self):
     # the branch a closed sync PR left isn't in the new merge: a plain push would be refused as a non-fast-forward
@@ -528,7 +691,7 @@ class TestMergeHold(unittest.TestCase):
   VIEW = {"headRefName": "bpx-sync/bp-dev", "baseRefName": "bp-dev", "isCrossRepository": False, "state": "OPEN"}
   URL = "https://github.com/BluePilotDev/bluepilot/pull/7#issuecomment-1"
 
-  def merge(self, review=None, overlap=("settings_ui.json",), labels=(), issue="", comments=(), comment=""):
+  def merge(self, review=None, overlap=("settings_ui.json",), labels=(), issue="", comments=(), comment="", panda_moved=""):
     """review: this (T, I) pair's review text from the App; comments: more (body, login) comments on the PR."""
     posted = [(f"{bpx.marker('e' * 40, self.I)}\n✅ Good to merge: older commit.", APP), *comments]
     if review is not None:
@@ -536,7 +699,8 @@ class TestMergeHold(unittest.TestCase):
     gh = FakeGh({("pr", "view"): json.dumps({**self.VIEW, "labels": [{"name": n} for n in labels]}), ("api",): api_comments(*posted),
                  ("issue", "list"): issue, ("issue", "view"): "", ("issue", "create"): "https://github.com/o/r/issues/31",
                  ("pr", "comment"): comment})
-    env = {"BP_TOKEN": "tok", "PR": "7", "HEAD": "d" * 40, "T": self.T, "P": "c" * 40, "Q": Q, "INTEGRATION": self.I}
+    env = {"BP_TOKEN": "tok", "PR": "7", "HEAD": "d" * 40, "T": self.T, "P": "c" * 40, "Q": Q, "INTEGRATION": self.I,
+           "PANDA_MOVED": panda_moved}
     if overlap is not None:
       env["OVERLAP"] = json.dumps(list(overlap))
     with mock.patch.object(bpx, "gh", gh), mock.patch.dict(os.environ, env), \
@@ -628,6 +792,19 @@ class TestMergeHold(unittest.TestCase):
     self.assertFalse(self.merged)
     self.assertEqual(self.calls("pr", "comment") + self.calls("pr", "edit") + self.calls("label"), [])
     self.assertTrue(self.issue_text().count("earlier upstream commit"))
+
+
+  def test_a_sync_that_moves_panda_is_held_even_without_overlap(self):
+    self.assertEqual(self.merge(None, overlap=(), panda_moved="yes"), 1)
+    self.assertFalse(self.merged)
+    self.assertEqual(self.calls("pr", "edit"), [("pr", "edit", "7", "-R", bpx.REPO, "--add-label", "sync-hold")])
+    text = self.issue_text()
+    self.assertTrue(text.count(bpx.PANDA_HOLD))
+    self.assertTrue(text.count("Files upstream changed that BluePilot also changes:\nNone."))
+
+  def test_a_good_review_does_not_release_a_panda_move(self):
+    self.merge("✅ Good to merge: fine.", panda_moved="yes")
+    self.assertFalse(self.merged)
 
 
 class TestHandMergeClosesTheIssue(SyncRepo):
@@ -750,6 +927,14 @@ class TestReviewHandOff(unittest.TestCase):
     for line in (f"- UPSTREAM: {self.UP}", f"- `opendbc_repo`: resolved by the job to ford-op/opendbc `bp-full` {Q}",
                  "- Files that conflict: x.py", "  - x.py", "  - y.py"):
       self.assertTrue(prompt.count(line + "\n"), line)
+    self.assertFalse(prompt.count("`panda`"))
+
+  def test_prompt_names_the_panda_pin_when_the_job_set_it(self):
+    with tempfile.NamedTemporaryFile("w", suffix=".md") as f, mock.patch.dict(os.environ, {"REVIEW": self.review(r=PANDA_R)}):
+      f.write("PROMPT")
+      f.flush()
+      prompt = bpx.review_prompt(f.name)
+    self.assertTrue(prompt.count(f"- `panda`: resolved by the job to BluePilotDev/bluepilot-panda `bp-panda` {PANDA_R}\n"))
 
   def post(self, comments, text="✅ fine", **kw):
     gh = FakeGh({("api",): api_comments(*comments)})
@@ -843,6 +1028,10 @@ class TestHoldReason(unittest.TestCase):
 
   def test_a_later_concern_on_a_held_pr_is_named(self):
     self.assertTrue(bpx.hold_reason(True, "⚠️ Needs a look: `b.py`.", True).count("needs a look"))
+
+  def test_a_panda_move_holds(self):
+    self.assertEqual(bpx.hold_reason(False, None, False, panda_moved=True), bpx.PANDA_HOLD)
+    self.assertEqual(bpx.hold_reason(True, "✅ Good to merge: fine.", False, panda_moved=True), bpx.PANDA_HOLD)
 
 
 class TestWorkflowWiring(unittest.TestCase):
