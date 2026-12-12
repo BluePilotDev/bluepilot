@@ -155,8 +155,9 @@ class RepairData:
 
 
 class RepairReader:
-  """Reads the submodules and the jobs on a thread while a page is shown: every REFRESH_S, every RUNNING_S while a
-  job runs."""
+  """Reads the jobs on a thread while a page is shown: every REFRESH_S, every RUNNING_S while a job runs, and nothing
+  onroad (every repair refuses to run then). The submodule listing (a few git commands per submodule) is read only
+  when a page opens (force()) and when a job ends."""
   REFRESH_S = 5.0
   RUNNING_S = 1.0
 
@@ -165,6 +166,8 @@ class RepairReader:
     self._data = RepairData()
     self._loading = False
     self._read_at = 0.0
+    self._list = True
+    self._was_running = False
 
   @property
   def data(self) -> RepairData:
@@ -172,23 +175,33 @@ class RepairReader:
       return self._data
 
   def force(self) -> None:
-    self._read_at = 0.0
+    self._read_at, self._list = 0.0, True
 
-  def _read(self) -> None:
+  def _read(self, list_modules: bool) -> None:
     try:
-      listing = submodules.listing()
-      data = RepairData(listing["submodules"], listing["job"], sr.job(), sr.prebuilt(), sr.busy())
+      old = self.data
+      if list_modules or old.modules is None:
+        listing = submodules.listing()
+        modules, sync_job = listing["submodules"], listing["job"]
+      else:
+        modules, sync_job = old.modules, submodules.job()
+      data = RepairData(modules, sync_job, sr.job(), sr.prebuilt(), sr.busy())
     except Exception:  # a broken checkout still draws the pages
       data = RepairData(modules=[])
     with self._lock:
       self._data, self._loading = data, False
 
-  def poll(self) -> None:
+  def poll(self, offroad: bool = True) -> None:
     data = self.data
     running = data.busy or any(j and j["state"] == sr.RUNNING for j in (data.sync_job, data.repair_job))
+    if self._was_running and not running:
+      self._list = True  # a job ended: a sync or reset moved the submodules
+    self._was_running = running
     with self._lock:
-      due = not self._loading and time.monotonic() - self._read_at > (self.RUNNING_S if running else self.REFRESH_S)
+      interval = self.RUNNING_S if running else self.REFRESH_S
+      due = not self._loading and (self._read_at == 0.0 or (offroad and time.monotonic() - self._read_at > interval))
       if due:
         self._loading, self._read_at = True, time.monotonic()
+        list_modules, self._list = self._list, False
     if due:
-      threading.Thread(target=self._read, daemon=True).start()
+      threading.Thread(target=self._read, args=(list_modules,), daemon=True).start()

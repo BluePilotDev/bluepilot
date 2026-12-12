@@ -81,7 +81,7 @@ def repair_values(data: sc.RepairData, offroad: bool, updates_disabled: bool, do
   differs = any(m["state"] != submodules.CURRENT for m in data.modules or [])
   values = {
     RESTART: (tr("updates are off") if updates_disabled else "", offroad and not updates_disabled),
-    sr.OWNERSHIP: (tr(IDLE[sr.OWNERSHIP]), free),
+    sr.OWNERSHIP: (tr("removes update") if downloaded else tr(IDLE[sr.OWNERSHIP]), free),
     sr.DISCARD: (tr("ready to install") if downloaded else tr("none downloaded"), free and downloaded),
     SYNC: (submodule_value(data.modules, data.sync_job), free and differs),
     sr.REBUILD: (tr("came prebuilt") if data.prebuilt else tr(IDLE[sr.REBUILD]), free and not data.prebuilt),
@@ -122,7 +122,7 @@ def start(job: str) -> str:
       submodules.start("all")
     else:
       sr.start(job)
-  except PermissionError:
+  except submodules.Busy:
     return tr("already running")
   except (OSError, ValueError):
     return tr(FAILED.get(job, "sync failed"))
@@ -238,7 +238,7 @@ class SubmodulesMici(NavScroller):
   def _update_state(self):
     super()._update_state()
     if self.is_visible:
-      self._reader.poll()
+      self._reader.poll(ui_state.is_offroad())
     data = self._reader.data
     modules = data.modules or []
     if [m["path"] for m in modules] != list(self._rows):
@@ -276,7 +276,16 @@ class ResetMici(NavScroller):
   def show_event(self):
     super().show_event()
     self._resetting = False
-    self._ask()
+    if not self._follow(sr.job()):
+      self._ask()
+
+  def _follow(self, job: dict | None) -> bool:
+    """Shows a preview or reset that's already running (the page was left and opened again) instead of asking."""
+    if not job or job["state"] != sr.RUNNING or job["action"] not in (sr.PREVIEW, sr.RESET):
+      return False
+    self._requested_at, self._job, self._read_at = job.get("started") or 0.0, job, 0.0
+    self._resetting, self._error = job["action"] == sr.RESET, ""
+    return True
 
   def _ask(self) -> None:
     self._requested_at, self._job, self._resetting, self._read_at = st.wall_time(), None, False, 0.0
@@ -317,6 +326,8 @@ class ResetMici(NavScroller):
       rows.append(BigButton(tr("local commits"), tr("{} removed").format(result["ahead"])))
     if result.get("changed"):
       rows.append(BigButton(tr("changed files"), tr("{} removed").format(result["changed"])))
+    if result.get("submodules"):
+      rows.append(BigButton(tr("submodule work"), tr("{} backed up").format(result["submodules"])))
     if result.get("staged"):
       rows.append(BigButton(tr("downloaded update"), tr("removed")))
     if not rows:

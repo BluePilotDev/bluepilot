@@ -173,7 +173,7 @@ class SoftwareLayoutBP(SoftwareLayoutSP):
   def _update_state(self):
     # not super()'s: upstream's reads the params every frame for list rows this panel doesn't draw
     if self.is_visible:
-      self._repairs.poll()
+      self._repairs.poll(ui_state.is_offroad())
     if not self._reader.due():
       return
     self._reader.read(ui_state.sm)

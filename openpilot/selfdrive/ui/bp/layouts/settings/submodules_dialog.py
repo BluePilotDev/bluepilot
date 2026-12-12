@@ -98,7 +98,7 @@ class SubmodulesDialog(FullscreenPage):
   def _read(self) -> None:
     try:
       data = submodules.listing()
-      busy = updater_busy()
+      busy = updater_busy() or submodules.repairing()  # a Software repair holds the checkout too
     except Exception as error:  # a broken checkout still shows the page
       data, busy = {"submodules": [], "job": None, "error": str(error)}, False
     with self._lock:
@@ -234,7 +234,7 @@ class SubmodulesDialog(FullscreenPage):
     elif not ui_state.is_offroad():
       text, tone = tr("Park to sync submodules."), hc.IDLE
     elif self._busy:
-      text, tone = tr("The updater is working; sync when it is idle."), hc.IDLE
+      text, tone = tr("The updater or a repair is working; sync when it is done."), hc.IDLE
     font = gui_app.font(FontWeight.MEDIUM)
     text = fit(font, text, 38, button.x - GAP - rect.x - PAD)
     size = measure_text_cached(font, text, 38)

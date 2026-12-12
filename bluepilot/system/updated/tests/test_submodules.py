@@ -65,5 +65,19 @@ class TestSubmodules(unittest.TestCase):
     self.assertEqual(submodules.display_url("../repo.git"), "../repo.git")
 
 
+  def test_no_sync_while_a_software_repair_runs(self):
+    import fcntl
+
+    with open(submodules._git_dir(self.base) / submodules.REPAIR_LOCK, "a") as repair:
+      fcntl.flock(repair, fcntl.LOCK_EX)
+      self.assertTrue(submodules.repairing(self.base))
+      with self.assertRaises(submodules.Busy):
+        submodules.start("all", self.base)
+      self.assertEqual(submodules.sync("all", self.base), 1)  # one already started when the repair began
+    job = submodules.job(self.base)
+    assert job is not None
+    self.assertEqual((job["state"], job["error"]), (submodules.FAILED, "A Software repair is running"))
+
+
 if __name__ == "__main__":
   unittest.main()

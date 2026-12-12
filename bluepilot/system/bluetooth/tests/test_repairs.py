@@ -5,8 +5,8 @@ from bluepilot.system import software_repair as sr
 from bluepilot.system.bluetooth import repairs
 
 NOW = 1_800_000_000.0
-TARGET = "6dda9787" + "0" * 32
-RESULT = {"branch": "bp-dev", "url": "github.com/example/bluepilot", "head": "8482dbe4" + "0" * 32, "target": TARGET,
+TARGET = "5a1e0c4b" + "0" * 32
+RESULT = {"branch": "bp-dev", "url": "github.com/example/bluepilot", "head": "c0ffee12" + "0" * 32, "target": TARGET,
           "ahead": 2, "behind": 3, "changed": 1, "staged": True}
 PREVIEW = {"action": sr.PREVIEW, "state": sr.DONE, "step": "", "started": NOW - 30, "finished": NOW - 20, "error": "",
            "result": RESULT}

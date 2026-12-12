@@ -86,7 +86,9 @@ def repair_rows(data: sc.RepairData, offroad: bool, updates_disabled: bool, down
     Repair(RESTART, icons.RESTART, tr("Restart updater"),
            tr("Updates are off") if updates_disabled else tr("A download in progress starts over"),
            hc.IDLE, tr("Restart"), offroad and not updates_disabled),
-    Repair(OWNERSHIP, icons.OWNERSHIP, tr("Repair file ownership"), tr("Gives root's files back to comma"),
+    Repair(OWNERSHIP, icons.OWNERSHIP, tr("Repair file ownership"),
+           tr("Gives root's files back to comma; removes the downloaded update") if downloaded
+           else tr("Gives root's files back to comma"),
            hc.IDLE, tr("Repair"), free),
     Repair(DISCARD, icons.DISCARD, tr("Discard downloaded update"),
            tr("Removes the update waiting to install") if downloaded else tr("No update downloaded"),
@@ -189,7 +191,7 @@ class UtilitiesDialog(FullscreenPage):
     self._state = self._jobs.state()
     self._utility_saved = os.path.isfile(cu.DESTINATION)
     if self.is_visible:
-      self._repairs.poll()
+      self._repairs.poll(ui_state.is_offroad())
 
   def _rows(self) -> list[Repair]:
     p = ui_state.params
@@ -211,7 +213,7 @@ class UtilitiesDialog(FullscreenPage):
         submodules.start("all")
       else:
         sr.start(job)
-    except (OSError, ValueError, PermissionError) as error:
+    except (OSError, ValueError) as error:  # Busy is a PermissionError, an OSError
       self._errors[job] = str(error)
     self._repairs.force()
 
@@ -221,6 +223,10 @@ class UtilitiesDialog(FullscreenPage):
     elif job == RESTART:
       self._confirm(tr("Restart the updater? A download in progress starts over."), tr("Restart"),
                     lambda: subprocess.run(["pkill", "-TERM", "-f", STOCK_TITLE], check=False))
+    elif job == OWNERSHIP and ui_state.params.get_bool("UpdateAvailable"):
+      # the updater makes its overlay again from the checkout, so a downloaded update goes
+      self._confirm(tr("Repair file ownership? It also removes the downloaded update; the next check finds it again."),
+                    tr("Repair"), lambda: self._start_repair(OWNERSHIP))
     elif job in (OWNERSHIP, SYNC):
       self._start_repair(job)
     elif job == DISCARD:

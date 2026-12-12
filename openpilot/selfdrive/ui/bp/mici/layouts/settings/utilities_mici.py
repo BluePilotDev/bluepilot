@@ -158,7 +158,7 @@ class UtilitiesMici(NavScroller):
   def _update_state(self):
     super()._update_state()
     if self.is_visible:
-      self._reader.poll()
+      self._reader.poll(ui_state.is_offroad())
     self._repairs.update()
     self._state = state = self._jobs.state()
     jobs = self._jobs

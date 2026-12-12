@@ -9,12 +9,14 @@
   origin doesn't have, the changed and untracked files, a downloaded update.
 - reset: makes the checkout origin's commit, the one the preview found, and reboots. First it removes the downloaded
   update and saves everything it is about to drop (local commits, changes, untracked files) as a commit on a
-  bp-backup/<date> branch, so `git checkout bp-backup/...` brings it all back. Ignored files (the build) stay;
-  submodules go to the new pins. /data (settings, drives, the GitHub key's backup) is never touched.
+  bp-backup/<date> branch, so `git checkout bp-backup/...` brings it all back. A submodule with changes, or on a
+  commit no branch holds, gets the same backup branch in its own repository. Ignored files (the build) stay;
+  submodules go to the new pins, fetched before anything is reset. If the submodules can't be brought there, the
+  checkout goes back to its old commit. /data (settings, drives, the GitHub key's backup) is never touched.
 
 Each runs as its own process (`python -m bluepilot.system.software_repair ACTION [ARG]`), as the checkout's owner,
 like the submodule sync (updated/submodules.py), so leaving the page doesn't stop one. One job runs at a time (a lock
-in .git), and the last one is kept in .git/bp-repair.json for the UI to read. Jobs that touch the staging area stop
+in .git, which the submodule sync also respects), and the last one is kept in .git/bp-repair.json for the UI to read. Jobs that touch the staging area stop
 the updater and hold its overlay lock while they work; the manager starts the updater again, and it waits for the
 lock. This module's name has no "updated" in it on purpose: the updater stops a process holding its lock whose
 command line names it (updated_bp.stop_leftover_updater). Every job refuses to run while the car is on.
@@ -42,6 +44,7 @@ FETCH_TIMEOUT = 120
 GIT_TIMEOUT = 120
 SUBMODULE_TIMEOUT = 30 * 60
 UPDATER_STOP_S = 20.0
+LOCK_WAIT_S = 2.0  # how long a new job waits for its lock: a reader's probe holds it for an instant
 BACKUP_PREFIX = "bp-backup/"
 BACKUP_DATE = "%Y-%m-%d-%H%M%S"  # the backup branch's name after the prefix: when it was made
 BACKUP_IDENTITY = {"GIT_AUTHOR_NAME": "BluePilot", "GIT_AUTHOR_EMAIL": "bluepilot@localhost",
@@ -50,6 +53,9 @@ BACKUP_IDENTITY = {"GIT_AUTHOR_NAME": "BluePilot", "GIT_AUTHOR_EMAIL": "bluepilo
 
 class RepairError(Exception):
   pass
+
+
+Busy = sm.Busy  # another repair or a submodule sync is running
 
 
 # -- the device ----------------------------------------------------------------------------------------------------
@@ -111,6 +117,8 @@ class Device:
     from openpilot.bluepilot.system.updated.updated_bp import repair_ownership
 
     owner = base.stat()
+    if owner.st_uid == 0:  # giving everything to the folder's owner would give it all to root
+      raise RepairError("The checkout's folder belongs to root")
     return len(repair_ownership(str(base), owner.st_uid, owner.st_gid))
 
   def clear_build(self, base: Path) -> None:
@@ -135,18 +143,7 @@ def _lock_path(base: Path) -> Path:
 
 
 def _locked(base: Path) -> bool:
-  try:
-    fd = os.open(_lock_path(base), os.O_RDONLY)
-  except OSError:
-    return False
-  try:
-    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    fcntl.flock(fd, fcntl.LOCK_UN)
-    return False
-  except BlockingIOError:
-    return True
-  finally:
-    os.close(fd)
+  return sm.held(_lock_path(base))
 
 
 def job(base: Path | None = None) -> dict | None:
@@ -184,7 +181,7 @@ def start(action: str, arg: str = "", base: Path | None = None) -> None:
   if action == REBUILD and prebuilt(base):
     raise ValueError("This build came prebuilt")
   if busy(base):
-    raise PermissionError("A repair or submodule sync is already running")
+    raise Busy("A repair or submodule sync is already running")
   subprocess.Popen([sys.executable, "-m", "bluepilot.system.software_repair", action, *([arg] if arg else [])], cwd=base,
                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                    start_new_session=True, **sm._as_owner(base))
@@ -245,6 +242,48 @@ def changed_files(base: Path) -> int:
   return len([line for line in _git(base, "status", "--porcelain", "--ignore-submodules=dirty").splitlines() if line])
 
 
+def _submodule_paths(base: Path) -> list[Path]:
+  """Each checked-out submodule, nested ones included, parents first."""
+  out = _git(base, "submodule", "foreach", "--quiet", "--recursive", "echo \"$displaypath\"")
+  return [base / line for line in out.splitlines() if line and (base / line / ".git").exists()]
+
+
+def _at_risk(repo: Path) -> bool:
+  """A forced submodule update would lose something here: changes, untracked files, or a commit no ref holds."""
+  if _git(repo, "status", "--porcelain", "--ignore-submodules=all"):
+    return True
+  return not _git(repo, "for-each-ref", "--count=1", "--contains", "HEAD")
+
+
+def submodules_at_risk(base: Path) -> list[str]:
+  return [str(path.relative_to(base)) for path in _submodule_paths(base) if _at_risk(path)]
+
+
+def _pins(repo: Path, commit: str) -> list[tuple[str, str]]:
+  """(path, commit) for each submodule `commit` pins."""
+  pins = []
+  for line in _git(repo, "ls-tree", "-r", commit).splitlines():
+    meta, _, path = line.partition("\t")
+    mode, kind, pinned = meta.split(" ")
+    if mode == "160000" and kind == "commit":
+      pins.append((path, pinned))
+  return pins
+
+
+def fetch_pins(repo: Path, commit: str, env: dict) -> None:
+  """Brings each checked-out submodule's pin at `commit` into that submodule, nested ones too, so the reset's own
+  submodule update needs no network for them."""
+  for path, pinned in _pins(repo, commit):
+    sub = repo / path
+    if not (sub / ".git").exists():
+      continue  # a new submodule: the update clones it
+    try:
+      _git(sub, "cat-file", "-e", f"{pinned}^{{commit}}")
+    except RepairError:
+      _git(sub, "fetch", "--no-tags", "-q", "origin", pinned, env=env, timeout=SUBMODULE_TIMEOUT)
+    fetch_pins(sub, pinned, env)
+
+
 # -- jobs ----------------------------------------------------------------------------------------------------------
 
 class Job:
@@ -297,7 +336,8 @@ class Job:
       "branch": name, "url": url, "head": head, "target": target,
       "ahead": int(_git(self.base, "rev-list", "--count", f"{target}..{head}")),
       "behind": int(_git(self.base, "rev-list", "--count", f"{head}..{target}")),
-      "changed": changed_files(self.base), "staged": self.device.staged(),
+      "changed": changed_files(self.base), "submodules": len(submodules_at_risk(self.base)),
+      "staged": self.device.staged(),
     }
 
   def reset(self, target: str) -> None:
@@ -309,22 +349,35 @@ class Job:
     from openpilot.bluepilot.system.updated.status import wall_time
 
     backup = backup_name(wall_time())
-    self.state["result"] = {"branch": name, "target": target, "backup": backup}
+    self.state["result"] = {"branch": name, "target": target}
+    env = _network_env(self.base)
+    self.step("Fetching submodules")
+    fetch_pins(self.base, target, env)  # the network, before anything is reset
     with self.device.updater_stopped():
       self.step("Removing the downloaded update")
       self.device.clear_staging(self.base)
       self.step("Repairing file ownership")
       self.device.repair_ownership(self.base)
       self.step("Saving a backup")
+      head = _git(self.base, "rev-parse", "HEAD")
+      for sub in _submodule_paths(self.base):
+        if _at_risk(sub):
+          save_backup(sub, backup)
       save_backup(self.base, backup)
+      self.state["result"]["backup"] = backup
       self.step("Resetting to origin")
       _git(self.base, "reset", "-q", "--hard", target)
       _git(self.base, "clean", "-q", "-fd")
       _git(self.base, "branch", "-q", f"--set-upstream-to=origin/{name}")
       self.step("Syncing submodules")
-      _git(self.base, "submodule", "sync", "-q", "--recursive")
-      env = _network_env(self.base)
-      _git(self.base, "submodule", "update", "-q", "--init", "--recursive", "--force", env=env, timeout=SUBMODULE_TIMEOUT)
+      try:
+        _git(self.base, "submodule", "sync", "-q", "--recursive")
+        _git(self.base, "submodule", "update", "-q", "--init", "--recursive", "--force", env=env, timeout=SUBMODULE_TIMEOUT)
+      except RepairError as error:
+        # back to the old commit and its submodules, which are all here: no build of new code on old pins
+        _git(self.base, "reset", "-q", "--hard", head)
+        _git(self.base, "submodule", "update", "-q", "--init", "--recursive", "--force", timeout=SUBMODULE_TIMEOUT)
+        raise RepairError(f"{error}. The checkout is back on its old commit") from None
     self.device.update_gone()
     self.step("Rebooting")
     self.device.reboot()
@@ -335,7 +388,7 @@ class Job:
     try:
       if not self.device.offroad():
         raise RepairError("Park first")
-      if sm._locked(self.base):
+      if sm._locked(self.base):  # a sync that started first; one that starts later sees this job's lock
         raise RepairError("A submodule sync is running")
       if self.action == RESET:
         self.reset(arg)
@@ -351,11 +404,12 @@ class Job:
 def run(action: str, arg: str = "", base: Path | None = None, device: Device | None = None) -> int:
   base = base or sm._basedir()
   with open(_lock_path(base), "a") as lock:
-    try:
-      fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
+    job = Job(action, base, device or Device())
+    if not sm.take(lock, LOCK_WAIT_S):
+      job.state.update({"state": FAILED, "finished": job.state["started"], "error": "Another repair is running"})
+      job.write()
       return 1
-    return Job(action, base, device or Device()).run(arg)
+    return job.run(arg)
 
 
 if __name__ == "__main__":

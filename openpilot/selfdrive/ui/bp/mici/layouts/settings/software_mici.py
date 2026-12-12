@@ -149,7 +149,7 @@ class SoftwareLayoutMiciBP(SoftwareLayoutMici):
   def _update_state(self):
     super()._update_state()
     if self.is_visible:
-      self._repairs.poll()
+      self._repairs.poll(ui_state.is_offroad())
     data = self._repairs.data
     value = rm.summary(data, kj.github_key_jobs.state().needs_restore, st.wall_time())
     if self._utility_button.get_value() != value:

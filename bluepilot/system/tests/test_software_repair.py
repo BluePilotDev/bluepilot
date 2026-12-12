@@ -175,5 +175,122 @@ class TestSoftwareRepair(unittest.TestCase):
     self.assertEqual((job["state"], job["error"]), (sr.FAILED, "The job stopped before it finished"))
 
 
+  def test_a_reader_probe_does_not_drop_a_new_job(self):
+    import fcntl
+    import threading
+
+    with open(sr._lock_path(self.base), "a") as probe:
+      fcntl.flock(probe, fcntl.LOCK_EX)  # a reader's probe, held longer than any real one
+      threading.Timer(0.3, fcntl.flock, (probe, fcntl.LOCK_UN)).start()
+      self.assertEqual(sr.run(sr.PREVIEW, base=self.base, device=FakeDevice()), 0)
+    self.assertEqual(self._job()["state"], sr.DONE)
+
+  def test_a_job_that_cannot_get_its_lock_says_so(self):
+    import fcntl
+
+    with open(sr._lock_path(self.base), "a") as other, patch.object(sr, "LOCK_WAIT_S", 0.1):
+      fcntl.flock(other, fcntl.LOCK_EX)
+      self.assertEqual(sr.run(sr.DISCARD, base=self.base, device=FakeDevice()), 1)
+    job = self._job()
+    self.assertEqual((job["action"], job["state"], job["error"]), (sr.DISCARD, sr.FAILED, "Another repair is running"))
+
+  def test_a_root_owned_checkout_is_not_given_to_root(self):
+    root_owned = os.stat_result((0o40755, 0, 0, 1, 0, 0, 0, 0, 0, 0))
+    with (patch("openpilot.bluepilot.system.updated.updated_bp.repair_ownership") as repair,
+          patch.object(Path, "stat", return_value=root_owned)):
+      with self.assertRaisesRegex(sr.RepairError, "belongs to root"):
+        sr.Device().repair_ownership(self.base)
+    repair.assert_not_called()
+
+  def test_start_while_busy_raises_busy_not_a_plain_permission_error(self):
+    import fcntl
+
+    with open(sr._lock_path(self.base), "a") as other:
+      fcntl.flock(other, fcntl.LOCK_EX)
+      with self.assertRaises(sr.Busy):
+        sr.start(sr.DISCARD, base=self.base)
+
+
+class TestResetWithSubmodules(unittest.TestCase):
+  """A checkout with a submodule: the reset backs up work inside it and fetches its new pin before resetting."""
+
+  def setUp(self):
+    self.enterContext(patch.dict(os.environ, GIT_ENV))
+    root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+    self.sub_origin = root / "sub"
+    self.sub_origin.mkdir()
+    git(self.sub_origin, "init", "-q", "-b", "main")
+    (self.sub_origin / "s.txt").write_text("one")
+    git(self.sub_origin, "add", ".")
+    git(self.sub_origin, "commit", "-qm", "sub one")
+    self.origin = root / "origin"
+    self.origin.mkdir()
+    git(self.origin, "init", "-q", "-b", "main")
+    git(self.origin, "submodule", "add", "-q", str(self.sub_origin), "sub")
+    git(self.origin, "commit", "-qm", "with sub")
+    self.base = root / "checkout"
+    git(root, "clone", "-q", "--recurse-submodules", str(self.origin), str(self.base))
+    self.old_head = git(self.base, "rev-parse", "HEAD")
+    # origin moves the pin
+    (self.sub_origin / "s.txt").write_text("two")
+    git(self.sub_origin, "commit", "-qam", "sub two")
+    self.new_pin = git(self.sub_origin, "rev-parse", "HEAD")
+    git(self.origin / "sub", "pull", "-q", "origin", "main")
+    git(self.origin, "commit", "-qam", "move the pin")
+    self.target = git(self.origin, "rev-parse", "HEAD")
+    git(self.base, "fetch", "-q", "origin")
+    self.sub = self.base / "sub"
+
+  def test_work_inside_a_submodule_is_backed_up_in_its_own_repository(self):
+    (self.sub / "s.txt").write_text("my commit")
+    git(self.sub, "commit", "-qam", "on a detached head")  # a commit no branch holds
+    detached = git(self.sub, "rev-parse", "HEAD")
+    (self.sub / "s.txt").write_text("uncommitted")
+    self.assertEqual(sr.run(sr.PREVIEW, base=self.base, device=FakeDevice()), 0)
+    preview = sr.job(self.base)
+    assert preview is not None
+    self.assertEqual(preview["result"]["submodules"], 1)
+
+    self.assertEqual(sr.run(sr.RESET, self.target, base=self.base, device=FakeDevice()), 0)
+    self.assertEqual(git(self.sub, "rev-parse", "HEAD"), self.new_pin)
+    reset = sr.job(self.base)
+    assert reset is not None
+    backup = reset["result"]["backup"]
+    self.assertEqual(git(self.sub, "show", f"{backup}:s.txt"), "uncommitted")
+    self.assertEqual(git(self.sub, "rev-parse", f"{backup}^"), detached)
+
+  def test_a_clean_submodule_on_a_branch_gets_no_backup(self):
+    self.assertEqual(sr.run(sr.RESET, self.target, base=self.base, device=FakeDevice()), 0)
+    self.assertEqual(git(self.sub, "branch", "--list", "bp-backup/*"), "")
+
+  def test_an_unreachable_pin_fails_before_anything_is_reset(self):
+    (self.base / "mine.txt").write_text("untracked")
+    with patch.object(sr, "_pins", return_value=[("sub", "f" * 40)]):
+      self.assertEqual(sr.run(sr.RESET, self.target, base=self.base, device=FakeDevice()), 1)
+    job = sr.job(self.base)
+    assert job is not None
+    self.assertEqual(job["state"], sr.FAILED)
+    self.assertNotIn("backup", job["result"])  # no backup was made, so none is named
+    self.assertEqual(git(self.base, "rev-parse", "HEAD"), self.old_head)
+    self.assertTrue((self.base / "mine.txt").exists())
+
+  def test_a_failed_submodule_update_goes_back_to_the_old_commit(self):
+    real_git = sr._git
+
+    def failing_update(base, *args, **kwargs):
+      if args[:2] == ("submodule", "update") and kwargs.get("env") is not None:
+        raise sr.RepairError("network down")
+      return real_git(base, *args, **kwargs)
+
+    with patch.object(sr, "fetch_pins"), patch.object(sr, "_git", failing_update):
+      self.assertEqual(sr.run(sr.RESET, self.target, base=self.base, device=FakeDevice()), 1)
+    job = sr.job(self.base)
+    assert job is not None
+    self.assertIn("back on its old commit", job["error"])
+    self.assertTrue(job["result"]["backup"].startswith(sr.BACKUP_PREFIX))
+    self.assertEqual(git(self.base, "rev-parse", "HEAD"), self.old_head)
+    self.assertEqual(git(self.base, "status", "--porcelain"), "")
+
+
 if __name__ == "__main__":
   unittest.main()

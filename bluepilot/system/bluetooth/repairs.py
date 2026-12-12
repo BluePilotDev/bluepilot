@@ -32,7 +32,7 @@ COMMIT = re.compile(r"[0-9a-f]{40}")
 TEXT_LIMIT = 200
 RESULT_TEXT = ("branch", "url", "backup")
 RESULT_COMMITS = ("head", "target")
-RESULT_COUNTS = ("ahead", "behind", "changed", "paths")
+RESULT_COUNTS = ("ahead", "behind", "changed", "submodules", "paths")
 
 
 def parked(params) -> bool:

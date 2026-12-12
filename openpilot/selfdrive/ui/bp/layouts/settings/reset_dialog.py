@@ -49,6 +49,9 @@ def removed_lines(preview: dict) -> list[str]:
     lines.append(plural(preview["ahead"], "{} local commit origin doesn't have", "{} local commits origin doesn't have"))
   if preview.get("changed"):
     lines.append(plural(preview["changed"], "{} changed or untracked file", "{} changed or untracked files"))
+  if preview.get("submodules"):
+    lines.append(plural(preview["submodules"], "Work in {} submodule, saved on its own bp-backup branch",
+                        "Work in {} submodules, each saved on its own bp-backup branch"))
   if preview.get("staged"):
     lines.append(tr("The downloaded update"))
   return lines or [tr("Nothing: this checkout matches origin")]
@@ -83,7 +86,13 @@ class ResetDialog(FullscreenPage):
   def show_event(self):
     super().show_event()
     self._resetting, self._hold_since, self._error = False, None, ""
-    self._ask()
+    job = sr.job()
+    if job and job["state"] == sr.RUNNING and job["action"] in (sr.PREVIEW, sr.RESET):
+      # the page was left and opened again: follow the job that's running instead of asking again
+      self._requested_at, self._job, self._read_at = job.get("started") or 0.0, job, 0.0
+      self._resetting = job["action"] == sr.RESET
+    else:
+      self._ask()
 
   def _ask(self) -> None:
     from openpilot.bluepilot.system.updated.status import wall_time
