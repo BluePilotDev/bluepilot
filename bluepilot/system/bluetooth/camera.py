@@ -3,6 +3,7 @@ import asyncio
 from concurrent.futures import Future
 import hmac
 from ipaddress import IPv4Address
+import json
 import os
 import re
 import secrets
@@ -16,6 +17,9 @@ MAX_SIGNAL_BYTES = 16 * 1024
 MAX_FRAME_AGE_NS = 500_000_000
 KEYFRAME = 0x8
 SIGNAL_DOMAIN = b"BluePilot Companion camera v1 "
+OVERLAY_LABEL = "overlay"
+MAX_OVERLAY_QUEUED = 4  # about 20 KB of frames waiting (one is about 5 KB)
+OVERLAY_RETRY_SECONDS = 1.
 
 
 def signal_proof(key, label, nonce, sdp):
@@ -23,14 +27,26 @@ def signal_proof(key, label, nonce, sdp):
 
 
 def prepare_offer(sdp, phone):
-  """Accept one receive-only H.264 track and use the authenticated client's LAN address for ICE."""
+  """Accept one receive-only H.264 track, and at most one data channel section for BP view's onroad data, and use the
+  authenticated client's LAN address for ICE."""
   address = str(IPv4Address(phone))
   lines = sdp.splitlines()
   media = [line for line in lines if line.startswith("m=")]
-  if (len(media) != 1 or not media[0].startswith("m=video ") or lines.count("a=recvonly") != 1
-      or any(line in ("a=sendrecv", "a=sendonly", "a=inactive") for line in lines)):
+  video = [line for line in media if line.startswith("m=video ")]
+  data = [line for line in media if line.startswith("m=application ") and line.split()[-1] == "webrtc-datachannel"]
+  # A data channel section's direction means nothing (RFC 8841), and some offerers write a=sendrecv there; everywhere
+  # else, the session and the video section together say recvonly once and nothing else.
+  directed, section = [], None
+  for line in lines:
+    if line.startswith("m="):
+      section = line
+    elif section not in data and line in ("a=recvonly", "a=sendrecv", "a=sendonly", "a=inactive"):
+      directed.append(line)
+    elif section in data and line in ("a=recvonly", "a=sendonly", "a=inactive"):
+      directed.append(line)
+  if len(video) != 1 or len(data) > 1 or len(media) != len(video) + len(data) or directed != ["a=recvonly"]:
     raise ValueError("Offer must request one receive-only video track")
-  codecs = set(media[0].split()[3:])
+  codecs = set(video[0].split()[3:])
   h264 = {line[9:].split()[0] for line in lines if re.fullmatch(r"a=rtpmap:[0-9]+ H264/90000", line, re.I)}
   formats = {}
   for line in lines:
@@ -53,10 +69,11 @@ def prepare_offer(sdp, phone):
       local.append(f"c=IN IP4 {address}")
     elif line != "a=end-of-candidates" and not line.startswith("a=remote-candidates:"):
       local.append(line)
+  candidates = list(dict.fromkeys(candidates))  # a bundled offer repeats them in each section
   if not candidates or len(candidates) > 16:
     raise ValueError("Offer needs local Wi-Fi candidates")
   payload_type = next(iter(formats))
-  return "\r\n".join([*local, *dict.fromkeys(candidates), "a=end-of-candidates", ""]), payload_type, formats[payload_type]
+  return "\r\n".join([*local, *candidates, "a=end-of-candidates", ""]), payload_type, formats[payload_type]
 
 
 def queue_path(topic):
@@ -102,6 +119,50 @@ class RoadFrames:
     return idx.timestampEof, data.header + data.data
 
 
+class OnroadSender:
+  """BP view's onroad data on the data channel the phone opened, one message per new model frame, keyed to the video
+  frame's RTP timestamp. Display only: nothing comes back from the phone.
+
+  A data fault stops the data for this stream and never the video. This binding's buffered_amount() crashes the
+  process, and a Python callback on the channel can deadlock against send(), so backpressure comes from send() itself:
+  it returns False when a message had to queue behind others. After MAX_OVERLAY_QUEUED of those in a row, frames are
+  dropped and one is tried each OVERLAY_RETRY_SECONDS until the queue has drained."""
+
+  def __init__(self, channel, source=None):
+    self.channel = channel
+    self.source = source
+    self.queued = 0
+    self.retry_at = 0.
+    self.stopped = False
+
+  def tick(self, first_timestamp, start_timestamp, clock):
+    if self.stopped:
+      return
+    try:
+      if self.source is None:
+        from bluepilot.system.bluetooth.onroad_frame import OnroadSource
+
+        self.source = OnroadSource()
+      camera_time = self.source.poll()
+      now = time.monotonic()
+      if camera_time is None or not self.channel.is_open() or (self.queued >= MAX_OVERLAY_QUEUED and now < self.retry_at):
+        return
+      rtp = None
+      if first_timestamp is not None:
+        rtp = (start_timestamp + (camera_time - first_timestamp) * clock // 1_000_000_000) & 0xFFFFFFFF
+      message = self.source.message(rtp)
+      if message is None:
+        return
+      if self.channel.send(json.dumps(message, separators=(",", ":"))):
+        self.queued = 0
+      else:
+        self.queued += 1
+        self.retry_at = now + OVERLAY_RETRY_SECONDS
+    except Exception as exc:  # the video must outlive any data fault
+      self.stopped = True
+      print(f"companion camera: onroad data stopped: {exc!r}", file=sys.stderr)
+
+
 async def stream_road(offer, payload, profile, address, authorized, answer, topic=ROAD_TOPIC, first_frame_seconds=12, tick=None):
   from libdatachannel import (Configuration, Description, FrameInfo, H264RtpPacketizer, NalUnit, PeerConnection,
                              RtcpNackResponder, RtcpSrReporter, RtpPacketizationConfig)
@@ -112,12 +173,21 @@ async def stream_road(offer, payload, profile, address, authorized, answer, topi
   config.disable_auto_negotiation = True
   config.force_media_transport = True
   peer = PeerConnection(config)
+  overlay = []
+
+  def on_data_channel(channel):
+    # BP view's onroad data goes on the road stream's first "overlay" channel; any other channel is left unused.
+    if topic == ROAD_TOPIC and not overlay and channel.label() == OVERLAY_LABEL:
+      overlay.append(OnroadSender(channel))
+
+  peer.on_data_channel(on_data_channel)
   started = time.monotonic()
   sent = 0
   ending = "not negotiated"
   try:
     description = Description(offer, Description.Type.Offer)
-    remote_media = description.media(0)
+    remote_media = next((m for m in map(description.media, range(description.media_count()))
+                         if isinstance(m, Description.Media) and m.type() == "video"), None)
     if remote_media is None or remote_media.direction() != Description.Direction.RecvOnly:
       raise ValueError("Invalid camera offer")
     peer.set_remote_description(description)
@@ -164,6 +234,8 @@ async def stream_road(offer, payload, profile, address, authorized, answer, topi
       if track.is_open():
         if source is None:
           source = RoadFrames(topic)
+        if overlay:
+          overlay[0].tick(first_timestamp, rtp.start_timestamp, clock)
         if frame := source.latest():
           timestamp, data = frame
           if first_timestamp is None:

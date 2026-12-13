@@ -22,6 +22,10 @@ OFFER = "\r\n".join((
   "",
 ))
 
+# How Safari and Chrome write the data channel section; some offerers add a=sendrecv, which means nothing there.
+DATA = "\r\n".join(("m=application 9 UDP/DTLS/SCTP webrtc-datachannel", "c=IN IP4 0.0.0.0", "a=mid:1", "a=sendrecv",
+                      "a=sctp-port:5000", ""))
+
 
 class TestCompanionCamera(unittest.TestCase):
   def test_offer_limits_media_and_uses_the_signaling_peers_address(self):
@@ -30,11 +34,24 @@ class TestCompanionCamera(unittest.TestCase):
     self.assertIn("c=IN IP4 192.168.1.12", offer)
     self.assertIn("a=candidate:1 1 udp 101 192.168.1.12 40000 typ host", offer)
     self.assertNotIn("203.0.113.5", offer)
-    for bad in (OFFER + "m=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n",
+    for bad in (OFFER + DATA + DATA,
+                OFFER + OFFER[OFFER.index("m=video"):],
+                OFFER + "m=audio 9 UDP/TLS/RTP/SAVPF 111\r\n",
+                OFFER + "m=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\na=recvonly\r\n",
+                (OFFER + DATA).replace("a=recvonly", "a=sendrecv"),
                 OFFER.replace("a=recvonly", "a=sendrecv"),
                 OFFER.replace("packetization-mode=1", "packetization-mode=0")):
       with self.assertRaises(ValueError):
         camera.prepare_offer(bad, "192.168.1.12")
+
+  def test_offer_may_carry_one_data_channel_for_bp_view(self):
+    # A bundled offer repeats its candidates in each section; the answer lists each once.
+    sdp = OFFER + DATA + "a=candidate:1 1 udp 101 example.local 40000 typ host generation 0\r\n"
+    offer, payload, _ = camera.prepare_offer(sdp, "192.168.1.12")
+    self.assertEqual(payload, 97)
+    self.assertIn("m=application 9 UDP/DTLS/SCTP webrtc-datachannel", offer)
+    self.assertEqual(offer.count("a=candidate:"), 1)
+    self.assertEqual(camera.prepare_offer(OFFER, "192.168.1.12")[1], 97)
 
   def test_camera_listener_requires_signed_offer_and_rejects_replay_and_downloads(self):
     grant = camera.CameraGrant(lambda: True)
