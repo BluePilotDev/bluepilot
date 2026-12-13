@@ -26,3 +26,39 @@ def get_wifi_ip():
         except (OSError, subprocess.SubprocessError, IndexError):
             pass
     return None
+
+
+def saved_wifi_networks(timeout=2.0):
+    """The SSIDs of the Wi-Fi networks NetworkManager has saved, sorted, leaving out the comma's own hotspot.
+
+    These are the networks the comma's preferred network picker offers (WifiFavoriteSSID). An empty list when
+    NetworkManager can't be reached, as on a PC."""
+    try:
+        from jeepney import DBusAddress, new_method_call
+        from jeepney.io.blocking import open_dbus_connection
+        from jeepney.low_level import MessageType
+
+        from openpilot.system.ui.lib.networkmanager import NM, NM_CONNECTION_IFACE, NM_SETTINGS_IFACE, NM_SETTINGS_PATH
+    except ImportError:
+        return []
+    ssids = set()
+    try:
+        with open_dbus_connection(bus="SYSTEM") as connection:
+            settings = DBusAddress(NM_SETTINGS_PATH, bus_name=NM, interface=NM_SETTINGS_IFACE)
+            reply = connection.send_and_get_reply(new_method_call(settings, "ListConnections"), timeout=timeout)
+            if reply.header.message_type == MessageType.error:
+                return []
+            for path in reply.body[0]:
+                address = DBusAddress(path, bus_name=NM, interface=NM_CONNECTION_IFACE)
+                reply = connection.send_and_get_reply(new_method_call(address, "GetSettings"), timeout=timeout)
+                if reply.header.message_type == MessageType.error:
+                    continue
+                wireless = dict(reply.body[0]).get("802-11-wireless")
+                if not wireless or wireless.get("mode", ("s", ""))[1] == "ap":
+                    continue
+                ssid = bytes(wireless.get("ssid", ("ay", b""))[1]).decode("utf-8", "replace")
+                if ssid:
+                    ssids.add(ssid)
+    except (OSError, TimeoutError, ValueError, KeyError, TypeError, IndexError):
+        return []
+    return sorted(ssids, key=str.casefold)

@@ -742,6 +742,7 @@ class TestBluetoothSession(unittest.TestCase):
     self.assertEqual({row[0] for row in state["values"]}, set(handles))
     self.assertIn([settings.handle_for("MadsMainCruiseAllowed"), True, "Turn on Enable Modular Assistive Driving System (MADS) first.", 1],
                   state["values"])
+    self.assertEqual(state["blocks"][str(settings.handle_for("MadsMainCruiseAllowed"))], ["setting", settings.handle_for("Mads")])
 
   def test_settings_write_requires_an_armed_readback_and_returns_values(self):
     settings = self.settings_session({"IsLdwEnabled": False})

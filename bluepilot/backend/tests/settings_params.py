@@ -28,6 +28,9 @@ class SettingsParams:
       return self.values[key]
     return _REAL.get_default_value(key) if return_default else None
 
+  def get_default_value(self, key):
+    return _REAL.get_default_value(key)
+
   def get_bool(self, key, block=False):
     return bool(self.values.get(key, False))
 

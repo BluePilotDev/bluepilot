@@ -106,7 +106,7 @@ class TestCompanionSettingsCatalog(unittest.TestCase):
     self.assertEqual((more["GsmApn"]["kind"], more["GsmApn"]["format"]), ("text", "string"))
     self.assertEqual((more["PlanplusControl"]["kind"], more["PlanplusControl"]["format"]), ("text", "float"))
     self.assertEqual(more["DisablePowerDown"]["kind"], "toggle")
-    self.assertEqual(more["GsmApn"]["details"], "Param GsmApn")
+    self.assertNotIn("details", more["GsmApn"])  # the label already names the param; "Param GsmApn" told nobody more
     # A persistent param the device's sunnylink panel binds to a control, with that control's title and panel
     self.assertEqual(more["SunnylinkEnabled"]["label"], "Enable sunnylink")
     section = next(section for section in document["sections"] if any(item["key"] == "SunnylinkEnabled" for item in section["items"]))
@@ -122,6 +122,21 @@ class TestCompanionSettingsCatalog(unittest.TestCase):
       self.assertNotIn(key, listed)
     self.assertTrue(all(len(section["items"]) > 0 for section in document["sections"]))
     self.assertEqual(document["sections"][-1]["title"], "Other")
+
+  def test_preferred_wifi_network_is_a_choice_of_saved_networks(self):
+    with patch("bluepilot.backend.network.utils.saved_wifi_networks", return_value=["Home", "Shop"]):
+      _, catalog = self.build({"WifiFavoriteSSID": "Old cabin"})
+    _, more = items_of(catalog, cs.MORE_PANEL)
+    item = more["WifiFavoriteSSID"]
+    self.assertEqual((item["kind"], item["label"], item["value"]), ("choice", "Preferred Wi-Fi network", "Old cabin"))
+    # None first, the saved networks, then a favorite the comma no longer has saved, so the current value still shows
+    self.assertEqual([(option["value"], option["label"]) for option in item["options"]],
+                     [("", "None"), ("Home", "Home"), ("Shop", "Shop"), ("Old cabin", "Old cabin")])
+    # NetworkManager unreachable: None and the current favorite
+    with patch("bluepilot.backend.network.utils.saved_wifi_networks", return_value=[]):
+      _, catalog = self.build()
+    _, more = items_of(catalog, cs.MORE_PANEL)
+    self.assertEqual([option["value"] for option in more["WifiFavoriteSSID"]["options"]], [""])
 
   def test_bluecruise_emulation_is_one_section_of_driving_settings(self):
     _, catalog = self.build({"send_hands_free_cluster_msg": True, "BPLaneChangeBlinkerHold": True})
@@ -224,6 +239,57 @@ class TestCompanionSettingsCatalog(unittest.TestCase):
       for document in documents:
         self.assertLess(len(json.dumps(document, separators=(",", ":"))), 40_000)
 
+    driving = self.build({"IsOffroad": False})[1].onroad_document()
+    self.assertLess(len(json.dumps(driving, separators=(",", ":"))), 60_000)  # the live link's document limit
+
+  def test_time_choices_read_in_whole_units(self):
+    _, catalog = self.build()
+    _, items = items_of(catalog, "display")
+    labels = [option["label"] for option in items["InteractivityTimeout"]["options"]]
+    self.assertEqual(labels[6:9], ["1 m", "1 m 10 s", "1 m 20 s"])
+    self.assertEqual(len(labels), len(set(labels)))
+    self.assertEqual(labels[0], "Default")
+    self.assertEqual(cs.duration_label(5400), "1 h 30 m")
+    for panel_number in range(len(catalog.panels)):
+      for section in catalog.panel(panel_number)["sections"]:
+        for item in [*section["items"], *(entry for sub in section.get("subPanels", []) for entry in sub["items"])]:
+          option_labels = [option["label"] for option in item.get("options", [])]
+          self.assertEqual(len(option_labels), len(set(option_labels)), item["key"])
+
+  def test_each_blocked_setting_says_what_blocks_it(self):
+    _, catalog = self.build({"BPShowConfidenceBall": False})
+    blocks = catalog.blocks()
+    for row in catalog.state():
+      self.assertEqual(row[2] is None, str(row[0]) not in blocks, row)
+    beam = cs.handle_for("BPShowMadsBeam")
+    self.assertEqual(blocks[str(beam)], ["setting", cs.handle_for("BPShowConfidenceBall")])
+    document = next(item for item in catalog.items.values() if item.key == "BPShowMadsBeam").document(catalog.ctx)
+    self.assertEqual((document["block"], document["needs"]), ("setting", cs.handle_for("BPShowConfidenceBall")))
+    _, driving = self.build({"IsOffroad": False})
+    kinds = {item.key: item.block(driving.ctx) for item in driving.items.values()}
+    self.assertEqual(kinds["AlwaysOnDM"], (cs.BLOCK_PARKED, None))
+    parked = driving.onroad_document()["parked"]
+    self.assertTrue(all(isinstance(entry["shown"], str) and entry["shown"] for entry in parked))
+    self.assertEqual(next(entry for entry in parked if entry["handle"] == cs.handle_for("AlwaysOnDM"))["shown"], "Off")
+
+  def test_defaults_are_values_the_control_can_hold(self):
+    params, catalog = self.build()
+    found = 0
+    for item in catalog.items.values():
+      document = item.document(catalog.ctx)
+      if "default" not in document:
+        continue
+      found += 1
+      default = document["default"]
+      if item.kind == "toggle":
+        self.assertIsInstance(default, bool)
+      elif item.kind == "number":
+        self.assertTrue(document["min"] <= default <= document["max"], item.key)
+      else:
+        self.assertIn(default, [option["value"] for option in document["options"]], item.key)
+    self.assertGreater(found, 50)
+    display = items_of(catalog, "display")[1]
+    self.assertEqual(display["InteractivityTimeout"]["default"], params.get_default_value("InteractivityTimeout"))
 
   def test_state_reads_settings_that_hold_json(self):
     _, plain = self.build()
@@ -279,6 +345,19 @@ class TestCompanionSettingsRules(unittest.TestCase):
     self.assertEqual(cs.failure_reason({"type": "not", "condition": {"type": "capability", "field": "brand", "equals": "ford"}},
                                        self.context()), "Unavailable on Ford vehicles.")
     self.assertEqual(cs.failure_reason({"type": "offroad_only"}, ctx), cs.PARKED_REASON)
+
+  def test_block_kinds_follow_the_reason(self):
+    ctx = self.context({"Mads": False, "Mode": 0})
+    param = {"type": "param", "key": "Mads", "equals": True}
+    capability = {"type": "capability", "field": "torque_allowed", "equals": True}
+    self.assertEqual(cs.failure_block(param, ctx), (cs.BLOCK_SETTING, "Mads"))
+    self.assertEqual(cs.failure_block({"type": "param_compare", "key": "Mode", "op": ">=", "value": 1}, ctx), (cs.BLOCK_SETTING, "Mode"))
+    self.assertEqual(cs.failure_block(capability, ctx), (cs.BLOCK_SUPPORT, None))
+    self.assertEqual(cs.failure_block({"type": "offroad_only"}, ctx), (cs.BLOCK_PARKED, None))
+    self.assertEqual(cs.failure_block({"type": "not", "condition": {"type": "param", "key": "Mode", "equals": 0}}, ctx),
+                     (cs.BLOCK_SETTING, "Mode"))
+    self.assertEqual(cs.failure_block({"type": "all", "conditions": [{"type": "offroad_only"}, param]}, ctx), (cs.BLOCK_SETTING, "Mads"))
+    self.assertEqual(cs.failure_block({"type": "any", "conditions": [capability, capability]}, ctx), (cs.BLOCK_SUPPORT, None))
 
 
 class TestCompanionSettingsWrites(unittest.TestCase):
@@ -425,6 +504,13 @@ class TestCompanionSettingsWrites(unittest.TestCase):
     self.assertEqual(params.values["CustomModelPathColor"], "Green")
     self.write(params, "BPThemePack", cs.option_wire(""))
     self.assertNotIn("BPThemePack", params.values)
+    with patch("bluepilot.backend.network.utils.saved_wifi_networks", return_value=["Home"]):
+      self.write(params, "WifiFavoriteSSID", cs.option_wire("Home"))
+      self.assertEqual(params.values["WifiFavoriteSSID"], "Home")
+      self.write(params, "WifiFavoriteSSID", cs.option_wire(""))
+      self.assertEqual(params.values["WifiFavoriteSSID"], "")  # as the comma's own picker clears it
+      with self.assertRaises(ValueError):
+        self.write(params, "WifiFavoriteSSID", cs.option_wire("Neighbor"))
 
   def test_restore_writes_a_value_its_parent_holds_inactive(self):
     params = SettingsParams({"BlinkerPauseLateralControl": 0})

@@ -109,6 +109,13 @@ LOCAL_CAPABILITY_LABELS = {
   "bp_blinker_hold": "a blinker hold on this vehicle",
 }
 
+# What stops a setting from changing now, as Companion groups it: "parked" (park the comma first), "support" (this car,
+# comma or build can't use it), "setting" (another setting must change first; "needs" names it) and "readOnly".
+BLOCK_PARKED, BLOCK_SUPPORT, BLOCK_SETTING, BLOCK_READ_ONLY = "parked", "support", "setting", "readOnly"
+# Choices whose values count time, in seconds per value: sunnylink's labels for them round or repeat ("1 m" for 70 s).
+DURATION_KEYS = {"InteractivityTimeout": 1, "ScreenSaverTimeout": 1, "OnroadScreenOffTimer": 1, "MaxTimeOffroad": 60}
+MAX_SHOWN_VALUE = 48  # a parked-only setting's shown value on the live link
+
 C3X_ONLY = {"type": "not", "condition": {"type": "capability", "field": "device_type", "equals": "mici"}}
 C4_ONLY = {"type": "capability", "field": "device_type", "equals": "mici"}
 OFFROAD = {"type": "offroad_only"}
@@ -287,6 +294,7 @@ class Context:
   titles: dict[str, str] = field(default_factory=dict)
   labels: dict[str, dict] = field(default_factory=dict)
   values: dict[str, Any] = field(default_factory=dict)
+  listed: set[str] = field(default_factory=set)  # the keys the catalog lists, so a reason can name the one to change
 
   def value(self, key):
     if key not in self.values:
@@ -464,6 +472,39 @@ def _success_reason(rule: dict, ctx: Context) -> str:
   return UNAVAILABLE + "."
 
 
+def failure_block(rule: dict, ctx: Context) -> tuple[str, str | None]:
+  """The kind of a failing rule (BLOCK_*) and the setting to change first, if it is another setting. Follows
+  failure_reason's choice of rule, so the kind matches the reason shown."""
+  kind = rule.get("type")
+  if kind in ("offroad_only", "not_engaged"):
+    return BLOCK_PARKED, None
+  if kind in ("param", "param_compare"):
+    return BLOCK_SETTING, rule["key"]
+  if kind == "not":
+    return _success_block(rule["condition"], ctx)
+  if kind == "any":
+    children = rule["conditions"]
+    if all(child.get("type") == "capability" and child.get("equals") is True for child in children):
+      return BLOCK_SUPPORT, None
+    return failure_block(children[0], ctx)
+  if kind == "all":
+    return next((failure_block(child, ctx) for child in rule["conditions"] if not passes(child, ctx)), (BLOCK_SUPPORT, None))
+  return BLOCK_SUPPORT, None
+
+
+def _success_block(rule: dict, ctx: Context) -> tuple[str, str | None]:
+  kind = rule.get("type")
+  if kind in ("param", "param_compare"):
+    return BLOCK_SETTING, rule["key"]
+  if kind == "not":
+    return failure_block(rule["condition"], ctx)
+  if kind == "any":
+    return next((_success_block(child, ctx) for child in rule["conditions"] if passes(child, ctx)), (BLOCK_SUPPORT, None))
+  if kind == "all":
+    return _success_block(rule["conditions"][0], ctx)
+  return BLOCK_SUPPORT, None
+
+
 # Params
 
 def param_type(params, key, types=None):
@@ -544,7 +585,46 @@ class Item:
     return self.onroad and (self.driving or self.key in CONFIRM_KEYS)
 
   def value(self, ctx: Context):
-    value = ctx.value(self.key)
+    return self.normalize(ctx.value(self.key))
+
+  def default(self, ctx: Context):
+    """The param's default as Companion shows the value, or None when it has none this control can hold."""
+    if self.read_only or self.kind not in ("toggle", "choice", "buttons", "number"):
+      return None
+    try:
+      raw = ctx.params.get_default_value(self.key)
+    except Exception:
+      return None
+    if raw is None:
+      return None
+    if isinstance(raw, bytes):
+      raw = raw.decode("utf-8", "replace")
+    value = self.normalize(raw)
+    if self.kind == "toggle":
+      return value if isinstance(value, bool) else None
+    if self.kind == "number":
+      if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+      low, high = self.definition["min"], self.definition["max"]
+      return value if low <= value <= high else None
+    return value if any(_equal(option.value, value) and type(option.value) is type(value) for option in self.options) else None
+
+  def shown(self, ctx: Context) -> str:
+    """The value as Companion words it, for a setting listed without its control (parked-only on the live link)."""
+    value = self.value(ctx)
+    if self.kind == "toggle":
+      text = "On" if value else "Off"
+    elif self.options:
+      text = next((option.label for option in self.options if option.value == value), "Off" if value == "" else str(value))
+    elif self.kind == "number":
+      unit = _unit(self.definition, ctx)
+      text = f"{value:g}" if isinstance(value, float) else str(value)
+      text = f"{text} {unit}" if unit else text
+    else:
+      text = "Not set" if value in ("", None) else str(value)
+    return text if len(text) <= MAX_SHOWN_VALUE else text[:MAX_SHOWN_VALUE - 1] + "…"
+
+  def normalize(self, value):
     if self.key in VALUE_ALIASES and not isinstance(value, (dict, list)):  # a JSON value can't be a dict key
       value = VALUE_ALIASES[self.key].get(value, value)
     if self.kind == "toggle":
@@ -581,6 +661,24 @@ class Item:
     failing = self.failures(ctx)
     return failure_reason(failing[0], ctx) if failing else None
 
+  def block(self, ctx: Context) -> tuple[str, str | None] | None:
+    """What stops a change now (BLOCK_*) and the listed setting to change first, or None when nothing does."""
+    if self.read_only:
+      return BLOCK_READ_ONLY, None
+    if not ctx.offroad and not self.onroad:
+      return BLOCK_PARKED, None
+    failing = self.failures(ctx)
+    if not failing:
+      return None
+    kind, key = failure_block(failing[0], ctx)
+    return kind, key if key in ctx.listed and key != self.key else None
+
+  def block_document(self, ctx: Context) -> dict[str, Any]:
+    block = self.block(ctx)
+    if block is None:
+      return {}
+    return {"block": block[0], "needs": handle_for(block[1])} if block[1] else {"block": block[0]}
+
   def restorable(self, ctx: Context):
     return not self.read_only and bool(self.failures(ctx)) and not self.failures(ctx, restoring=True)
 
@@ -593,6 +691,9 @@ class Item:
       result["description"] = description
     if details := (definition.get("details") or "").strip():
       result["details"] = details
+    result.update(self.block_document(ctx))
+    if (default := self.default(ctx)) is not None:
+      result["default"] = default
     if self.restorable(ctx):
       result["restorable"] = True
     if self.driving:
@@ -762,7 +863,26 @@ def _options(definition, ptype, key):
       continue
     wires.add(wire)
     options.append(Option(wire, value, str(entry.get("label") or value or "Off"), list(entry.get("enablement", []))))
+  if key in DURATION_KEYS:
+    for option in options:
+      if isinstance(option.value, int) and not isinstance(option.value, bool) and option.value > 0:
+        default = " (Default)" if "(default)" in option.label.lower() else ""
+        option.label = duration_label(option.value * DURATION_KEYS[key]) + default
+  labels = [option.label for option in options]
+  for option in options:
+    if labels.count(option.label) > 1:  # two choices that read the same: tell them apart by value
+      option.label = f"{option.label} · {option.value}"
   return options
+
+
+def duration_label(seconds: int) -> str:
+  """90 -> '1 m 30 s', 3600 -> '1 h': whole units, none dropped."""
+  parts = []
+  for size, unit in ((3600, "h"), (60, "m"), (1, "s")):
+    if seconds >= size:
+      parts.append(f"{seconds // size} {unit}")
+      seconds %= size
+  return " ".join(parts) or "0 s"
 
 
 def _string_type():
@@ -844,6 +964,18 @@ class Catalog:
       rows.append(row)
     return rows
 
+  def blocks(self, onroad=False):
+    """{handle: [kind] or [kind, handle to change first]} of each setting that can't change now. Sent beside the
+    state rows, which older Companion apps read as exactly [handle, value, reason(, restorable)]."""
+    result = {}
+    for item in self.items.values():
+      if onroad and not item.onroad:
+        continue
+      block = item.block_document(self.ctx)
+      if block:
+        result[str(item.handle)] = [block["block"], block["needs"]] if "needs" in block else [block["block"]]
+    return result
+
   def onroad_document(self):
     """The settings for the live link: each one Companion may change while driving, with its panel, control and value
     (no descriptions or custom path color, to keep the transfer short), and the label and panel of every other one."""
@@ -852,10 +984,11 @@ class Catalog:
     for item in self.items.values():
       group = labels.get(item.panel, item.panel)
       if not item.onroad:
-        parked.append({"handle": item.handle, "label": _title(item.definition, self.ctx), "group": group})
+        parked.append({"handle": item.handle, "label": _title(item.definition, self.ctx), "group": group,
+                       "shown": item.shown(self.ctx)})
         continue
       doc = item.document(self.ctx)
-      for unused in ("description", "details", "onroad", "restorable", "attestation", "parent", "customColor"):
+      for unused in ("description", "details", "onroad", "restorable", "attestation", "parent", "customColor", "default"):
         doc.pop(unused, None)
       doc["group"] = group
       items.append(doc)
@@ -879,7 +1012,7 @@ class _Builder:
     self.ctx = Context(params, caps, params.get_bool("IsOffroad"), car_seen)
     self.source = source
     self.items: dict[int, Item] = {}
-    self.keys: set[str] = set()
+    self.keys: set[str] = self.ctx.listed
     self.schema_keys: set[str] = set()
     self._names(source)
 
@@ -985,6 +1118,17 @@ class _Builder:
     return list(sections.values())
 
 
+  def _wifi_favorite_options(self):
+    """None, then the saved Wi-Fi networks, as the comma's own preferred network picker offers them. A favorite that
+    is no longer saved stays listed until the comma clears it, so Companion still shows the current value."""
+    from bluepilot.backend.network.utils import saved_wifi_networks
+
+    ssids = saved_wifi_networks()
+    current = self.ctx.value("WifiFavoriteSSID")
+    if isinstance(current, str) and current and current not in ssids:
+      ssids.append(current)
+    return [{"value": "", "label": "None"}, *({"value": ssid, "label": ssid} for ssid in ssids)]
+
   def more(self):
     """Every other user setting on the comma, grouped by the device panel that shows it, else by its key's prefix."""
     flags = companion_params.param_flags()
@@ -998,12 +1142,14 @@ class _Builder:
       if (not setting or key in self.keys or key in self.schema_keys or key not in used.live
           or (info.development_only and not development) or companion_params.SECRET.search(key) or "Cache" in key):
         continue
-      definition = {"key": key, "widget": "param", "title": (control and control.title) or companion_params.humanize(key),
-                    "details": f"Param {key}"}
+      definition = {"key": key, "widget": "param", "title": (control and control.title) or companion_params.humanize(key)}
       if control and control.description:
         definition["description"] = control.description
       if key in used.driving and info.type in ("INT", "FLOAT"):
         definition.update(blocked=True, blocked_reason=NO_RANGE_REASON)  # a typed number has no range to check
+      if key == "WifiFavoriteSSID":
+        definition.update(widget="option", options=self._wifi_favorite_options(), title="Preferred Wi-Fi network",
+                          description="Connect to this saved network when it is in range.")
       group = control.panel if control and control.panel else companion_params.prefix(key)
       groups.setdefault(group, []).append(definition)
     other = [definition for name, definitions in groups.items() if len(definitions) == 1 for definition in definitions]
