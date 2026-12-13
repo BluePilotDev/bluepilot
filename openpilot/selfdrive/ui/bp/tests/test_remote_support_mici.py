@@ -120,6 +120,7 @@ class TestActions(unittest.TestCase):
     self.ui_state.started = False
     self.page = rm.RemoteSupportMici.__new__(rm.RemoteSupportMici)
     self.page._record, self.page._requested, self.page._read_at = {}, False, 0.0
+    self.page._started = lambda: self.ui_state.started
     for p in (patch.object(rm, "ui_state", self.ui_state), patch.object(rm.rs, "read_record", return_value={}),
               patch.object(rm.rs, "record_path")):
       p.start()
