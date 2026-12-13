@@ -902,7 +902,7 @@ class TestBluetoothSession(unittest.TestCase):
       self.connection.command(self.request(1, session.WEB_BUNDLE, 0))
     trusted = bond.Bond(uuid4(), self.secret)
     self.connection._trusted = trusted
-    with (patch.object(bond, "saved", return_value=trusted),
+    with (patch.object(bond, "phones", return_value=(trusted,)),
           patch.object(companion_web, "current", return_value={"path": None}),
           patch.object(companion_web, "document", side_effect=lambda peer=None: {**shipped, **({"address": peer[0]} if peer else {})}),
           patch.object(self.connection, "_download_peer", return_value=("http://192.168.1.21:22000", bytes(32))) as peer):
@@ -922,7 +922,7 @@ class TestBluetoothSession(unittest.TestCase):
 
     trusted = bond.Bond(uuid4(), self.secret)
     self.connection._trusted = trusted
-    with (patch.object(bond, "saved", return_value=trusted),
+    with (patch.object(bond, "phones", return_value=(trusted,)),
           patch.object(self.connection, "_media_authorized", return_value=True),
           patch.object(companion_web, "WEB_DIR", Path(self.enterContext(tempfile.TemporaryDirectory()))),
           patch.object(self.connection, "_download_peer") as peer):
