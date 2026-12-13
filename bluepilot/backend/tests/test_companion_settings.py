@@ -106,7 +106,7 @@ class TestCompanionSettingsCatalog(unittest.TestCase):
     self.assertEqual((more["GsmApn"]["kind"], more["GsmApn"]["format"]), ("text", "string"))
     self.assertEqual((more["PlanplusControl"]["kind"], more["PlanplusControl"]["format"]), ("text", "float"))
     self.assertEqual(more["DisablePowerDown"]["kind"], "toggle")
-    self.assertEqual(more["GsmApn"]["details"], "Param GsmApn")
+    self.assertNotIn("details", more["GsmApn"])  # the label already names the param; "Param GsmApn" told nobody more
     # A persistent param the device's sunnylink panel binds to a control, with that control's title and panel
     self.assertEqual(more["SunnylinkEnabled"]["label"], "Enable sunnylink")
     section = next(section for section in document["sections"] if any(item["key"] == "SunnylinkEnabled" for item in section["items"]))

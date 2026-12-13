@@ -1142,8 +1142,7 @@ class _Builder:
       if (not setting or key in self.keys or key in self.schema_keys or key not in used.live
           or (info.development_only and not development) or companion_params.SECRET.search(key) or "Cache" in key):
         continue
-      definition = {"key": key, "widget": "param", "title": (control and control.title) or companion_params.humanize(key),
-                    "details": f"Param {key}"}
+      definition = {"key": key, "widget": "param", "title": (control and control.title) or companion_params.humanize(key)}
       if control and control.description:
         definition["description"] = control.description
       if key in used.driving and info.type in ("INT", "FLOAT"):
