@@ -22,6 +22,7 @@ from openpilot.selfdrive.ui.bp.mici.layouts.settings.audio_mici import AudioLayo
 from openpilot.selfdrive.ui.bp.mici.layouts.settings.visuals_mici import VisualsLayoutMici
 from openpilot.selfdrive.ui.bp.mici.layouts.settings.longitudinal_mici import LongitudinalLayoutMici
 from openpilot.selfdrive.ui.bp.mici.layouts.settings.lateral_mici import LateralLayoutMici
+from openpilot.selfdrive.ui.bp.mici.layouts.settings.remote_support_mici import RemoteSupportMici, entry_value
 
 
 class BluePilotBigButton(BigButtonBP):
@@ -55,6 +56,10 @@ class BluePilotLayoutMici(NavScroller):
       "QR code", "", "icons_mici/settings/network/wifi_strength_full.png", icon_size=80,
     )
     self.show_web_routes_qr.set_click_callback(self._show_qr_dialog)
+    # a developer logs in to help, for a while (bluepilot/system/remote_support); its value is the session in a few words
+    self.remote_support_btn = BigButtonBP(tr("remote support"), "", "icons_mici/settings/network/new/lock.png", icon_size=80)
+    remote_support_panel = RemoteSupportMici()
+    self.remote_support_btn.set_click_callback(lambda: gui_app.push_widget(remote_support_panel))
     self.clear_model_cache = BigButtonBP(
       "clear crashed model", "", "icons_mici/settings/device/reboot.png", icon_size=80,
     )
@@ -109,6 +114,7 @@ class BluePilotLayoutMici(NavScroller):
     self._scroller.add_widgets([
       self.enable_web_routes,
       self.show_web_routes_qr,
+      self.remote_support_btn,
       self.preferred_network_btn,
       vehicle_btn,
       audio_btn,
@@ -138,6 +144,7 @@ class BluePilotLayoutMici(NavScroller):
     self.preferred_network_btn.set_value(self._get_preferred_network_display())
     self.connect_backend_btn.set_value(self._get_connect_backend_display())
     self.restore_dongle_btn.set_value(self._get_recoverable_dongle_id_preview())
+    self.remote_support_btn.set_value(entry_value())
 
   def hide_event(self):
     super().hide_event()

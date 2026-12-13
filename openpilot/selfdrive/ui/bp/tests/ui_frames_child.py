@@ -481,6 +481,8 @@ def main() -> None:
       draw_tici_settings(layout, draw, attempt, calls)
     else:
       draw_mici_settings(layout, draw, attempt)
+      from openpilot.selfdrive.ui.bp.tests.ui_frames_remote_support import draw_mici_remote_support
+      draw_mici_remote_support(layout, draw, attempt)
 
   # flush: a line longer than the pipe buffer is written straight through while its newline stays buffered,
   # and raylib's close_window log (flushed C stdout) would land on the same line
