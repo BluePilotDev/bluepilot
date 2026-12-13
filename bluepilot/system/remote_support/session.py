@@ -36,7 +36,7 @@ TUN = 'bpsupport0'  # its own interface, so a permanent Tailscale install on the
 # Where the login link is sent, so the supporter gets it without the user passing it on: a GlitchTip (Sentry API)
 # project of its own, whose alert posts each new link to a private channel. A DSN can only add events, like the crash
 # reporting one in bluepilot/system/sentry.py. Empty: the panel shows the link for the user to send by hand.
-REPORT_DSN = 'https://e8e0ad7e31ea488bba7ff8ead095b8ce@glitchtip.bluepilot.dev/3'
+REPORT_DSN: str = 'https://e8e0ad7e31ea488bba7ff8ead095b8ce@glitchtip.bluepilot.dev/3'
 
 # RECORD's state: the panel draws one screen per state
 PREPARING = 'preparing'  # fetching or checking Tailscale
