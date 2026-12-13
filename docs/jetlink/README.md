@@ -103,7 +103,7 @@ as no chestnut is fitted. The model that runs when you have not picked one is Je
 | What | Where |
 |---|---|
 | JetLink, pinned to `5760e709` (API 4) | `jetlink_repo` (submodule), linked as `jetlink` by `launch_chffrplus.sh` |
-| The adapter: JetLink's hooks, or every hook answering as the link off when JetLink is missing, too old or another API | `bluepilot/jetlink_adapter/__init__.py` |
+| The adapter: JetLink's hooks, or every hook answering as the link off when JetLink is missing, too old or another API; the cameras for the early warp | `bluepilot/jetlink_adapter/__init__.py` |
 | The big-model list in sunnypilot's model manager, and a stale pick carried over | `bluepilot/jetlink_adapter/catalog.py`, wired in `openpilot/sunnypilot/models/manager.py` |
 | modelDataV2BP, what both modelds publish | `bluepilot/jetlink_adapter/telemetry.py` |
 | jetlinkd, JetLink's owner process, restarted with backoff | `bluepilot/system/manager/restarting_process.py`, added with `procs +=` in `openpilot/system/manager/process_config.py` |
@@ -116,6 +116,30 @@ as no chestnut is fitted. The model that runs when you have not picked one is Je
 
 JetLink's porting contract is `jetlink_repo/docs/porting.md`. Every change to an openpilot or sunnypilot file is inside
 `# BluePilot:` / `# End BluePilot` markers.
+
+### The early warp
+
+The adapter's `camera_clients()` hands JetLink VisionIPC clients of its own for the road cameras (JetLink v0.10.3+,
+`jetlink_repo/docs/porting.md`, "The early warp"). JetLink then warps each frame as soon as the rows its crop reads
+are in the camera buffer, before camerad publishes it, and sends the image ahead of the request. JetLink quotes about
+9 ms less latency on a comma four with a Jetson on its split plan (`JETLINK_TRT_SPLIT=1`). It runs over the USB link
+and a phone's cable. With the link off the adapter is never built, so nothing changes.
+
+JetLink uses an early frame only when camerad published exactly the buffers it was read from, under the same
+transforms bit for bit; any other frame goes the old way. The early warp changes when the host starts on a frame, not
+what the model sees.
+
+- `JETLINK_AHEAD=0` in modeld's environment turns it off.
+- `JETLINK_AHEAD_VERIFY=1` warps every early frame again when modeld brings it and counts the ones that differ, for a
+  bench. modeld logs the counts every 10 s as `jetlink: frames warped ahead of the publish: {... 'verified': N,
+  'differed': M}`; `differed` must stay 0. The first three frames that differ are each logged as
+  `jetlink: frame N warped early differs ...`.
+- **A nonzero `CameraOffset`.** sunnypilot eases the offset toward its setting on every calibration message, four times
+  a second (`openpilot/sunnypilot/modeld_v2/camera_offset_helper.py`), so the transforms keep changing until the eased
+  value stops moving in float32. A simulation of the easing puts that at about 40-50 s after a drive starts, or after
+  the setting changes. For those seconds one frame in five goes the old way and the few after it lose most of the gain
+  while JetLink learns the new warp; the result never changes. BluePilot leaves the easing as sunnypilot has it, so
+  the small model's transforms are unchanged.
 
 ### Params
 
