@@ -45,7 +45,7 @@ def draw_wrapped(x: float, y: float, width: float, text: str, size: int, color: 
                  weight: FontWeight = FontWeight.NORMAL, line_gap: float = 1.25) -> float:
   """Draw text wrapped to `width` from (x, y); returns the y below it."""
   font = gui_app.font(weight)
-  for line in wrap_text(font, text, size, width):
+  for line in wrap_text(font, text, size, int(width)):
     gui_label(rl.Rectangle(x, y, width, size * line_gap), line, size, color, weight, elide_right=False)
     y += size * line_gap
   return y
