@@ -848,7 +848,7 @@ class Session:
     if operation == 17:
       self._settings_catalog = catalog
       return self._start_document({**catalog.index(), "writeRevision": self._settings_revision})
-    return self._start_document({"writeRevision": self._settings_revision, "values": rows})
+    return self._start_document({"writeRevision": self._settings_revision, "values": rows, "blocks": catalog.blocks()})
 
   def _model_command(self, operation, argument):
     from bluepilot.system.bluetooth.models import ModelCatalog, SOURCES

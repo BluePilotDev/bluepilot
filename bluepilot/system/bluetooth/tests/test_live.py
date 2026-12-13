@@ -90,6 +90,7 @@ class TestLiveTelemetry(unittest.TestCase):
     catalog = Mock()
     catalog.onroad_document.return_value = document
     catalog.onroad_state.return_value = [[0x123456, 2, None]]
+    catalog.blocks.return_value = {"7": ["parked"]}
     clock = self.enterContext(patch.object(live.time, "monotonic", return_value=100.))
     self.enterContext(patch.object(live.LiveSession, "_catalog", return_value=catalog))
     self.enterContext(patch.object(companion_settings, "build", return_value=catalog))
@@ -108,7 +109,7 @@ class TestLiveTelemetry(unittest.TestCase):
 
     handle = 0x123456
     reply = connection.command(self.request(sequence + 1, live.SETTINGS_WRITE, handle, data=(-3).to_bytes(4, "big", signed=True)))
-    self.assertEqual(json.loads(self.decode(sequence + 1, reply)[2:]), {"rows": [[handle, 2, None]]})
+    self.assertEqual(json.loads(self.decode(sequence + 1, reply)[2:]), {"rows": [[handle, 2, None]], "blocks": {"7": ["parked"]}})
     self.assertEqual(write.call_args.args[2:], (handle, -3))
     self.assertEqual(write.call_args.kwargs["confirmed"], False)
     with self.assertRaises(PermissionError):  # too soon after the last write
@@ -120,7 +121,7 @@ class TestLiveTelemetry(unittest.TestCase):
       connection.command(self.request(sequence + 2, live.SETTINGS_LIST, data=bytes(4)))
     clock.return_value = 102.
     reply = connection.command(self.request(sequence + 2, live.SETTINGS_WRITE_CONFIRMED, handle, data=bytes(4)))
-    self.assertEqual(json.loads(self.decode(sequence + 2, reply)[2:]), {"rows": [[handle, 2, None]]})
+    self.assertEqual(json.loads(self.decode(sequence + 2, reply)[2:]), {"rows": [[handle, 2, None]], "blocks": {"7": ["parked"]}})
     self.assertEqual(write.call_args.kwargs["confirmed"], True)
     sequence += 1
     clock.return_value = 103.

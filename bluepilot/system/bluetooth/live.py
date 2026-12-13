@@ -219,7 +219,8 @@ class LiveSession:
       if not self.credential_valid():
         raise
       return self._start_document({"error": str(error)})
-    return self._start_document({"rows": companion_settings.build(params, model).onroad_state()})
+    catalog = companion_settings.build(params, model)
+    return self._start_document({"rows": catalog.onroad_state(), "blocks": catalog.blocks(onroad=True)})
 
   def release_idle_streams(self):
     if self._streams is not None and time.monotonic() - self._last_sample > 1:
