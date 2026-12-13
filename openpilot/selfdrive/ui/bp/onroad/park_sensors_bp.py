@@ -54,6 +54,7 @@ STATUS_ENABLED = 1         # the module's front/rear status: 0 disabled, 1 enabl
 HOLD_S = 1.5               # s the overlay stays after the last near zone: the zones come at 5 Hz and flicker at a band's edge
 FADE_IN_S, FADE_OUT_S = 0.15, 0.4
 PARAM_REFRESH_S = 1.0
+CROSS_TRAFFIC_FLASH_S = 0.5
 
 
 @dataclass(frozen=True)
@@ -170,6 +171,35 @@ def _draw_truck(lo: Layout, a: float) -> None:
     rl.draw_rectangle_rounded(rl.Rectangle(mx, t.y + 0.24 * t.height, 10 * s, 18 * s), 0.5, 4, rl.Color(*TRUCK_FILL, int(255 * a)))
 
 
+def draw_cross_traffic(rect: rl.Rectangle, side: int, alpha: float = 1.0) -> None:
+  a = max(0.0, min(1.0, alpha))
+  if a <= 0.0:
+    return
+  alpha_byte = int(255 * a)
+  lo = reverse_layout(rect)
+  scale = min(lo.s, lo.w / (2 * 274))
+  y = lo.rear_c.y + 44 * lo.s
+
+  def x(offset: float) -> float:
+    return lo.cx + side * offset * scale
+
+  body = rl.Rectangle(min(x(201), x(264)), y - 16 * scale, 63 * scale, 32 * scale)
+  glass = rl.Rectangle(min(x(210), x(225)), y - 11 * scale, 15 * scale, 22 * scale)
+  rl.draw_rectangle_rounded(body, 0.5, 8, rl.Color(*TRUCK_FILL, alpha_byte))
+  rl.draw_rectangle_rounded_lines_ex(body, 0.5, 8, 2 * scale, rl.Color(*TRUCK_LINE, alpha_byte))
+  rl.draw_rectangle_rounded(glass, 0.4, 8, rl.Color(*GLASS, alpha_byte))
+  rear_glass = rl.Rectangle(min(x(246), x(257)), y - 10 * scale, 11 * scale, 20 * scale)
+  rl.draw_rectangle_rounded(rear_glass, 0.4, 8, rl.Color(*GLASS, alpha_byte))
+
+  amber = rl.Color(255, 174, 62, alpha_byte)
+  for offset in (129, 155, 181):
+    tip = rl.Vector2(x(offset - 17), y)
+    rl.draw_line_ex(rl.Vector2(x(offset), y - 16 * scale), tip, 8 * scale, amber)
+    rl.draw_line_ex(tip, rl.Vector2(x(offset), y + 16 * scale), 8 * scale, amber)
+    # Round the join so the two strokes form one continuous chevron.
+    rl.draw_circle_v(tip, 4 * scale, amber)
+
+
 def draw_park_sensors(rect: rl.Rectangle, zones: ParkZones, alpha: float = 1.0, scale: float = 1.0,
                       reverse: bool = False) -> None:
   a = max(0.0, min(1.0, alpha))
@@ -226,7 +256,8 @@ class ParkSensorsOverlay:
     self._shown = ParkZones()   # what is drawn: the last zones with something near, held through the fade
     self._last_near = -1e9
     self._alpha = 0.0
-    self._t = None
+    self._t: float | None = None
+    self._cross_traffic_started: dict[int, float] = {}
     self.reverse = False   # in Reverse: shown while the sensors are on, and drawn over the alerts
 
   def _refresh_param(self, now: float) -> None:
@@ -253,15 +284,22 @@ class ParkSensorsOverlay:
       zones = zones_from_park_aid(sm["carStateBP"].parkAid)
     self._zones = zones
     self.reverse = _fresh(sm, "carState", started_frame) and sm["carState"].gearShifter == REVERSE
+    active_sides = ()
+    if feed and self.reverse:
+      alerts = sm["carStateBP"].crossTraffic
+      active_sides = tuple(side for side, active in ((-1, alerts.leftAlert), (1, alerts.rightAlert)) if active)
+    self._cross_traffic_started = {side: self._cross_traffic_started.get(side, now) for side in active_sides}
+
     if zones.something_near or (self.reverse and zones.active):
       self._last_near = now
       self._shown = zones
     elif zones.active and now - self._last_near < HOLD_S:
       self._shown = zones   # the sensors still on: show them clearing
-    elif not feed:
+    elif not feed or self._cross_traffic_started:
       self._shown = zones   # no reading (stopped or invalid): no zone shows one while the overlay fades out
 
-    target = 1.0 if self._enabled and now - self._last_near < HOLD_S else 0.0
+    showing = now - self._last_near < HOLD_S or bool(self._cross_traffic_started)
+    target = 1.0 if self._enabled and showing else 0.0
     step = dt / (FADE_IN_S if target > self._alpha else FADE_OUT_S)
     self._alpha = min(target, self._alpha + step) if target > self._alpha else max(target, self._alpha - step)
 
@@ -281,7 +319,12 @@ class ParkSensorsOverlay:
   def render(self, rect: rl.Rectangle, dev_ui_right: bool = False, dev_ui_bottom: float = 0.0, scale: float = 1.0) -> None:
     if not self.visible:
       return
-    draw_park_sensors(self._view(rect, dev_ui_right, dev_ui_bottom), self._shown, self._alpha, scale, reverse=self.over_alerts)
+    view = self._view(rect, dev_ui_right, dev_ui_bottom)
+    draw_park_sensors(view, self._shown, self._alpha, scale, reverse=self.over_alerts)
+    now = self._t if self._t is not None else 0.0
+    for side, started in self._cross_traffic_started.items():
+      if (now - started) % CROSS_TRAFFIC_FLASH_S < CROSS_TRAFFIC_FLASH_S / 2:
+        draw_cross_traffic(view, side, self._alpha)
 
   def alert_rect(self, alert: rl.Rectangle, rect: rl.Rectangle, dev_ui_right: bool = False,
                  dev_ui_bottom: float = 0.0) -> rl.Rectangle:

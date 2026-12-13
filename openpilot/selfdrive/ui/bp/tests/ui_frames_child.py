@@ -56,6 +56,7 @@ CAMERA_W, CAMERA_H = 1928, 1208
 COUNTED = {
   "tici": [
     ("openpilot.selfdrive.ui.bp.onroad.park_sensors_bp", None, "draw_park_sensors"),
+    ("openpilot.selfdrive.ui.bp.onroad.park_sensors_bp", None, "draw_cross_traffic"),
     ("openpilot.selfdrive.ui.bp.onroad.model_renderer_bp", "ModelRendererBP", "_draw_lane_lines"),
     ("openpilot.selfdrive.ui.bp.onroad.model_renderer_bp", "ModelRendererBP", "_draw_path"),
     ("openpilot.selfdrive.ui.bp.onroad.model_renderer_bp", "ModelRendererBP", "_draw_lane_change"),
@@ -266,6 +267,8 @@ def build_messages(opts: dict) -> dict:
     near = opts["park_aid"] == "near"
     aid.frontZones = [15, 15, 3, 7] if near else [15] * 4
     aid.rearZones = [12, 15, 15, 15] if near else [15] * 4
+  csbp.crossTraffic.leftAlert = opts.get("cross_traffic") == "left"
+  csbp.crossTraffic.rightAlert = opts.get("cross_traffic") == "right"
   gps = msg("gpsLocation")
   if sun := opts.get("sun"):
     gps.hasFix = True
@@ -566,6 +569,10 @@ def main() -> None:
         if opts.get("red_right_edge"):  # the edge pulses on a 3 s cycle: start it at its brightest (0.75 s in)
           view._blindspot_pulse_start_time = time.monotonic() - 0.75
         frame = [0]
+        if opts.get("cross_traffic"):
+          # Sample the flash on a frame clock so a slow render cannot skip its visible phase.
+          update_park_sensors = view._park_sensors.update
+          view._park_sensors.update = lambda sm, started_frame: update_park_sensors(sm, started_frame, now=frame[0] / 60)
 
         def before_frame():
           frame[0] += 1
