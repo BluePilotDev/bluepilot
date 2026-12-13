@@ -1,10 +1,10 @@
-"""The paired phone's Companion session over the local Wi-Fi network, found with Bonjour.
+"""The paired phones' Companion sessions over the local Wi-Fi network, found with Bonjour.
 
 While the comma is parked with a saved phone and on a private Wi-Fi network, it listens on its Wi-Fi address and
-announces `_bpcompanion._tcp`. The announcement carries a random nonce and a tag only the saved phone can check (HMAC
-of the nonce with the bond secret), so it names no phone or comma. A session opens with the same challenge and proof
-as a Bluetooth reconnect, and every command after it is the same sealed command the Bluetooth link carries. Bodies
-travel as base64 text, which the app's native HTTP client sends as is.
+announces `_bpcompanion._tcp` once for each saved phone. Each announcement carries a random nonce and a tag only that
+phone can check (HMAC of the nonce with its bond secret), so it names no phone or comma. A session opens with the same
+challenge and proof as a Bluetooth reconnect, and every command after it is the same sealed command the Bluetooth link
+carries. Bodies travel as base64 text, which the app's native HTTP client sends as is.
 """
 import base64
 import binascii
@@ -85,17 +85,17 @@ class SessionRequest(BaseHTTPRequestHandler):
 
 
 class SessionServer(ThreadingHTTPServer):
-  """One session at a time for the saved phone. A new session closes the one before it."""
+  """One session at a time for each saved phone. A phone's new session closes its own before it, not another phone's."""
 
   daemon_threads = True
 
-  def __init__(self, address, identity: bond.Bond):
-    self.identity = identity
+  def __init__(self, address, phones: tuple[bond.Bond, ...]):
+    self.phones = phones
     self._lock = Lock()
     self._requests = BoundedSemaphore(4)
     self._challenges: dict[bytes, tuple[bytes, float]] = {}
-    self._session: session.Session | None = None
-    self._handle = b""
+    # The open session of each phone, with the handle its commands carry
+    self._sessions: dict[bond.Bond, tuple[bytes, session.Session]] = {}
     self._last_open = 0.0
     # Every command runs on one thread, in order, as on the Bluetooth link: the session keeps cereal subscribers.
     self._worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="companion-lan")
@@ -119,7 +119,7 @@ class SessionServer(ThreadingHTTPServer):
       self._requests.release()
 
   def available(self):
-    return pairing.parked() and bond.saved() == self.identity
+    return pairing.parked() and bond.phones() == self.phones
 
   def challenge(self):
     if not self.available():
@@ -140,37 +140,47 @@ class SessionServer(ThreadingHTTPServer):
       if stored is None or stored[1] <= now or now - self._last_open < OPEN_INTERVAL or not self.available():
         raise PermissionError("Challenge unavailable")
       self._last_open = now
-      opened, hello = self._worker.submit(session.reconnect, self.identity, stored[0], proof).result()
-      previous, self._session, self._handle = self._session, opened, secrets.token_bytes(16)
-      handle = self._handle
+      opened, hello = self._worker.submit(session.reconnect, self.phones, stored[0], proof).result()
+      handle = secrets.token_bytes(16)
+      previous = self._sessions.get(opened.phone)
+      self._sessions[opened.phone] = handle, opened
     if previous is not None:
-      self._worker.submit(previous.close)
+      self._worker.submit(previous[1].close)
     return handle + hello
 
   def command(self, handle: bytes, request: bytes):
     with self._lock:
-      current = self._session if self._handle and hmac.compare_digest(handle, self._handle) else None
+      current = None
+      for issued, opened in self._sessions.values():
+        if hmac.compare_digest(handle, issued):
+          current = opened
     if current is None:
       raise PermissionError("No session")
     return self._worker.submit(current.command, request).result()
 
   def maintain(self):
     with self._lock:
-      current = self._session
-    if current is None:
-      return
-    if time.monotonic() >= current.expires or not current.credential_valid() or not pairing.parked():
-      self.end_session()
-      return
-    self._worker.submit(current.close_expired_networks).result()
-    if current.terminal_active():
-      self._worker.submit(current.maintain_terminal).result()
+      current = list(self._sessions.items())
+    for phone, (_, opened) in current:
+      if time.monotonic() >= opened.expires or not opened.credential_valid() or not pairing.parked():
+        self._end(phone, opened)
+        continue
+      self._worker.submit(opened.close_expired_networks).result()
+      if opened.terminal_active():
+        self._worker.submit(opened.maintain_terminal).result()
+
+  def _end(self, phone: bond.Bond, opened: session.Session):
+    with self._lock:
+      if self._sessions.get(phone, (b"", None))[1] is not opened:
+        return
+      del self._sessions[phone]
+    self._worker.submit(opened.close).result()
 
   def end_session(self):
     with self._lock:
-      current, self._session, self._handle = self._session, None, b""
-    if current is not None:
-      self._worker.submit(current.close).result()
+      current, self._sessions = list(self._sessions.values()), {}
+    for _, opened in current:
+      self._worker.submit(opened.close).result()
 
   def close(self):
     self.end_session()
@@ -186,51 +196,59 @@ def wifi_address() -> str | None:
   return address if address and ip_address(address).is_private else None
 
 
+def instance_name(index: int) -> str:
+  """The Bonjour name of the announcement for the saved phone at this place; each needs its own name on the network."""
+  return "BluePilot comma" if index == 0 else f"BluePilot comma {index + 1}"
+
+
 class Announcer:
-  """Runs the listener and its Bonjour announcement while the comma is parked on Wi-Fi with a saved phone."""
+  """Runs the listener, and an announcement for each saved phone, while the comma is parked on Wi-Fi."""
 
   def __init__(self):
     self.server: SessionServer | None = None
-    self._publisher: subprocess.Popen | None = None
+    self._publishers: list[subprocess.Popen] = []
 
   def update(self):
-    identity = bond.saved() if pairing.parked() else None
-    address = wifi_address() if identity is not None else None
-    if self.server is not None and (address is None or identity != self.server.identity
+    phones = bond.phones() if pairing.parked() else ()
+    address = wifi_address() if phones else None
+    if self.server is not None and (address is None or phones != self.server.phones
                                     or self.server.server_address[0] != address
-                                    or (self._publisher is not None and self._publisher.poll() is not None)):
+                                    or any(publisher.poll() is not None for publisher in self._publishers)):
       self.stop()
-    if self.server is None and identity is not None and address is not None:
-      self._start(identity, address)
+    if self.server is None and phones and address is not None:
+      self._start(phones, address)
     if self.server is not None:
       self.server.maintain()
 
-  def _start(self, identity: bond.Bond, address: str):
+  def _start(self, phones: tuple[bond.Bond, ...], address: str):
     avahi = shutil.which("avahi-publish")
     if avahi is None:
       return
     try:
-      server = SessionServer((address, 0), identity)
+      server = SessionServer((address, 0), phones)
     except OSError:
       return
-    nonce = secrets.token_bytes(8)
     port = server.server_address[1]
-    txt = ["v=1", f"n={nonce.hex()}", f"t={announcement_tag(identity.secret, nonce)}", f"a={address}:{port}"]
-    try:
-      self._publisher = subprocess.Popen([avahi, "-s", "BluePilot comma", SERVICE_TYPE, str(port), *txt],
-                                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    except OSError:
-      server.close()
-      return
+    for index, phone in enumerate(phones):
+      nonce = secrets.token_bytes(8)
+      txt = ["v=1", f"n={nonce.hex()}", f"t={announcement_tag(phone.secret, nonce)}", f"a={address}:{port}"]
+      try:
+        self._publishers.append(subprocess.Popen([avahi, "-s", instance_name(index), SERVICE_TYPE, str(port), *txt],
+                                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+      except OSError:
+        self.server = server
+        self.stop()
+        return
     self.server = server
 
   def stop(self):
-    if self._publisher is not None:
+    publishers, self._publishers = self._publishers, []
+    for publisher in publishers:
       with suppress(ProcessLookupError):
-        self._publisher.terminate()
+        publisher.terminate()
+    for publisher in publishers:
       with suppress(subprocess.TimeoutExpired):
-        self._publisher.wait(timeout=2)
-      self._publisher = None
+        publisher.wait(timeout=2)
     if self.server is not None:
       self.server.close()
       self.server = None

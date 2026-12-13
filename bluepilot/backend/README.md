@@ -12,7 +12,7 @@ the Wi-Fi media session. This package has no server of its own.
 | `companion.py` | Recorded routes on internal and external storage, and the app's display preferences. |
 | `companion_catalog.py` | A stable, searchable route list for the lifetime of one Bluetooth link. |
 | `companion_download.py` | One-time, encrypted low-bandwidth clip downloads while parked. |
-| `companion_exports.py` | Durable clip exports owned by the paired phone. |
+| `companion_exports.py` | Durable clip exports, each owned by the paired phone that made it. |
 | `companion_overlay.py` | Draws recorded BluePilot driving data on low-bandwidth road video. |
 | `companion_preview_cache.py` | Recent camera previews held by the parked Companion process. |
 | `companion_settings.py` | The app's device settings, generated from sunnylink's settings schema and the params metadata. |

@@ -17,7 +17,10 @@ class TerminalApproval(Widget):
     super().__init__()
     self.token = token
     scale = min(gui_app.width / 536, gui_app.height / 240)
-    self.title = Label(tr("Allow Bluetooth terminal?"), round(22 * scale), FontWeight.BOLD)
+    # With more than one phone paired, the driver sees which one asks
+    phone = terminal.requesting_phone()
+    title = tr("Allow {} a Bluetooth terminal?").format(phone) if phone else tr("Allow Bluetooth terminal?")
+    self.title = Label(title, round(22 * scale), FontWeight.BOLD)
     self.buttons = [
       Button(tr("Deny"), lambda: self._answer("deny"), font_size=round(16 * scale)),
       Button(tr("Allow once"), lambda: self._answer("once"), font_size=round(16 * scale)),

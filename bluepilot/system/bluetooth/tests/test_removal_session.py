@@ -34,7 +34,7 @@ class TestRecordingRemovalSession(unittest.TestCase):
     self.enterContext(patch("bluepilot.backend.config.ROUTES_DIR", self.root))
     self.enterContext(patch("bluepilot.backend.companion.external_recording_root", return_value=None))
     self.enterContext(patch.object(session.pairing, "parked", return_value=True))
-    self.enterContext(patch.object(bond, "saved", return_value=self.trusted))
+    self.enterContext(patch.object(bond, "phones", return_value=(self.trusted,)))
     self.enterContext(patch.object(recording_cleanup, "_lock_path", return_value=self.root / "mutation.lock"))
     self.addCleanup(self.connection.close)
 

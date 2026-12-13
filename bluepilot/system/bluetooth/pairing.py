@@ -9,7 +9,7 @@ from pathlib import Path
 import secrets
 import tempfile
 import time
-from uuid import UUID, uuid4
+from uuid import UUID
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
@@ -53,6 +53,21 @@ def pairing_lock():
     yield
 
 
+# Settings writes from every Companion session in this process (each paired phone's, over Bluetooth or Wi-Fi). A
+# session reads it before it reads the settings and refuses a write once another session has written since, so a phone
+# never writes over state it has not seen. Read and count it holding the pairing lock.
+_settings_writes = 0
+
+
+def settings_writes() -> int:
+  return _settings_writes
+
+
+def count_settings_write() -> None:
+  global _settings_writes
+  _settings_writes += 1
+
+
 def active_grant() -> Grant | None:
   if not parked():
     return None
@@ -71,10 +86,14 @@ def active_grant() -> Grant | None:
 def open_window() -> Grant:
   if not parked():
     raise PermissionError("Pair with the car parked and Bluetooth enabled")
-  grant = Grant(uuid4(), secrets.token_bytes(32), time.monotonic() + WINDOW_SECONDS)
-  payload = {"service": str(grant.service), "secret": grant.secret.hex(), "expires": grant.expires,
-             "boot_id": setup.read(setup.BOOT_ID)}
+  from bluepilot.system.bluetooth import bond
+
   with pairing_lock():
+    # A phone paired next to others takes the comma's service UUID (bond.pairing_service), which also refuses a window
+    # while bond.MAX_PHONES are paired.
+    grant = Grant(bond.pairing_service(), secrets.token_bytes(32), time.monotonic() + WINDOW_SECONDS)
+    payload = {"service": str(grant.service), "secret": grant.secret.hex(), "expires": grant.expires,
+               "boot_id": setup.read(setup.BOOT_ID)}
     # NamedTemporaryFile creates the QR credential with mode 0600 before any data is written.
     with tempfile.NamedTemporaryFile(mode="w", dir=setup.STATE, delete=False) as f:
       temporary = Path(f.name)

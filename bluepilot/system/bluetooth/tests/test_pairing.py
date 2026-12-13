@@ -22,6 +22,7 @@ class TestCompanionPairing(unittest.TestCase):
     setup.BOOT_ID.write_text("test-boot")
     self.enterContext(patch.multiple(pairing, PAIRING=self.root / "pairing.json",
                                      LOCK=self.root / "lock", PARAMS=self.params))
+    self.enterContext(patch.multiple(bond, BOND_FILE=self.root / "bond.json", PHONE_FILE=self.root / "phone.json"))
 
   def request(self, grant):
     nonce = bytes(range(1, 9))
@@ -30,7 +31,7 @@ class TestCompanionPairing(unittest.TestCase):
   def test_reply_matches_phone_vector_and_window_is_single_use(self):
     secret = bytes(range(32))
     service = uuid4()
-    with patch.object(pairing.secrets, "token_bytes", return_value=secret), patch.object(pairing, "uuid4", return_value=service):
+    with patch.object(pairing.secrets, "token_bytes", return_value=secret), patch.object(bond, "uuid4", return_value=service):
       grant = pairing.open_window()
     self.assertEqual(pairing.PAIRING.stat().st_mode & 0o777, 0o600)
     self.assertEqual(self.request(grant).hex(), "0102030405060708ac1b2869c3c0fdb12875087d")
@@ -78,10 +79,14 @@ class TestPhoneName(unittest.TestCase):
   def test_the_name_is_cleaned_shown_for_the_bond_and_removed_with_it(self):
     paired = bond.enroll(uuid4())
     bond.set_phone_name(paired, "  Sam\u2019s\n iPhone\x00 ".encode() + b"x" * 60)
-    self.assertEqual(bond.phone_name(), ("Sam\u2019s iPhone " + "x" * 60)[:bond.MAX_PHONE_NAME])
+    self.assertEqual([phone.name for phone in bond.listing()], [("Sam\u2019s iPhone " + "x" * 60)[:bond.MAX_PHONE_NAME]])
     with self.assertRaises(PermissionError):
       bond.set_phone_name(bond.Bond(uuid4(), bytes(32)), b"Other phone")
+    # Naming keeps when the phone paired, which orders the comma's list
+    paired_at = bond.listing()[0].paired
+    bond.set_phone_name(paired, b"")
+    self.assertEqual((bond.listing()[0].name, bond.listing()[0].paired), ("", paired_at))
     bond.revoke()
-    self.assertEqual(bond.phone_name(), "")
-    self.assertFalse(bond.PHONE_FILE.exists())
+    self.assertEqual(bond.listing(), [])
+    self.assertEqual(list(bond.BOND_FILE.parent.glob("phone*.json")), [])
 

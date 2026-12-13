@@ -42,14 +42,23 @@ CHARACTERISTIC = SERVICE + "/char0"
 ADVERTISEMENT = "/dev/bluepilot/advertisement"
 
 
+def _saved(identity) -> bool:
+  """The identity is the saved phones (a tuple of bond.Bond), not a pairing window's grant."""
+  return isinstance(identity, tuple)
+
+
 class SettingCharacteristic(ServiceInterface):
-  def __init__(self, identity: pairing.Grant | bond.Bond, onroad=False):
+  """One phone at a time: the first to prove itself holds the link until its session ends or it disconnects. The
+  identity is a pairing window's grant, or every saved phone, which share this comma's service UUID; a reconnect
+  proof names the phone that made it."""
+
+  def __init__(self, identity: pairing.Grant | tuple[bond.Bond, ...], onroad=False):
     super().__init__("org.bluez.GattCharacteristic1")
-    if onroad and not isinstance(identity, bond.Bond):
+    if onroad and not (_saved(identity) and identity):
       raise ValueError("Live telemetry requires a saved phone")
     self.identity = identity
     self.onroad = onroad
-    self.challenge = live.challenge() if onroad else secrets.token_bytes(16) if isinstance(identity, bond.Bond) else None
+    self.challenge = live.challenge() if onroad else secrets.token_bytes(16) if _saved(identity) else None
     self.reply: bytes | None = None
     self.peer = ""
     self.reply_until = 0.0
@@ -90,7 +99,7 @@ class SettingCharacteristic(ServiceInterface):
         return
       if self.reply is not None:
         raise PermissionError("Pairing window already used")
-      if isinstance(self.identity, bond.Bond):
+      if _saved(self.identity):
         reconnect = live.reconnect if self.onroad else session.reconnect
         self.session, self.reply = reconnect(self.identity, self.challenge, value)
         self.reply_until = self.session.expires
@@ -165,16 +174,17 @@ async def peer_connected(bus: MessageBus, peer: str) -> bool:
   return response.message_type == MessageType.METHOD_RETURN and response.body[0].value
 
 
-async def publish(identity: pairing.Grant | bond.Bond, stopped: asyncio.Event, onroad=False) -> None:
-  if not onroad and isinstance(identity, bond.Bond):
+async def publish(identity: pairing.Grant | tuple[bond.Bond, ...], stopped: asyncio.Event, onroad=False) -> None:
+  service = str(identity[0].service if _saved(identity) else identity.service)
+  if not onroad and _saved(identity):
     from bluepilot.backend.companion_exports import resume
 
     resume()
   bus = await MessageBus(bus_type=BusType.SYSTEM).connect()
   characteristic = SettingCharacteristic(identity, onroad)
-  bus.export(SERVICE, SettingService(str(identity.service)))
+  bus.export(SERVICE, SettingService(service))
   bus.export(CHARACTERISTIC, characteristic)
-  bus.export(ADVERTISEMENT, Advertisement(str(identity.service)))
+  bus.export(ADVERTISEMENT, Advertisement(service))
   try:
     node = await bus.introspect(BLUEZ, ADAPTER)
     adapter = bus.get_proxy_object(BLUEZ, ADAPTER, node)
@@ -200,7 +210,8 @@ async def publish(identity: pairing.Grant | bond.Bond, stopped: asyncio.Event, o
       if characteristic.reply is None:
         if isinstance(identity, pairing.Grant) and current != identity:
           break
-        if isinstance(identity, bond.Bond) and (current is not None or bond.saved() != identity):
+        # A phone paired or forgotten: publish again for the phones saved now
+        if _saved(identity) and (current is not None or bond.phones() != identity):
           break
       elif (current is not None or characteristic.reply_until <= time.monotonic()
             or (characteristic.session is not None and not characteristic.session.credential_valid())
@@ -281,8 +292,12 @@ async def serve(stopped: asyncio.Event) -> None:
       PREVIEWS.clear()
     if not onroad and not pairing.parked():
       break
-    identity = (pairing.active_grant() if not onroad else None) or bond.saved()
-    if identity is not None:
+    if not onroad:
+      # A phone paired by an older version: the comma's UI reads the service UUID new pairings share from here
+      with suppress(OSError), pairing.pairing_lock():
+        bond.publish_service()
+    identity = (pairing.active_grant() if not onroad else None) or bond.phones()
+    if identity:
       try:
         await publish(identity, stopped, onroad)
       except (DBusError, EOFError, InterfaceNotFoundError, OSError, RuntimeError):

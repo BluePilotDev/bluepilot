@@ -9,11 +9,11 @@ from bluepilot.system.bluetooth import bond, pairing, setup
 
 def report(identity, *, clear_previews=False):
   with pairing.pairing_lock():
-    if identity is None or not pairing.parked() or bond.saved() != identity:
+    if identity is None or not pairing.parked() or not bond.trusted(identity):
       raise PermissionError("Park and pair before reading Companion storage")
     disk = shutil.disk_usage(setup.STATE)
     try:
-      generation = bond.generation(initialize=False)
+      generation = bond.generation(identity, initialize=False)
     except (FileNotFoundError, PermissionError):
       exports = {"count": 0, "bytes": 0}
     else:

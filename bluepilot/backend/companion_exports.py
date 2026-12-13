@@ -47,26 +47,34 @@ def _remove(job):
     _path(job["id"], suffix).unlink(missing_ok=True)
 
 
-def _jobs(generation):
+def _jobs(generation=None):
+  """The exports of the phone with this generation, or of every paired phone. Removes those of forgotten phones."""
   now = datetime.now(UTC).timestamp()
-  jobs = []
+  current = bond.generations()
+  owned: dict[int, list] = {}
   for path in (setup.STATE / "exports").glob("*.json"):
     job = _read(path)
     if (job is None or type(job.get("id")) is not int or not 0 < job["id"] < 1 << 24 or path != _path(job["id"]) or
         type(job.get("created")) not in (int, float) or type(job.get("bond")) is not int or
         job.get("state") not in (ACTIVE | {"saved", "failed", "canceled"})):
       continue
-    if job["bond"] != generation or now - job["created"] > RETENTION:
+    if (job["bond"] not in current and job["bond"] != generation) or now - job["created"] > RETENTION:
       _remove(job)
     else:
       if job["state"] in ("saved", "canceled"):
         _path(job["id"], "mp4").unlink(missing_ok=True)
-      jobs.append(job)
-  jobs.sort(key=lambda item: (item["created"], item["id"]), reverse=True)
-  history = [job for job in jobs if job["state"] not in ACTIVE]
-  for job in history[HISTORY_LIMIT:]:
-    _remove(job)
-  return [job for job in jobs if job["state"] in ACTIVE or job in history[:HISTORY_LIMIT]]
+      owned.setdefault(job["bond"], []).append(job)
+  result = []
+  for phone, jobs in owned.items():
+    if generation is not None and phone != generation:
+      continue
+    jobs.sort(key=lambda item: (item["created"], item["id"]), reverse=True)
+    history = [job for job in jobs if job["state"] not in ACTIVE]
+    for job in history[HISTORY_LIMIT:]:
+      _remove(job)
+    result += [job for job in jobs if job["state"] in ACTIVE or job in history[:HISTORY_LIMIT]]
+  result.sort(key=lambda item: (item["created"], item["id"]), reverse=True)
+  return result
 
 
 def _owned(job_id, generation):
@@ -77,9 +85,9 @@ def _owned(job_id, generation):
 
 
 def _require_bond(identity):
-  if not pairing.parked() or identity is None or bond.saved() != identity:
+  if not pairing.parked() or identity is None or not bond.trusted(identity):
     raise PermissionError("Park and pair before managing exports")
-  return bond.generation(initialize=True)
+  return bond.generation(identity, initialize=True)
 
 
 def _summary(job):
@@ -109,6 +117,9 @@ def submit(job_id, span, clip, identity, units, render=None):
         raise ValueError("This export identifier is already in use")
       job = previous
     else:
+      # Each phone picks its own identifiers: never replace another paired phone's export
+      if (other := _read(_path(job_id))) is not None and other.get("bond") in bond.generations():
+        raise ValueError("This export identifier is already in use")
       if sum(job["state"] in ACTIVE for job in jobs) >= ACTIVE_LIMIT:
         raise ValueError("Save or remove a queued export before creating another")
       job = {
@@ -183,7 +194,7 @@ def finish(job_id, identity, saved, *, expected_created=None):
 def _take():
   with pairing.pairing_lock():
     try:
-      jobs = _jobs(bond.generation())
+      jobs = _jobs()
     except PermissionError:
       return None
     # A single worker owns encoding in this service. An old encoding state
@@ -210,7 +221,7 @@ def _render(job):
     if not pairing.parked():
       return False
     try:
-      return bond.generation() == job["bond"] and _owned(job_id, job["bond"])["state"] == "encoding"
+      return job["bond"] in bond.generations() and _owned(job_id, job["bond"])["state"] == "encoding"
     except (OSError, ValueError):
       return False
 

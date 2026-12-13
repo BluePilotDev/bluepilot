@@ -136,7 +136,7 @@ class TestBluetoothSession(unittest.TestCase):
           reply = command(49, int.from_bytes(chunk.ljust(3, b"\0"), "big"))
       return json.loads(reply)
 
-    with (patch.object(bond, "saved", return_value=trusted),
+    with (patch.object(bond, "phones", return_value=(trusted,)),
           patch("bluepilot.backend.companion.recording_index",
                 side_effect=[[*recent, old], [old, *recent], [attached, *recent], [attached, *recent, old]]),
           patch("bluepilot.backend.companion.route_thumbnail", return_value=b"preview") as thumbnail):
@@ -176,7 +176,7 @@ class TestBluetoothSession(unittest.TestCase):
         self.connection.command(self.request(1, 62, 0))
       trusted = bond.Bond(uuid4(), self.secret)
       self.connection = session.Session(self.secret, self.nonce, self.params, trusted=trusted)
-      with patch.object(bond, "saved", return_value=trusted):
+      with patch.object(bond, "phones", return_value=(trusted,)):
         with patch.object(session.pairing, "parked", return_value=False), self.assertRaises(PermissionError):
           self.connection.command(self.request(1, 62, 0))
         scan.assert_not_called()
@@ -188,7 +188,7 @@ class TestBluetoothSession(unittest.TestCase):
       self.connection.command(self.request(1, 48, 17, bytes(17)))
     trusted = bond.Bond(uuid4(), self.secret)
     self.connection = session.Session(self.secret, self.nonce, self.params, trusted=trusted)
-    with patch.object(bond, "saved", return_value=trusted):
+    with patch.object(bond, "phones", return_value=(trusted,)):
       with self.assertRaisesRegex(ValueError, "authentication"):
         self.connection.command(self.request(1, 48, 17, bytes(17)))
       with self.assertRaisesRegex(ValueError, "before continuing"):
@@ -206,8 +206,8 @@ class TestBluetoothSession(unittest.TestCase):
             patch.object(session.pairing, "LOCK", root / "pairing.lock"),
             patch("openpilot.common.params.Params", return_value=self.params)):
         saved = bond.enroll(uuid4())
-        self.assertEqual(bond.saved(), saved)
-        self.assertEqual((root / "bond.json").stat().st_mode & 0o777, 0o600)
+        self.assertEqual(bond.phones(), (saved,))
+        self.assertEqual((root / f"bond-{saved.id}.json").stat().st_mode & 0o777, 0o600)
         challenge = bytes(range(16))
         tag = hmac.digest(saved.secret, session.RECONNECT_REQUEST + challenge + self.nonce, "sha256")[:12]
         connection, reply = session.reconnect(saved, challenge, self.nonce + tag)
@@ -251,7 +251,7 @@ class TestBluetoothSession(unittest.TestCase):
           self.connection.command(self.request(sequence, 72, 2))
         credential = bond.Bond(uuid4(), self.secret)
         self.connection._trusted = credential
-        with (patch.object(bond, "saved", return_value=credential),
+        with (patch.object(bond, "phones", return_value=(credential,)),
               patch("bluepilot.backend.companion.clip_thumbnail", return_value=b"frame") as thumbnail):
           sequence, bonded_overview = self.document(sequence, 9, 0)
           self.assertTrue(bonded_overview["clipThumbnails"])
@@ -284,7 +284,7 @@ class TestBluetoothSession(unittest.TestCase):
         self.connection.command(self.request(sequence, 50, keep_index))
       credential = bond.Bond(uuid4(), self.secret)
       self.connection._trusted = credential
-      with patch.object(bond, "saved", return_value=credential):
+      with patch.object(bond, "phones", return_value=(credential,)):
         with self.assertRaises(ValueError):
           self.connection.command(self.request(sequence, 50, other_index))
         with patch.object(self.params, "get_bool", return_value=False, side_effect=None), self.assertRaises(PermissionError):
@@ -314,7 +314,7 @@ class TestBluetoothSession(unittest.TestCase):
     self.connection = session.Session(self.secret, self.nonce, self.params, trusted=trusted)
     with (patch("bluepilot.backend.config.ROUTES_DIR", internal),
           patch.object(companion, "external_recording_root", return_value=external) as mounted,
-          patch.object(bond, "saved", return_value=trusted),
+          patch.object(bond, "phones", return_value=(trusted,)),
           patch.object(companion, "clip_telemetry", return_value={"duration": 10}) as telemetry,
           patch.object(self.connection, "_download_peer", return_value=("http://192.168.0.54:8089", None)),
           patch("bluepilot.backend.companion_download.grant_clip", return_value={"token": "example"}) as grant):
@@ -351,7 +351,7 @@ class TestBluetoothSession(unittest.TestCase):
         self.connection.command(self.request(sequence, 65, 0))
       trusted = bond.Bond(uuid4(), self.secret)
       self.connection._trusted = trusted
-      with patch.object(bond, "saved", return_value=trusted):
+      with patch.object(bond, "phones", return_value=(trusted,)):
         sequence, overview = self.document(sequence, 9, 0)
         self.assertTrue(overview["storageReview"])
         with self.assertRaises(ValueError):
@@ -413,7 +413,7 @@ class TestBluetoothSession(unittest.TestCase):
     identity = bond.Bond(uuid4(), self.secret)
     self.connection = session.Session(self.secret, self.nonce, self.params, trusted=identity)
     self.params.get.return_value = None
-    with (patch.object(bond, "saved", return_value=identity),
+    with (patch.object(bond, "phones", return_value=(identity,)),
           patch("bluepilot.system.bluetooth.software.snapshot", return_value={"busy": False}),
           patch("bluepilot.system.bluetooth.hotspot.Hotspot") as lease):
       lease.return_value.credentials.return_value = {"ssid": "test", "address": "http://172.29.165.1:8089"}
@@ -441,7 +441,7 @@ class TestBluetoothSession(unittest.TestCase):
       entered.set()
       resumed.wait(3)
 
-    with (patch.object(bond, "saved", return_value=identity),
+    with (patch.object(bond, "phones", return_value=(identity,)),
           patch("bluepilot.system.bluetooth.software.snapshot", return_value={"busy": False}),
           patch("bluepilot.system.bluetooth.hotspot.Hotspot") as lease):
       lease.return_value.start.side_effect = activate
@@ -469,7 +469,7 @@ class TestBluetoothSession(unittest.TestCase):
     self.addCleanup(connection.close)
     self.params.get.return_value = None
     self.recording_sources(connection, {0: ["lq"]})
-    with (patch.object(bond, "saved", return_value=identity),
+    with (patch.object(bond, "phones", return_value=(identity,)),
           patch.object(hotspot.Hotspot, "start", hotspot.Hotspot._serve),
           patch.multiple(hotspot, ADDRESS="127.0.0.1", PORT=0),
           patch("bluepilot.system.bluetooth.software.snapshot", return_value={"busy": False}),
@@ -491,7 +491,7 @@ class TestBluetoothSession(unittest.TestCase):
     connection = session.Session(self.secret, self.nonce, self.params, trusted=identity)
     self.addCleanup(connection.close)
     self.recording_sources(connection, {0: ["lq"]})
-    with (patch.object(bond, "saved", return_value=identity) as saved,
+    with (patch.object(bond, "phones", return_value=(identity,)) as saved,
           patch("bluepilot.backend.network.utils.get_wifi_ip", return_value="127.0.0.1"),
           patch("bluepilot.backend.companion_download.grant_clip", return_value={"token": "grant", "key": "key"})):
       value = json.loads(self.decode(1, connection.command(self.request(1, 14, 0))))
@@ -509,7 +509,7 @@ class TestBluetoothSession(unittest.TestCase):
       response = client.getresponse()
       self.assertEqual(response.status, 403)
       response.read()
-      saved.return_value = None
+      saved.return_value = ()
       client.request("GET", path)
       response = client.getresponse()
       self.assertEqual(response.status, 403)
@@ -537,7 +537,7 @@ class TestBluetoothSession(unittest.TestCase):
       self.connection.command(self.request(1, 54, (2 << 2) | 2))
     credential = bond.Bond(uuid4(), self.secret)
     self.connection._trusted = credential
-    with (patch.object(bond, "saved", return_value=credential),
+    with (patch.object(bond, "phones", return_value=(credential,)),
           patch("bluepilot.backend.companion_download.full_resolution_available", return_value=True),
           patch("bluepilot.backend.companion_download.grant_clip", return_value={"camera": "wide"}) as grant,
           patch.object(self.connection, "_download_peer", return_value=("http://192.168.0.54:8089", None)) as peer):
@@ -557,7 +557,7 @@ class TestBluetoothSession(unittest.TestCase):
       self.connection.command(self.request(1, 64, 2))
     credential = bond.Bond(uuid4(), self.secret)
     self.connection._trusted = credential
-    with (patch.object(bond, "saved", return_value=credential),
+    with (patch.object(bond, "phones", return_value=(credential,)),
           patch.object(self.connection, "_download_peer", return_value=("http://192.168.0.54:8089", bytes(32))) as peer,
           patch("bluepilot.backend.companion_download.grant_clip", return_value={"token": "example"}) as grant):
       sequence, logs = self.document(1, 64, 2)
@@ -662,7 +662,7 @@ class TestBluetoothSession(unittest.TestCase):
                                     "__REALTIME_TIMESTAMP": str(n * 1_000_000), "MESSAGE": "private value"}) for n in range(1, 21))
     units = "\n".join(("Id=bluepilot-companion-ble.service", "ActiveState=active", "Result=success",
                       "NRestarts=2", "Description=private name", "", "Id=NetworkManager.service", "ActiveState=private state"))
-    with (patch.object(bond, "saved", return_value=credential),
+    with (patch.object(bond, "phones", return_value=(credential,)),
           patch("bluepilot.system.bluetooth.big_model.Paths.swaglog_root", return_value=log_root),
           patch("bluepilot.system.bluetooth.diagnostics._probe",
                 side_effect=[units, "b true", "y 1", "GENERAL.STATE:100 (private Wi-Fi)\nWIFI-PROPERTIES.AP:yes"]),
@@ -698,7 +698,7 @@ class TestBluetoothSession(unittest.TestCase):
     trusted = bond.Bond(uuid4(), self.secret)
     self.connection = session.Session(self.secret, self.nonce, self.params, trusted=trusted)
     self.enterContext(patch("bluepilot.system.bluetooth.setup.read", return_value=model + "\0"))
-    self.enterContext(patch.object(bond, "saved", return_value=trusted))
+    self.enterContext(patch.object(bond, "phones", return_value=(trusted,)))
     capabilities = {**FORD_CAPABILITIES, "device_type": companion_settings.DEVICE_TYPES[model], **caps}
     self.enterContext(patch.object(companion_settings, "capabilities", return_value=capabilities))
     return companion_settings
@@ -760,6 +760,39 @@ class TestBluetoothSession(unittest.TestCase):
     self.assertIsNone(refusal)
     self.assertEqual(self.params.values["IsLdwEnabled"], False)
 
+  def test_a_phone_reads_again_after_another_phone_writes(self):
+    settings = self.settings_session({"IsLdwEnabled": False, "LongitudinalPersonality": 1})
+    first, first_secret = self.connection, self.secret
+    other = bond.Bond(first.phone.service, bytes(range(1, 33)))
+    second = session.Session(other.secret, self.nonce, self.params, trusted=other)
+    self.enterContext(patch.object(bond, "phones", return_value=(first.phone, other)))
+
+    def as_phone(connection, secret):
+      self.connection, self.secret = connection, secret
+
+    sequence, read = self.document(1, 61, 0)
+    as_phone(second, other.secret)
+    other_sequence, other_read = self.document(1, 61, 0)
+    other_sequence, other_state = self.write_setting(other_sequence, other_read["writeRevision"],
+                                                     settings.handle_for("LongitudinalPersonality"), 2)
+    self.assertEqual(self.params.values["LongitudinalPersonality"], 2)
+
+    # The first phone's read predates that write: its write of another, unchanged setting is refused, not applied
+    as_phone(first, first_secret)
+    handle = settings.handle_for("IsLdwEnabled")
+    sequence, refusal = self.write_setting(sequence, read["writeRevision"], handle, 1)
+    self.assertIsNone(refusal)
+    self.assertEqual(self.params.values["IsLdwEnabled"], False)
+    # Read again, it writes, and that write makes the second phone's read stale in turn
+    sequence, read = self.document(sequence, 61, 0)
+    sequence, state = self.write_setting(sequence, read["writeRevision"], handle, 1)
+    self.assertIn([handle, True, None], state["values"])
+    as_phone(second, other.secret)
+    other_sequence, refusal = self.write_setting(other_sequence, other_state["writeRevision"],
+                                                 settings.handle_for("LongitudinalPersonality"), 0)
+    self.assertIsNone(refusal)
+    self.assertEqual(self.params.values["LongitudinalPersonality"], 2)
+
   def test_settings_writes_are_checked_again_on_the_comma(self):
     settings = self.settings_session({"BlinkerPauseLateralControl": 0}, torque_allowed=False)
     sequence, state = self.document(1, 61, 0)
@@ -817,7 +850,7 @@ class TestBluetoothSession(unittest.TestCase):
   def test_software_requests_require_a_bond_and_use_typed_actions(self):
     trusted = bond.Bond(uuid4(), self.secret)
     with (patch("bluepilot.system.bluetooth.pairing.pairing_lock", side_effect=nullcontext),
-          patch.object(bond, "saved", return_value=trusted),
+          patch.object(bond, "phones", return_value=(trusted,)),
           patch("bluepilot.system.bluetooth.software.request_update") as request):
       with self.assertRaises(PermissionError):
         self.connection.command(self.request(1, 20, 0))
@@ -944,7 +977,7 @@ class TestBluetoothSession(unittest.TestCase):
   def test_phone_name_reaches_the_bond(self):
     trusted = bond.Bond(uuid4(), self.secret)
     self.connection = session.Session(self.secret, self.nonce, self.params, trusted=trusted)
-    with (patch.object(bond, "saved", return_value=trusted),
+    with (patch.object(bond, "phones", return_value=(trusted,)),
           patch.object(bond, "set_phone_name") as set_phone_name):
       self.assertEqual(self.decode(1, self.connection.command(self.request(1, session.PHONE_NAME, 0, b"Pixel"))), b"")
     set_phone_name.assert_called_once_with(trusted, b"Pixel")
@@ -954,7 +987,7 @@ class TestBluetoothSession(unittest.TestCase):
     self.connection = session.Session(self.secret, self.nonce, self.params, trusted=trusted)
     listing = {"submodules": [{"path": "panda", "state": "pinned"}]}
     with (patch("bluepilot.system.bluetooth.pairing.pairing_lock", side_effect=nullcontext),
-          patch.object(bond, "saved", return_value=trusted),
+          patch.object(bond, "phones", return_value=(trusted,)),
           patch("bluepilot.system.bluetooth.software.submodule_listing", return_value=listing),
           patch("bluepilot.system.bluetooth.software.sync_submodules") as sync):
       sequence, document = self.document(1, session.SUBMODULES, 0)
@@ -991,7 +1024,7 @@ class TestBluetoothSession(unittest.TestCase):
     trusted = bond.Bond(uuid4(), self.secret)
     region = b'{"country":"DE","countryTitle":"Germany"}'
     with (patch("bluepilot.system.bluetooth.pairing.pairing_lock", side_effect=nullcontext),
-          patch.object(bond, "saved", return_value=trusted),
+          patch.object(bond, "phones", return_value=(trusted,)),
           patch("bluepilot.system.bluetooth.maps.snapshot", return_value={"revision": 1, "country": None}),
           patch("bluepilot.system.bluetooth.maps.select", return_value=0) as select,
           patch("bluepilot.system.bluetooth.maps.request", return_value=2) as request):
@@ -1016,7 +1049,7 @@ class TestBluetoothSession(unittest.TestCase):
     trusted = bond.Bond(uuid4(), self.secret)
     self.connection = session.Session(self.secret, self.nonce, self.params, trusted=trusted)
     job = {"id": 271, "created": 1_796_729_318.125, "state": "ready"}
-    with (patch.object(bond, "saved", return_value=trusted),
+    with (patch.object(bond, "phones", return_value=(trusted,)),
           patch("bluepilot.backend.companion_exports.list_exports", side_effect=lambda _: {"revision": 1, "jobs": [dict(job)]}),
           patch("bluepilot.backend.companion_exports.finish") as finish):
       seq, first = self.document(1, 43, 0)
@@ -1037,7 +1070,7 @@ class TestBluetoothSession(unittest.TestCase):
       self.connection.command(command)
     credential = bond.Bond(uuid4(), self.secret)
     self.connection._trusted = credential
-    with (patch.object(bond, "saved", return_value=credential),
+    with (patch.object(bond, "phones", return_value=(credential,)),
           patch("bluepilot.system.bluetooth.accelerator.OverviewReader") as reader):
       view = {"revision": 1, "source": "none"}
       reader.return_value.snapshot.return_value = view
@@ -1051,10 +1084,10 @@ class TestBluetoothSession(unittest.TestCase):
   def test_accelerator_logs_require_a_parked_valid_bond_and_use_document_pages(self):
     data = {"revision": 1, "jetlink": {"entries": [{"message": "Engine build failed."} for _ in range(30)]}}
     with (patch("bluepilot.system.bluetooth.big_model.snapshot", return_value=data) as snapshot,
-          patch.object(bond, "saved") as saved):
+          patch.object(bond, "trusted", return_value=True) as trusted):
       with self.assertRaises(PermissionError):
         self.connection.command(self.request(1, 21, 0))
-      self.connection._trusted = saved.return_value
+      self.connection._trusted = bond.Bond(uuid4(), self.secret)
       with patch.object(session.pairing, "parked", side_effect=(True, False)), self.assertRaises(PermissionError):
         self.connection.command(self.request(1, 21, 0))
       with self.assertRaises(ValueError):
@@ -1065,13 +1098,13 @@ class TestBluetoothSession(unittest.TestCase):
       self.assertGreater(sequence, 2)
       self.assertEqual(result, data)
       self.assertEqual(snapshot.call_count, 2)
-      saved.return_value = None
+      trusted.return_value = False
       with self.assertRaises(PermissionError):
         self.connection.command(self.request(sequence, 11, 494))
 
   def test_models_commands_require_a_current_bond_and_parked_writes(self):
     trusted = bond.Bond(uuid4(), self.secret)
-    with (patch.object(bond, "saved", return_value=trusted),
+    with (patch.object(bond, "phones", return_value=(trusted,)),
           patch.object(session.pairing, "pairing_lock", side_effect=nullcontext),
           patch("bluepilot.system.bluetooth.models.ModelCatalog") as provider):
       for operation in (22, 23, 24, 25):

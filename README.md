@@ -451,8 +451,8 @@ Pairs the BluePilot Companion phone app, which connects over Bluetooth while the
 | Setting | Type | Description |
 |---|---|---|
 | Bluetooth | toggle | Turns on the Companion's Bluetooth service. Parked only. Needs sunnypilot's AGNOS (20.8-sunnypilot.1 or later), which has the Bluetooth radio. |
-| Pair phone | button | Shows a one-time code to scan in the app. |
-| Paired phone | button: Forget | Forgets the paired phone; the app has to pair again. |
+| Pair phone | button | Shows a one-time code to scan in the app. Up to 3 phones can be paired; with 3 paired, forget one first. |
+| Paired phones | button: Forget, one per phone | Lists each paired phone by the name its app sent. Forget removes only that phone; it has to pair again, and the others stay paired. |
 | Live view while driving | toggle, off | Keeps Bluetooth on while driving so the paired phone's Live view can show speed, the road and alerts. Read-only. Change it while parked. |
 | Cameras in live view | toggle, off | Adds the road, wide and cabin cameras to the phone's Live view while driving, over Wi-Fi. Needs Live view while driving. Parked, a paired phone can watch the cameras without it. |
 

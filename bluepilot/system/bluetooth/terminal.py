@@ -55,6 +55,18 @@ def pending_request():
   return request[0] if request is not None and time.monotonic() < request[1] else None
 
 
+def requesting_phone() -> str:
+  """The name of the paired phone asking for the terminal, as the comma's list shows it, or "" if unknown."""
+  try:
+    phone_id = json.loads(setup.read(_path("request"))).get("phone")
+  except (ValueError, AttributeError):
+    return ""
+  for place, phone in enumerate(bond.listing()):
+    if phone_id and phone.id == phone_id:
+      return phone.name or f"Phone {place + 1}"
+  return ""
+
+
 def answer(token, decision):
   if decision not in DECISIONS:
     return False
@@ -163,8 +175,10 @@ class Shell:
 
 
 class Terminal:
-  def __init__(self, authorized, start_shell=Shell):
+  def __init__(self, authorized, start_shell=Shell, *, identity=None):
     self.authorized = authorized
+    # The paired phone asking: an "always" answer is remembered for this phone only (bond.terminal_approval_path)
+    self.identity = identity
     self.start_shell = start_shell
     self.token = None
     self.until = 0.0
@@ -218,12 +232,14 @@ class Terminal:
     with pairing.pairing_lock():
       if not self.authorized():
         raise PermissionError("Park and pair before opening the terminal")
-      remembered = setup.read(bond.terminal_approval_path()) == str(bond.generation(initialize=True))
+      approval = bond.terminal_approval_path(self.identity)
+      remembered = setup.read(approval) == str(bond.generation(self.identity, initialize=True))
       if not remembered:
         self.token = secrets.token_hex(16)
         self.until = time.monotonic() + APPROVAL_SECONDS
         _path("answer").unlink(missing_ok=True)
-        setup.put(_path("request"), json.dumps({"token": self.token, "until": self.until, "boot": setup.read(setup.BOOT_ID)}))
+        setup.put(_path("request"), json.dumps({"token": self.token, "until": self.until, "boot": setup.read(setup.BOOT_ID),
+                                                "phone": getattr(self.identity, "id", "")}))
         self.state = WAITING
         return
     self._open_shell()
@@ -238,7 +254,7 @@ class Terminal:
         token, _, decision = setup.read(_path("answer")).partition(":")
         accepted = self.authorized() and token == self.token and time.monotonic() < self.until
         if accepted and decision == "always":
-          setup.put(bond.terminal_approval_path(), str(bond.generation(initialize=True)))
+          setup.put(bond.terminal_approval_path(self.identity), str(bond.generation(self.identity, initialize=True)))
       if accepted:
         self.close(DENIED)
         if decision in ("once", "always"):

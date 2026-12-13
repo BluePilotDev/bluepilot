@@ -135,9 +135,9 @@ def radio(action: str) -> int:
 
 
 def should_run(started, params, CP) -> bool:
-  from bluepilot.system.bluetooth.bond import BOND_FILE
+  from bluepilot.system.bluetooth import bond
 
-  return enabled() and available() and (not started or (live_preview_enabled() and BOND_FILE.is_file()))
+  return enabled() and available() and (not started or (live_preview_enabled() and bond.paired()))
 
 
 def fail(message: str) -> None:
@@ -171,11 +171,10 @@ def main() -> None:
   RADIO_RETRY seconds, while the process keeps running. The Companion service is started again too if it exits."""
   import time
 
-  from bluepilot.system.bluetooth import pairing
-  from bluepilot.system.bluetooth.bond import BOND_FILE
+  from bluepilot.system.bluetooth import bond, pairing
 
   def available_in_phase():
-    return pairing.parked() or (pairing.onroad() and BOND_FILE.is_file())
+    return pairing.parked() or (pairing.onroad() and bond.paired())
 
   if not available():
     return
