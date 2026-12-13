@@ -134,6 +134,7 @@ class RemoteSupportMici(NavScroller):
     self._record: dict = {}
     self._read_at = 0.0
     self._shown: tuple = ()
+    self._started = lambda: ui_state.started  # the frame cases give their own
     self._status = BigButton(tr("remote support"), "")
     self._start = BigButton(tr("start session"), tr("slide to confirm"))
     self._start.set_click_callback(self._confirm_start)
@@ -154,13 +155,13 @@ class RemoteSupportMici(NavScroller):
 
   @property
   def state(self) -> str:
-    return screen_state(ui_state.started, self._requested, self._record)
+    return screen_state(self._started(), self._requested, self._record)
 
   def _confirm_start(self) -> None:
     gui_app.push_widget(BigConfirmationDialog(tr("give full access"), gui_app.texture(LOCK_ICON, 64, 64), self._start_session))
 
   def _start_session(self) -> None:
-    if ui_state.started:
+    if self._started():
       return
     try:
       rs.record_path().unlink(missing_ok=True)
