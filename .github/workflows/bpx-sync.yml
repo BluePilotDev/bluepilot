@@ -1,6 +1,7 @@
 # BluePilot: the BPx sync job (spec: #225). Merges this repo's bp-sunnypilot mirror into full BluePilot's work branch,
 # with opendbc_repo at the ford-op/opendbc bp-full commit that has bp-sunnypilot's opendbc pin (merging that pin into
-# bp-full first when it isn't there). Both PRs merge with merge commits on green; a conflict, a red check or a sync PR
+# bp-full first when it isn't there), and panda at the BluePilotDev/bluepilot-panda bp-panda commit that has its panda pin
+# (an issue when bp-panda doesn't have it yet; a sync that moves panda is held for a maintainer). Both PRs merge with merge commits on green; a conflict, a red check or a sync PR
 # the review holds (#317) goes into one issue. The logic is in .github/bpx_sync.py. Full BluePilot only: this file doesn't exist in ford-op/bp-sunnypilot.
 #
 # Three jobs, so the review (a model reading upstream diffs) never shares a runner with the App's write token:
@@ -44,6 +45,7 @@ jobs:
       q: ${{ steps.prepare.outputs.q }}
       overlap: ${{ steps.prepare.outputs.overlap }}
       integration: ${{ steps.prepare.outputs.integration }}
+      panda_moved: ${{ steps.prepare.outputs.panda_moved }}
       review: ${{ steps.prepare.outputs.review || steps.bpfull.outputs.review }}
     steps:
     # GITHUB_TOKEN can't be used: pushes and PRs made with it don't start CI. One App token per org.
@@ -174,4 +176,5 @@ jobs:
         Q: ${{ needs.sync.outputs.q }}
         OVERLAP: ${{ needs.sync.outputs.overlap }}
         INTEGRATION: ${{ needs.sync.outputs.integration }}
+        PANDA_MOVED: ${{ needs.sync.outputs.panda_moved }}  # a sync that moves panda is held: every device reflashes
       run: python3 .github/bpx_sync.py merge

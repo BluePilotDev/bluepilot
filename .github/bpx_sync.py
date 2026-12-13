@@ -3,6 +3,8 @@
 
 T = this repo's bp-sunnypilot branch (the mirror public-sync publishes), P = the opendbc commit T pins,
 Q = the ford-op/opendbc bp-full commit with P that the target's opendbc_repo points at.
+U = the sunnypilot panda commit T pins, R = the BluePilotDev/bluepilot-panda bp-panda commit with U that the target's panda
+points at (only on a target whose .gitmodules takes panda from bluepilot-panda; elsewhere panda merges like any file).
 usage: bpx_sync.py bp-full | prepare | review-prompt <prompt file> | post <review file> | merge   (env: see bpx-sync.yml)"""
 import json
 import os
@@ -20,6 +22,9 @@ from bluepilot_hooks import listed_hooks
 
 REPO = os.environ.get("GITHUB_REPOSITORY", "BluePilotDev/bluepilot")
 ODBC = "ford-op/opendbc"
+PANDA, PANDA_BRANCH, PANDA_UPSTREAM = "BluePilotDev/bluepilot-panda", "bp-panda", "sunnypilot/panda"
+PANDA_URL = f"https://github.com/{PANDA}.git"
+PANDA_HOLD = "it moves the panda pin, so every device flashes new panda firmware"
 # required checks, mirrored from branch protection (the App can't read protection; keep in sync if a list changes)
 REQUIRED = ("build release", "static analysis", "unit tests", "process replay", "install smoke", "bluepilot-hooks")
 PR_METADATA_CHECK = "PR metadata"
@@ -53,6 +58,21 @@ def job_branch(target: str) -> str:
 def pick_q(odbc: Git, p: str, pin: str, bp_full: str) -> str:
   """The current pin when it already has P (a sync never moves bp-full work in that it doesn't need), else bp-full's tip."""
   return pin if odbc.is_ancestor(p, pin) else bp_full
+
+
+def pick_r(panda: Git, u: str, pin: str, bp_panda: str) -> str | None:
+  """Like pick_q: the current pin when it already has U, else bp-panda's tip when that has it. None when bp-panda doesn't
+  have U yet: sunnypilot's panda commit has to be merged into bp-panda first, by a person (a PR in bluepilot-panda)."""
+  if panda.is_ancestor(u, pin):
+    return pin
+  return bp_panda if panda.is_ancestor(u, bp_panda) else None
+
+
+def panda_managed(git: Git, commit: str) -> bool:
+  """The commit's .gitmodules takes panda from BluePilotDev/bluepilot-panda: only then does the job choose panda's pin."""
+  url = subprocess.run(["git", "config", "--blob", f"{commit}:.gitmodules", "--get", "submodule.panda.url"],
+                       cwd=git.cwd, capture_output=True, text=True).stdout.strip()
+  return url.removesuffix("/").removesuffix(".git").lower() == PANDA_URL.removesuffix(".git").lower()
 
 
 def merge_tree(git: Git, ours: str, theirs: str) -> tuple[str, list[str]]:
@@ -93,45 +113,53 @@ class Plan:
   action: str  # "nothing", "conflict" (nothing is pushed) or "ready" (commit is the job branch's head)
   base: str = ""  # the target or the job branch: what T is merged into
   commit: str = ""
-  conflicts: list[str] = field(default_factory=list)  # merging T: other than opendbc_repo
+  conflicts: list[str] = field(default_factory=list)  # merging T: other than opendbc_repo (and panda, when the job sets it)
   pin_conflicted: bool = False
+  panda_conflicted: bool = False
   against_target: bool = False  # the conflicts are between the open job branch and a target that moved since
 
 
-def plan(git: Git, target_name: str, target: str, t: str, q: str, branch: str | None) -> Plan:
-  """Merge T into the target (or into the job branch when one is open), with opendbc_repo at Q."""
-  if git.is_ancestor(t, target) and git("rev-parse", f"{target}:opendbc_repo") == q:
+def plan(git: Git, target_name: str, target: str, t: str, q: str, branch: str | None, r: str | None = None) -> Plan:
+  """Merge T into the target (or into the job branch when one is open), with opendbc_repo at Q, and panda at R when given
+  (None: panda merges like any other path)."""
+  if (git.is_ancestor(t, target) and git("rev-parse", f"{target}:opendbc_repo") == q
+      and (r is None or git("rev-parse", f"{target}:panda") == r)):
     return Plan("nothing")
   # an open sync PR's branch only ever moves forward (a later T is merged on top); one already in the target is done
   base = branch if branch and not git.is_ancestor(branch, target) else target
   tree, conflicts = merge_tree(git, base, t)
-  others = [c for c in conflicts if c != "opendbc_repo"]
+  resolved = ("opendbc_repo",) if r is None else ("opendbc_repo", "panda")
+  others = [c for c in conflicts if c not in resolved]
   if others:
     return Plan("conflict", base, conflicts=others)
   pin_conflicted = "opendbc_repo" in conflicts
+  panda_conflicted = r is not None and "panda" in conflicts
   with tempfile.TemporaryDirectory() as tmp:
     env = {**os.environ, "GIT_INDEX_FILE": os.path.join(tmp, "index")}
     git("read-tree", tree, env=env)
     git("update-index", "--cacheinfo", f"160000,{q},opendbc_repo", env=env)
+    if r is not None:
+      git("update-index", "--cacheinfo", f"160000,{r},panda", env=env)
     tree = git("write-tree", env=env)
   if tree == git("rev-parse", f"{base}^{{tree}}") and git.is_ancestor(t, base):
     commit = base
   else:
     parents = ["-p", base] + ([] if git.is_ancestor(t, base) else ["-p", t])
+    panda = "" if r is None else f" panda: {PANDA} {PANDA_BRANCH} {r[:8]}."
     commit = git(*BOT, "commit-tree", tree, *parents, "-m", f"Merge bp-sunnypilot {t[:8]} into {target_name}",
-                 "-m", f"opendbc_repo: ford-op/opendbc bp-full {q[:8]}. Built by the BPx sync job (#225).")
+                 "-m", f"opendbc_repo: ford-op/opendbc bp-full {q[:8]}.{panda} Built by the BPx sync job (#225).")
   if base != target:
     # GitHub refuses a PR that conflicts with its base and runs no CI on it: waiting would time out forever
     _, against = merge_tree(git, target, commit)
     if against:
       return Plan("conflict", base, conflicts=against, against_target=True)
-  return Plan("ready", base, commit=commit, pin_conflicted=pin_conflicted)
+  return Plan("ready", base, commit=commit, pin_conflicted=pin_conflicted, panda_conflicted=panda_conflicted)
 
 
 def overlap(git: Git, base: str, t: str, hooks_text: str) -> list[str]:
-  """Files on the hook list that bp-sunnypilot changed since the merge base (opendbc_repo is the job's to resolve)."""
+  """Files on the hook list that bp-sunnypilot changed since the merge base (opendbc_repo and panda are the job's to resolve)."""
   changed = git("diff", "--no-renames", "--name-only", base, t).splitlines()
-  return sorted(set(changed) & (listed_hooks(hooks_text) - {"opendbc_repo"}))
+  return sorted(set(changed) & (listed_hooks(hooks_text) - {"opendbc_repo", "panda"}))
 
 
 @dataclass
@@ -148,6 +176,9 @@ class Summary:
   lib_old: str  # the library at the old pin and at Q, as labels
   lib_new: str
   bp_full_pr: int | None  # the ford-op/opendbc PR step 1 merged in this run
+  panda_old: str = ""  # the target's panda pin and the sync's, when the job sets panda (else both "")
+  panda_new: str = ""
+  panda_conflicted: bool = False
 
 
 def files(paths: list[str]) -> str:
@@ -172,8 +203,9 @@ def fenced(lines: list[str]) -> list[str]:
 def pr_body(s: Summary) -> str:
   merged = f" (merged by ford-op/opendbc#{s.bp_full_pr})" if s.bp_full_pr else ""
   pins = f"bp-sunnypilot's pin {commit_link(ODBC, s.p)}{merged}; `opendbc_repo` → {commit_link(ODBC, s.q)}"
+  resolved = ([f"`opendbc_repo` (→ `{s.q[:8]}`)"] if s.pin_conflicted else []) + ([f"`panda` (→ `{s.panda_new[:8]}`)"] if s.panda_conflicted else [])
   rows = [f"| ✅ | opendbc | ford-op/opendbc `bp-full` contains {pins} |",
-          f"| ✅ | Conflicts | `opendbc_repo`, resolved by the job (→ `{s.q[:8]}`) |" if s.pin_conflicted else "| ✅ | Conflicts | none |"]
+          f"| ✅ | Conflicts | {', '.join(resolved)}, resolved by the job |" if resolved else "| ✅ | Conflicts | none |"]
   if s.overlap:
     rows.append(f"| ⚠️ | Overlap | {count(len(s.overlap))} on the hook list that bp-sunnypilot changed, listed below: the review comment looks at each |")
   else:
@@ -185,8 +217,12 @@ def pr_body(s: Summary) -> str:
   else:
     rows.append("| ✅ | Panda firmware | unchanged |")
   rows.append(f"| ✅ | Library | unchanged at {s.lib_old} |" if s.lib_old == s.lib_new else f"| ⚠️ | Library | moves {s.lib_old} → {s.lib_new} |")
+  if s.panda_old != s.panda_new:
+    rows.append(f"| ⚠️ | Panda pin | moves {commit_link(PANDA, s.panda_old)} → {commit_link(PANDA, s.panda_new)} on `{PANDA_BRANCH}`: "
+                + "every device flashes new panda firmware, so the job holds this PR for a maintainer |")
   more = [f"…and {s.total - len(s.commits)} more"] if s.total > len(s.commits) else []
-  pin_note = f"- `opendbc_repo`: both sides moved it; the job set it to ford-op/opendbc `bp-full` `{s.q[:8]}`"
+  notes = ([f"- `opendbc_repo`: both sides moved it; the job set it to ford-op/opendbc `bp-full` `{s.q[:8]}`"] if s.pin_conflicted else [])
+  notes += ([f"- `panda`: both sides moved it; the job set it to {PANDA} `{PANDA_BRANCH}` `{s.panda_new[:8]}`"] if s.panda_conflicted else [])
   return "\n".join([
     f"❌ **Merge commit only: never squash or rebase.** A squash or rebase leaves bp-sunnypilot's commits out of `{s.target}`.",
     "",
@@ -195,7 +231,8 @@ def pr_body(s: Summary) -> str:
     "",
     f"Automated sync of bp-sunnypilot {commit_link(REPO, s.t)} into `{s.target}`, {s.total} commits, with `opendbc_repo` resolved by the job.",
     "The job merges this with a merge commit once the required checks pass, unless the review holds it: with overlap files, "
-    + "a review that doesn't start with \"Good to merge\", or no review, adds the `sync-hold` label. A held PR waits until a "
+    + "a review that doesn't start with \"Good to merge\", or no review, adds the `sync-hold` label, and so does a move of the "
+    + "panda pin. A held PR waits until a "
     + "maintainer merges it by hand with a merge commit (closing it is the no), even when a later upstream commit's review is "
     + "good. The other rows inform, they don't block.",
     "",
@@ -207,7 +244,7 @@ def pr_body(s: Summary) -> str:
     *fenced(s.commits), *more,
     "",
     "### Conflicts",
-    pin_note if s.pin_conflicted else "None.",
+    *(notes or ["None."]),
     "",
     "### Files upstream changed that BluePilot also changes",
     *([f"- `{f}`" for f in s.overlap] or ["None."]),
@@ -219,7 +256,7 @@ def pr_body(s: Summary) -> str:
 
 
 def issue_body(*, step: int, target: str, t: str, p: str, q: str, reason: str, fix: str, start: str = "", link: str = "",
-               files: list[str] | tuple = ()) -> str:
+               files: list[str] | tuple = (), r: str = "") -> str:
   """The one "needs a maintainer" issue: what waits and why, and how to finish it by hand.
   fix: "merge" (redo the merge from start), "merge-target" (merge the moved target into the job branch), "push" (a fix)."""
   repo, branch = (ODBC, BP_FULL_BRANCH) if step == 1 else (REPO, job_branch(target))
@@ -235,6 +272,8 @@ def issue_body(*, step: int, target: str, t: str, p: str, q: str, reason: str, f
       commands.append(f"git merge --no-ff {p}")
     else:
       commands += [f"git merge --no-ff --no-commit {t}", f"git update-index --cacheinfo 160000,{q},opendbc_repo"]
+      if r:
+        commands.append(f"git update-index --cacheinfo 160000,{r},panda")
     commands += ["# resolve the files listed above and git add them, then:", "git commit"]
   # from the target, the new merge may replace a branch a closed sync PR left behind
   lease = "--force-with-lease " if step == 2 and fix == "merge" and start != branch else ""
@@ -255,6 +294,31 @@ def issue_body(*, step: int, target: str, t: str, p: str, q: str, reason: str, f
   ])
 
 
+def panda_issue_body(*, target: str, t: str, u: str, pin: str) -> str:
+  """The "needs a maintainer" issue when bp-sunnypilot moved panda to a sunnypilot commit bp-panda doesn't have yet."""
+  branch = f"sync/panda-{u[:8]}"
+  commands = [
+    f"git clone https://github.com/{PANDA}.git && cd {PANDA.split('/')[1]}",
+    f"git fetch https://github.com/{PANDA_UPSTREAM}.git {u}",
+    f"git checkout -b {branch} origin/{PANDA_BRANCH}",
+    f"git merge --no-ff {u}",
+    "# resolve any conflicts with BluePilot's panda changes and git add them, then git commit, and:",
+    f"git push origin {branch}",
+    f"gh pr create -R {PANDA} --base {PANDA_BRANCH} --head {branch}",
+  ]
+  return "\n".join([
+    f"The BPx sync job (#225) can't finish on its own. Step 2 ({target}) is waiting: bp-sunnypilot {commit_link(REPO, t)} moves "
+    + f"`panda` to {PANDA_UPSTREAM} {commit_link(PANDA_UPSTREAM, u)}, and `{PANDA_BRANCH}` doesn't contain it yet.", "",
+    f"- `{target}` pins {PANDA} {commit_link(PANDA, pin)}",
+    f"- Merge exactly {commit_link(PANDA_UPSTREAM, u)} (the commit bp-sunnypilot pins, not {PANDA_UPSTREAM}'s `master` tip) "
+    + f"into `{PANDA_BRANCH}` with a PR, and merge that PR once its checks pass:", "",
+    "```sh", *commands, "```",
+    f"The next sync run then pins the `{PANDA_BRANCH}` commit that has it. Run it again (Actions → bpx sync → Run workflow, target "
+    + f"`{target}`), or wait for the next bp-sunnypilot publish: it closes this issue when the sync goes through.",
+    "",
+  ])
+
+
 def hold_body(*, target: str, pr: str, t: str, integration: str, why: str, review: tuple[str, str] | None, overlap: list[str], held: bool) -> str:
   """The "needs a maintainer" issue for a held sync PR: why, where to look, and how to release or refuse it."""
   up = f"bp-sunnypilot {commit_link(REPO, t)} on `{target}` {commit_link(REPO, integration)}"
@@ -270,7 +334,7 @@ def hold_body(*, target: str, pr: str, t: str, integration: str, why: str, revie
     *([f"- #{pr} was already held on an earlier upstream commit: its earlier review comments still apply."] if held else []),
     "",
     "Files upstream changed that BluePilot also changes:",
-    *[f"- `{f}`" for f in overlap],
+    *([f"- `{f}`" for f in overlap] or ["None."]),
     "",
     "What to look at: the review's first line names the file and what to check, and its table has a row per file. "
     + "Without a review, compare upstream's change with BluePilot's change in each file above. The required checks still run on the PR.",
@@ -332,6 +396,22 @@ def opendbc() -> Git:
   odbc = Git(path)
   odbc("fetch", "-q", "--no-tags", "origin", "+refs/heads/bp-full:refs/remotes/origin/bp-full")
   return odbc
+
+
+def panda_repo() -> Git:
+  """BluePilotDev/bluepilot-panda's history without file contents, with bp-panda fetched."""
+  path = Path(os.environ.get("RUNNER_TEMP", tempfile.gettempdir())) / "bpx-panda"
+  if not path.exists():
+    subprocess.run(["git", "clone", "-q", "--filter=blob:none", "--no-checkout", PANDA_URL, str(path)], check=True)
+  panda = Git(path)
+  panda("fetch", "-q", "--no-tags", "origin", f"+refs/heads/{PANDA_BRANCH}:refs/remotes/origin/{PANDA_BRANCH}")
+  return panda
+
+
+def ensure_panda(panda: Git, sha: str) -> None:
+  """A commit bp-panda doesn't have yet is only in sunnypilot's panda."""
+  if not panda.ok("cat-file", "-e", f"{sha}^{{commit}}") and not panda.ok("fetch", "-q", "--no-tags", "origin", sha):
+    panda("fetch", "-q", "--no-tags", f"https://github.com/{PANDA_UPSTREAM}.git", sha)
 
 
 def remote_branch(git: Git, branch: str) -> str | None:
@@ -460,11 +540,12 @@ def verdict(text: str) -> str:
   return next((v for v in (GOOD, LOOK, STOP) if first_line(text).startswith(v)), "")
 
 
-def hold_reason(overlap: bool, review: str | None, held: bool) -> str:
+def hold_reason(overlap: bool, review: str | None, held: bool, panda_moved: bool = False) -> str:
   """Why the sync PR waits for a person, or "" to merge on green. review: this upstream commit's review, None when none was
-  posted; held: the PR already has the hold label. The review can only add a hold, and a hold stays until a hand merge."""
-  reason = ""
-  if overlap:
+  posted; held: the PR already has the hold label; panda_moved: the sync moves the panda pin (every device reflashes).
+  The review can only add a hold, and a hold stays until a hand merge."""
+  reason = PANDA_HOLD if panda_moved else ""
+  if overlap and not reason:
     reason = ("the review of the overlap files is missing" if review is None else
               {GOOD: "", LOOK: "the review says it needs a look", STOP: "the review says do not merge"}.get(
                 verdict(review), "the review's first line isn't one of its three verdicts"))
@@ -567,16 +648,26 @@ def prepare(target: str) -> int:
   for sha in (p, pin):
     ensure(odbc, sha)
   q = pick_q(odbc, p, pin, odbc("rev-parse", "origin/bp-full"))
+  r = panda_pin = None
+  if panda_managed(bp, target_sha):
+    u, panda_pin = bp("rev-parse", f"{t}:panda"), bp("rev-parse", f"{target_sha}:panda")
+    pd = panda_repo()
+    for sha in (u, panda_pin):
+      ensure_panda(pd, sha)
+    r = pick_r(pd, u, panda_pin, pd("rev-parse", f"origin/{PANDA_BRANCH}"))
+    if r is None:
+      return stuck(token, target, panda_issue_body(target=target, t=t, u=u, pin=panda_pin),
+                   f"bp-sunnypilot moved panda to {u[:8]}, which {PANDA_BRANCH} doesn't have yet")[1]
   # a branch a closed sync PR left behind was refused: start again from the target (the push below replaces it)
   built_on = None if branch_sha and not pr and refused(token, REPO, branch, target, branch_sha) else branch_sha
-  pl = plan(bp, target, target_sha, t, q, built_on)
+  pl = plan(bp, target, target_sha, t, q, built_on, r)
   if pl.action == "nothing":
     print(f"{target} already contains bp-sunnypilot {t[:8]} and pins {q[:8]}")
     close_issue(token, target, f"Nothing left to do: `{target}` contains bp-sunnypilot `{t[:8]}` and pins `bp-full` `{q[:8]}`.")
     return 0
   if pl.action == "conflict":
     def issue(**kw: Any) -> str:
-      return issue_body(step=2, target=target, t=t, p=p, q=q, files=pl.conflicts, link=f"Open sync PR: #{pr}" if pr else "", **kw)
+      return issue_body(step=2, target=target, t=t, p=p, q=q, files=pl.conflicts, link=f"Open sync PR: #{pr}" if pr else "", r=r or "", **kw)
     if pl.against_target:
       body = issue(fix="merge-target",
                         reason=f"the open sync PR's branch `{branch}` conflicts with `{target}`, which moved since, in {count(len(pl.conflicts))}.")
@@ -587,7 +678,7 @@ def prepare(target: str) -> int:
                         reason=f"merging bp-sunnypilot into `{start}` conflicts in {count(len(pl.conflicts))}.")
       review = {"base": bp("merge-base", pl.base, t), "up": t, "integration": pl.base}
     num, rc = stuck(token, target, body, f"the sync into {target} conflicts")
-    want_review(token, num, repo=REPO, q=q, files=pl.conflicts, conflicts=pl.conflicts, **review)
+    want_review(token, num, repo=REPO, q=q, r=r or "", files=pl.conflicts, conflicts=pl.conflicts, **review)
     return rc
   if pl.commit != branch_sha:
     # may replace a refused branch; the lease refuses if anyone pushed to it since it was read
@@ -603,12 +694,14 @@ def prepare(target: str) -> int:
     overlap=overlap(bp, base, t, bp("show", f"{pl.commit}:.github/bluepilot-hooks.txt")),
     firmware=[f for f in odbc("diff", "--name-only", pin, q, "--", "opendbc/safety").splitlines() if "/tests/" not in f],
     lib_old=library_label(odbc, pin, tags), lib_new=library_label(odbc, q, tags),
-    bp_full_pr=int(os.environ["BP_FULL_PR"]) if os.environ.get("BP_FULL_PR") else None)
+    bp_full_pr=int(os.environ["BP_FULL_PR"]) if os.environ.get("BP_FULL_PR") else None,
+    panda_old=panda_pin or "", panda_new=r or "", panda_conflicted=pl.panda_conflicted)
   pr = upsert_pr(token, REPO, branch, target, f"sync: bp-sunnypilot {t[:8]} into {target}", pr_body(summary))
   print(f"#{pr} at {pl.commit}")
-  output(pr=pr, head=pl.commit, t=t, p=p, q=q, overlap=json.dumps(summary.overlap), integration=target_sha)
+  output(pr=pr, head=pl.commit, t=t, p=p, q=q, overlap=json.dumps(summary.overlap), integration=target_sha,
+         panda_moved="yes" if r is not None and r != panda_pin else "")
   if summary.overlap:
-    want_review(token, pr, repo=REPO, base=base, up=t, integration=target_sha, q=q, files=summary.overlap, conflicts=[])
+    want_review(token, pr, repo=REPO, base=base, up=t, integration=target_sha, q=q, r=r or "", files=summary.overlap, conflicts=[])
   return 0
 
 
@@ -620,6 +713,8 @@ def review_prompt(path: str) -> str:
     lines.append("- Step 1, in ford-op/opendbc: UPSTREAM is the bp-opendbc commit bp-sunnypilot pins, INTEGRATION is `bp-full`.")
   else:
     lines.append(f"- `opendbc_repo`: resolved by the job to ford-op/opendbc `bp-full` {r['q']}")
+    if r.get("r"):
+      lines.append(f"- `panda`: resolved by the job to {PANDA} `{PANDA_BRANCH}` {r['r']}")
   lines += [f"- Files that conflict: {', '.join(r['conflicts']) or 'none'}", "- Files to review:", *[f"  - {f}" for f in r["files"]], ""]
   return "\n".join(lines)
 
@@ -651,7 +746,7 @@ def merge(target: str) -> int:
           f"#{pr} isn't the job's open PR from {branch} into {target}: {view}")
   overlap = json.loads(os.environ["OVERLAP"])  # no default: without it the job can't tell whether a review was needed
   review = review_comment(token, pr, t, integration)
-  why = hold_reason(bool(overlap), review and review[0], held)
+  why = hold_reason(bool(overlap), review and review[0], held, os.environ.get("PANDA_MOVED") == "yes")
   if why:
     num, rc = stuck(token, target, hold_body(target=target, pr=pr, t=t, integration=integration, why=why, review=review,
                                              overlap=overlap, held=held),
