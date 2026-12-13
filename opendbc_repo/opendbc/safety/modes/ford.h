@@ -17,10 +17,13 @@
 #define FORD_LateralMotionControl  0x3D3U   // TX by OP, Lateral Control message
 #define FORD_LateralMotionControl2 0x3D6U   // TX by OP, alternate Lateral Control message
 #define FORD_IPMA_Data             0x3D8U   // TX by OP, IPMA and LKAS user interface
+#define FORD_Personality_Data_FD1  0x3E0U   // TX by OP on bus 2, menu request: adaptive cruise off to cancel, then back on
 
 // CAN bus numbers.
 #define FORD_MAIN_BUS 0U
 #define FORD_CAM_BUS  2U
+
+static bool ford_acc_off_sent = false;  // TRON camera ACC cancel (0x3E0 0x81F=0) sent; restore allowed once cruise drops
 
 static uint8_t ford_get_counter(const CANPacket_t *msg) {
   uint8_t cnt = 0;
@@ -157,6 +160,9 @@ static void ford_rx_hook(const CANPacket_t *msg) {
     // Signal: CcStat_D_Actl
     unsigned int cruise_state = msg->data[1] & 0x07U;
     bool cruise_engaged = (cruise_state == 4U) || (cruise_state == 5U);
+    if (cruise_engaged && !cruise_engaged_prev) {  // new engagement edge: clear any prior 0x3E0 restore permission
+      ford_acc_off_sent = false;
+    }
     pcm_cruise_check(cruise_engaged);
     acc_main_on = (cruise_state == 3U) || cruise_engaged;
   }
@@ -164,6 +170,21 @@ static void ford_rx_hook(const CANPacket_t *msg) {
   if (msg_matches(msg, FORD_Steering_Data_FD1, FORD_MAIN_BUS)) {
     mads_button_press = GET_BIT(msg, 40U) ? MADS_BUTTON_PRESSED : MADS_BUTTON_NOT_PRESSED;
   }
+}
+
+// TRON camera-side ACC cancel: allow Personality_Data_FD1 (0x3E0, bus 2) feature 0x81F off (0) only while cruise is
+// engaged, then restore (1=Adaptive, 2=IACC) only after off was sent and cruise dropped, until next engagement.
+// Bytes 0-3 big-endian 0x081F0000/01/02 read little-endian as 0x00001F08/0x01001F08/0x02001F08; byte 4 op=2, bytes 5-7 zero
+static bool ford_acc_mode_tx(const CANPacket_t *msg) {
+  const uint32_t req = GET_BYTES_LE(msg, 0, 4);  // feature ID (bytes 0-1) and config value (bytes 2-3)
+  const bool header_ok = ((msg->data[4] & 0x1FU) == 0x08U) && (GET_BYTES_LE(msg, 5, 3) == 0U);  // op=2 (set), unused bits/bytes zero
+  const bool acc_off = header_ok && (req == 0x00001F08U) && cruise_engaged_prev;  // cancel allowed only while cruise engaged
+  const bool acc_on = header_ok && ((req == 0x01001F08U) || (req == 0x02001F08U)) &&
+                      ford_acc_off_sent && !cruise_engaged_prev;  // restore allowed only after off and cruise dropped
+  if (acc_off) {  // remember that openpilot turned 0x81F off so restore is permitted once PCM drops cruise
+    ford_acc_off_sent = true;
+  }
+  return acc_off || acc_on;
 }
 
 static bool ford_tx_hook(const CANPacket_t *msg) {
@@ -215,6 +236,11 @@ static bool ford_tx_hook(const CANPacket_t *msg) {
     if (violation) {
       tx = false;
     }
+  }
+
+  // TRON camera-side ACC cancel/restore on Personality_Data_FD1 (0x3E0, bus 2)
+  if (msg->addr == FORD_Personality_Data_FD1) {
+    tx = ford_acc_mode_tx(msg);
   }
 
   // Safety check for Steering_Data_FD1 button signals
@@ -350,12 +376,14 @@ static safety_config ford_init(uint16_t param) {
     {.msg = {{FORD_SteeringPinion_Data, 0, 8, 100U, .max_counter = 15U, .ignore_checksum = true}, { 0 }, { 0 }}},
   };
 
-  // TRON test branch: the lane messages are 16 bytes too, ACCDATA_3 and IPMA_Data stay the camera's
+  // TRON test branch: the lane messages are 16 bytes too, ACCDATA_3 and IPMA_Data stay the camera's;
+  // Personality_Data_FD1 on bus 2 cancels ACC via the camera when 0x083 sits on HS2
   static const CanMsg FORD_TRON_TX_MSGS[] = {
     {FORD_Steering_Data_FD1, 0, 8, .check_relay = false},
     {FORD_Steering_Data_FD1, 2, 8, .check_relay = false},
     {FORD_Lane_Assist_Data1, 0, 16, .check_relay = true},
     {FORD_LateralMotionControl2, 0, 16, .check_relay = true},
+    {FORD_Personality_Data_FD1, 2, 8, .check_relay = false},
   };
 
   #define FORD_COMMON_TX_MSGS \
@@ -395,6 +423,7 @@ static safety_config ford_init(uint16_t param) {
   const bool ford_canfd = GET_FLAG(param, FORD_PARAM_CANFD);
   const uint16_t FORD_PARAM_TRON = 4;  // TRON test branch
   const bool ford_tron = ford_canfd && GET_FLAG(param, FORD_PARAM_TRON);
+  ford_acc_off_sent = false;  // clear any prior 0x3E0 restore permission on mode init
 
   safety_config ret;
   if (ford_canfd) {

@@ -68,11 +68,12 @@ class TestIcbmExt(unittest.TestCase):
 
 class TestFordIcbmAvailable(unittest.TestCase):
   def test_every_ford_is_icbm_available(self):
+    from opendbc.car.ford.values import FordFlags
     for car in CAR:
       with self.subTest(car=car):
         CP = CarInterface.get_params(car, gen_empty_fingerprint(), [], False, False, False)
         CP_SP = CarInterface.get_params_sp(CP, car, gen_empty_fingerprint(), [], False, False, False)
-        self.assertTrue(CP_SP.intelligentCruiseButtonManagementAvailable)
+        self.assertEqual(CP_SP.intelligentCruiseButtonManagementAvailable, not (CP.flags & FordFlags.TRON))
 
   def test_one_get_params_sp(self):
     # a clean upstream merge that adds its own Ford _get_params_sp would silently replace one of the two

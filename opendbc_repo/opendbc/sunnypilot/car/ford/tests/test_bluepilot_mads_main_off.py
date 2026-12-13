@@ -4,8 +4,8 @@ from types import SimpleNamespace as NS
 
 from opendbc.can import CANPacker, CANParser
 from opendbc.car import structs
-from opendbc.car.ford.values import FordFlags
-from opendbc.sunnypilot.car.ford.bluepilot.mads_main_off import MadsMainOffExt, REFUSED_FRAMES, WINDOW_FRAMES
+from opendbc.car.ford.values import CAR, FordFlags
+from opendbc.sunnypilot.car.ford.bluepilot.mads_main_off import HS2_SCCM_CARS, MadsMainOffExt, REFUSED_FRAMES, WINDOW_FRAMES
 
 ButtonType = structs.CarState.ButtonEvent.Type
 DBC = "ford_lincoln_base_pt"
@@ -27,21 +27,22 @@ def decode(msg):
 
 class Truck:
   """The frames the car state reads, and one step of car state then controller, as card runs them."""
-  def __init__(self, tron=True):
-    self.ext = MadsMainOffExt(NS(flags=FordFlags.TRON if tron else 0))
+  def __init__(self, tron=True, car_fingerprint=None, acc_adaptive=True):
+    self.ext = MadsMainOffExt(NS(flags=FordFlags.TRON if tron else 0, carFingerprint=car_fingerprint))
     self.packer = CANPacker(DBC)
     self.frame = 0
     self.main = 0
     self.cc_stat = 3
     self.mads = True
     self.op_enabled = False
+    self.acc_adaptive = acc_adaptive
     self.stock = stock_buttons()
 
   def step(self):
     cp = NS(vl={"Steering_Data_FD1": {"CcButtnOnOffPress": self.main}, "EngBrakeData": {"CcStat_D_Actl": self.cc_stat}})
     ret = structs.CarState()
     ret.cruiseState.enabled = self.cc_stat in (4, 5)
-    self.ext.update_carstate(ret, cp)
+    self.ext.update_carstate(ret, cp, self.acc_adaptive)
     CS = NS(buttons_stock_values={**self.stock, "CcButtnOnOffPress": self.main})
     sends = self.ext.update_controller(NS(enabled=self.op_enabled), NS(mads=NS(enabled=self.mads)), CS,
                                        self.packer, CAN, self.frame)
@@ -132,6 +133,41 @@ class TestMadsMainOff(unittest.TestCase):
     t.cc_stat = 5
     sends = [s for _, _, s in t.run(20) if s]
     self.assertEqual(decode(sends[0][0])["TurnLghtSwtch_D_Stat"], 1)
+
+  def test_hs2_sccm_uses_camera_cancel_and_lkas_event(self):
+    # HS2-SCCM TRON cars (Maverick, Bronco Sport, Mach-E, Mustang): never emit dead 0x083 CcButtnOffPress;
+    # ask CarController.tron_acc_cancel to drop PCM back to standby (3) via 0x3E0, then emit synthetic lkas to end MADS
+    for car in HS2_SCCM_CARS:
+      with self.subTest(car=car):
+        t = Truck(car_fingerprint=car)
+        t.run(5)
+        t.main = 1
+        out = t.run(5)
+        t.cc_stat = 5
+        out += t.run(5)
+        self.assertFalse(t.ext.cancel_acc)
+        self.assertFalse(any(s for _, _, s in out))
+        t.main = 0
+        after = t.run(5)
+        self.assertTrue(t.ext.cancel_acc)
+        self.assertTrue(all(not r.cruiseState.enabled for r, _, _ in out + after))
+        self.assertFalse(any(s for _, _, s in after))
+        t.cc_stat = 3
+        ret, events, sends = t.step()
+        self.assertFalse(t.ext.cancel_acc)
+        self.assertEqual([(e.type, e.pressed) for e in events], [(ButtonType.lkas, True), (ButtonType.lkas, False)])
+        self.assertFalse(sends)
+
+    # Normal Cruise on HS2-SCCM cannot cancel via 0x3E0: disarms immediately instead of hiding live cruise for 1 s
+    t = Truck(car_fingerprint=CAR.FORD_MAVERICK_MK1_5, acc_adaptive=False)
+    t.run(5)
+    t.press_main(5)
+    t.cc_stat = 5
+    ret, events, sends = t.step()
+    self.assertTrue(ret.cruiseState.enabled)
+    self.assertFalse(t.ext.cancel_acc)
+    self.assertFalse(events)
+    self.assertFalse(sends)
 
 
 if __name__ == "__main__":

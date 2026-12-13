@@ -14,6 +14,10 @@ from opendbc.sunnypilot.car.ford.bluepilot.hud_ext import HudExt  # BluePilot (b
 LongCtrlState = structs.CarControl.Actuators.LongControlState
 VisualAlert = structs.CarControl.HUDControl.VisualAlert
 
+# TRON ACC cancel via Personality_Data_FD1 (0x3E0, feature 0x81F): restore window once PCM cruise drops
+ACC_RESTORE_MIN_FRAMES = round(0.20 / DT_CTRL)  # 0.20 s minimum so 0x18A's ~43 ms lag cannot cut restore short
+ACC_RESTORE_MAX_FRAMES = round(1.00 / DT_CTRL)  # 1.00 s cap on restore retries if camera does not ack
+
 def anti_overshoot(apply_curvature, apply_curvature_last, v_ego):
   diff = 0.1
   tau = 5  # 5s smooths over the overshoot
@@ -57,6 +61,10 @@ class CarController(CarControllerBase):
     self.steer_alert_last = False
     self.lead_distance_bars_last = None
     self.distance_bar_frame = 0
+    self.acc_restore_mode: int | None = None  # saved 0x81F value (1=Adaptive, 2=IACC) to restore after 0x3E0 cancel
+    self.acc_cancel_frames = 0   # 100 Hz frames elapsed during current 0x3E0 cancel
+    self.acc_restore_frames = 0  # 100 Hz frames elapsed during current 0x3E0 restore
+    self.acc_stale_frames = 0    # 100 Hz frames PCM stayed engaged after a transient cancel stopped
 
   def update(self, CC, CC_SP, CS, now_nanos):
     can_sends = []
@@ -80,6 +88,8 @@ class CarController(CarControllerBase):
     # the stock system checks for steering pressed, and eventually disengages cruise control
     elif CS.acc_tja_status_stock_values["Tja_D_Stat"] != 0 and (self.frame % CarControllerParams.ACC_UI_STEP) == 0:
       can_sends.append(fordcan.create_button_msg(self.packer, self.CAN.camera, CS.buttons_stock_values, tja_toggle=True))
+    if self.CP.flags & FordFlags.TRON:  # bus-2 0x3E0 cancel/restore via camera (needed when 0x083 sits on HS2)
+      can_sends.extend(self.tron_acc_cancel(CC, CS))
     can_sends.extend(self.bp_icbm.update(CC_SP, CS, self.packer, self.CAN, self.frame))  # BluePilot (bp-full): ICBM set-speed presses
     can_sends.extend(CS.bp_mads_main_off.update_controller(CC, CC_SP, CS, self.packer, self.CAN, self.frame))  # BluePilot (bp-full): TRON main ends MADS
 
@@ -181,3 +191,42 @@ class CarController(CarControllerBase):
 
     self.frame += 1
     return new_actuators, can_sends
+
+  # ---- plain-English guide ----
+  # Cancel Ford ACC via the camera (IPMA) on bus 2 using Personality_Data_FD1 (0x3E0, feature 0x81F), then restore
+  # the driver's Adaptive (1) or Intelligent ACC (2) mode once PCM drops out of cruise. Needed on TRON cars where
+  # SCCM sits on HS2 so 0x083 cancel frames on FD-CAN3 never reach PCM.
+  # ---------------------------------
+  def tron_acc_cancel(self, CC, CS):
+    can_sends = []
+    # openpilot cancel or MadsMainOffExt on HS2-SCCM cars asks to drop PCM ACC via camera 0x3E0
+    canceling = CC.cruiseControl.cancel or CS.bp_mads_main_off.cancel_acc
+    pcm_engaged = getattr(CS, "pcm_cruise_enabled", CS.out.cruiseState.enabled)  # raw PCM cruise state (0x165)
+    acc_adaptive = getattr(CS, "acc_adaptive", False)  # camera adaptive cruise enabled (0x18A)
+    if canceling and pcm_engaged and (acc_adaptive or self.acc_restore_mode is not None):
+      if self.acc_restore_mode is None:  # first frame of cancel: save whether driver had IACC (2) or Adaptive (1)
+        self.acc_restore_mode = 2 if getattr(CS, "iacc_on", False) else 1
+        self.acc_cancel_frames = 0
+      elif self.acc_restore_frames > 0:  # re-entering cancel mid-restore: send 0x81F=0 immediately
+        self.acc_cancel_frames = 0
+      if (self.acc_cancel_frames % CarControllerParams.BUTTONS_STEP) == 0:  # send 0x3E0 0x81F=0 at 20 Hz to camera
+        can_sends.append(fordcan.create_acc_mode_msg(self.packer, self.CAN, 0, getattr(CS, "pers_index", 0)))
+      self.acc_cancel_frames += 1
+      self.acc_restore_frames = 0
+      self.acc_stale_frames = 0
+    elif not pcm_engaged and self.acc_restore_mode is not None:  # PCM cruise dropped: restore saved 0x81F mode
+      if (self.acc_restore_frames % CarControllerParams.BUTTONS_STEP) == 0:  # send saved 0x81F=1/2 at 20 Hz to camera
+        can_sends.append(fordcan.create_acc_mode_msg(self.packer, self.CAN, self.acc_restore_mode, getattr(CS, "pers_index", 0)))
+      self.acc_restore_frames += 1
+      if (self.acc_restore_frames >= ACC_RESTORE_MIN_FRAMES and acc_adaptive) or self.acc_restore_frames >= ACC_RESTORE_MAX_FRAMES:
+        # camera confirmed adaptive mode after minimum hold (or retry cap reached): finish restore
+        self.acc_restore_mode = None
+        self.acc_restore_frames = 0
+    elif pcm_engaged and not canceling and self.acc_restore_mode is not None:
+      # driver re-engaged mid-restore, or a transient cancel never dropped PCM within 1.0 s: clear stale latch
+      self.acc_stale_frames += 1
+      if self.acc_restore_frames > 0 or self.acc_stale_frames >= ACC_RESTORE_MAX_FRAMES:
+        self.acc_restore_mode = None
+        self.acc_restore_frames = 0
+        self.acc_stale_frames = 0
+    return can_sends

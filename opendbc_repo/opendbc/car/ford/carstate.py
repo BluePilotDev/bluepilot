@@ -30,6 +30,11 @@ class CarState(CarStateBase, MadsCarState, CarStateExt):
 
     self.distance_button = 0
     self.lc_button = 0
+    # TRON camera-side ACC cancel state
+    self.acc_adaptive = False        # camera adaptive cruise enabled (AccMemEnbl_B_RqDrv == 1 in ACCDATA_3, 0x18A)
+    self.iacc_on = False             # Intelligent ACC active (IaccLamp_D_Rq == 1 in ACCDATA_3, 0x18A)
+    self.pers_index = 0              # active driver profile index from Personality_Data_FD1 (0x3E0, default 0)
+    self.pcm_cruise_enabled = False  # raw PCM cruise state (CcStat_D_Actl in 4/5) before MadsMainOffExt hides it
 
   def update(self, can_parsers) -> tuple[structs.CarState, structs.CarStateSP]:
     cp = can_parsers[Bus.pt]
@@ -75,13 +80,20 @@ class CarState(CarStateBase, MadsCarState, CarStateExt):
     is_metric = cp.vl["INSTRUMENT_PANEL"]["METRIC_UNITS"] == 1 if not self.CP.flags & FordFlags.CANFD else self.bp.canfd_is_metric(cp_cam)  # BluePilot
     ret.cruiseState.speed = cp.vl["EngBrakeData"]["Veh_V_DsplyCcSet"] * (CV.KPH_TO_MS if is_metric else CV.MPH_TO_MS)
     ret.cruiseState.enabled = cp.vl["EngBrakeData"]["CcStat_D_Actl"] in (4, 5)
+    self.pcm_cruise_enabled = ret.cruiseState.enabled  # raw PCM cruise engaged (0x165) before MadsMainOffExt hides it
     ret.cruiseState.available = cp.vl["EngBrakeData"]["CcStat_D_Actl"] in (3, 4, 5)
     ret.cruiseState.nonAdaptive = cp.vl["Cluster_Info1_FD1"]["AccEnbl_B_RqDrv"] == 0
+    if self.CP.flags & FordFlags.TRON:  # read camera adaptive/IACC state and profile index on all TRON platforms:
+      self.acc_adaptive = cp_cam.vl["ACCDATA_3"]["AccMemEnbl_B_RqDrv"] == 1  # adaptive cruise enabled in camera (0x18A)
+      self.iacc_on = cp_cam.vl["ACCDATA_3"]["IaccLamp_D_Rq"] == 1  # Intelligent ACC active in camera (0x18A)
+      self.pers_index = int(cp.vl["Personality_Data_FD1"]["MsgCntrPersIndex_D_Rq"])  # active profile index (0x3E0, default 0)
+      if cp_cam.ts_nanos["ACCDATA_3"]["AccMemEnbl_B_RqDrv"] != 0:  # once 0x18A arrived, treat Normal Cruise as non-adaptive:
+        ret.cruiseState.nonAdaptive = ret.cruiseState.nonAdaptive or not self.acc_adaptive
     ret.cruiseState.standstill = cp.vl["EngBrakeData"]["AccStopMde_D_Rq"] == 3
     ret.accFaulted = cp.vl["EngBrakeData"]["CcStat_D_Actl"] in (1, 2)
     if not self.CP.openpilotLongitudinalControl:
       ret.accFaulted = ret.accFaulted or cp_cam.vl["ACCDATA"]["CmbbDeny_B_Actl"] == 1
-    self.bp_mads_main_off.update_carstate(ret, cp)  # BluePilot (bp-full): TRON main in MADS hides the truck's engage
+    self.bp_mads_main_off.update_carstate(ret, cp, self.acc_adaptive)  # BluePilot (bp-full): TRON main in MADS hides the truck's engage
 
     # gear
     if self.CP.transmissionType == TransmissionType.automatic:
@@ -145,6 +157,8 @@ class CarState(CarStateBase, MadsCarState, CarStateExt):
     pt_messages, cam_messages = can_messages(CP)  # BluePilot (bp-full): its optional messages, before anything reads them
     if CP.flags & FordFlags.ALT_STEER_ANGLE:  # BluePilot (bp-full): Edge MK2
       pt_messages += CarStateExt.alt_steer_angle_messages()
+    if CP.flags & FordFlags.TRON:  # TRON: 0x3E0 profile index (optional, 1 Hz on some trucks) for camera ACC cancel
+      pt_messages.append(("Personality_Data_FD1", float('nan')))
     return {
       Bus.pt: CANParser(DBC[CP.carFingerprint][Bus.pt], pt_messages, CanBus(CP).main),
       Bus.cam: CANParser(DBC[CP.carFingerprint][Bus.pt], cam_messages, CanBus(CP).camera),
