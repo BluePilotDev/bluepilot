@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 from openpilot.cereal import messaging
 from bluepilot.system.bluetooth import camera, onroad_frame
-from bluepilot.system.bluetooth.onroad_frame import Trip, build_frame, message
+from bluepilot.system.bluetooth.onroad_frame import Held, Trip, build_frame, message, read_settings
 
 XS = [0., 10.5, 20.12345]
 
@@ -81,7 +81,8 @@ class TestOnroadFrame(unittest.TestCase):
   def test_frame_carries_the_model_and_car_as_the_phone_reads_them(self):
     frame = build_frame(drive())
     self.assertEqual(set(frame), {"frameId", "path", "pathAccel", "lanes", "edges", "leads", "car", "assist", "driver", "hybrid",
-                                  "speedLimitMps", "alert", "laneChange", "roadName"})
+                                  "speedLimitMps", "alert", "laneChange", "roadName", "laneChangeState", "speedLimit",
+                                  "smartCruise", "e2eAlert", "standstill", "reverse", "parkAid", "dev", "settings"})
     self.assertEqual(frame["frameId"], 1234)
     self.assertEqual(frame["path"]["x"], [0., 10.5, 20.123])
     # Lines stay camera-relative (z down from the camera); the phone lowers them by the calibration height.
@@ -105,6 +106,11 @@ class TestOnroadFrame(unittest.TestCase):
     only = build_frame({k: msgs[k] for k in ("modelV2", "carState", "selfdriveState")})
     self.assertEqual((only["leads"], only["driver"], only["hybrid"], only["speedLimitMps"], only["roadName"]), ([], None, None, None, None))
     self.assertEqual((only["assist"]["experimental"], only["assist"]["lateralMode"], only["car"]["steeringTorque"]), (False, None, 0.))
+    self.assertEqual((only["speedLimit"], only["smartCruise"], only["parkAid"], only["e2eAlert"], only["laneChangeState"]),
+                     (None, None, None, None, None))
+    self.assertEqual(only["dev"], {"latActive": None, "steeringPressed": False, "lateralControl": None, "steerDesiredDeg": None,
+                                   "desiredLatAccelMps2": None, "steeringTorqueEps": 0.})
+    self.assertEqual(only["settings"], onroad_frame.DEFAULT_SETTINGS)
 
   def test_alerts_and_status(self):
     msgs = drive()
@@ -141,6 +147,121 @@ class TestOnroadFrame(unittest.TestCase):
     self.assertEqual(build_frame(changing)["laneChange"], "right")
     output = with_change(msgs, "carOutput", lambda c: setattr(c.actuatorsOutput, "torque", -3.))
     self.assertEqual(build_frame(output)["car"]["steeringTorque"], 1.)
+
+  def test_speed_limit_sign_mirrors_the_comma(self):
+    def sign(change=lambda r: None, map_change=lambda m: None):
+      msgs = with_change(drive(), "longitudinalPlanSP", lambda p: change(p.speedLimit))
+      return build_frame(with_change(msgs, "liveMapDataSP", map_change))["speedLimit"]
+
+    def limit(r):
+      r.resolver.speedLimit, r.resolver.speedLimitLast, r.resolver.speedLimitFinalLast = 20.1168, 20.1168, 22.352
+      r.resolver.speedLimitOffset, r.resolver.source, r.assist.state = 2.2352, "map", "preActive"
+    ahead = lambda m: (setattr(m, "speedLimitAheadValid", True), setattr(m, "speedLimitAhead", 29.0576),  # noqa: E731
+                       setattr(m, "speedLimitAheadDistance", 412.37))
+    self.assertEqual(sign(limit, ahead), {"valueMps": 20.117, "valid": True, "offsetMps": 2.235, "finalMps": 22.352, "source": "map",
+                                          "assist": "preActive", "ahead": {"valueMps": 29.058, "distanceM": 412.4}})
+    # The comma keeps showing the last limit, grayed, once it isn't current; with neither there is no value.
+    stale = sign(lambda r: (limit(r), setattr(r.resolver, "speedLimitValid", False), setattr(r.resolver, "speedLimitLastValid", True)))
+    self.assertEqual((stale["valueMps"], stale["valid"]), (20.117, False))
+    none = sign(lambda r: (limit(r), setattr(r.resolver, "speedLimitValid", False)))
+    self.assertEqual((none["valueMps"], none["finalMps"]), (None, None))
+    # The ahead card: a map limit only, and only when it differs from the current one.
+    self.assertIsNone(sign(lambda r: (limit(r), setattr(r.resolver, "source", "car")), ahead)["ahead"])
+    self.assertIsNone(sign(limit, lambda m: (ahead(m), setattr(m, "speedLimitAhead", 20.1168)))["ahead"])
+    self.assertIsNone(sign(limit)["ahead"])
+    self.assertIsNone(build_frame({k: v for k, v in drive().items() if k != "liveMapDataSP"})["speedLimit"]["ahead"])
+
+  def test_smart_cruise_badges_and_lane_change_state(self):
+    def scc(change):
+      return build_frame(with_change(drive(), "longitudinalPlanSP", change))["smartCruise"]
+
+    self.assertEqual(scc(lambda p: None), {"vision": None, "map": None, "override": False, "planSource": "cruise"})
+    both = scc(lambda p: (setattr(p.smartCruiseControl.vision, "enabled", True), setattr(p.smartCruiseControl.vision, "active", True),
+                          setattr(p.smartCruiseControl.vision, "state", "turning"), setattr(p.smartCruiseControl.map, "enabled", True),
+                          setattr(p, "longitudinalPlanSource", "sccVision")))
+    self.assertEqual(both, {"vision": {"active": True, "state": "turning"}, "map": {"active": False, "state": "disabled"},
+                            "override": False, "planSource": "sccVision"})
+    control = messaging.new_message("carControl")
+    control.carControl.cruiseControl.override = True
+    control.carControl.latActive = True
+    msgs = {**drive(), "carControl": control.as_reader().carControl}
+    self.assertTrue(build_frame(msgs)["smartCruise"]["override"])
+    self.assertTrue(build_frame(msgs)["dev"]["latActive"])
+
+    for state in ("preLaneChange", "laneChangeStarting", "laneChangeFinishing"):
+      changing = with_change(drive(), "modelV2", lambda m, state=state: (setattr(m.meta, "laneChangeState", state),
+                                                                           setattr(m.meta, "laneChangeDirection", "left")))
+      self.assertEqual((build_frame(changing)["laneChangeState"], build_frame(changing)["laneChange"]), (state, "left"))
+
+  def test_park_sensors_and_reverse(self):
+    def aid(change):
+      return build_frame(with_change(drive(), "carStateBP", lambda c: change(c.parkAid)))["parkAid"]
+
+    def zones(p):
+      p.dataAvailable, p.frontStatus, p.rearStatus = True, 1, 3
+      p.frontZones, p.rearZones = [15, 9, 15, 15], [15, 15, 2, 0]
+    self.assertEqual(aid(zones), {"front": [15, 9, 15, 15], "rear": [15, 15, 2, 0], "frontOn": True, "rearOn": False})
+    self.assertIsNone(aid(lambda p: (zones(p), setattr(p, "dataAvailable", False))))
+    self.assertIsNone(aid(lambda p: (zones(p), setattr(p, "rearZones", [15, 15]))))
+    self.assertFalse(build_frame(drive())["reverse"])
+    self.assertTrue(build_frame(with_change(drive(), "carState", lambda c: setattr(c, "gearShifter", "reverse")))["reverse"])
+
+  def test_developer_readouts(self):
+    msgs = with_change(drive(), "controlsState", lambda c: (setattr(c, "desiredCurvature", .002), c.lateralControlState.init("angleState"),
+                                                             setattr(c.lateralControlState.angleState, "steeringAngleDesiredDeg", -12.34)))
+    msgs = with_change(msgs, "carState", lambda c: (setattr(c, "steeringPressed", True), setattr(c, "steeringTorqueEps", 1.234)))
+    self.assertEqual(build_frame(msgs)["dev"], {"latActive": None, "steeringPressed": True, "lateralControl": "angle",
+                                                "steerDesiredDeg": -12.3, "desiredLatAccelMps2": 1.68, "steeringTorqueEps": 1.23})
+    torque = with_change(drive(), "controlsState", lambda c: c.lateralControlState.init("torqueState"))
+    self.assertEqual((build_frame(torque)["dev"]["lateralControl"], build_frame(torque)["dev"]["steerDesiredDeg"]), ("torque", None))
+
+  def test_standstill_timer_and_e2e_alerts_are_held(self):
+    held = Held()
+    held.car(1_000_000_000, True)
+    held.car(4_500_000_000, True)
+    self.assertEqual(held.standstill_seconds, 3.5)
+    stopped = with_change(drive(), "carState", lambda c: setattr(c, "standstill", True))
+    self.assertEqual(build_frame(stopped, held=held)["standstill"], {"seconds": 3.5})
+    self.assertEqual(build_frame(stopped)["standstill"], {"seconds": 0.})
+    self.assertIsNone(build_frame(drive(), held=held)["standstill"])
+    held.car(5_000_000_000, False)
+    self.assertEqual(held.standstill_seconds, 0.)
+
+    held.plan(6_000_000_000, True, False)
+    held.plan(6_050_000_000, False, False)
+    self.assertEqual(build_frame(drive(), held=held)["e2eAlert"], "greenLight")
+    # Hidden while the comma shows another alert, as its screen hides it.
+    covered = with_change(drive(), "selfdriveState", lambda s: (setattr(s, "alertSize", "small"), setattr(s, "alertText1", "Steer")))
+    self.assertIsNone(build_frame(covered, held=held)["e2eAlert"])
+    held.car(8_900_000_000, False)
+    self.assertEqual(held.e2e_alert, "greenLight")
+    held.car(9_000_000_001, False)
+    self.assertIsNone(held.e2e_alert)
+    held.plan(9_100_000_000, False, True)
+    self.assertEqual(held.e2e_alert, "leadDepart")
+    self.assertIsNone(build_frame(drive())["e2eAlert"])
+
+  def test_settings_read_from_params_and_fall_back(self):
+    class Params:
+      def __init__(self, values):
+        self.values = values
+
+      def get(self, key, return_default=False):
+        value = self.values[key]
+        if isinstance(value, Exception):
+          raise value
+        return value
+
+      def get_bool(self, key):
+        return self.get(key)
+
+    self.assertEqual(read_settings(Params({"SpeedLimitMode": 2, "StandstillTimer": True, "BPParkSensors": True, "DevUIInfo": 3})),
+                     {"speedLimitMode": "warning", "standstillTimer": True, "parkSensors": True, "devUi": "both"})
+    broken = read_settings(Params({"SpeedLimitMode": 9, "StandstillTimer": KeyError("x"), "BPParkSensors": False, "DevUIInfo": None}))
+    self.assertEqual(broken, {"speedLimitMode": "information", "standstillTimer": False, "parkSensors": False, "devUi": "off"})
+    settings = {**onroad_frame.DEFAULT_SETTINGS, "speedLimitMode": "off"}
+    self.assertEqual(build_frame(drive(), settings)["settings"]["speedLimitMode"], "off")
+    self.assertEqual(message(drive(), Trip(), settings=settings)["frame"]["settings"], settings)
 
   def test_message_has_the_camera_calibration_and_trip_and_nothing_identifying(self):
     trip = Trip()
@@ -248,6 +369,37 @@ class TestOnroadSender(unittest.TestCase):
       self.assertIsNone(source.poll())  # the same model frame again
     self.assertEqual(set(source.latest), {"modelV2", "carState"})
     self.assertIsNone(source.message())  # no selfdriveState yet
+
+  def test_source_holds_e2e_alerts_and_standstill_and_reads_settings_now_and_then(self):
+    plan = messaging.new_message("longitudinalPlanSP")
+    plan.longitudinalPlanSP.e2eAlerts.leadDepartAlert = True
+    car = messaging.new_message("carState")
+    car.carState.standstill = True
+    replies = {"longitudinalPlanSP": [plan.as_reader()], "carState": [car.as_reader()]}
+
+    class Params:
+      reads = 0
+
+      def get(self, key, return_default=False):
+        Params.reads += 1
+        return 0
+
+      def get_bool(self, key):
+        return True
+
+    with (patch.object(messaging, "sub_sock", side_effect=lambda service, conflate: service),
+          patch.object(messaging, "recv_one_or_none", side_effect=lambda sock: replies.get(sock, [None]).pop(0) if replies.get(sock) else None),
+          patch.object(onroad_frame.os.path, "exists", side_effect=lambda path: path in map(camera.queue_path, replies))):
+      source = onroad_frame.OnroadSource()
+      source._params = Params()
+      source.poll()
+      reads = Params.reads
+      source._next_poll = 0.
+      source.poll()  # settings are read again only after SETTINGS_SECONDS
+    self.assertEqual(Params.reads, reads)
+    self.assertEqual(source.settings, {"speedLimitMode": "off", "standstillTimer": True, "parkSensors": True, "devUi": "off"})
+    self.assertEqual(source.held.e2e_alert, "leadDepart")
+    self.assertEqual(source.held.standstill_seconds, 0.)
 
 
 if __name__ == "__main__":

@@ -14,9 +14,16 @@ from bluepilot.system.bluetooth.camera import queue_path
 # subscriber that made the queue first would leave the comma-user publisher unable to publish.
 SERVICES = ("modelV2", "carState", "selfdriveState", "radarState", "controlsState", "extrinsicsCalibration",
             "narrowRoadCameraState", "deviceState", "driverStateV2", "driverMonitoringState", "longitudinalPlan",
-            "carOutput", "controllerStateBP", "carStateBP", "longitudinalPlanSP", "liveMapDataSP")
+            "carOutput", "controllerStateBP", "carStateBP", "longitudinalPlanSP", "liveMapDataSP", "carControl")
 POLL_SECONDS = .05
 FALLBACK_HEIGHT_M = 1.22
+SETTINGS_SECONDS = 5.
+E2E_ALERT_SECONDS = 3.  # the comma shows a green-light or lead-departing alert this long (circular_alerts.py)
+
+# The comma's own onroad settings, so the phone shows what the comma's screen shows. Param, then the names of its values.
+SPEED_LIMIT_MODES = ("off", "information", "warning", "assist")  # sunnypilot speed_limit/common.py Mode
+DEV_UI = ("off", "bottom", "right", "both")  # developer_ui DeveloperUiState
+DEFAULT_SETTINGS = {"speedLimitMode": "information", "standstillTimer": False, "parkSensors": False, "devUi": "off"}
 
 
 def _num(value, places=3):
@@ -99,9 +106,96 @@ def _leads(radar):
   return [{"distanceM": _num(lead.dRel), "offsetM": _num(-lead.yRel), "relSpeedMps": _num(lead.vRel)} for lead in leads]
 
 
-def build_frame(msgs):
+def read_settings(params):
+  """The comma's onroad display settings, from its params; each falls back to its default when it can't be read."""
+  settings = dict(DEFAULT_SETTINGS)
+  readers = {
+    "speedLimitMode": lambda: SPEED_LIMIT_MODES[int(params.get("SpeedLimitMode", return_default=True))],
+    "standstillTimer": lambda: bool(params.get_bool("StandstillTimer")),
+    "parkSensors": lambda: bool(params.get_bool("BPParkSensors")),
+    "devUi": lambda: DEV_UI[int(params.get("DevUIInfo", return_default=True) or 0)],
+  }
+  for key, read in readers.items():
+    try:
+      settings[key] = read()
+    except Exception:
+      pass
+  return settings
+
+
+def _speed_limit(plan_sp, map_data):
+  """The comma's speed limit sign (sunnypilot onroad/speed_limit.py): the last limit it heard, grayed while not current,
+  the offset and the target with it, and the "ahead" card for a map limit coming up."""
+  if plan_sp is None:
+    return None
+  resolver, assist = plan_sp.speedLimit.resolver, plan_sp.speedLimit.assist
+  has_limit = resolver.speedLimitValid or resolver.speedLimitLastValid
+  source = str(resolver.source)
+  ahead = None
+  if (map_data is not None and source == "map" and map_data.speedLimitAheadValid and map_data.speedLimitAhead > 0
+      and abs(map_data.speedLimitAhead - resolver.speedLimit) > .05):
+    ahead = {"valueMps": _num(map_data.speedLimitAhead), "distanceM": _num(map_data.speedLimitAheadDistance, 1)}
+  return {
+    "valueMps": _num(resolver.speedLimitLast) if has_limit else None,
+    "valid": bool(resolver.speedLimitValid),
+    "offsetMps": _num(resolver.speedLimitOffset),
+    "finalMps": _num(resolver.speedLimitFinalLast) if has_limit else None,
+    "source": source if source in ("car", "map") else "none",
+    "assist": str(assist.state),
+    "ahead": ahead,
+  }
+
+
+def _smart_cruise(plan_sp, car_control):
+  """The comma's SCC-V and SCC-M badges (sunnypilot onroad/smart_cruise_control.py): each while enabled, pulsing while
+  active, in the override color while the driver presses the accelerator."""
+  if plan_sp is None:
+    return None
+  scc = plan_sp.smartCruiseControl
+
+  def badge(part):
+    return {"active": bool(part.active), "state": str(part.state)} if part.enabled else None
+
+  return {"vision": badge(scc.vision), "map": badge(scc.map),
+          "override": bool(car_control.cruiseControl.override) if car_control is not None else False,
+          "planSource": str(plan_sp.longitudinalPlanSource)}
+
+
+def _park_aid(car_bp):
+  """Ford's park sensor zones as the comma's overlay reads them (bp/onroad/park_sensors_bp.py zones_from_park_aid): four
+  steps across each bumper, left to right from the driver's seat, 15 clear, lower closer, 0 off."""
+  if car_bp is None or not car_bp.parkAid.dataAvailable:
+    return None
+  aid = car_bp.parkAid
+  front, rear = [int(zone) for zone in aid.frontZones], [int(zone) for zone in aid.rearZones]
+  if len(front) != 4 or len(rear) != 4:
+    return None
+  return {"front": front, "rear": rear, "frontOn": aid.frontStatus == 1, "rearOn": aid.rearStatus == 1}
+
+
+def _dev(car, controls, car_control):
+  """The comma's developer readouts (sunnypilot onroad/developer_ui) that the frame doesn't already carry; the lead's
+  distance, closing speed and speed come from leads and the car's speed. Lateral acceleration is without road roll."""
+  lateral = controls.lateralControlState.which() if controls is not None else None
+  desired_deg = None
+  if lateral == "angleState":
+    desired_deg = controls.lateralControlState.angleState.steeringAngleDesiredDeg
+  elif lateral == "pidState":
+    desired_deg = controls.lateralControlState.pidState.steeringAngleDesiredDeg
+  return {
+    "latActive": bool(car_control.latActive) if car_control is not None else None,
+    "steeringPressed": bool(car.steeringPressed),
+    "lateralControl": lateral.removesuffix("State") if lateral else None,
+    "steerDesiredDeg": _num(desired_deg, 1) if desired_deg is not None else None,
+    "desiredLatAccelMps2": _num(controls.desiredCurvature * car.vEgo ** 2, 2) if controls is not None else None,
+    "steeringTorqueEps": _num(car.steeringTorqueEps, 2),
+  }
+
+
+def build_frame(msgs, settings=None, held=None):
   """The phone's frame from the latest message of each service (a dict of service name to that service's struct).
-  None until the model, the car and openpilot's state have all been heard."""
+  None until the model, the car and openpilot's state have all been heard. settings: the comma's display settings
+  (read_settings); held: what the comma's UI keeps over time (Held)."""
   model, car, selfdrive = msgs.get("modelV2"), msgs.get("carState"), msgs.get("selfdriveState")
   if model is None or car is None or selfdrive is None:
     return None
@@ -157,6 +251,16 @@ def build_frame(msgs):
     "alert": _alert(selfdrive),
     "laneChange": lane_change,
     "roadName": road_name,
+    # Added for BP view's parity with the comma's screen; older apps ignore them.
+    "laneChangeState": str(meta.laneChangeState) if str(meta.laneChangeState) != "off" else None,
+    "speedLimit": _speed_limit(plan_sp, map_data),
+    "smartCruise": _smart_cruise(plan_sp, msgs.get("carControl")),
+    "e2eAlert": held.e2e_alert if held is not None and str(selfdrive.alertSize) == "none" else None,
+    "standstill": {"seconds": _num(held.standstill_seconds if held is not None else 0., 1)} if car.standstill else None,
+    "reverse": str(car.gearShifter) == "reverse",
+    "parkAid": _park_aid(car_bp),
+    "dev": _dev(car, controls, msgs.get("carControl")),
+    "settings": dict(settings) if settings is not None else dict(DEFAULT_SETTINGS),
   }
 
 
@@ -183,9 +287,41 @@ class Trip:
     return {"metres": _num(self.distance), "engagedMetres": _num(self.engaged), "seconds": _num(self.seconds)}
 
 
-def message(msgs, trip, rtp=None):
+class Held:
+  """What the comma's onroad UI keeps over time rather than reads from one message (sunnypilot onroad/circular_alerts.py):
+  how long the car has stood still, and a green-light or lead-departing alert, up for E2E_ALERT_SECONDS after the planner
+  raises it, so one missed message doesn't lose it."""
+
+  def __init__(self):
+    self.standstill_seconds = 0.
+    self._stopped_at = None
+    self._alert = None
+    self._alert_until = 0
+    self._now = 0
+
+  def car(self, mono_ns, standstill):
+    self._now = max(self._now, mono_ns)
+    if not standstill:
+      self._stopped_at, self.standstill_seconds = None, 0.
+    elif self._stopped_at is None:
+      self._stopped_at = mono_ns
+    else:
+      self.standstill_seconds = (mono_ns - self._stopped_at) / 1e9
+
+  def plan(self, mono_ns, green_light, lead_depart):
+    self._now = max(self._now, mono_ns)
+    if green_light or lead_depart:
+      self._alert = "greenLight" if green_light else "leadDepart"
+      self._alert_until = mono_ns + int(E2E_ALERT_SECONDS * 1e9)
+
+  @property
+  def e2e_alert(self):
+    return self._alert if self._now < self._alert_until else None
+
+
+def message(msgs, trip, rtp=None, settings=None, held=None):
   """The whole message for one model frame, or None."""
-  frame = build_frame(msgs)
+  frame = build_frame(msgs, settings, held)
   if frame is None:
     return None
   calibration = msgs.get("extrinsicsCalibration")
@@ -209,8 +345,24 @@ class OnroadSource:
     self._socks = dict.fromkeys(services)
     self.latest = {}
     self.trip = Trip()
+    self.held = Held()
+    self.settings = dict(DEFAULT_SETTINGS)
+    self._params = None
+    self._settings_at = -SETTINGS_SECONDS
     self._model_frame = None
     self._next_poll = 0.
+
+  def _refresh_settings(self, now):
+    if now - self._settings_at < SETTINGS_SECONDS:
+      return
+    self._settings_at = now
+    try:
+      if self._params is None:
+        from openpilot.common.params import Params
+        self._params = Params()
+      self.settings = read_settings(self._params)
+    except Exception:
+      self.settings = dict(DEFAULT_SETTINGS)
 
   def poll(self):
     """Reads what is new. The new model frame's camera time (timestampEof) when one came in, else None."""
@@ -218,6 +370,7 @@ class OnroadSource:
     if now < self._next_poll:
       return None
     self._next_poll = now + POLL_SECONDS
+    self._refresh_settings(now)
     fresh_model = None
     for service, sock in self._socks.items():
       if sock is None:
@@ -231,10 +384,14 @@ class OnroadSource:
       if service == "carState":
         selfdrive = self.latest.get("selfdriveState")
         self.trip.update(msg.logMonoTime, msg.carState.vEgo, selfdrive is not None and selfdrive.enabled)
+        self.held.car(msg.logMonoTime, msg.carState.standstill)
+      elif service == "longitudinalPlanSP":
+        alerts = msg.longitudinalPlanSP.e2eAlerts
+        self.held.plan(msg.logMonoTime, alerts.greenLightAlert, alerts.leadDepartAlert)
       elif service == "modelV2" and msg.modelV2.frameId != self._model_frame:
         self._model_frame = msg.modelV2.frameId
         fresh_model = msg.modelV2.timestampEof
     return fresh_model
 
   def message(self, rtp=None):
-    return message(self.latest, self.trip, rtp)
+    return message(self.latest, self.trip, rtp, self.settings, self.held)
