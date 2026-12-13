@@ -110,9 +110,9 @@ class MiciHudRendererBP(HudRendererSP):
     hand_size = self._txt_wheel.width * 176 / 128
     self._txt_wheel_hand = gui_app.texture('../../../bluepilot/assets/icons_mici/onroad/wheel_hand.png', hand_size, hand_size)
     self._hand_alpha_filter = FirstOrderFilter(0, 0.08, 1 / gui_app.target_fps)
-    self._show_wheel_hand = self._bp_params.get_bool("BPShowWheelHand")
     self._wheel_y_filter = FirstOrderFilter(0, 0.1, 1 / gui_app.target_fps)
     self._bp_params = Params()
+    self._show_wheel_hand = self._bp_params.get_bool("BPShowWheelHand")
     self._brakes_on = False
     self._power_flow = MiciPowerflowGauge()
     self._txt_wheel_comma_3x = gui_app.texture("icons/chffr_wheel.png", self._txt_wheel.width, self._txt_wheel.height)
