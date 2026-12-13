@@ -93,6 +93,11 @@
     "severity": 0,
     "_comment": "BluePilot: set by JetLink's Charge Phone guard (bluepilot/jetlink_adapter/charge_guard.py)."
   },
+  "Offroad_BPRemoteSupport": {
+    "text": "Remote support is on: the developer who approved the login link can log in to this device. End it in Settings, Remote Support. It also ends when you drive, restart, or after 8 hours.",
+    "severity": 0,
+    "_comment": "BluePilot: set while a remote support session runs (bluepilot/system/remote_support/remote_supportd.py)."
+  },
   "Offroad_Pairing": {
     "text": "Finish setup. Pair your device with comma connect to view recent drives and bookmarked routes.",
     "severity": -2,

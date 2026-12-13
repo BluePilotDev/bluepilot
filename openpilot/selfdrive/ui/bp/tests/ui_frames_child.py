@@ -39,6 +39,7 @@ import numpy as np
 from openpilot.selfdrive.ui.bp.tests.test_ui_frames import COMPANION_BLUETOOTH_STATES, COMPANION_PHONE_COUNTS, NO_WINDOW
 from openpilot.selfdrive.ui.bp.tests.ui_frames_cases import onroad_cases
 from openpilot.selfdrive.ui.bp.tests.ui_frames_repairs import draw_mici_repairs, draw_tici_repairs
+from openpilot.selfdrive.ui.bp.tests.ui_frames_remote_support import draw_mici_remote_support
 
 try:
   import raylib_nb as rl
@@ -1859,6 +1860,7 @@ def draw_mici_software_panel(layout, draw, attempt, snap=lambda name: None) -> N
   attempt("settings/software mici, install guard", install_guard)
 
   draw_mici_repairs(layout, draw, attempt, snap)
+  draw_mici_remote_support(layout, draw, attempt, snap)
 
 
 def steering_database_states() -> dict:
