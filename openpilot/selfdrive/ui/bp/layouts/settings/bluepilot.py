@@ -1044,6 +1044,7 @@ class BluePilotLayout(Widget):
         self._show_confidence_ball,
         self._show_mads_beam,
         self._animate_steering_wheel,
+        self._show_wheel_hand,
         self._wheel_icon_style_btn,
         self._dm_icon_style_btn,
         self._show_ford_radar_overlay,
