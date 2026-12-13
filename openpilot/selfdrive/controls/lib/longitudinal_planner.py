@@ -17,6 +17,11 @@ from openpilot.selfdrive.car.cruise import V_CRUISE_MAX, V_CRUISE_UNSET
 from openpilot.common.swaglog import cloudlog
 
 from openpilot.sunnypilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPlannerSP
+# BluePilot: per-car planner and MPC accel bounds (long_limits_bp.py)
+from openpilot.common.bluepilot import is_bluepilot
+if is_bluepilot():
+  from openpilot.bluepilot.selfdrive.controls.long_limits_bp import get_cruise_accel_bp, get_planner_accel_limits
+# End BluePilot
 
 J_CRUISE_VALS = [1.6, 1.2, 0.8, 0.6]
 J_CRUISE_BP = [0., 10.0, 25., 40.]
@@ -72,9 +77,19 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     v_cruise_initialized = sm['carState'].vCruise != V_CRUISE_UNSET
     reset_state = reset_state or not v_cruise_initialized
 
+    # BluePilot: per-car planner/MPC accel bounds; None / stock defaults when unchanged
+    accel_min, accel_max = get_planner_accel_limits(self.CP, v_ego) if is_bluepilot() else (ACCEL_MIN, ACCEL_MAX)
+    widened_bounds = (accel_min, accel_max) != (ACCEL_MIN, ACCEL_MAX)
+    self.mpc.accel_limits = (accel_min, accel_max) if widened_bounds else None
+    # End BluePilot
+
     if reset_state:
       self.v_desired_filter.x = v_ego
       self.output_a_target = np.clip(sm['carState'].aEgo, ACCEL_MIN, ACCEL_MAX)
+      # BluePilot: widen reset clip to per-car accel envelope
+      if widened_bounds:
+        self.output_a_target = np.clip(sm['carState'].aEgo, accel_min, accel_max)
+      # End BluePilot
       self.a_cruise = self.output_a_target
       self.accel_boost.reset()
       self.curve_speed.reset()
@@ -117,7 +132,15 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     output_a_target_e2e = sm['modelV2'].action.desiredAcceleration + curve_offset
     output_should_stop_e2e = sm['modelV2'].action.shouldStop
 
+    # BluePilot: preserve pre-step a_cruise so widened upper accel bounds can recompute without altering upstream call
+    a_cruise_prev = self.a_cruise
+    # End BluePilot
     self.a_cruise = get_cruise_accel(v_cruise, self.v_desired_filter.x, self.a_cruise, prev_output_a_target, self.dt, a_cruise_min)
+    # BluePilot: honor widened per-car upper cruise accel bound when > stock ACCEL_MAX
+    if is_bluepilot() and accel_max > ACCEL_MAX:
+      self.a_cruise = get_cruise_accel_bp(v_cruise, self.v_desired_filter.x, a_cruise_prev, prev_output_a_target,
+                                          self.dt, a_cruise_min, accel_max, J_CRUISE_BP, J_CRUISE_VALS)
+    # End BluePilot
     cruise_should_stop = should_stop(v_ego, self.a_cruise)
 
     output_a_target_e2e = self.accel_boost.update(sm, output_a_target_e2e, curve_offset)
@@ -129,6 +152,10 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     output_a_target, self.mpc.source, _ = min(candidates, key=lambda c: c[0])
     self.output_should_stop = any(should_stop for _, _, should_stop in candidates)
     self.output_a_target = np.clip(output_a_target, ACCEL_MIN, ACCEL_MAX)
+    # BluePilot: widen final target accel clip to per-car accel envelope
+    if widened_bounds:
+      self.output_a_target = np.clip(output_a_target, accel_min, accel_max)
+    # End BluePilot
 
     self.v_desired_filter.x = self.v_desired_filter.x + self.dt * (self.output_a_target + a_prev) / 2.0
 

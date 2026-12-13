@@ -230,6 +230,9 @@ class LongitudinalMpc:
     self.solver = AcadosOcpSolverCython(MODEL_NAME, ACADOS_SOLVER_TYPE, N)
     self.reset()
     self.source = LongitudinalPlanSource.cruise
+    # BluePilot: optional per-car (accel_min, accel_max) envelope set by LongitudinalPlanner; None = stock bounds
+    self.accel_limits: tuple[float, float] | None = None
+    # End BluePilot
 
   def reset(self):
     self.solver.reset()
@@ -362,6 +365,10 @@ class LongitudinalMpc:
 
     self.params[:,0] = ACCEL_MIN
     self.params[:,1] = ACCEL_MAX
+    # BluePilot: honor per-car accel envelope when wider than stock bounds (long_limits_bp.py)
+    if self.accel_limits is not None:
+      self.params[:,0], self.params[:,1] = self.accel_limits
+    # End BluePilot
     self.params[:,2] = np.min(x_obstacles, axis=1)
     self.params[:,3] = np.copy(self.a_prev)
     self.params[:,4] = t_follow
