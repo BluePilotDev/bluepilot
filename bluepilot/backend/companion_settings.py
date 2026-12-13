@@ -1118,6 +1118,17 @@ class _Builder:
     return list(sections.values())
 
 
+  def _wifi_favorite_options(self):
+    """None, then the saved Wi-Fi networks, as the comma's own preferred network picker offers them. A favorite that
+    is no longer saved stays listed until the comma clears it, so Companion still shows the current value."""
+    from bluepilot.backend.network.utils import saved_wifi_networks
+
+    ssids = saved_wifi_networks()
+    current = self.ctx.value("WifiFavoriteSSID")
+    if isinstance(current, str) and current and current not in ssids:
+      ssids.append(current)
+    return [{"value": "", "label": "None"}, *({"value": ssid, "label": ssid} for ssid in ssids)]
+
   def more(self):
     """Every other user setting on the comma, grouped by the device panel that shows it, else by its key's prefix."""
     flags = companion_params.param_flags()
@@ -1137,6 +1148,9 @@ class _Builder:
         definition["description"] = control.description
       if key in used.driving and info.type in ("INT", "FLOAT"):
         definition.update(blocked=True, blocked_reason=NO_RANGE_REASON)  # a typed number has no range to check
+      if key == "WifiFavoriteSSID":
+        definition.update(widget="option", options=self._wifi_favorite_options(), title="Preferred Wi-Fi network",
+                          description="Connect to this saved network when it is in range.")
       group = control.panel if control and control.panel else companion_params.prefix(key)
       groups.setdefault(group, []).append(definition)
     other = [definition for name, definitions in groups.items() if len(definitions) == 1 for definition in definitions]

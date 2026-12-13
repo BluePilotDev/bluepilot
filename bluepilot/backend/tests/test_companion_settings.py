@@ -123,6 +123,21 @@ class TestCompanionSettingsCatalog(unittest.TestCase):
     self.assertTrue(all(len(section["items"]) > 0 for section in document["sections"]))
     self.assertEqual(document["sections"][-1]["title"], "Other")
 
+  def test_preferred_wifi_network_is_a_choice_of_saved_networks(self):
+    with patch("bluepilot.backend.network.utils.saved_wifi_networks", return_value=["Home", "Shop"]):
+      _, catalog = self.build({"WifiFavoriteSSID": "Old cabin"})
+    _, more = items_of(catalog, cs.MORE_PANEL)
+    item = more["WifiFavoriteSSID"]
+    self.assertEqual((item["kind"], item["label"], item["value"]), ("choice", "Preferred Wi-Fi network", "Old cabin"))
+    # None first, the saved networks, then a favorite the comma no longer has saved, so the current value still shows
+    self.assertEqual([(option["value"], option["label"]) for option in item["options"]],
+                     [("", "None"), ("Home", "Home"), ("Shop", "Shop"), ("Old cabin", "Old cabin")])
+    # NetworkManager unreachable: None and the current favorite
+    with patch("bluepilot.backend.network.utils.saved_wifi_networks", return_value=[]):
+      _, catalog = self.build()
+    _, more = items_of(catalog, cs.MORE_PANEL)
+    self.assertEqual([option["value"] for option in more["WifiFavoriteSSID"]["options"]], [""])
+
   def test_bluecruise_emulation_is_one_section_of_driving_settings(self):
     _, catalog = self.build({"send_hands_free_cluster_msg": True, "BPLaneChangeBlinkerHold": True})
     document, vehicle = items_of(catalog, cs.VEHICLE_PANEL)
@@ -489,6 +504,13 @@ class TestCompanionSettingsWrites(unittest.TestCase):
     self.assertEqual(params.values["CustomModelPathColor"], "Green")
     self.write(params, "BPThemePack", cs.option_wire(""))
     self.assertNotIn("BPThemePack", params.values)
+    with patch("bluepilot.backend.network.utils.saved_wifi_networks", return_value=["Home"]):
+      self.write(params, "WifiFavoriteSSID", cs.option_wire("Home"))
+      self.assertEqual(params.values["WifiFavoriteSSID"], "Home")
+      self.write(params, "WifiFavoriteSSID", cs.option_wire(""))
+      self.assertEqual(params.values["WifiFavoriteSSID"], "")  # as the comma's own picker clears it
+      with self.assertRaises(ValueError):
+        self.write(params, "WifiFavoriteSSID", cs.option_wire("Neighbor"))
 
   def test_restore_writes_a_value_its_parent_holds_inactive(self):
     params = SettingsParams({"BlinkerPauseLateralControl": 0})
