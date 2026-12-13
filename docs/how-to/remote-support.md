@@ -7,7 +7,9 @@ your comma joins the developer's private network for the session and leaves it w
 ## For users
 
 1. Park. Remote Support is not available while driving.
-2. Open **Settings → Remote Support** and tap **Start Remote Support**, then **Start**.
+2. On a comma 3X, open **Settings → Remote Support** and tap **Start Remote Support**, then **Start**.
+   On a comma four, open **Settings → BluePilot → remote support**, tap **start session** and slide **give full
+   access**.
    The first time, the comma downloads Tailscale (about 38 MB) and checks it before use.
 3. The comma sends a login link and its device ID to BluePilot support, and waits for a developer to approve it.
    If it can't send the link, it shows the link and a QR code instead: send the link, or a photo of the code, to the

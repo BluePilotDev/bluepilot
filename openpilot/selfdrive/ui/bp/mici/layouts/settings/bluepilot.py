@@ -25,6 +25,7 @@ from openpilot.selfdrive.ui.bp.mici.layouts.settings.longitudinal_mici import Lo
 from openpilot.selfdrive.ui.bp.mici.layouts.settings.lateral_mici import LateralLayoutMici
 from openpilot.selfdrive.ui.bp.lib.bp_icon import bp_icon
 from openpilot.selfdrive.ui.bp.mici.layouts.settings.jetlink_mici import JetlinkLayoutMici
+from openpilot.selfdrive.ui.bp.mici.layouts.settings.remote_support_mici import RemoteSupportMici, entry_value
 from openpilot.selfdrive.ui.bp.widgets.companion_setup import open_companion_setup
 
 
@@ -56,6 +57,10 @@ class BluePilotLayoutMici(NavScroller):
     self.preferred_network_btn.set_click_callback(self._select_preferred_network)
     companion = BigButtonBP(tr("companion"), "", bp_icon("qr"), icon_size=80)
     companion.set_click_callback(open_companion_setup)
+    # a developer logs in to help, for a while (bluepilot/system/remote_support); its value is the session in a few words
+    self.remote_support_btn = BigButtonBP(tr("remote support"), "", bp_icon("connect_backend"), icon_size=80)
+    remote_support_panel = RemoteSupportMici()
+    self.remote_support_btn.set_click_callback(lambda: gui_app.push_widget(remote_support_panel))
     self.clear_model_cache = BigButtonBP(
       "clear crashed model", "", bp_icon("clear_model"), icon_size=80,
     )
@@ -123,6 +128,7 @@ class BluePilotLayoutMici(NavScroller):
 
     self._scroller.add_widgets([
       companion,
+      self.remote_support_btn,
       self.preferred_network_btn,
       vehicle_btn,
       bluecruise_btn,
@@ -153,6 +159,7 @@ class BluePilotLayoutMici(NavScroller):
     self.preferred_network_btn.set_value(self._get_preferred_network_display())
     self.connect_backend_btn.set_value(self._get_connect_backend_display())
     self.restore_dongle_btn.set_value(self._get_recoverable_dongle_id_preview())
+    self.remote_support_btn.set_value(entry_value())
 
   def hide_event(self):
     super().hide_event()
