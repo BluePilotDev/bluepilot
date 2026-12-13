@@ -26,7 +26,7 @@ openpilot/common/hardware/comma/hardware.py                                     
 openpilot/common/params_keys.h                                                         # BluePilot params
 openpilot/selfdrive/car/card.py                                                        # publishes controllerStateBP / carStateBP; crash reporting
 openpilot/selfdrive/car/cruise.py                                                      # ICBM target follows the Ford cluster set speed (#232)
-openpilot/selfdrive/controls/controlsd.py                                              # the Ford lateral accel cap on the plan; gap bars for five personalities (#572)
+openpilot/selfdrive/controls/controlsd.py                                              # the Ford lateral accel cap on the plan; gap bars for five personalities (#572); Ford stop hold through a door or belt at rest
 openpilot/selfdrive/controls/lib/accel_boost.py                                        # YOLO and Texas take aggressive's accel boost (#572)
 openpilot/selfdrive/controls/lib/desire_helper.py                                      # blinker lane change pause, blinker hold, one-tap lane changes
 openpilot/selfdrive/controls/lib/drive_helpers.py                                      # clip_curvature takes the steering's lateral accel limit
@@ -36,7 +36,7 @@ openpilot/selfdrive/controls/tests/test_following_distance.py                   
 openpilot/selfdrive/modeld/modeld.py                                                   # JetLink: the big model on a USB host
 openpilot/selfdrive/selfdrived/alerts_offroad.json                                     # JetLink's offroad alert; the Ford lateral support notice
 openpilot/selfdrive/selfdrived/events.py                                               # personality alert shows YOLO in capitals (#572)
-openpilot/selfdrive/selfdrived/selfdrived.py                                           # commIssue debounce; the Ford steering module's limit raises steerSaturated; distance button cycles five personalities (#572)
+openpilot/selfdrive/selfdrived/selfdrived.py                                           # commIssue debounce; the Ford steering module's limit raises steerSaturated; distance button cycles five personalities (#572); Ford stop hold through a door or belt at rest
 openpilot/selfdrive/test/process_replay/test_processes.py                              # a replay difference fails the step, not only an error
 openpilot/selfdrive/ui/layouts/main.py                                                 # BluePilot sidebar (debug, network, BluePilot settings buttons), home, onroad view, debug panel; Driving Models card opens Models
 openpilot/selfdrive/ui/layouts/settings/toggles.py                                     # five driving personalities, closest first (#572)

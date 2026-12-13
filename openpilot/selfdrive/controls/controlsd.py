@@ -61,6 +61,14 @@ class Controls(ControlsExt):
     self.calibrated_pose: Pose | None = None
 
     self.LoC = LongControl(self.CP, self.CP_SP)
+    # BluePilot: on a Ford under openpilot longitudinal, a door open or belt off at rest keeps the stop hold
+    # (bluepilot/selfdrive/controls/stop_hold_bp.py)
+    self.stop_hold_bp = None
+    from openpilot.common.bluepilot import is_bluepilot
+    if is_bluepilot() and self.CP.brand == "ford" and self.CP.openpilotLongitudinalControl:
+      from openpilot.bluepilot.selfdrive.controls.stop_hold_bp import StopHoldBP
+      self.stop_hold_bp = StopHoldBP(self.CP)
+    # End BluePilot
     self.VM = VehicleModel(self.CP)
     self.LaC: LatControl
     if self.CP.steerControlType == car.CarParams.SteerControlType.angle:
@@ -123,6 +131,10 @@ class Controls(ControlsExt):
                    (not standstill or self.CP.steerAtStandstill)
     CC.longActive = CC.enabled and not any(e.overrideLongitudinal for e in self.sm['onroadEvents']) and \
                     (self.CP.openpilotLongitudinalControl or not self.CP_SP.pcmCruiseSpeed)
+    # BluePilot: steering pauses while a door is open or the belt is off at rest, as the disengage used to end it
+    if self.stop_hold_bp is not None:
+      CC.latActive = self.stop_hold_bp.lateral(CC.enabled, CS, CC.latActive)
+    # End BluePilot
 
     actuators = CC.actuators
     actuators.longControlState = self.LoC.long_control_state
@@ -136,6 +148,11 @@ class Controls(ControlsExt):
       self.LaC.reset()
     if not CC.longActive:
       self.LoC.reset()
+
+    # BluePilot: while the stop hold lasts the plan reads "stop", so the ACC message keeps its stop request
+    if self.stop_hold_bp is not None:
+      long_plan = self.stop_hold_bp.plan(CC.enabled, CS, long_plan)
+    # End BluePilot
 
     # accel PID loop
     pid_accel_limits = self.CI.get_pid_accel_limits(self.CP, self.CP_SP, CS.vEgo, CS.vCruise * CV.KPH_TO_MS)
@@ -187,6 +204,10 @@ class Controls(ControlsExt):
     CC.cruiseControl.override = CC.enabled and not CC.longActive and (self.CP.openpilotLongitudinalControl or not self.CP_SP.pcmCruiseSpeed)
     CC.cruiseControl.cancel = CS.cruiseState.enabled and (not CC.enabled or not self.CP.pcmCruise)
     CC.cruiseControl.resume = CC.enabled and CS.cruiseState.standstill and not self.sm['longitudinalPlan'].shouldStop
+    # BluePilot: openpilot presses no RES of its own while the stop hold lasts
+    if self.stop_hold_bp is not None:
+      CC.cruiseControl.resume = self.stop_hold_bp.resume(CC.cruiseControl.resume)
+    # End BluePilot
 
     hudControl = CC.hudControl
     hudControl.setSpeed = float(CS.vCruiseCluster * CV.KPH_TO_MS)

@@ -38,6 +38,25 @@ EVENTS_BP: dict[int, dict[str, Alert | AlertCallbackType]] = {
       AlertStatus.normal, AlertSize.mid,
       Priority.LOW, VisualAlert.none, AudibleAlert.prompt, .2),
   },
+
+  # Ford, openpilot longitudinal: a door open or the driver's belt off while stopped under cruise. openpilot stays
+  # engaged and keeps the stop hold, as Ford's own cruise does, instead of disengaging 3 s later and letting the truck
+  # roll (stop_hold_bp.py). The accelerator or Cancel ends the hold
+  EventNameBP.stopHoldDoorOpen: {
+    ET.WARNING: Alert(
+      "Door Open",
+      "Stop held: press the gas to drive",
+      AlertStatus.userPrompt, AlertSize.mid,
+      Priority.MID, VisualAlert.none, AudibleAlert.prompt, .2),
+  },
+
+  EventNameBP.stopHoldSeatbeltUnlatched: {
+    ET.WARNING: Alert(
+      "Seatbelt Unlatched",
+      "Stop held: press the gas to drive",
+      AlertStatus.userPrompt, AlertSize.mid,
+      Priority.MID, VisualAlert.none, AudibleAlert.prompt, .2),
+  },
 }
 
 
