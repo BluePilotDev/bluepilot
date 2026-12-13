@@ -149,6 +149,7 @@ class BluePilotLayout(Widget):
       ("disable_BP_lat_UI", self._disable_BP_lat),
       ("disable_BP_long_UI", self._disable_BP_long),
       ("disable_downhill_comp_UI", self._disable_dowhill_comp),
+      ("FordSmithLong", self._smith_long),
       ("BpShowLateralControl", self._show_lateral_control),
       ("BPUIDebugLog", self._ui_debug_log),
     )
@@ -864,6 +865,16 @@ class BluePilotLayout(Widget):
       icon=bp_list_icon("downhill_off")
     )
 
+    # Smith longitudinal control: 2-pole Ford actuator/KF reference model (read once at drive start)
+    self._smith_long = toggle_item(
+      lambda: tr("Smith Longitudinal Control"),
+      lambda: tr("With Ford openpilot longitudinal, compensate for powertrain and brake lag to reduce integral " +
+                 "windup and overshoot, and hold standstill cleanly after gas overrides. Applies on the next drive."),
+      initial_state=self._safe_get_bool(self._params, "FordSmithLong"),
+      callback=lambda state: self._toggle_callback(state, "FordSmithLong"),
+      icon="chffr_wheel.png"
+    )
+
     # Show lateral control mode overlay toggle
     self._show_lateral_control = toggle_item(
       lambda: tr("Show Lateral Control Mode"),
@@ -1045,9 +1056,10 @@ class BluePilotLayout(Widget):
         self._hybrid_gauge_size_btn,
         self._hybrid_gauge_style_btn,
       ]) +
-      _section(tr("Longitudinal Tuning"), tr("BP long control, downhill"), "icons/speed_limit.png", [
+      _section(tr("Longitudinal Tuning"), tr("BP long control, downhill, Smith"), "icons/speed_limit.png", [
         self._disable_BP_long,
         self._disable_dowhill_comp,
+        self._smith_long,
       ]) +
       lateral_section
     )

@@ -47,6 +47,13 @@ class LongControl:
     self.pid = PIDController(0.0, (CP.longitudinalTuning.kiBP, CP.longitudinalTuning.kiV),
                              rate=1 / DT_CTRL)
     self.last_output_accel = 0.0
+    # BluePilot: opt-in 2-pole Smith reference model for Ford openpilot longitudinal (FordSmithLong)
+    from openpilot.common.bluepilot import is_bluepilot
+    self._smith_long = None
+    if is_bluepilot():
+      from openpilot.bluepilot.selfdrive.controls.smith_long_bp import make_smith_long
+      self._smith_long = make_smith_long(CP)
+    # End BluePilot
 
   def reset(self):
     self.pid.reset()
@@ -62,6 +69,10 @@ class LongControl:
     if self.long_control_state == LongCtrlState.off:
       self.reset()
       output_accel = 0.
+      # BluePilot: track live aEgo while off for bumpless Smith entry
+      if self._smith_long is not None:
+        self._smith_long.on_inactive(CS.aEgo)
+      # End BluePilot
 
     elif self.long_control_state == LongCtrlState.stopping:
       output_accel = self.last_output_accel
@@ -69,10 +80,20 @@ class LongControl:
         output_accel = min(output_accel, 0.0)
         # TODO: can we just go straight to stopAccel?
         output_accel -= 1.0 * DT_CTRL  # m/s^2/s while trying to stop
+      # BluePilot: hold 0.0 m/s^2 during post-override standstill release and track live aEgo
+      if self._smith_long is not None:
+        if self._smith_long.hold_post_override(should_stop, CS.cruiseState.standstill, self.last_output_accel):
+          output_accel = 0.0
+        self._smith_long.on_inactive(CS.aEgo)
+      # End BluePilot
       self.reset()
 
     else:  # LongCtrlState.pid
       error = a_target - CS.aEgo
+      # BluePilot: use Smith disturbance-only error (a_pred - CS.aEgo) while keeping feedforward undelayed
+      if self._smith_long is not None:
+        error = self._smith_long.pid_error(a_target, CS.aEgo, accel_limits, DT_CTRL)
+      # End BluePilot
       output_accel = self.pid.update(error, speed=CS.vEgo,
                                      feedforward=a_target)
 

@@ -1,4 +1,4 @@
-"""BluePilot MICI: Longitudinal tuning panel — BP long bypass, downhill comp."""
+"""BluePilot MICI: Longitudinal tuning panel — BP long bypass, downhill comp, Smith long."""
 
 from collections.abc import Callable
 
@@ -15,15 +15,18 @@ class LongitudinalLayoutMici(NavScroller):
 
     self.disable_BP_long = BigParamControlBP("Bypass BP Longitudinal Control", "disable_BP_long_UI")
     self.disable_downhill_comp = BigParamControlBP("Disable Downhill Compensation", "disable_downhill_comp_UI")
+    self.smith_long = BigParamControlBP("Smith Longitudinal Control", "FordSmithLong")
 
     self._scroller.add_widgets([
       self.disable_BP_long,
       self.disable_downhill_comp,
+      self.smith_long,
     ])
 
     self._refresh_toggles = (
       ("disable_BP_long_UI", self.disable_BP_long),
       ("disable_downhill_comp_UI", self.disable_downhill_comp),
+      ("FordSmithLong", self.smith_long),
     )
 
     ui_state.add_offroad_transition_callback(self._update_toggles)
