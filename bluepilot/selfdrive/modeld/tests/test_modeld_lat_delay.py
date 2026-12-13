@@ -1,38 +1,39 @@
-"""Exercise the stock model loop's delay setup without starting cameras or the model."""
-import ast
+"""Behavioral tests for stock modeld's throttled lateral delay selection."""
 import unittest
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+from openpilot.bluepilot.selfdrive.modeld.lat_delay import update_modeld_lat_delay
 from openpilot.sunnypilot.livedelay.helpers import get_lat_delay
-
-MODELD = Path(__file__).resolve().parents[4] / "openpilot" / "selfdrive" / "modeld" / "modeld.py"
-
-
-def assign_delay(node: ast.AST, target: str) -> bool:
-  return isinstance(node, ast.Assign) and any(ast.unparse(t) == target for t in node.targets)
 
 
 class TestModeldLatDelay(unittest.TestCase):
-  def test_action_delay_uses_the_selected_delay_in_bluepilot(self):
-    main = next(n for n in ast.parse(MODELD.read_text()).body if isinstance(n, ast.FunctionDef) and n.name == "main")
-    loop = next(n for n in ast.walk(main) if isinstance(n, ast.While) and any(assign_delay(s, "model.lat_delay") for s in n.body))
-    setup = [s for s in loop.body if assign_delay(s, "model.lat_delay") or assign_delay(s, "lat_delay")
-             or (isinstance(s, ast.If) and any(assign_delay(b, "lat_delay") for b in s.body))]
-    delay_setup = compile(ast.Module(body=setup, type_ignores=[]), str(MODELD), "exec")
-    for bluepilot, live_learning, expected in ((True, False, 0.24), (True, True, 0.36), (False, False, 0.36)):
-      with self.subTest(bluepilot=bluepilot, live_learning=live_learning):
+  def test_uses_selected_delay_for_live_learning_on_and_off(self):
+    for live_learning, expected in ((False, 0.24), (True, 0.36)):
+      with self.subTest(live_learning=live_learning):
         params = Mock()
         params.get_bool.return_value = live_learning
         params.get.return_value = "0.21"
-        namespace = {
-          "get_lat_delay": get_lat_delay,
-          "is_bluepilot": Mock(return_value=bluepilot),
-          "params": params,
-          "model": SimpleNamespace(),
-          "sm": {"lateralDelay": SimpleNamespace(lateralDelay=0.33)},
-          "LAT_SMOOTH_SECONDS": 0.03,
-        }
-        exec(delay_setup, namespace)
-        self.assertAlmostEqual(namespace["lat_delay"], expected)
+        model = SimpleNamespace(lat_delay=0.0)
+        lat_delay = update_modeld_lat_delay(model, params, 0.33, run_count=0, lat_smooth_seconds=0.03)
+        self.assertAlmostEqual(lat_delay, expected)
+
+  def test_throttles_param_reads_to_60_frames(self):
+    params = Mock()
+    params.get_bool.return_value = False
+    params.get.return_value = "0.21"
+    spy = Mock(side_effect=get_lat_delay)
+    model = SimpleNamespace(lat_delay=0.0)
+
+    lat_delay = 0.0
+    for frame in range(120):
+      lat_delay = update_modeld_lat_delay(model, params, 0.33, run_count=frame, lat_smooth_seconds=0.03,
+                                          get_lat_delay_fn=spy)
+
+    # Only frames 0 and 60 touch Params via get_lat_delay() (2 reads over 120 frames = 1/3 Hz at 20 Hz)
+    self.assertEqual(spy.call_count, 2)
+    self.assertAlmostEqual(lat_delay, 0.24)
+
+
+if __name__ == "__main__":
+  unittest.main()

@@ -50,6 +50,7 @@ from openpilot.sunnypilot.modeld_v2.modeld_base import ModelStateBase
 from openpilot.sunnypilot.selfdrive.controls.lib.relc import RoadEdgeLaneChangeController
 # BluePilot: use the selected lateral delay for the model action time
 from openpilot.common.bluepilot import is_bluepilot
+from openpilot.bluepilot.selfdrive.modeld.lat_delay import update_modeld_lat_delay
 # End BluePilot
 # BluePilot: JetLink, the big driving model on a computer on the USB-C port
 from openpilot.bluepilot import jetlink_adapter
@@ -334,6 +335,12 @@ def main(demo=False):
     model = HOOKS.attach(model, small_model, vipc_client_main.width, vipc_client_main.height)
   # End BluePilot
 
+  # BluePilot: stop tinygrad's compile pool and drop load-time garbage before entering realtime (#585)
+  if is_bluepilot():
+    from openpilot.bluepilot.selfdrive.modeld.compile_pool import release_startup_resources
+    release_startup_resources(loader_running=CHESTNUT and loader.is_alive())
+  # End BluePilot
+
   config_realtime_process(7, 54)
 
   # messaging
@@ -414,11 +421,12 @@ def main(demo=False):
     is_rhd = sm["driverMonitoringState"].isRHD
     frame_id = sm["narrowRoadCameraState"].frameId
     v_ego = max(sm["carState"].vEgo, 0.)
-    model.lat_delay = get_lat_delay(params, sm["lateralDelay"].lateralDelay)
-    lat_delay = sm["lateralDelay"].lateralDelay + LAT_SMOOTH_SECONDS
-    # BluePilot: honor the same delay selection as modeld_v2
+    # BluePilot: throttle get_lat_delay() param reads to 1/3 Hz and honor the same delay selection as modeld_v2
     if is_bluepilot():
-      lat_delay = model.lat_delay + LAT_SMOOTH_SECONDS
+      lat_delay = update_modeld_lat_delay(model, params, sm["lateralDelay"].lateralDelay, run_count, LAT_SMOOTH_SECONDS)
+    else:
+      model.lat_delay = get_lat_delay(params, sm["lateralDelay"].lateralDelay)
+      lat_delay = sm["lateralDelay"].lateralDelay + LAT_SMOOTH_SECONDS
     # End BluePilot
     if sm.updated["extrinsicsCalibration"] and sm.seen['narrowRoadCameraState'] and sm.seen['deviceState']:
       device_from_calib_euler = np.array(sm["extrinsicsCalibration"].rpyCalib, dtype=np.float32)
