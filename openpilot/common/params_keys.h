@@ -435,4 +435,10 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"JetlinkChargeBoots", {PERSISTENT, JSON}},  // the Charge Phone guard's short-boot count (jetlink_adapter/charge_guard.py)
     {"Offroad_JetlinkChargeOff", {CLEAR_ON_MANAGER_START, JSON}},
     // End BluePilot
+
+    // BluePilot: remote support, a temporary Tailscale session the user starts (bluepilot/system/remote_support).
+    // A reboot or a drive clears the request, which ends the session.
+    {"BPRemoteSupport", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, BOOL}},
+    {"Offroad_BPRemoteSupport", {CLEAR_ON_MANAGER_START, JSON}},
+    // End BluePilot
 };

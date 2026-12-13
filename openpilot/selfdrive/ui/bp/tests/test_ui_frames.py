@@ -91,7 +91,7 @@ class TestUiFrames(unittest.TestCase):
     # One per settings panel, radar overlay size, Lanefull locked, Big Model states, the Jetson stats states, the Software
     # panel states and history, the Steering Database card's states and with the setting off, and the Big Model log view
     # with and without lines.
-    self._check("tici", "settings/", 18 + 1 + 1 + 18 + JETSON_STATS_STATES + UPDATER_STATES + SOFTWARE_HISTORY +
+    self._check("tici", "settings/", 19 + 1 + 1 + 18 + JETSON_STATS_STATES + UPDATER_STATES + SOFTWARE_HISTORY +
                 COMMA_UTILITY_STATES + UTILITIES_KEY_STATES + REPAIR_STATES + RESET_PHASES + SUBMODULE_STATES +
                 STEERING_DATABASE_STATES + 1 + 2)
 

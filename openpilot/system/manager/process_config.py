@@ -230,6 +230,13 @@ if is_bluepilot():
     if _proc.name in ("camerad", "stream_encoderd"):
       _proc.should_run = or_(_proc.should_run, parked_cameras.wanted)
 
+  # BluePilot: remote support, parked only, while the user has a session open
+  from openpilot.bluepilot.system.remote_support import session as remote_support
+  procs += [
+    PythonProcess(remote_support.PROCESS, "openpilot.bluepilot.system.remote_support.remote_supportd",
+                  remote_support.should_run),
+  ]
+
   # BluePilot: keep updated's manager entry and conditions while publishing BluePilot progress and history.
   from openpilot.bluepilot.system.updated import process as bp_updated
   procs = bp_updated.replace(procs)
