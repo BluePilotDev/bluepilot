@@ -1,5 +1,6 @@
 import raylib_nb as rl
 
+from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.common.params import Params
 from openpilot.selfdrive.ui.bp.lib.steering_wheel_style import (
   ensure_steering_wheel_icon_style_initialized,
@@ -25,6 +26,11 @@ class SteeringWheelBP(Widget):
     self._txt_wheel_comma_3x = gui_app.texture("icons/chffr_wheel.png", icon_size, icon_size)
     self._txt_wheel_comma_4 = gui_app.texture("icons_mici/wheel.png", icon_size, icon_size)
     self._black_bg = rl.Color(0, 0, 0, 166)
+    # the hand art sits on a canvas 176/128 the wheel's, centered on it, so the fingers can reach past the rim
+    hand_size = int(icon_size * 176 / 128)
+    self._txt_hand = gui_app.texture('../../../bluepilot/assets/icons_mici/onroad/wheel_hand.png', hand_size, hand_size)
+    self._hand_alpha = FirstOrderFilter(0, 0.08, 1 / gui_app.target_fps)
+    self._show_wheel_hand = self._params.get_bool("BPShowWheelHand")
     self._engageable = False
     self._animate_steering_wheel = self._params.get_bool("BPAnimateSteeringWheel")
     self._wheel_icon_style = ensure_steering_wheel_icon_style_initialized(self._params, SteeringWheelIconStyle.COMMA_3X)
@@ -40,6 +46,7 @@ class SteeringWheelBP(Widget):
     if self._param_counter >= 60:
       self._param_counter = 0
       self._animate_steering_wheel = self._params.get_bool("BPAnimateSteeringWheel")
+      self._show_wheel_hand = self._params.get_bool("BPShowWheelHand")
       self._wheel_icon_style = get_steering_wheel_icon_style(self._params, SteeringWheelIconStyle.COMMA_3X)
       self._theme_pack = theme_pack.get_active_pack()
 
@@ -66,3 +73,10 @@ class SteeringWheelBP(Widget):
       rotation,
       color,
     )
+
+    # a hand on the wheel while the driver holds it, turning with the wheel
+    hand_alpha = self._hand_alpha.update(1.0 if self._show_wheel_hand and ui_state.sm["carState"].steeringPressed else 0.0)
+    if hand_alpha > 0.01:
+      hand = self._txt_hand
+      rl.draw_texture_pro(hand, rl.Rectangle(0, 0, hand.width, hand.height), rl.Rectangle(center_x, center_y, hand.width, hand.height),
+                          rl.Vector2(hand.width / 2, hand.height / 2), rotation, rl.Color(255, 255, 255, int(color.a * hand_alpha)))

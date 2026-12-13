@@ -134,6 +134,7 @@ class BluePilotLayout(Widget):
       ("BPShowConfidenceBall", self._show_confidence_ball),
       ("BPShowMadsBeam", self._show_mads_beam),
       ("BPAnimateSteeringWheel", self._animate_steering_wheel),
+      ("BPShowWheelHand", self._show_wheel_hand),
       ("BPUseCustomSounds", self._use_custom_sounds),
       ("FordPrefShowRadarLeadOverlay", self._show_ford_radar_overlay),
       ("FordPrefHybridBatteryStatus", self._show_hybrid_battery_status),
@@ -389,6 +390,14 @@ class BluePilotLayout(Widget):
       lambda: tr("Rotate the steering wheel icon to match the current steering angle."),
       initial_state=self._safe_get_bool(self._params, "BPAnimateSteeringWheel"),
       callback=lambda state: self._toggle_callback(state, "BPAnimateSteeringWheel"),
+      icon=bp_list_icon("animate_wheel")
+    )
+
+    self._show_wheel_hand = toggle_item(
+      lambda: tr("Show Hand On Wheel"),
+      lambda: tr("Draw a hand on the steering wheel icon while you hold the wheel."),
+      initial_state=self._safe_get_bool(self._params, "BPShowWheelHand"),
+      callback=lambda state: self._toggle_callback(state, "BPShowWheelHand"),
       icon=bp_list_icon("animate_wheel")
     )
 

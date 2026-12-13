@@ -106,6 +106,11 @@ class MiciHudRendererBP(HudRendererSP):
     self._txt_wheel_critical = gui_app.texture('../../../bluepilot/assets/icons_mici/onroad/wheel_critical.png', self._txt_wheel.width, self._txt_wheel.height)
     self._txt_exclamation_point = gui_app.texture('../../../bluepilot/assets/icons_mici/onroad/exclamation_point.png', 9, 44)
     self._wheel_alpha_filter = FirstOrderFilter(0, 0.05, 1 / gui_app.target_fps)
+    # the hand art sits on a canvas 176/128 the wheel's, centered on it, so the fingers can reach past the rim
+    hand_size = self._txt_wheel.width * 176 / 128
+    self._txt_wheel_hand = gui_app.texture('../../../bluepilot/assets/icons_mici/onroad/wheel_hand.png', hand_size, hand_size)
+    self._hand_alpha_filter = FirstOrderFilter(0, 0.08, 1 / gui_app.target_fps)
+    self._show_wheel_hand = self._bp_params.get_bool("BPShowWheelHand")
     self._wheel_y_filter = FirstOrderFilter(0, 0.1, 1 / gui_app.target_fps)
     self._bp_params = Params()
     self._brakes_on = False
@@ -136,6 +141,7 @@ class MiciHudRendererBP(HudRendererSP):
       self._animate_steering_wheel = self._bp_params.get_bool("BPAnimateSteeringWheel")
       self._wheel_icon_style = get_steering_wheel_icon_style(self._bp_params, SteeringWheelIconStyle.COMMA_4)
       self._theme_pack = theme_pack.get_active_pack()
+      self._show_wheel_hand = self._bp_params.get_bool("BPShowWheelHand")
       self._show_brake_status = self._bp_params.get_bool("ShowBrakeStatus")
       self.show_lateral_control = self._bp_params.get_bool("BpShowLateralControl")
 
@@ -220,6 +226,14 @@ class MiciHudRendererBP(HudRendererSP):
     else:
       color = rl.Color(255, 255, 255, int(self._wheel_alpha_filter.x))
     rl.draw_texture_pro(wheel_txt, src_rect, dest_rect, origin, rotation, color)
+
+    # BluePilot: a hand on the wheel while the driver holds it: its own color whatever the wheel's, turning with the wheel
+    hand_on = self._show_wheel_hand and ui_state.sm['carState'].steeringPressed and not self._show_wheel_critical
+    hand_alpha = self._hand_alpha_filter.update(1.0 if hand_on else 0.0)
+    if hand_alpha > 0.01:
+      hand = self._txt_wheel_hand
+      rl.draw_texture_pro(hand, rl.Rectangle(0, 0, hand.width, hand.height), rl.Rectangle(pos_x, pos_y, hand.width, hand.height),
+                          rl.Vector2(hand.width / 2, hand.height / 2), rotation, rl.Color(255, 255, 255, int(self._wheel_alpha_filter.x * hand_alpha)))
 
     if self._show_wheel_critical:
       EXCLAMATION_POINT_SPACING = 10

@@ -73,6 +73,7 @@ class VisualsLayoutMici(NavScroller):
     self.show_blindspot_ui = BigParamControlBP("Show Blindspot Overlay", "ShowBlindspotOverlay")
     self.show_brake_status = BigParamControlBP("Show Brake Status", "ShowBrakeStatus")
     self.animate_steering_wheel = BigParamControlBP("Animate Steering Wheel", "BPAnimateSteeringWheel")
+    self.show_wheel_hand = BigParamControlBP("Show Hand On Wheel", "BPShowWheelHand")
     ensure_steering_wheel_icon_style_initialized(Params(), SteeringWheelIconStyle.COMMA_4)
     self.wheel_icon_style = BigMultiParamToggleBP(
       "Wheel Icon Style", "BPSteeringWheelIconStyle", ["Comma 4", "Comma 3x"],
@@ -110,6 +111,7 @@ class VisualsLayoutMici(NavScroller):
       self.show_blindspot_ui,
       self.show_brake_status,
       self.animate_steering_wheel,
+      self.show_wheel_hand,
       self.wheel_icon_style,
       self.dm_icon_style,
       self.show_hybrid_power_flow,
@@ -130,6 +132,7 @@ class VisualsLayoutMici(NavScroller):
       ("ShowBlindspotOverlay", self.show_blindspot_ui),
       ("ShowBrakeStatus", self.show_brake_status),
       ("BPAnimateSteeringWheel", self.animate_steering_wheel),
+      ("BPShowWheelHand", self.show_wheel_hand),
       ("FordPrefHybridPowerFlow", self.show_hybrid_power_flow),
       (egpu_badge.BAR_PARAM, self.egpu_badge_bar),
     )

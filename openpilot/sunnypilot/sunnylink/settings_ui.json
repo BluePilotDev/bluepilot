@@ -3229,6 +3229,12 @@
           "description": "Rotate the steering wheel icon to match the current steering angle."
         },
         {
+          "key": "BPShowWheelHand",
+          "widget": "toggle",
+          "title": "[Visuals] Show Hand On Wheel",
+          "description": "Draw a hand on the steering wheel icon while you hold the wheel."
+        },
+        {
           "key": "BPSteeringWheelIconStyle",
           "widget": "multiple_button",
           "title": "[Visuals] Wheel Icon Style",
