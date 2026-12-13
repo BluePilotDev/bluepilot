@@ -45,6 +45,12 @@ class ControlsExt(ModelStateBase):
     self.sm_services_ext = ['radarState', 'selfdriveStateSP', 'pandaStates', 'controllerStateBP']
     self.pm_services_ext = ['carControlSP']
 
+    # BluePilot: steering-delay param cache (BPSpeedDelay / LagdToggle / LagdValueCache) for 100 Hz controlsd
+    from openpilot.common.bluepilot import is_bluepilot
+    from openpilot.bluepilot.selfdrive.controls.lat_delay_bp import LatDelayBP
+    self._bp_lat_delay: LatDelayBP | None = LatDelayBP(CP, params, self.lat_delay) if is_bluepilot() else None
+    # End BluePilot
+
   def initialize_lateral_control(self, lac, CI, dt):
     if self.CP.lateralTuning.which() == 'torque' and self.params.get("TorqueControlTune") == 0.0:
       return LatControlTorqueV0(self.CP, self.CP_SP, CI, dt)
@@ -56,6 +62,11 @@ class ControlsExt(ModelStateBase):
 
       if self.CP.lateralTuning.which() == 'torque':
         self.lat_delay = get_lat_delay(self.params, sm["lateralDelay"].lateralDelay)
+
+      # BluePilot: refresh cached LagdToggle / LagdValueCache on get_params_sp()'s 3 s timer
+      if self._bp_lat_delay is not None:
+        self._bp_lat_delay.refresh()
+      # End BluePilot
 
       self._param_update_time = time.monotonic()
 

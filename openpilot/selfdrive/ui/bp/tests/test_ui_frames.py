@@ -92,10 +92,10 @@ class TestUiFrames(unittest.TestCase):
     self._check("tici", "onroad/", 42 + 23 + 11 + 3)
 
   def test_tici_settings(self):
-    # One per settings panel, radar overlay size, Lanefull locked, Big Model states, the Jetson stats states, the Software
-    # panel states and history, the Steering Database card's states and with the setting off, and the Big Model log view
-    # with and without lines.
-    self._check("tici", "settings/", 19 + 1 + 1 + 18 + JETSON_STATS_STATES + UPDATER_STATES + SOFTWARE_HISTORY +
+    # One per settings panel, radar overlay size, Lanefull locked, Steer Delay by Speed, Big Model states, the Jetson
+    # stats states, the Software panel states and history, the Steering Database card's states and with the setting off,
+    # and the Big Model log view with and without lines.
+    self._check("tici", "settings/", 19 + 1 + 1 + 1 + 18 + JETSON_STATS_STATES + UPDATER_STATES + SOFTWARE_HISTORY +
                 COMMA_UTILITY_STATES + UTILITIES_KEY_STATES + REPAIR_STATES + RESET_PHASES + SUBMODULE_STATES +
                 STEERING_DATABASE_STATES + 1 + 2)
 
@@ -125,7 +125,8 @@ class TestUiFrames(unittest.TestCase):
     # repairs, reset page and submodules page in each state
     # the Remote Support entry adds 7 (its press, the page, presses on its four buttons and the start slider), and its
     # page in each state
-    self._check("mici", "settings/", 101 + 3 + 4 + JETSON_STATS_STATES + 1 + 7 + 2 + 4 + 4 + UPDATER_STATES +
+    # + 1 for Steer Delay by Speed visibility/state on ModelsLayoutMiciBP
+    self._check("mici", "settings/", 101 + 3 + 4 + JETSON_STATS_STATES + 1 + 1 + 7 + 2 + 4 + 4 + UPDATER_STATES +
                 COMMA_UTILITY_STATES + UTILITIES_KEY_STATES + 1 + MICI_REPAIR_STATES + MICI_RESET_PHASES +
                 MICI_SUBMODULE_STATES + 7 + MICI_REMOTE_SUPPORT_STATES)
 
@@ -190,6 +191,14 @@ class TestUiFrames(unittest.TestCase):
         result = self._results(family)["settings/lanefull locked"]
         self.assertIsNone(result["error"], result["error"])
         self.assertEqual(result["calls"].get("lanefull locked pages drawn"), 2)
+
+  def test_speed_delay_toggle_drawn(self):
+    # Steer Delay by Speed (BPSpeedDelay) on Models panel: visible on Ford, hidden on non-Ford
+    for family in ("tici", "mici"):
+      with self.subTest(family=family):
+        result = self._results(family)["settings/speed delay toggle"]
+        self.assertIsNone(result["error"], result["error"])
+        self.assertEqual(result["calls"].get("speed delay states drawn"), 2)
 
   def test_mici_jetlink_link_list_drawn(self):
     # #314: the JetLink link button opens its Off / USB / iOS list

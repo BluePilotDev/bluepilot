@@ -2103,6 +2103,20 @@
                   "equals": true
                 }
               ]
+            },
+            {
+              "key": "BPSpeedDelay",
+              "widget": "toggle",
+              "needs_onroad_cycle": true,
+              "title": "Steer Delay by Speed",
+              "description": "Use a speed-dependent steering delay on Ford vehicles (verified stock curve or hybrid highway-anchor fallback) in place of a single fixed or live delay. Takes effect on the next drive.",
+              "visibility": [
+                {
+                  "type": "capability",
+                  "field": "brand",
+                  "equals": "ford"
+                }
+              ]
             }
           ]
         },

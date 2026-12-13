@@ -50,6 +50,7 @@ from openpilot.sunnypilot.modeld_v2.modeld_base import ModelStateBase
 from openpilot.sunnypilot.selfdrive.controls.lib.relc import RoadEdgeLaneChangeController
 # BluePilot: use the selected lateral delay for the model action time
 from openpilot.common.bluepilot import is_bluepilot
+from openpilot.bluepilot.selfdrive.modeld.speed_delay import resolve_speed_delay
 # End BluePilot
 # BluePilot: JetLink, the big driving model on a computer on the USB-C port
 from openpilot.bluepilot import jetlink_adapter
@@ -371,6 +372,9 @@ def main(demo=False):
   # TODO this needs more thought, use .2s extra for now to estimate other delays
   # TODO Move smooth seconds to action function
   long_delay = CP.longitudinalActuatorDelay + LONG_SMOOTH_SECONDS
+  # BluePilot: stock speed-dependent steering delay on Ford vehicles (BPSpeedDelay, off by default)
+  bp_speed_delay = is_bluepilot() and params.get_bool("BPSpeedDelay")
+  # End BluePilot
   prev_action = log.ModelDataV2.Action()
 
   DH = DesireHelper()
@@ -419,6 +423,11 @@ def main(demo=False):
     # BluePilot: honor the same delay selection as modeld_v2
     if is_bluepilot():
       lat_delay = model.lat_delay + LAT_SMOOTH_SECONDS
+    # End BluePilot
+    # BluePilot: stock speed-dependent lateral delay on Ford vehicles (BPSpeedDelay)
+    if bp_speed_delay:
+      if (speed_delay := resolve_speed_delay(CP.carFingerprint, CP.brand, True, v_ego, sm["lateralDelay"])) is not None:
+        lat_delay = speed_delay + LAT_SMOOTH_SECONDS
     # End BluePilot
     if sm.updated["extrinsicsCalibration"] and sm.seen['narrowRoadCameraState'] and sm.seen['deviceState']:
       device_from_calib_euler = np.array(sm["extrinsicsCalibration"].rpyCalib, dtype=np.float32)

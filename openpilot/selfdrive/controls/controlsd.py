@@ -24,7 +24,8 @@ from openpilot.selfdrive.modeld.modeld import LAT_SMOOTH_SECONDS
 from openpilot.selfdrive.locationd.helpers import PoseCalibrator, Pose
 
 from openpilot.sunnypilot.selfdrive.controls.controlsd_ext import ControlsExt
-# BluePilot: cluster gap bars for the five personalities (#572)
+# BluePilot: cluster gap bars for the five personalities (#572) and steering-delay hook
+from openpilot.common.bluepilot import is_bluepilot
 from openpilot.bluepilot.selfdrive.controls.personality_bp import lead_distance_bars
 # End BluePilot
 
@@ -152,6 +153,10 @@ class Controls(ControlsExt):
                                                                self.lateral_accel_limit(self.sm))
     # End BluePilot
     lat_delay = self.sm["lateralDelay"].lateralDelay + LAT_SMOOTH_SECONDS
+    # BluePilot: feed active BPSpeedDelay or live/cached Lagd delay into LaC without 100 Hz disk reads
+    if is_bluepilot() and self._bp_lat_delay is not None:
+      lat_delay = self._bp_lat_delay.lat_delay(self.sm, CS.vEgo) + LAT_SMOOTH_SECONDS
+    # End BluePilot
 
     actuators.curvature = self.desired_curvature
     steer, lateral_output, lac_log = self.LaC.update(CC.latActive, CS, self.VM, lp,
