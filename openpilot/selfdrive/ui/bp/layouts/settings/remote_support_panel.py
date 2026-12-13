@@ -5,7 +5,7 @@ BPRemoteSupport and draws the session's record.
 """
 import time
 
-import raylib_nb as rl
+import pyray as rl
 
 from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog

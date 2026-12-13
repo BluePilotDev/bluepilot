@@ -7,7 +7,7 @@ to BluePilot support by itself; where it couldn't, the page shows the link and a
 """
 import time
 
-import raylib_nb as rl
+import pyray as rl
 
 from openpilot.common import qrcode
 from openpilot.common.swaglog import cloudlog
