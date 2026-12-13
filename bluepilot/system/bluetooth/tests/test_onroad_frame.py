@@ -93,7 +93,8 @@ class TestOnroadFrame(unittest.TestCase):
                                     "latAccelMps2": .841, "leftBlinker": True, "rightBlinker": False, "leftBlindspot": False,
                                     "rightBlindspot": True, "brakeLights": False})
     self.assertEqual(frame["assist"], {"status": "engaged", "experimental": True, "setSpeedKph": 113., "personality": "aggressive",
-                                       "lateralMode": "curvature+angle", "confidence": .4})
+                                       "lateralMode": "curvature+angle", "confidence": .4, "uiStatus": "engaged", "mads": None,
+                                       "lateralOnly": False})
     self.assertEqual(frame["driver"], {"faceDetected": True, "distracted": False, "awareness": .87, "yawDeg": 12., "pitchDeg": -5.})
     self.assertEqual(frame["hybrid"], {"socPct": 62.5, "demandPct": 31., "evThresholdPct": None, "mode": "EV"})
     self.assertEqual(frame["speedLimitMps"], 29.058)
@@ -147,6 +148,36 @@ class TestOnroadFrame(unittest.TestCase):
     self.assertEqual(build_frame(changing)["laneChange"], "right")
     output = with_change(msgs, "carOutput", lambda c: setattr(c.actuatorsOutput, "torque", -3.))
     self.assertEqual(build_frame(output)["car"]["steeringTorque"], 1.)
+
+  def test_mads_lateral_only_and_the_comma_status(self):
+    def status(enabled=False, state="enabled", mads=None, long_override=False):
+      msgs = with_change(drive(), "selfdriveState", lambda s: (setattr(s, "enabled", enabled), setattr(s, "state", state)))
+      if mads is not None:
+        sp = messaging.new_message("selfdriveStateSP")
+        for key, value in mads.items():
+          setattr(sp.selfdriveStateSP.mads, key, value)
+        msgs["selfdriveStateSP"] = sp.as_reader().selfdriveStateSP
+      events = messaging.new_message("onroadEvents", 1)
+      events.onroadEvents[0].overrideLongitudinal = long_override
+      msgs["onroadEvents"] = events.as_reader().onroadEvents
+      assist = build_frame(msgs)["assist"]
+      return assist["status"], assist["uiStatus"], assist["mads"], assist["lateralOnly"]
+
+    steering = {"available": True, "enabled": True, "active": True, "state": "enabled"}
+    # MADS steering with openpilot's longitudinal off: the comma's lat_only (cyan); status stays as older apps read it.
+    self.assertEqual(status(mads=steering), ("disengaged", "lat_only", {"enabled": True, "active": True, "state": "enabled"}, True))
+    self.assertEqual(status(True, mads=steering)[1:], ("engaged", {"enabled": True, "active": True, "state": "enabled"}, False))
+    self.assertEqual(status(True, mads={**steering, "enabled": False, "active": False, "state": "disabled"})[1], "long_only")
+    self.assertEqual(status(mads={**steering, "state": "paused", "active": False})[1::2], ("override", False))
+    self.assertEqual(status(mads={**steering, "state": "overriding"})[1], "override")
+    # openpilot overriding: with MADS only a longitudinal override is one; without MADS any override is.
+    self.assertEqual(status(True, "overriding", mads=steering)[1], "engaged")
+    self.assertEqual(status(True, "overriding", mads=steering, long_override=True)[1], "override")
+    self.assertEqual(status(True, "overriding")[1], "override")
+    self.assertEqual(status(True, "preEnabled", mads=steering)[1], "override")
+    # MADS not available on this car, or no selfdriveStateSP: as upstream.
+    self.assertEqual(status(mads={**steering, "available": False})[1:], ("disengaged", None, False))
+    self.assertEqual(status(True)[1:], ("engaged", None, False))
 
   def test_speed_limit_sign_mirrors_the_comma(self):
     def sign(change=lambda r: None, map_change=lambda m: None):

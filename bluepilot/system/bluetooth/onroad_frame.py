@@ -14,7 +14,8 @@ from bluepilot.system.bluetooth.camera import queue_path
 # subscriber that made the queue first would leave the comma-user publisher unable to publish.
 SERVICES = ("modelV2", "carState", "selfdriveState", "radarState", "controlsState", "extrinsicsCalibration",
             "narrowRoadCameraState", "deviceState", "driverStateV2", "driverMonitoringState", "longitudinalPlan",
-            "carOutput", "controllerStateBP", "carStateBP", "longitudinalPlanSP", "liveMapDataSP", "carControl")
+            "carOutput", "controllerStateBP", "carStateBP", "longitudinalPlanSP", "liveMapDataSP", "carControl",
+            "selfdriveStateSP", "onroadEvents")
 POLL_SECONDS = .05
 FALLBACK_HEIGHT_M = 1.22
 SETTINGS_SECONDS = 5.
@@ -63,6 +64,36 @@ def _alert(selfdrive):
     return None
   status = {"userPrompt": "prompt", "critical": "critical"}.get(str(selfdrive.alertStatus), "normal")
   return {"title": selfdrive.alertText1, "detail": selfdrive.alertText2, "status": status, "size": size}
+
+
+def _ui_status(selfdrive, selfdrive_sp, events):
+  """The comma's own status, which colors its border, as sunnypilot's UIStateSP.update_status decides it: MADS can steer
+  with openpilot's longitudinal off (lat_only), and the reverse (long_only). Without selfdriveStateSP, as upstream."""
+  state = str(selfdrive.state)
+  mads = selfdrive_sp.mads if selfdrive_sp is not None else None
+  available = mads is not None and mads.available
+  mads_state = str(mads.state) if mads is not None else "disabled"
+  if state == "preEnabled":
+    return "override"
+  if state == "overriding" and (not available or any(event.overrideLongitudinal for event in events or [])):
+    return "override"
+  if mads_state in ("paused", "overriding"):
+    return "override"
+  if not available:
+    return "engaged" if selfdrive.enabled else "disengaged"
+  if mads.enabled and selfdrive.enabled:
+    return "engaged"
+  if mads.enabled:
+    return "lat_only"
+  return "long_only" if selfdrive.enabled else "disengaged"
+
+
+def _mads(selfdrive_sp):
+  """sunnypilot's MADS as the comma reports it, or None where the car or the user has it off."""
+  if selfdrive_sp is None or not selfdrive_sp.mads.available:
+    return None
+  mads = selfdrive_sp.mads
+  return {"enabled": bool(mads.enabled), "active": bool(mads.active), "state": str(mads.state)}
 
 
 def _lateral_mode(controller):
@@ -223,6 +254,7 @@ def build_frame(msgs, settings=None, held=None):
   torque = -float(output.actuatorsOutput.torque) if output is not None else 0.
   curvature = controls.curvature if controls is not None else 0.
   road_name = map_data.roadName if map_data is not None and map_data.roadName else None
+  ui_status = _ui_status(selfdrive, msgs.get("selfdriveStateSP"), msgs.get("onroadEvents"))
 
   return {
     "frameId": int(model.frameId),
@@ -244,6 +276,10 @@ def build_frame(msgs, settings=None, held=None):
       "personality": personality if personality in ("relaxed", "standard", "aggressive") else "standard",
       "lateralMode": _lateral_mode(msgs.get("controllerStateBP")),
       "confidence": _num((1 - max(brake, default=0.)) * (1 - max(steer, default=0.))),
+      # Added for MADS; status above stays as older apps read it.
+      "uiStatus": ui_status,
+      "mads": _mads(msgs.get("selfdriveStateSP")),
+      "lateralOnly": ui_status == "lat_only",
     },
     "driver": _driver(msgs.get("driverStateV2"), msgs.get("driverMonitoringState")),
     "hybrid": _hybrid(car_bp),
