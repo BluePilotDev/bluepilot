@@ -56,7 +56,7 @@ def draw_mici_remote_support(layout, draw, attempt) -> None:
 
   def opened(requested, started, record):
     page = rm.RemoteSupportMici()
-    page._refresh = lambda force=False: None  # the case's record, not the device's
+    page._refresh = lambda force=False: None  # ty: ignore[invalid-assignment]  # the case's record, not the device's
     page._started = lambda: started
     page._requested, page._record = requested, record
     real_push(page)
@@ -87,7 +87,7 @@ def draw_mici_remote_support(layout, draw, attempt) -> None:
       with mock.patch.object(ui_state.params, "put_bool") as put, mock.patch.object(rs, "record_path"):
         gui_app.push_widget = pushed.append  # ty: ignore[invalid-assignment]
         page._start._handle_mouse_release(None)
-        gui_app.push_widget = real_push
+        gui_app.push_widget = real_push  # ty: ignore[invalid-assignment]
         if len(pushed) != 1 or not isinstance(pushed[0], BigConfirmationDialog):
           raise AssertionError(f"start session opened {pushed}")
         if put.called:
@@ -97,7 +97,7 @@ def draw_mici_remote_support(layout, draw, attempt) -> None:
         pushed[0]._confirm_callback()
         put.assert_called_once_with(rs.PARAM, True)
     finally:
-      gui_app.push_widget = real_push
+      gui_app.push_widget = real_push  # ty: ignore[invalid-assignment]
       gui_app.pop_widgets_to(layout, instant=True)
   attempt("settings/remote support mici, start slider", start_slider)
 
@@ -108,12 +108,12 @@ def draw_mici_remote_support(layout, draw, attempt) -> None:
       draw(page, 20)
       gui_app.push_widget = pushed.append  # ty: ignore[invalid-assignment]
       page._code._handle_mouse_release(None)
-      gui_app.push_widget = real_push
+      gui_app.push_widget = real_push  # ty: ignore[invalid-assignment]
       if len(pushed) != 1 or not isinstance(pushed[0], rm.LinkCode):
         raise AssertionError(f"show code opened {pushed}")
       real_push(pushed[0])
       draw(pushed[0], 20)
     finally:
-      gui_app.push_widget = real_push
+      gui_app.push_widget = real_push  # ty: ignore[invalid-assignment]
       gui_app.pop_widgets_to(layout, instant=True)
   attempt("settings/remote support mici, code", link_code)

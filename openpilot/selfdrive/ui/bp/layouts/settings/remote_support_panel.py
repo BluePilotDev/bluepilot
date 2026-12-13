@@ -112,7 +112,7 @@ class RemoteSupportPanel(Widget):
     cloudlog.info('bp_remote_support: ended by the user')
     self._refresh(force=True)
 
-  def _qr(self, url: str) -> rl.Texture | None:
+  def _qr(self, url: str) -> "rl.Texture | None":  # quoted: pyray's Texture is a function, not a type
     if url != self._qr_url:
       self._free_qr()
       self._qr_url = url
