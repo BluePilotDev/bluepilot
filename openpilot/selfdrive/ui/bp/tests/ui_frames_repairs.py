@@ -54,7 +54,7 @@ def draw_tici_repairs(layout, draw, attempt, snap) -> None:
 
   for case, (data, downloaded) in repairs.items():
     def run_repairs(case=case, data=data, downloaded=downloaded):
-      ui_state.params.put_bool("UpdateAvailable", downloaded)
+      ui_state.params.put_bool("UpdateAvailable", downloaded, block=True)  # block: _rows() reads it back below
       page = ud.UtilitiesDialog()
       gui_app.push_widget(page)
       try:
@@ -241,7 +241,7 @@ def draw_mici_repairs(layout, draw, attempt, snap) -> None:
   }
   for case, (data, downloaded, enabled, values) in repairs.items():
     def run_repairs(case=case, data=data, downloaded=downloaded, enabled=enabled, values=values):
-      ui_state.params.put_bool("UpdateAvailable", downloaded)
+      ui_state.params.put_bool("UpdateAvailable", downloaded, block=True)  # block: _rows() reads it back below
       with mock.patch.object(kj.github_key_jobs, "state", return_value=gk.KeyState(on_device=True, kept=True)):
         page = um.UtilitiesMici()
         page._reader = page._repairs._reader = Reader(data)  # ty: ignore[invalid-assignment]
