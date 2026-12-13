@@ -201,6 +201,14 @@ if is_bluepilot():
     PythonProcess("bp_route_preprocessor", "bluepilot.backend.routes.preprocessor", _bp_route_preprocessor_enabled),
   ]
 
+  # BluePilot: remote support, parked only, while the user has a session open
+  from openpilot.bluepilot.system.remote_support import session as remote_support
+  procs += [
+    PythonProcess(remote_support.PROCESS, "openpilot.bluepilot.system.remote_support.remote_supportd",
+                  remote_support.should_run),
+  ]
+  # End BluePilot
+
 if os.path.exists("../../sunnypilot/sunnylink/uploader.py"):
   procs += [PythonProcess("sunnylink_uploader", "openpilot.sunnypilot.sunnylink.uploader", use_sunnylink_uploader_shim)]
 

@@ -29,6 +29,7 @@ from openpilot.common.bluepilot import is_bluepilot
 if is_bluepilot():
   from openpilot.selfdrive.ui.bp.layouts.settings.bluepilot import BluePilotLayout
   from openpilot.selfdrive.ui.bp.layouts.settings.bp_web_panel import BPWebPanel
+  from openpilot.selfdrive.ui.bp.layouts.settings.remote_support_panel import RemoteSupportPanel
 from openpilot.system.ui.lib.application import gui_app, MousePos
 from openpilot.system.ui.lib.multilang import tr_noop
 from openpilot.system.ui.lib.text_measure import measure_text_cached
@@ -55,7 +56,7 @@ OP.PanelType = IntEnum(  # type: ignore[assignment] # ty: ignore[invalid-assignm
     "NAVIGATION",
     "TRIPS",
     "VEHICLE",
-  ] + (["BLUEPILOT", "BP_PORTAL"] if is_bluepilot() else []),  # BluePilot: settings panels
+  ] + (["BLUEPILOT", "BP_PORTAL", "REMOTE_SUPPORT"] if is_bluepilot() else []),  # BluePilot: settings panels
   start=0,
 )
 
@@ -130,9 +131,11 @@ class SettingsLayoutSP(OP.SettingsLayout):
       OP.PanelType.VEHICLE: PanelInfo(tr_noop("Vehicle"), VehicleLayout(), icon="../../sunnypilot/selfdrive/assets/offroad/icon_vehicle.png"),
       OP.PanelType.FIREHOSE: PanelInfo(tr_noop("Firehose"), FirehoseLayout(), icon="../../sunnypilot/selfdrive/assets/offroad/icon_firehose.png"),
       OP.PanelType.DEVELOPER: PanelInfo(tr_noop("Developer"), DeveloperLayoutSP(), icon="icons/shell.png"),
-      # BluePilot: settings and portal panels
+      # BluePilot: settings, portal and remote support panels
       **(({OP.PanelType.BLUEPILOT: PanelInfo(tr_noop("BluePilot"), BluePilotLayout(), icon="icons/chffr_wheel.png"),
-           OP.PanelType.BP_PORTAL: PanelInfo(tr_noop("BP Portal"), BPWebPanel(), icon="icons/network.png")}) if is_bluepilot() else {}),
+           OP.PanelType.BP_PORTAL: PanelInfo(tr_noop("BP Portal"), BPWebPanel(), icon="icons/network.png"),
+           OP.PanelType.REMOTE_SUPPORT: PanelInfo(tr_noop("Remote Support"), RemoteSupportPanel(), icon="icons/shell.png")})
+         if is_bluepilot() else {}),
     }
 
   def _draw_sidebar(self, rect: rl.Rectangle):
