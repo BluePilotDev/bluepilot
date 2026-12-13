@@ -79,8 +79,17 @@ def request_bluetooth(enabled: bool, refresh: Callable[[], None]) -> None:
   refresh()
 
 
+def phones_full() -> bool:
+  """As many phones are paired as the comma keeps: one has to be forgotten before another pairs."""
+  return len(bond.listing()) >= bond.MAX_PHONES
+
+
 def can_pair_phone() -> bool:
-  return ui_state.is_offroad() and setup.pairing_available()
+  return ui_state.is_offroad() and setup.pairing_available() and not phones_full()
+
+
+def phone_label(phone: bond.Phone, index: int) -> str:
+  return phone.name or tr("Phone {}").format(index + 1)
 
 
 def start_pairing() -> pairing.Grant | None:
@@ -89,26 +98,30 @@ def start_pairing() -> pairing.Grant | None:
       return pairing.open_window()
     except OSError:
       show_notice(tr("Unable to open Bluetooth pairing. Try again while parked."))
+  elif phones_full():
+    show_notice(tr("{} phones are paired. Forget one to pair another.").format(bond.MAX_PHONES))
   return None
 
 
 def can_forget_phone() -> bool:
-  return ui_state.is_offroad() and bond.BOND_FILE.is_file()
+  return ui_state.is_offroad() and bond.paired()
 
 
-def forget_phone(refresh: Callable[[], None]) -> None:
+def forget_phone(phone_id: str, label: str, refresh: Callable[[], None]) -> None:
+  """Forgets one paired phone; the others stay paired."""
   if not can_forget_phone():
     return
 
   def confirm() -> None:
     if can_forget_phone():
       try:
-        bond.revoke()
+        bond.revoke(phone_id)
       except OSError:
         show_notice(tr("Unable to forget the paired phone."))
     refresh()
 
-  confirm_action(tr("Forget the paired phone?"), tr("Forget"), tr("Slide to forget\npaired phone"), confirm)
+  confirm_action(tr("Forget {}? It has to pair again to connect.").format(label), tr("Forget"),
+                 tr("Slide to forget\n{}").format(label), confirm)
 
 
 class CompanionSetup(NavScroller):
@@ -119,23 +132,38 @@ class CompanionSetup(NavScroller):
     self._bluetooth = BigToggleBP(tr("Bluetooth"), toggle_callback=self._toggle)
     self._pair_phone = BigButtonBP(tr("Pair phone"))
     self._pair_phone.set_click_callback(self._show_pairing)
-    self._forget_phone = BigButtonBP(tr("Paired phone"), tr("Forget"))
-    self._forget_phone.set_click_callback(lambda: forget_phone(self._refresh))
+    # One row for each phone the comma can keep; a row shows while a phone holds its place
+    self._phones: list[bond.Phone] = []
+    self._phone_rows = []
+    for place in range(bond.MAX_PHONES):
+      row = BigButtonBP(tr("Paired phone"), tr("Forget"))
+      row.set_click_callback(lambda place=place: self._forget(place))
+      row.set_visible(False)
+      self._phone_rows.append(row)
     self._live = BigToggleBP(tr("Live view while driving"), toggle_callback=self._toggle_live)
     self._camera = BigToggleBP(tr("Cameras in live view"), toggle_callback=self._toggle_camera)
-    self._scroller.add_widgets([self._bluetooth, self._pair_phone, self._forget_phone, self._live, self._camera])
+    self._scroller.add_widgets([self._bluetooth, self._pair_phone, *self._phone_rows, self._live, self._camera])
     if (url := setup.app_url()):
       store = BigButtonBP(tr("Get the BluePilot app"), tr("Scan the App Store code"))
       store.set_enabled(False)
       self._scroller.add_widgets([store, QRCode(url)])
 
   def _refresh(self):
+    self._phones = bond.listing()
+    full = len(self._phones) >= bond.MAX_PHONES
     self._pair_phone.set_enabled(can_pair_phone())
+    pair_value = tr("Forget one first") if full else tr("{} of {} paired").format(len(self._phones), bond.MAX_PHONES)
+    if pair_value != self._pair_phone.value:
+      self._pair_phone.set_value(pair_value)
     can_forget = can_forget_phone()
-    self._forget_phone.set_enabled(can_forget)
-    self._forget_phone.set_value(tr("Forget") if can_forget else tr("No phone paired"))
-    if (phone := bond.phone_name() or tr("Paired phone")) != self._forget_phone.text:
-      self._forget_phone.set_text(phone)
+    for place, row in enumerate(self._phone_rows):
+      phone = self._phones[place] if place < len(self._phones) else None
+      row.set_visible(phone is not None)
+      if phone is None:
+        continue
+      row.set_enabled(can_forget)
+      if (label := phone_label(phone, place)) != row.text:
+        row.set_text(label)
     self._bluetooth.set_checked(setup.enabled())
     self._bluetooth.set_value(tr(short_status(setup.status())))
     self._bluetooth.set_enabled(can_toggle_bluetooth())
@@ -172,6 +200,11 @@ class CompanionSetup(NavScroller):
   def _show_pairing(self):
     if grant := start_pairing():
       gui_app.push_widget(PhonePairing(grant))
+
+  def _forget(self, place: int):
+    if place < len(self._phones):
+      phone = self._phones[place]
+      forget_phone(phone.id, phone_label(phone, place), self._refresh)
 
   def hide_event(self):
     if self._intro:

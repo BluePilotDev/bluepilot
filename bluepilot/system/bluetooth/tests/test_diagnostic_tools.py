@@ -50,7 +50,7 @@ class TestDiagnosticTools(unittest.TestCase):
                 "open": lambda: log_sources.FileReader(self.log)}]
     self.enterContext(patch.object(log_sources, "discover", return_value=sources))
     self.identity = bond.Bond(uuid4(), self.secret)
-    self.enterContext(patch.object(bond, "saved", return_value=self.identity))
+    self.enterContext(patch.object(bond, "phones", return_value=(self.identity,)))
     self.connection = session.Session(self.secret, self.nonce, self.params, trusted=self.identity)
     self.addCleanup(self.connection.close)
     self.sequence = 1

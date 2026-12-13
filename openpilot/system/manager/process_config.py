@@ -190,8 +190,8 @@ procs += [
 # BluePilot: Companion drive place names, while parked once a phone is paired
 if is_bluepilot():
   def _bp_route_places_enabled(started, params, CP):
-    from openpilot.bluepilot.system.bluetooth.bond import BOND_FILE
-    return only_offroad(started, params, CP) and BOND_FILE.is_file()
+    from openpilot.bluepilot.system.bluetooth import bond
+    return only_offroad(started, params, CP) and bond.paired()
   procs += [
     PythonProcess("bp_route_places", "bluepilot.backend.route_places", _bp_route_places_enabled),
   ]

@@ -10,7 +10,7 @@ from bluepilot.ui.lib.colors import BPColors
 from openpilot.bluepilot.system.bluetooth import bond, pairing, setup
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.selfdrive.ui.bp.widgets.companion_setup import (
-  QRCode, can_forget_phone, can_pair_phone, can_toggle_bluetooth, forget_phone, request_bluetooth, start_pairing,
+  QRCode, can_forget_phone, can_pair_phone, can_toggle_bluetooth, forget_phone, phone_label, request_bluetooth, start_pairing,
 )
 from openpilot.system.ui.lib.application import FontWeight, gui_app
 from openpilot.system.ui.lib.multilang import tr
@@ -38,7 +38,10 @@ def _state() -> tuple[str, rl.Color]:
   """The headline and its color: paired and on, on, setting up, or off."""
   status = setup.status()
   if status == "Bluetooth is on":
-    return (tr("Phone paired"), BPColors.GOOD) if bond.BOND_FILE.is_file() else (tr("Ready to pair"), BPColors.ACCENT)
+    count = len(bond.listing())
+    if count > 1:
+      return tr("{} phones paired").format(count), BPColors.GOOD
+    return (tr("Phone paired"), BPColors.GOOD) if count else (tr("Ready to pair"), BPColors.ACCENT)
   if status == "Off":
     return tr("Bluetooth off"), BPColors.DISABLED
   if status == "Starting Bluetooth":
@@ -54,21 +57,24 @@ class CompanionPanel(Widget):
     self._status = ""
     self._headline, self._color = "", BPColors.DISABLED
     self._grant: pairing.Grant | None = None
-    self._phone = ""
+    self._phones: list[bond.Phone] = []
     self._pair_qr: QRCode | None = None
     self._bluetooth = toggle_item(tr("Bluetooth"), tr("The app connects over Bluetooth while the car is parked."),
                                   initial_state=setup.enabled(), callback=self._toggle)
     self._pair_phone = button_item(tr("Pair phone"), lambda: tr("New code") if self._grant else tr("Show code"),
-                                   tr("Shows a one-time code to scan in the app."), callback=self._show_pairing)
-    self._forget_phone = button_item(lambda: self._phone or tr("Paired phone"), tr("Forget"),
-                                     callback=lambda: forget_phone(self._refresh))
+                                   self._pair_description, callback=self._show_pairing)
+    # One row for each phone the comma can keep; a row shows while a phone holds its place
+    self._phone_rows = [button_item(lambda place=place: self._phone_title(place), tr("Forget"),
+                                    callback=lambda place=place: self._forget(place)) for place in range(bond.MAX_PHONES)]
+    for row in self._phone_rows:
+      row.set_visible(False)
     self._live = toggle_item(tr("Live view while driving"),
                              tr("Keeps Bluetooth on while driving for the phone's live view. Read-only; change it while parked."),
                              initial_state=setup.live_preview_enabled(), callback=self._toggle_live)
     self._camera = toggle_item(tr("Cameras in live view"),
                                tr("Adds the cameras to the phone's live view while driving, over Wi-Fi."),
                                initial_state=setup.camera_preview_enabled(), callback=self._toggle_camera)
-    self._scroller = self._child(Scroller([self._bluetooth, self._pair_phone, self._forget_phone, self._live, self._camera],
+    self._scroller = self._child(Scroller([self._bluetooth, self._pair_phone, *self._phone_rows, self._live, self._camera],
                                           spacing=0, line_separator=True))
     self._store_qr = QRCode(url, size=QR_MAX) if (url := setup.app_url()) else None
 
@@ -76,11 +82,14 @@ class CompanionPanel(Widget):
     self._last_poll = time.monotonic()
     self._status = tr(setup.status())
     self._headline, self._color = _state()
-    self._phone = bond.phone_name()
+    self._phones = bond.listing()
     self._bluetooth.action_item.set_state(setup.enabled())
     self._bluetooth.action_item.set_enabled(can_toggle_bluetooth())
     self._pair_phone.action_item.set_enabled(can_pair_phone())
-    self._forget_phone.action_item.set_enabled(can_forget_phone())
+    can_forget = can_forget_phone()
+    for place, row in enumerate(self._phone_rows):
+      row.set_visible(place < len(self._phones))
+      row.action_item.set_enabled(can_forget)
     parked = ui_state.is_offroad()
     self._live.action_item.set_state(setup.live_preview_enabled())
     self._live.action_item.set_enabled(parked and setup.enabled())
@@ -88,6 +97,19 @@ class CompanionPanel(Widget):
     self._camera.action_item.set_enabled(parked and setup.live_preview_enabled())
     if self._grant is not None and pairing.active_grant() != self._grant:
       self._close_pairing()
+
+  def _pair_description(self) -> str:
+    if len(self._phones) >= bond.MAX_PHONES:
+      return tr("{} phones are paired. Forget one to pair another.").format(bond.MAX_PHONES)
+    return tr("Shows a one-time code to scan in the app. Up to {} phones can be paired.").format(bond.MAX_PHONES)
+
+  def _phone_title(self, place: int) -> str:
+    return phone_label(self._phones[place], place) if place < len(self._phones) else tr("Paired phone")
+
+  def _forget(self, place: int) -> None:
+    if place < len(self._phones):
+      phone = self._phones[place]
+      forget_phone(phone.id, phone_label(phone, place), self._refresh)
 
   def show_event(self) -> None:
     super().show_event()
@@ -125,7 +147,7 @@ class CompanionPanel(Widget):
   def _qr_card(self) -> tuple[str, str, QRCode] | None:
     if self._pair_qr is not None:
       return tr("Pair your phone"), tr("Scan in the BluePilot Companion app"), self._pair_qr
-    if self._store_qr is not None and not bond.BOND_FILE.is_file():
+    if self._store_qr is not None and not self._phones:
       return tr("Get the app"), tr("Scan with your camera"), self._store_qr
     return None
 

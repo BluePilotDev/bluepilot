@@ -1,4 +1,3 @@
-import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -113,7 +112,6 @@ class TestDurableExports(unittest.TestCase):
     self.assertFalse(media.exists())
 
   def test_cancel_during_encoding_and_forget(self):
-    os.utime(bond.BOND_FILE, (1, 1))
     grant = download.grant_clip(self.clip, self.identity)
     exports.submit(18, self.span, self.clip, self.identity, None)
     job = exports._take()
@@ -128,14 +126,59 @@ class TestDurableExports(unittest.TestCase):
       exports._render(job)
     self.assertEqual(exports.list_exports(self.identity)["jobs"][0]["state"], "canceled")
     self.assertFalse(exports._path(18, "encoding.mp4").exists())
+    bond.forget(self.identity)
     new_phone = bond.enroll(uuid4())
-    os.utime(bond.BOND_FILE, (1, 1))
     with self.assertRaises(PermissionError):
       exports.list_exports(self.identity)
     self.assertEqual(exports.list_exports(new_phone)["jobs"], [])
     self.assertFalse(exports._path(18).exists())
     with self.assertRaises(PermissionError):
       download.redeem_clip("Bearer " + grant["token"])
+
+  def test_each_phone_keeps_its_own_exports_and_grants(self):
+    other = bond.enroll(self.identity.service)
+    exports.submit(17, self.span, self.clip, self.identity, None)
+    exports.submit(18, self.span, self.clip, other, None)
+    self.assertEqual([job["id"] for job in exports.list_exports(self.identity)["jobs"]], [17])
+    self.assertEqual([job["id"] for job in exports.list_exports(other)["jobs"]], [18])
+    # One phone can't take over or finish the other's export by its identifier
+    with self.assertRaisesRegex(ValueError, "in use"):
+      exports.submit(18, self.span, self.clip, self.identity, None)
+    with self.assertRaises(FileNotFoundError):
+      exports.finish(18, self.identity, saved=False)
+    self.assertEqual(exports.list_exports(other)["jobs"][0]["state"], "queued")
+
+    # Both phones hold a download grant at once
+    first = download.grant_clip(self.clip, self.identity)
+    second = download.grant_clip(self.clip, other)
+    self.assertEqual(download.redeem_clip("Bearer " + first["token"])[0], self.clip.name)
+    with self.assertRaises(PermissionError):
+      download.redeem_clip("Bearer " + first["token"])
+    third = download.grant_clip(self.clip, self.identity)
+
+    # Forgetting one phone drops its exports and grant, not the other phone's
+    bond.forget(other)
+    with self.assertRaises(PermissionError):
+      download.redeem_clip("Bearer " + second["token"])
+    self.assertEqual([job["id"] for job in exports.list_exports(self.identity)["jobs"]], [17])
+    self.assertFalse(exports._path(18).exists())
+    self.assertEqual(download.redeem_clip("Bearer " + third["token"])[0], self.clip.name)
+
+  def test_the_encoder_takes_every_paired_phone_s_queue(self):
+    other = bond.enroll(self.identity.service)
+    exports.submit(18, self.span, self.clip, other, None)
+    job = exports._take()
+    self.assertEqual(job["id"], 18)
+
+    def encode(_clip, path, _span, _units, *, can_continue):
+      self.assertTrue(can_continue())
+      bond.forget(other)
+      self.assertFalse(can_continue())
+      raise PermissionError("Forgotten")
+
+    with patch.object(exports, "package_clip", side_effect=encode):
+      exports._render(job)
+    self.assertFalse(exports._path(18, "mp4").exists())
 
   def test_storage_reports_owned_ready_exports_and_only_clears_preview_memory(self):
     exports.submit(20, self.span, self.clip, self.identity, None)

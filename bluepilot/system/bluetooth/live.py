@@ -124,7 +124,7 @@ class LiveSession:
     self.expires = time.monotonic() + IDLE_SECONDS
 
   def credential_valid(self):
-    return pairing.onroad() and bond.saved() == self.identity
+    return pairing.onroad() and bond.trusted(self.identity)
 
   def _reply(self, body):
     return self._cipher.encrypt(self._sequence.to_bytes(12, "big"), body, DOMAIN)
@@ -214,6 +214,7 @@ class LiveSession:
         if not self.credential_valid():
           raise PermissionError("Live Bluetooth session unavailable")
         companion_settings.write(params, model, handle, wire, confirmed=confirmed)
+        pairing.count_settings_write()
     except (PermissionError, ValueError) as error:
       if not self.credential_valid():
         raise
@@ -346,12 +347,14 @@ class LiveSession:
     self._stop_screen()
 
 
-def reconnect(identity, offered, request):
+def reconnect(candidates, offered, request):
+  """A live session for the saved phone whose secret made the proof. candidates is every saved phone (or one)."""
   if len(request) != 20 or len(offered) != 17 or offered[0] != CHALLENGE_VERSION or not pairing.onroad():
     raise PermissionError("Invalid live Bluetooth proof")
   transcript = offered + request[:8]
-  expected = hmac.digest(identity.secret, DOMAIN + b" reconnect\0" + transcript, "sha256")[:12]
-  if not hmac.compare_digest(expected, request[8:]) or bond.saved() != identity:
+  identity = bond.prover(candidates, lambda secret: hmac.digest(secret, DOMAIN + b" reconnect\0" + transcript, "sha256")[:12],
+                         request[8:])
+  if identity is None or not bond.trusted(identity):
     raise PermissionError("Invalid live Bluetooth proof")
   connection = LiveSession(identity, transcript)
   return connection, connection._reply(bytes([CHALLENGE_VERSION]))

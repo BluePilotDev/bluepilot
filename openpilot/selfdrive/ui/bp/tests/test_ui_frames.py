@@ -37,6 +37,8 @@ COMPANION_BLUETOOTH_STATES = {
   "radio did not come up": ("Bluetooth radio did not come up", True, True),
   "companion did not start": ("Could not start Companion Bluetooth pairing", True, True),
 }
+# the Companion page with this many phones paired, on each device (ui_frames_child.draw_companion_phones)
+COMPANION_PHONE_COUNTS = (1, 2, 3)
 STEERING_DATABASE_STATES = 12  # the comma 3X Steering Database card's states (ui_frames_child.steering_database_states())
 
 
@@ -145,6 +147,10 @@ class TestUiFrames(unittest.TestCase):
   def test_companion_bluetooth_drawn_in_each_state(self):
     for family in ("tici", "mici"):
       self._check(family, "companion/bluetooth, ", len(COMPANION_BLUETOOTH_STATES))
+
+  def test_companion_lists_each_paired_phone(self):
+    for family in ("tici", "mici"):
+      self._check(family, "companion/phones, ", len(COMPANION_PHONE_COUNTS))
 
   def test_jetson_stats_drawn_in_each_state(self):
     for family in ("tici", "mici"):

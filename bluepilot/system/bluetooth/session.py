@@ -21,6 +21,9 @@ if TYPE_CHECKING:
 
 SESSION_REQUEST = b"BluePilot Companion v2 session\0"
 RECONNECT_REQUEST = b"BluePilot Companion v2 reconnect\0"
+# Pairing again (op 6, argument 1): the 16-byte HMAC of this, and the pairing session's nonce, under the phone's earlier
+# secret for this comma. The comma forgets that earlier pairing, so a phone pairing again keeps one place, not two.
+RETIRE_REQUEST = b"BluePilot Companion v2 retire\0"
 COMMAND_KEY = b"BluePilot Companion v2 command\0"
 RESPONSE_KEY = b"BluePilot Companion v2 response\0"
 RESPONSE_AAD = b"BluePilot Companion v2"
@@ -59,8 +62,10 @@ REPAIRS_CAPABILITY = 2  # the Software panel's repairs (repairs.py, commands 89 
 SCREEN_CAPABILITY = 4  # the screen mirror: SCREEN_GRANT here, live.SCREEN_START while driving
 PARKED_CAMERAS_CAPABILITY = 8  # CAMERA_START and CAMERA_STOP
 LIVE_CAMERAS_CAPABILITY = 16  # live.py's camera ops take a camera: road, wide road or cabin while driving
+# 32 is the web bundle's on branches that have it
+RETIRE_CAPABILITY = 64  # op 6 with argument 1 retires the pairing phone's earlier pairing (RETIRE_REQUEST)
 EXTENDED_CAPABILITIES = (MAPS_CAPABILITY | REPAIRS_CAPABILITY | SCREEN_CAPABILITY | PARKED_CAMERAS_CAPABILITY |
-                         LIVE_CAMERAS_CAPABILITY)
+                         LIVE_CAMERAS_CAPABILITY | RETIRE_CAPABILITY)
 PARKED_CAPABILITIES = (HOTSPOT_POLL_CAPABILITY | STORAGE_CAPABILITY | ROUTE_REFRESH_CAPABILITY | DIAGNOSTICS_CAPABILITY |
                        SUBMODULES_CAPABILITY | PHONE_NAME_CAPABILITY)
 SETTINGS = ("onroadBorder", "rainbowLines", "steeringWheelAnimation")
@@ -73,7 +78,7 @@ SETTINGS_RESTORE = 74
 SETTINGS_COLOR = 75
 SETTINGS_TEXT = 76
 SETTINGS_WRITES = (SETTINGS_WRITE, SETTINGS_RESTORE, SETTINGS_COLOR, SETTINGS_TEXT)
-FRAGMENT_OPERATIONS = (48, 49, 70, PHONE_NAME, MAPS_SELECT, *SETTINGS_WRITES)
+FRAGMENT_OPERATIONS = (6, 48, 49, 70, PHONE_NAME, MAPS_SELECT, *SETTINGS_WRITES)
 CAMERAS = ("lq", "front", "wide", "driver")
 SPAN_CAMERAS = {34: "lq", 37: "front", 38: "wide", 39: "driver"}
 MODEL_COMMANDS = (22, 23, 24, 25)
@@ -141,13 +146,14 @@ def is_session_proof(grant, request):
   return hmac.compare_digest(expected, tag)
 
 
-def reconnect(value, challenge, request):
+def reconnect(candidates, challenge, request):
+  """A session for the saved phone whose secret made the proof. candidates is every saved phone (or one of them)."""
   if len(request) != 20 or not pairing.parked():
     raise PermissionError("Invalid reconnect proof")
   nonce, tag = request[:8], request[8:]
   transcript = challenge + nonce
-  expected = hmac.digest(value.secret, RECONNECT_REQUEST + transcript, "sha256")[:12]
-  if not hmac.compare_digest(expected, tag) or bond.saved() != value:
+  value = bond.prover(candidates, lambda secret: hmac.digest(secret, RECONNECT_REQUEST + transcript, "sha256")[:12], tag)
+  if value is None or not bond.trusted(value):
     raise PermissionError("Invalid reconnect proof")
   from bluepilot.system.bluetooth.service_params import ServiceParams
 
@@ -173,6 +179,8 @@ class Session:
     self._settings_values: dict[int, tuple] = {}
     self._settings_revision = 0
     self._settings_guard_sequence = None
+    # pairing.settings_writes() before this session's last settings read: another phone's write since makes it stale
+    self._settings_seen = None
     self._settings_catalog = None
     self._models = None
     self._accelerator = None
@@ -194,6 +202,7 @@ class Session:
     self._next_removal_token = 1
     self._document = b""
     self._enrollment = enrollment
+    self._nonce = nonce
     self._trusted = trusted
     self._revoked = False
     self.expires = time.monotonic() + IDLE_SECONDS
@@ -224,8 +233,13 @@ class Session:
     values = sum(int(current[key]) << index for index, key in enumerate(supported))
     return bytes([mask, values])
 
+  @property
+  def phone(self):
+    """The saved phone this session is for, or None while pairing."""
+    return self._trusted
+
   def credential_valid(self):
-    return self._trusted is None or self._revoked or bond.saved() == self._trusted
+    return self._trusted is None or self._revoked or bond.trusted(self._trusted)
 
   def reply(self, data):
     if len(data) > MAX_PAYLOAD:
@@ -806,7 +820,10 @@ class Session:
         if argument not in catalog.items:
           raise PermissionError(companion_settings.UNAVAILABLE)
         expected = self._settings_values.get(argument)
-        if sequence != self._settings_guard_sequence or expected is None or expected != catalog.item_state(argument):
+        # Stale when the setting changed since this session read it, or another session (another phone's) wrote any
+        # setting since: the app reads the settings again before the driver chooses.
+        if (sequence != self._settings_guard_sequence or expected is None or expected != catalog.item_state(argument)
+            or self._settings_seen != pairing.settings_writes()):
           return self._start_document(None)
         self._settings_guard_sequence = None
         if operation == SETTINGS_COLOR:
@@ -815,6 +832,7 @@ class Session:
           companion_settings.write_text(self._params, model, argument, fragment, catalog=catalog)
         else:
           companion_settings.write(self._params, model, argument, value, restoring=operation == SETTINGS_RESTORE, catalog=catalog)
+        pairing.count_settings_write()
     if operation == 17 and argument:
       # One panel of the catalog the index read built, so every panel matches the values it returned.
       catalog = self._settings_catalog or companion_settings.build(self._params, model)
@@ -822,6 +840,8 @@ class Session:
         raise ValueError("Unknown settings panel")
       return self._start_document(catalog.panel(argument - 1))
     self._settings_revision += 1
+    # Read before the settings, so a write that lands while they are read makes them stale, not current
+    self._settings_seen = pairing.settings_writes()
     catalog = companion_settings.build(self._params, model)
     rows = catalog.state()
     self._settings_values = {row[0]: (row[1], row[2]) for row in rows}
@@ -884,9 +904,13 @@ class Session:
       result = self.settings()
     elif operation == 4:
       result = self._route_page(argument)
-    elif operation == 6 and argument == 0 and self._enrollment is not None:
+    elif operation == 6 and len(fragment) == (16 if argument == 1 else 0) and argument in (0, 1) and self._enrollment is not None:
       if self._trusted is None:
-        self._trusted = bond.enroll(self._enrollment)
+        retire = None
+        if argument == 1:
+          def retire(saved):
+            return bond.prover(saved, lambda secret: hmac.digest(secret, RETIRE_REQUEST + self._nonce, "sha256")[:16], fragment)
+        self._trusted = bond.enroll(self._enrollment, retire=retire)
       result = json.dumps(self._trusted.payload()).encode()
     elif operation == 7 and argument == 0 and self._trusted is not None:
       bond.forget(self._trusted)
@@ -1096,7 +1120,8 @@ class Session:
         self.close_terminal()
         raise PermissionError("Park and pair before using the terminal")
       if self._terminal is None:
-        self._terminal = terminal.Terminal(lambda: self._media_authorized() and self._params.get_bool("IsOffroad"))
+        self._terminal = terminal.Terminal(lambda: self._media_authorized() and self._params.get_bool("IsOffroad"),
+                                           identity=self._trusted)
       result = self._terminal.command(operation, argument, fragment)
     elif operation in repairs.COMMANDS:
       if self._trusted is None:

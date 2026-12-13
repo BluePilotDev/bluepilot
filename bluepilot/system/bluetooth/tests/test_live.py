@@ -39,7 +39,7 @@ class TestLiveTelemetry(unittest.TestCase):
           patch.object(pairing, "PARAMS", Path(directory)),
           patch.object(pairing.setup, "enabled", return_value=True),
           patch.object(pairing.setup, "LIVE_PREVIEW", Path(directory) / "live-preview") as preview,
-          patch.object(bond, "saved", return_value=self.identity) as saved):
+          patch.object(bond, "phones", return_value=(self.identity,)) as saved):
       flag = Path(directory) / "IsOffroad"
       for value in ("", "1"):
         flag.write_text(value)
@@ -58,10 +58,10 @@ class TestLiveTelemetry(unittest.TestCase):
                     self.request(2, 47), self.request(2, 1, prefix=session.COMMAND_KEY)):
         with self.assertRaises(PermissionError):
           connection.command(wrong)
-      saved.return_value = None
+      saved.return_value = ()
       with self.assertRaises(PermissionError):
         connection.command(self.request(2, 0))
-      saved.return_value = self.identity
+      saved.return_value = (self.identity,)
       parked_session = session.Session(self.identity.secret, self.transcript, Mock(), trusted=self.identity)
       with self.assertRaises(PermissionError):
         parked_session.command(self.request(1, 1, prefix=session.COMMAND_KEY))
@@ -73,7 +73,7 @@ class TestLiveTelemetry(unittest.TestCase):
     self.enterContext(patch.object(pairing, "PARAMS", Path(directory)))
     self.enterContext(patch.object(pairing.setup, "enabled", return_value=True))
     self.enterContext(patch.object(pairing.setup, "LIVE_PREVIEW", Path(directory) / "live-preview"))
-    self.enterContext(patch.object(bond, "saved", return_value=self.identity))
+    self.enterContext(patch.object(bond, "phones", return_value=(self.identity,)))
     self.enterContext(patch.object(pairing, "LOCK", Path(directory) / "lock"))
     self.enterContext(patch.object(pairing.setup, "STATE", Path(directory)))
     (Path(directory) / "IsOffroad").write_text("0")
@@ -161,7 +161,7 @@ class TestLiveTelemetry(unittest.TestCase):
 
   def test_sampling_starts_only_for_the_viewer_and_stops_when_idle(self):
     with (patch.object(pairing, "onroad", return_value=True),
-          patch.object(bond, "saved", return_value=self.identity),
+          patch.object(bond, "phones", return_value=(self.identity,)),
           patch.object(messaging, "SubMaster") as subscribe,
           patch("openpilot.common.params.Params"),
           patch.object(live, "snapshot", return_value=b"{}"),
@@ -182,7 +182,7 @@ class TestLiveTelemetry(unittest.TestCase):
   def test_camera_grant_and_stop_are_scoped_to_the_live_bond(self):
     with (patch.object(pairing, "onroad", return_value=True) as onroad,
           patch.object(live.setup, "camera_preview_enabled", return_value=True) as preview,
-          patch.object(bond, "saved", return_value=self.identity),
+          patch.object(bond, "phones", return_value=(self.identity,)),
           patch("bluepilot.backend.network.utils.get_wifi_ip", return_value="192.168.1.21"),
           patch("bluepilot.system.bluetooth.media.MediaServer") as media):
       media.return_value.origin = "http://192.168.1.21:22000"
@@ -204,7 +204,7 @@ class TestLiveTelemetry(unittest.TestCase):
 
     with (patch.object(pairing, "onroad", return_value=True),
           patch.object(live.setup, "camera_preview_enabled", return_value=True),
-          patch.object(bond, "saved", return_value=self.identity),
+          patch.object(bond, "phones", return_value=(self.identity,)),
           patch("bluepilot.backend.network.utils.get_wifi_ip", return_value="192.168.1.21"),
           patch.object(parked_cameras, "request", return_value=True) as asked,
           patch.object(parked_cameras, "stop") as stop,
@@ -238,7 +238,7 @@ class TestLiveTelemetry(unittest.TestCase):
   def test_screen_mirror_opens_on_shared_wifi_for_the_live_bond_only(self):
     with (patch.object(pairing, "onroad", return_value=True) as onroad,
           patch.object(live.setup, "camera_preview_enabled", return_value=False),
-          patch.object(bond, "saved", return_value=self.identity),
+          patch.object(bond, "phones", return_value=(self.identity,)),
           patch("bluepilot.backend.network.utils.get_wifi_ip", return_value="192.168.1.21") as address,
           patch("bluepilot.system.bluetooth.media.MediaServer") as media,
           patch("bluepilot.system.bluetooth.screen.ScreenGrant") as grant):
@@ -267,7 +267,7 @@ class TestLiveTelemetry(unittest.TestCase):
   def test_hotspot_request_remains_pollable_while_bluetooth_keeps_responding(self):
     with (patch.object(pairing, "onroad", return_value=True),
           patch.object(live.setup, "camera_preview_enabled", return_value=True),
-          patch.object(bond, "saved", return_value=self.identity),
+          patch.object(bond, "phones", return_value=(self.identity,)),
           patch("bluepilot.system.bluetooth.hotspot.HotspotWorker") as worker):
       worker.return_value.cancelled = False
       worker.return_value.finished = False
@@ -290,7 +290,7 @@ class TestLiveTelemetry(unittest.TestCase):
   def test_camera_preview_requires_local_opt_in_separately_from_the_live_link(self):
     with (patch.object(pairing, "onroad", return_value=True),
           patch.object(live.setup, "camera_preview_enabled", return_value=False),
-          patch.object(bond, "saved", return_value=self.identity),
+          patch.object(bond, "phones", return_value=(self.identity,)),
           patch("bluepilot.system.bluetooth.media.MediaServer") as media,
           patch("bluepilot.system.bluetooth.hotspot.HotspotWorker") as worker):
       connection, _ = live.reconnect(self.identity, self.challenge, self.proof())

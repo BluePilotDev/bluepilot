@@ -24,6 +24,8 @@ from bluepilot.backend.config import CAMERA_FILES, FFMPEG_BINARY, FFPROBE_BINARY
 from bluepilot.system.bluetooth import bond, pairing, setup
 
 GRANT = setup.STATE / "download.json"
+# Download grants pending at once: one per paired phone, and one more
+MAX_GRANTS = 4
 MAX_CLIP_BYTES = 16 * 1024 * 1024
 DOWNLOAD_SLOT = BoundedSemaphore(1)
 ENCODE_SLOT = BoundedSemaphore(1)
@@ -211,12 +213,12 @@ def grant_clip(clip: Path, identity: bond.Bond, bounds=None, overlay_units=None,
   token = secrets.token_urlsafe(32)
   key = secrets.token_bytes(32)
   with pairing.pairing_lock():
-    if not pairing.parked() or bond.saved() != identity:
+    if not pairing.parked() or not bond.trusted(identity):
       raise PermissionError("Park and pair before downloading recordings")
     issued = {
       "token": token, "key": key.hex(), "clip": clip.name,
       "expires": time.monotonic() + 90, "boot": setup.read(setup.BOOT_ID),
-      "bond": bond.generation(initialize=True),
+      "bond": bond.generation(identity, initialize=True),
     }
     if export_id is not None:
       from bluepilot.backend.companion_exports import ready_file
@@ -237,16 +239,10 @@ def grant_clip(clip: Path, identity: bond.Bond, bounds=None, overlay_units=None,
     if overlay_units is not None:
       validate_overlay(clip, bounds, overlay_units)
       issued["overlayUnits"] = overlay_units
-    with tempfile.NamedTemporaryFile(mode="w", dir=setup.STATE, delete=False) as file:
-      temporary = Path(file.name)
-    try:
-      temporary.write_text(json.dumps(issued))
-      owner = setup.STATE.stat().st_uid
-      if temporary.stat().st_uid != owner:
-        os.chown(temporary, owner, -1)
-      temporary.replace(GRANT)
-    finally:
-      temporary.unlink(missing_ok=True)
+    # Each paired phone may hold a grant at once: keep the newest few that can still be redeemed
+    now = time.monotonic()
+    pending = [grant for grant in _issued_grants() if grant.get("boot") == issued["boot"] and grant.get("expires", 0) > now]
+    _write_grants([*pending[-(MAX_GRANTS - 1):], issued])
   result = {"token": token, "key": key.hex()}
   if overlay_units is not None or isinstance(bounds, ClipSpan):
     result["render"] = True
@@ -260,16 +256,49 @@ def grant_clip(clip: Path, identity: bond.Bond, bounds=None, overlay_units=None,
   return result
 
 
+def _write_grants(grants: list) -> None:
+  # NamedTemporaryFile keeps the keys at mode 0600; the backend, which redeems them, owns the state folder.
+  with tempfile.NamedTemporaryFile(mode="w", dir=setup.STATE, delete=False) as file:
+    temporary = Path(file.name)
+  try:
+    temporary.write_text(json.dumps(grants))
+    owner = setup.STATE.stat().st_uid
+    if temporary.stat().st_uid != owner:
+      os.chown(temporary, owner, -1)
+    temporary.replace(GRANT)
+  finally:
+    temporary.unlink(missing_ok=True)
+
+
+def _issued_grants() -> list:
+  """The download grants not yet redeemed. Hold the pairing lock."""
+  try:
+    issued = json.loads(GRANT.read_text())
+  except (OSError, ValueError):
+    return []
+  # A comma updated with a grant pending holds a single grant, not a list
+  issued = [issued] if isinstance(issued, dict) else issued
+  return [grant for grant in issued if isinstance(grant, dict)] if isinstance(issued, list) else []
+
+
 def redeem_clip(header):
   if not isinstance(header, str) or not re.fullmatch(r"Bearer [A-Za-z0-9_-]{43}", header):
     raise PermissionError("Pair before downloading recordings")
   with pairing.pairing_lock():
     try:
-      issued = json.loads(GRANT.read_text())
-      if (not pairing.parked() or issued["boot"] != setup.read(setup.BOOT_ID) or time.monotonic() >= issued["expires"]
-          or issued["bond"] != bond.generation() or not hmac.compare_digest(issued["token"], header[7:])):
+      grants = _issued_grants()
+      issued = None
+      for grant in grants:
+        if isinstance(grant.get("token"), str) and hmac.compare_digest(grant["token"], header[7:]):
+          issued = grant
+      if (issued is None or not pairing.parked() or issued["boot"] != setup.read(setup.BOOT_ID)
+          or time.monotonic() >= issued["expires"] or issued["bond"] not in bond.generations()):
         raise PermissionError("Download authorization expired")
-      GRANT.unlink()
+      remaining = [grant for grant in grants if grant is not issued]
+      if remaining:
+        _write_grants(remaining)
+      else:
+        GRANT.unlink()
       clip = issued["clip"]
       if not ROUTE.fullmatch(clip):
         raise ValueError("Invalid recording")

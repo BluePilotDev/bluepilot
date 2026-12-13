@@ -27,7 +27,7 @@ class TestTerminal(unittest.TestCase):
     self.shell = Mock()
     self.shell.read.return_value = b""
     self.start = Mock(return_value=self.shell)
-    self.backend = terminal.Terminal(lambda: pairing.parked() and bond.saved() == self.bond, self.start)
+    self.backend = terminal.Terminal(lambda: pairing.parked() and bond.trusted(self.bond), self.start, identity=self.bond)
     self.addCleanup(self.backend.close)
 
   def command(self, operation, argument=0, fragment=b""):
@@ -67,10 +67,12 @@ class TestTerminal(unittest.TestCase):
     self.command(71)
     self.assertEqual(self.command(68), bytes([terminal.RUNNING]))
     self.assertIsNone(terminal.pending_request())
+    approval = bond.terminal_approval_path(self.bond)
+    self.assertTrue(approval.exists())
     bond.forget(self.bond)
     self.backend.maintain()
     self.assertEqual(self.backend.state, terminal.CLOSED)
-    self.assertFalse(bond.terminal_approval_path().exists())
+    self.assertFalse(approval.exists())
     with self.assertRaises(PermissionError):
       self.command(68)
 
@@ -100,7 +102,25 @@ class TestTerminal(unittest.TestCase):
     self.assertNotEqual(token, fresh)
     self.assertFalse(terminal.answer(fresh, "always"))
     self.assertEqual(self.command(69), bytes([terminal.RUNNING]))
-    self.assertFalse(bond.terminal_approval_path().exists())
+    self.assertFalse(bond.terminal_approval_path(self.bond).exists())
+
+  def test_an_always_answer_is_remembered_for_the_phone_that_asked(self):
+    self.command(68)
+    self.approve("always")
+    self.assertEqual(self.command(69), bytes([terminal.RUNNING]))
+    self.command(71)
+    other = bond.enroll(self.bond.service)
+    second = terminal.Terminal(lambda: pairing.parked() and bond.trusted(other), self.start, identity=other)
+    self.addCleanup(second.close)
+    # Another paired phone still needs the driver's approval on the comma, which names the phone asking
+    bond.set_phone_name(other, b"Pat's phone")
+    self.assertEqual(second.command(68, 0, b""), bytes([terminal.WAITING]))
+    self.assertIsNotNone(terminal.pending_request())
+    self.assertEqual(terminal.requesting_phone(), "Pat's phone")
+    bond.set_phone_name(other, b"")
+    self.assertEqual(terminal.requesting_phone(), "Phone 2")
+    # The first phone's remembered answer still opens its own shell at once
+    self.assertEqual(self.command(68), bytes([terminal.RUNNING]))
 
   def test_encrypted_protocol_requires_bond_and_closes_on_session_teardown(self):
     self.enterContext(patch.object(terminal, "available", return_value=True))
