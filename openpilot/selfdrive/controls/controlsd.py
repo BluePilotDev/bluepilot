@@ -24,7 +24,8 @@ from openpilot.selfdrive.modeld.modeld import LAT_SMOOTH_SECONDS
 from openpilot.selfdrive.locationd.helpers import PoseCalibrator, Pose
 
 from openpilot.sunnypilot.selfdrive.controls.controlsd_ext import ControlsExt
-# BluePilot: cluster gap bars for the five personalities (#572)
+# BluePilot: cluster gap bars for the five personalities (#572) and optional low-speed headroom hook
+from openpilot.common.bluepilot import is_bluepilot
 from openpilot.bluepilot.selfdrive.controls.personality_bp import lead_distance_bars
 # End BluePilot
 
@@ -56,6 +57,9 @@ class Controls(ControlsExt):
     self.steer_limited_by_safety = False
     self.curvature = 0.0
     self.desired_curvature = 0.0
+    # BluePilot: optional low-speed steering headroom and inactive curvature tracking (BPLowSpeedCurvature, off by default)
+    self._bp_low_speed_curvature = is_bluepilot() and self.params.get_bool("BPLowSpeedCurvature")
+    # End BluePilot
 
     self.pose_calibrator = PoseCalibrator()
     self.calibrated_pose: Pose | None = None
@@ -148,8 +152,12 @@ class Controls(ControlsExt):
     else:
       new_desired_curvature = model_v2.action.desiredCurvature if CC.latActive else self.curvature
     # BluePilot: the plan stays inside the lateral acceleration the Ford steering module gives at this speed
+    allow_headroom = getattr(self, "_bp_low_speed_curvature", False)
     self.desired_curvature, curvature_limited = clip_curvature(CS.vEgo, self.desired_curvature, new_desired_curvature, lp.roll,
-                                                               self.lateral_accel_limit(self.sm))
+                                                               self.lateral_accel_limit(self.sm),
+                                                               allow_steering_headroom=allow_headroom)
+    if allow_headroom and not CC.latActive:
+      self.desired_curvature, curvature_limited = float(self.curvature), False
     # End BluePilot
     lat_delay = self.sm["lateralDelay"].lateralDelay + LAT_SMOOTH_SECONDS
 

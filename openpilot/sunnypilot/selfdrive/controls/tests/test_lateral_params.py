@@ -231,6 +231,48 @@ class TestLateralAccelLimit(OpenpilotTestCase):
       curvature, _ = clip_curvature(v, curvature, -3.8 / v ** 2, roll, 2.9)
     self.assertAlmostEqual(curvature, (-MAX_LATERAL_ACCEL_NO_ROLL + roll * 9.81) / v ** 2, places=6)
 
+  # BluePilot: firmware-backed steering headroom above 3.0 m/s^2 (BPLowSpeedCurvature)
+  def test_steering_headroom_above_3_0_and_feature_off_untouched(self):
+    v = 10.0
+    steering_cap = 3.5886
+
+    # Feature off (default allow_steering_headroom=False): strictly capped at 3.0 m/s^2
+    curvature = 0.0
+    for _ in range(400):
+      curvature, limited = clip_curvature(v, curvature, 3.5 / v ** 2, 0.0, steering_cap)
+    self.assertAlmostEqual(curvature, MAX_LATERAL_ACCEL_NO_ROLL / v ** 2, places=6)
+    self.assertTrue(limited)
+
+    # Feature on: flat road reaches 3.5 m/s^2 without accel clip
+    curvature = 0.0
+    for _ in range(400):
+      curvature, limited = clip_curvature(v, curvature, 3.5 / v ** 2, 0.0, steering_cap, allow_steering_headroom=True)
+    self.assertAlmostEqual(curvature, 3.5 / v ** 2, places=6)
+    self.assertFalse(limited)
+
+    # Feature on, off-camber: roll reduces from steering_cap instead of 3.0
+    off_camber_roll = -0.04014
+    curvature = 0.0
+    for _ in range(400):
+      curvature, limited = clip_curvature(v, curvature, 3.8 / v ** 2, off_camber_roll, steering_cap, allow_steering_headroom=True)
+    self.assertAlmostEqual(curvature, (steering_cap + off_camber_roll * 9.81) / v ** 2, places=5)
+    self.assertTrue(limited)
+
+    # Feature on, banked road: never exceeds steering_cap
+    curvature = 0.0
+    for _ in range(400):
+      curvature, limited = clip_curvature(v, curvature, 4.0 / v ** 2, 0.05, steering_cap, allow_steering_headroom=True)
+    self.assertAlmostEqual(curvature, steering_cap / v ** 2, places=6)
+    self.assertTrue(limited)
+
+    # Non-Ford (steering_lat_accel=None): stays at 3.0 even with allow_steering_headroom=True
+    curvature = 0.0
+    for _ in range(400):
+      curvature, limited = clip_curvature(v, curvature, 3.5 / v ** 2, 0.0, None, allow_steering_headroom=True)
+    self.assertAlmostEqual(curvature, MAX_LATERAL_ACCEL_NO_ROLL / v ** 2, places=6)
+    self.assertTrue(limited)
+  # End BluePilot
+
 
 class _Limits(dict):
   def __init__(self, state, seen):

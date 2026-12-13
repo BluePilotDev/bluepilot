@@ -56,8 +56,15 @@ from openpilot.sunnypilot.modeld_v2.model_adapters import get_model_adapter
 from openpilot.sunnypilot.models.helpers import get_active_bundle
 from openpilot.sunnypilot.selfdrive.controls.lib.relc import RoadEdgeLaneChangeController
 # BluePilot: JetLink, the big driving model on a computer on the USB-C port
+from openpilot.common.bluepilot import is_bluepilot
 from openpilot.bluepilot import jetlink_adapter
 from openpilot.bluepilot.jetlink_adapter import telemetry as jetlink_telemetry
+from openpilot.bluepilot.selfdrive.modeld.low_speed_curvature import (
+  LOW_SPEED_CURVATURE_PARAM,
+  LowSpeedHoldState,
+  apply_low_speed_curvature,
+  reset_model_hold,
+)
 # End BluePilot
 
 PROCESS_NAME = "openpilot.selfdrive.modeld.modeld_tinygrad"
@@ -253,6 +260,15 @@ class ModelState(ModelStateBase):
     else:
       desired_accel = model_output['action'][0, 1]
       desired_curvature = model_output['action'][0, 0] / (max(2.5, v_ego))**2
+    # BluePilot: optional low-speed plan curvature blend, sharp-turn floor, and mid-turn stop hold (BPLowSpeedCurvature)
+    bp_hold_state = getattr(self, "_bp_hold_state", None)
+    hold_curvature = v_ego <= self.MIN_LAT_CONTROL_SPEED
+    if bp_hold_state is not None:
+      desired_curvature, hold_curvature = apply_low_speed_curvature(
+        model_output, prev_action.desiredCurvature, desired_curvature, v_ego, lat_action_t,
+        self.constants.T_IDXS, Plan, self.MIN_LAT_CONTROL_SPEED, hold_state=bp_hold_state,
+      )
+    # End BluePilot
     if blendful is not None:
       desired_curvature += blendful(desired_curvature)
 
@@ -260,10 +276,16 @@ class ModelState(ModelStateBase):
     desired_accel = smooth_value(desired_accel, prev_action.desiredAcceleration, self.LONG_SMOOTH_SECONDS)
 
     if self.generation is not None and self.generation >= 10: # smooth curvature for post FOF models
-      if v_ego > self.MIN_LAT_CONTROL_SPEED:
+      # BluePilot: hold previous curvature during standstill or mid-turn stop hold
+      if not hold_curvature:
         desired_curvature = smooth_value(desired_curvature, prev_action.desiredCurvature, self.LAT_SMOOTH_SECONDS)
       else:
         desired_curvature = prev_action.desiredCurvature
+      # End BluePilot
+    # BluePilot: custom/older models also hold previous curvature during mid-turn stop hold when enabled
+    elif bp_hold_state is not None and hold_curvature:
+      desired_curvature = prev_action.desiredCurvature
+    # End BluePilot
 
     return log.ModelDataV2.Action(desiredCurvature=float(desired_curvature), desiredAcceleration=float(desired_accel), shouldStop=bool(stop))
 
@@ -393,6 +415,12 @@ def main(demo=False):
 
   # TODO Move smooth seconds to action function
   long_delay = CP.longitudinalActuatorDelay + model.LONG_SMOOTH_SECONDS
+  # BluePilot: optional low-speed curvature blend and mid-turn stop hold (off by default)
+  if is_bluepilot() and params.get_bool(LOW_SPEED_CURVATURE_PARAM):
+    for m in (model, small_model):
+      if m is not None and not hasattr(m, "_bp_hold_state"):
+        m._bp_hold_state = LowSpeedHoldState()
+  # End BluePilot
   prev_action = log.ModelDataV2.Action()
 
   DH = DesireHelper()
@@ -535,6 +563,12 @@ def main(demo=False):
 
       if not sm['carControl'].latActive:
         prev_action.desiredCurvature = sm['controlsState'].curvature
+        # BluePilot: clear low-speed hold hysteresis on disengage (small model and JetLink)
+        if is_bluepilot():
+          reset_model_hold(model)
+          if small_model is not None and small_model is not model:
+            reset_model_hold(small_model)
+        # End BluePilot
       blendful_active = desire == log.Desire.none and DH.lane_change_state == log.LaneChangeState.off
       action = model.get_action_from_model(model_output, prev_action, lat_action_t, long_action_t, v_ego,
                                            partial(blendful.update, model_output, v_ego, blendful_active, enabled=blendful_enabled))
