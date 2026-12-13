@@ -59,7 +59,7 @@ class TestUiFrames(unittest.TestCase):
     self._check("tici", "onroad/", 25)
 
   def test_tici_settings(self):
-    self._check("tici", "settings/", 15)
+    self._check("tici", "settings/", 16)  # one per settings panel, Remote Support included
 
   def test_mici_onroad(self):
     self._check("mici", "onroad/", 25)
