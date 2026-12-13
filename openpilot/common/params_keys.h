@@ -363,6 +363,9 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"BPLateralSchemeParamsMigratedV1", {PERSISTENT | BACKUP, STRING, "0"}},
     {"disable_BP_long_UI", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"disable_downhill_comp_UI", {PERSISTENT | BACKUP, BOOL, "0"}},
+    // BluePilot: Coast Downhills (bluepilot/selfdrive/controls/coast_downhills.py): off by default; allowance over SET in mph (0-25)
+    {"CoastDownhills", {PERSISTENT | BACKUP, BOOL, "0"}},
+    {"DownhillSpeedSurplus", {PERSISTENT | BACKUP, INT, "5"}},
     {"vbatt_pause_charging", {PERSISTENT | BACKUP, FLOAT, "11.8"}},
     {"show_lead_speed", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"FordPrefShowRadarLeadOverlay", {PERSISTENT | BACKUP, BOOL, "1"}},

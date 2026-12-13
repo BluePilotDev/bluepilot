@@ -93,11 +93,11 @@ class TestUiFrames(unittest.TestCase):
 
   def test_tici_settings(self):
     # One per settings panel, radar overlay size, Lanefull locked, Big Model states, the Jetson stats states, the Software
-    # panel states and history, the Steering Database card's states and with the setting off, and the Big Model log view
-    # with and without lines.
+    # panel states and history, the Steering Database card's states and with the setting off, the Big Model log view
+    # with and without lines, and Coast Downhills (3 states).
     self._check("tici", "settings/", 19 + 1 + 1 + 18 + JETSON_STATS_STATES + UPDATER_STATES + SOFTWARE_HISTORY +
                 COMMA_UTILITY_STATES + UTILITIES_KEY_STATES + REPAIR_STATES + RESET_PHASES + SUBMODULE_STATES +
-                STEERING_DATABASE_STATES + 1 + 2)
+                STEERING_DATABASE_STATES + 1 + 2 + 3)
 
   def test_tici_big_model_panel_drawn_in_each_state(self):
     self._check("tici", "settings/big model, ", 18)
@@ -125,9 +125,10 @@ class TestUiFrames(unittest.TestCase):
     # repairs, reset page and submodules page in each state
     # the Remote Support entry adds 7 (its press, the page, presses on its four buttons and the start slider), and its
     # page in each state
+    # + 2 presses on Longitudinal (Coast Downhills, Downhill mph Over SET) + 3 Coast Downhills states
     self._check("mici", "settings/", 101 + 3 + 4 + JETSON_STATS_STATES + 1 + 7 + 2 + 4 + 4 + UPDATER_STATES +
                 COMMA_UTILITY_STATES + UTILITIES_KEY_STATES + 1 + MICI_REPAIR_STATES + MICI_RESET_PHASES +
-                MICI_SUBMODULE_STATES + 7 + MICI_REMOTE_SUPPORT_STATES)
+                MICI_SUBMODULE_STATES + 7 + MICI_REMOTE_SUPPORT_STATES + 2 + 3)
 
   def test_comma_utility_drawn_in_each_download_state(self):
     for family in ("tici", "mici"):
@@ -201,6 +202,12 @@ class TestUiFrames(unittest.TestCase):
   def test_tici_steering_database_drawn_in_each_state(self):
     # each state drawn whole on the 3X's screen at the bottom of the BluePilot panel, and gone with the setting off
     self._check("tici", "settings/steering database, ", STEERING_DATABASE_STATES + 1)
+
+  def test_coast_downhills_settings_drawn(self):
+    # the toggle and its allowance in each state: off (allowance grayed), on at 0 mph, on at 25 mph
+    for family in ("tici", "mici"):
+      with self.subTest(family=family):
+        self._check(family, "settings/coast downhills ", 3)
 
   def test_tici_controls_debug_panel_drawn(self):
     self.assertGreater(self._results("tici")["onroad/controls debug panel"]["calls"].get("DebugDataCard._render", 0), 0)

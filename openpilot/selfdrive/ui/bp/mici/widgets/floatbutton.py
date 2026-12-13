@@ -211,8 +211,8 @@ class BigParamFloatControl(BigParamStepControl):
 
 class BigParamIntControl(BigParamStepControl):
   def __init__(self, text: str, param: str, is_active_param: str | None = None, min: int | None = None, max: int | None = None,  # noqa: A002
-               step: int = 1, tint: rl.Color = rl.WHITE):
-    super().__init__(text, param, is_active_param, None, min, max, step, tint)
+               step: int = 1, tint: rl.Color = rl.WHITE, is_active: Callable[[], bool] | None = None):
+    super().__init__(text, param, is_active_param, is_active, min, max, step, tint)
 
   def get_param(self) -> int:
     try:

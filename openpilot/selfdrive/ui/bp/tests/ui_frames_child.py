@@ -772,6 +772,7 @@ def main() -> None:
       finally:
         put("Blendful", False)
     attempt("settings/lanefull locked", lanefull_locked)
+    draw_coast_downhills(draw, attempt, put)
 
   # flush: a line longer than the pipe buffer is written straight through while its newline stays buffered,
   # and raylib's close_window log (flushed C stdout) would land on the same line
@@ -2037,6 +2038,34 @@ def draw_tici_settings(layout, draw, attempt, calls) -> None:
       if not sections:
         scroll_through()
     attempt(f"settings/{getattr(panel_type, 'name', panel_type)}", run)
+
+
+def draw_coast_downhills(draw, attempt, put) -> None:
+  """Coast Downhills' toggle and allowance in each state they show: off (allowance grayed), on at 0 and at 25 mph."""
+  if FAMILY == "tici":
+    from openpilot.selfdrive.ui.bp.layouts.settings.bluepilot import BluePilotLayout
+  else:
+    from openpilot.selfdrive.ui.bp.mici.layouts.settings.longitudinal_mici import LongitudinalLayoutMici
+  for name, enabled, surplus in (("off", False, 5), ("on 0 mph", True, 0), ("on 25 mph", True, 25)):
+    def run(enabled=enabled, surplus=surplus):
+      put("CoastDownhills", enabled)
+      put("DownhillSpeedSurplus", surplus)
+      if FAMILY == "tici":
+        page = BluePilotLayout()
+        items = (page._coast_downhills, page._downhill_speed_surplus)
+        for item in items:
+          draw(item, 3, rect=rl.Rectangle(0, 0, 2000, 200))
+        if bool(items[1].action_item.enabled) != enabled:
+          raise AssertionError(f"the allowance is {'live' if not enabled else 'grayed'} with the toggle {enabled}")
+      else:
+        page = LongitudinalLayoutMici()
+        page.show_event()
+        draw(page, 3)
+        for item in (page.coast_downhills, page.downhill_speed_surplus):
+          draw(item, 3, rect=rl.Rectangle(0, 0, 400, 240))
+        if page._coast_downhills_on != enabled or page.coast_downhills._checked != enabled:
+          raise AssertionError(f"the toggle shows {page.coast_downhills._checked} with CoastDownhills {enabled}")
+    attempt(f"settings/coast downhills {name}", run)
 
 
 def draw_mici_settings(layout, draw, attempt) -> None:

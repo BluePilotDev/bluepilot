@@ -149,6 +149,7 @@ class BluePilotLayout(Widget):
       ("disable_BP_lat_UI", self._disable_BP_lat),
       ("disable_BP_long_UI", self._disable_BP_long),
       ("disable_downhill_comp_UI", self._disable_dowhill_comp),
+      ("CoastDownhills", self._coast_downhills),
       ("BpShowLateralControl", self._show_lateral_control),
       ("BPUIDebugLog", self._ui_debug_log),
     )
@@ -864,6 +865,28 @@ class BluePilotLayout(Widget):
       icon=bp_list_icon("downhill_off")
     )
 
+    # Coast Downhills (StarPilot's): on a descent, cruise holds off braking up to the allowance over SET
+    self._coast_downhills_on = self._safe_get_bool(self._params, "CoastDownhills")
+    self._coast_downhills = toggle_item(
+      lambda: tr("Coast Downhills"),
+      lambda: tr("On a descent steeper than 1%, cruise lets the truck run up to the amount below over SET before it " +
+                 "brakes, and never adds gas. Off with a lead car, a speed limit or curve slowdown, a stop, a collision " +
+                 "warning or a pedal press. 2021-23 F-150 with openpilot longitudinal only."),
+      initial_state=self._coast_downhills_on,
+      callback=lambda state: self._toggle_callback(state, "CoastDownhills"),
+      icon=bp_list_icon("downhill_off")
+    )
+    self._downhill_speed_surplus = int_control_item(
+      lambda: tr("Downhill Speed Over SET (mph)"),
+      lambda: tr("How far over the set speed Coast Downhills lets the truck run before cruise brakes, 0-25 mph."),
+      param="DownhillSpeedSurplus",
+      min_value=0,
+      max_value=25,
+      step=1,
+      enabled=lambda: self._coast_downhills_on,  # grayed while Coast Downhills is off (kept by _update_toggles, not read per frame)
+      icon=bp_list_icon("downhill_off")
+    )
+
     # Show lateral control mode overlay toggle
     self._show_lateral_control = toggle_item(
       lambda: tr("Show Lateral Control Mode"),
@@ -1048,6 +1071,8 @@ class BluePilotLayout(Widget):
       _section(tr("Longitudinal Tuning"), tr("BP long control, downhill"), "icons/speed_limit.png", [
         self._disable_BP_long,
         self._disable_dowhill_comp,
+        self._coast_downhills,
+        self._downhill_speed_surplus,
       ]) +
       lateral_section
     )
@@ -1197,6 +1222,8 @@ class BluePilotLayout(Widget):
     for key, item in self._refresh_toggles:
       state = fresh[key] if key in fresh else self._safe_get_bool(ui_state.params, key)
       item.action_item.set_state(state)
+      if key == "CoastDownhills":  # the allowance stepper is grayed while the toggle is off
+        self._coast_downhills_on = state
     # While Blendful runs, both Lanefull toggles show off and are locked (enabled states below); nothing is written
     self._blendful_locked = blendful_running()
     if self._blendful_locked:

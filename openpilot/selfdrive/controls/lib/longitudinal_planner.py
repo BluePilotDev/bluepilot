@@ -18,6 +18,12 @@ from openpilot.common.swaglog import cloudlog
 
 from openpilot.sunnypilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPlannerSP
 
+# BluePilot: Coast Downhills (StarPilot's, MIT): on a descent, cruise holds off braking up to an allowance over SET
+from openpilot.common.bluepilot import is_bluepilot
+if is_bluepilot():
+  from openpilot.bluepilot.selfdrive.controls.coast_downhills import CoastDownhills
+# End BluePilot
+
 J_CRUISE_VALS = [1.6, 1.2, 0.8, 0.6]
 J_CRUISE_BP = [0., 10.0, 25., 40.]
 A_CRUISE_MIN = -0.5
@@ -42,6 +48,9 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     self.dt = dt
     self.accel_boost = AccelBoost()
     self.curve_speed = CurveSpeed(dt)
+    # BluePilot: Coast Downhills (off by default)
+    self.coast_downhills = CoastDownhills(CP) if is_bluepilot() else None
+    # End BluePilot
 
     self.v_desired_filter = FirstOrderFilter(init_v, 2.0, self.dt)
     self.a_cruise = init_a
@@ -117,6 +126,14 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     output_a_target_e2e = sm['modelV2'].action.desiredAcceleration + curve_offset
     output_should_stop_e2e = sm['modelV2'].action.shouldStop
 
+    # BluePilot: Coast Downhills: on a descent, cruise's speed error is 0 up to the allowance over SET (no braking)
+    if self.coast_downhills is not None:
+      ceiling = min(self.scc.vision.output_v_target, self.scc.map.output_v_target, self.sla.output_v_target)
+      downhill_error = self.coast_downhills.update(sm, v_cruise, v_ego, reset_state, self.fcw,
+                                                   output_should_stop_mpc or output_should_stop_e2e, action_t, ceiling)
+      if downhill_error is not None:
+        v_cruise = self.v_desired_filter.x + downhill_error
+    # End BluePilot
     self.a_cruise = get_cruise_accel(v_cruise, self.v_desired_filter.x, self.a_cruise, prev_output_a_target, self.dt, a_cruise_min)
     cruise_should_stop = should_stop(v_ego, self.a_cruise)
 
@@ -153,6 +170,10 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     longitudinalPlan.aTarget = float(self.output_a_target)
     longitudinalPlan.shouldStop = bool(self.output_should_stop)
     longitudinalPlan.allowBrake = True
+    # BluePilot: Coast Downhills: no braking while it coasts and no planner source asks to slow
+    if self.coast_downhills is not None and self.coast_downhills.coasting(self.output_a_target):
+      longitudinalPlan.allowBrake = False
+    # End BluePilot
 
     pm.send('longitudinalPlan', plan_send)
 
