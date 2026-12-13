@@ -9,6 +9,7 @@ for coding agents. Agents: read [Pitfalls](#pitfalls) before you start.
 | `sim.sh` | device | Stops openpilot, starts the UI alone the way a drive runs it, and replays a drive into it |
 | `replay.py` | device | Sends a route's logged messages at real time, with driving scenarios staged over them |
 | `scenarios.py` | device | The driving scenarios: each edits the drive's messages for a few seconds |
+| `road_video.py` | device | With `--bpview`: the drive's road video as the live road-camera encode, for BP view on the phone |
 | `ui_stats.py` | device | fps and CPU ms per frame, from the `uiDebug` message the UI sends each frame |
 | `bench_rendered_world.py` | computer | Draws `RenderedWorld` into a buffer: time it, or save a PNG |
 
@@ -53,6 +54,30 @@ to the device (for example to `/data/ui_sim/`) and run it from there.
 5. Stop: `sim.sh stop` ends it and starts openpilot again, which puts power saving back.
 
 Logs: `/tmp/uisim_ui.log` and `/tmp/uisim_replay.log`.
+
+### BP view on the Companion phone
+
+`--bpview` plays the drive to the phone as well, so the app's BP view (Device, Live view, Live source: BP view) can be
+tried parked:
+
+```bash
+bash /data/openpilot/bluepilot/tools/ui_sim/sim.sh start <route> 2 4 --bpview --loop
+```
+
+- **Video:** the replay sends each segment's `qcamera.ts` as the road-camera encode (`qNarrowRoadEncodeData`, the
+  526 x 330 H.264 stream the Companion streams while driving), one frame per logged `qNarrowRoadEncodeIdx` entry,
+  with its flags (`road_video.py`).
+- **Sync:** the frames' timestamps move onto this boot's clock, and `modelV2.timestampEof` moves with them. The data
+  channel then keys each message to its own video frame, as on a drive.
+- **Drive link:** the replay turns `IsOffroad` off while it runs. That param is how the Companion decides it is
+  driving, so it offers the phone the driving link and the road camera. The replay puts `IsOffroad` back when it ends,
+  and `sim.sh stop` puts it back too.
+- **Needs:**
+  - a build with BP view's data channel (`bluepilot/system/bluetooth/onroad_frame.py`);
+  - Live preview and road-camera preview on in the Companion settings;
+  - the phone on the comma's Wi-Fi network or its hotspot.
+- **Doesn't do:** a segment without `qcamera.ts` plays with no picture. The phone shows "Video only" until data
+  flows, and the data stops when the replay does.
 
 ### Trying local changes on the device
 

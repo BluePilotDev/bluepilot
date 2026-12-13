@@ -3,6 +3,7 @@
 # drive into it. Run on the device. See README.md beside this file.
 #
 #   sim.sh start <route> <first seg> <last seg> [replay.py options]   e.g. start <route> 2 4 --loop
+#                            --bpview also sends the road video and opens BP view's driving link to the phone
 #   sim.sh restart-ui        after copying changed UI files over; the replay keeps going
 #   sim.sh restart-replay <route> <first seg> <last seg> [replay options]   a new replay, the UI keeps running
 #   sim.sh stats [seconds]   fps and CPU ms per frame, from uiDebug (default 60 s)
@@ -63,6 +64,8 @@ case "$1" in
     ;;
   stop)
     tmux kill-session -t "$SESSION" 2>/dev/null || true
+    # a --bpview replay marks the comma onroad; killed with the session, it may not have put that back
+    "$PY" -c "from openpilot.common.params import Params; Params().put_bool('IsOffroad', True)" || true
     sudo systemctl start comma  # hardwared puts power saving back
     ;;
   _ui)
