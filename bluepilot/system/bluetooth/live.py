@@ -14,6 +14,11 @@ current document on from an offset; a document is framed as the parked session's
 Op 9 opens a mirror of the comma's screen on its shared Wi-Fi (screen.py) and returns {"address", "proofKey", "token",
 "key"} or {"error", "code"}; op 10 closes it. Apps learn the comma has them from the parked hello
 (session.SCREEN_CAPABILITY).
+
+Op 11 asks the comma to join the phone's own hotspot now (phone_hotspot.py), when the phone saved it parked; it returns
+phone_hotspot.Joiner.request's reply and never waits on the radio. With a phone hotspot saved, op 4 is refused: the comma
+starting its own hotspot would drop the phone's, and a phone whose Wi-Fi radio serves wireless CarPlay cannot join it. Apps
+learn the comma has op 11 from the parked hello (session.PHONE_HOTSPOT_CAPABILITY).
 """
 import hmac
 from ipaddress import IPv4Address
@@ -25,7 +30,7 @@ import time
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from bluepilot.system.bluetooth import bond, pairing, setup
+from bluepilot.system.bluetooth import bond, link_log, pairing, phone_hotspot, setup
 
 DOMAIN = b"BluePilot Companion live v1"
 CHALLENGE_VERSION = 1
@@ -33,10 +38,12 @@ STALE_MS = 500
 SETTINGS_LIST, SETTINGS_WRITE, SETTINGS_PAGE, SETTINGS_WRITE_CONFIRMED = 5, 6, 7, 8
 SETTINGS_WRITES = (SETTINGS_WRITE, SETTINGS_WRITE_CONFIRMED)
 SCREEN_START, SCREEN_STOP = 9, 10
+PHONE_HOTSPOT_JOIN = 11
 CAMERA_START, CAMERA_STOP, CAMERA_HOTSPOT = 2, 3, 4
 LIVE_CAMERAS = ("road", "wide", "driver")
 ALL_CAMERAS = 255
-OPERATIONS = (0, 1, 2, 3, 4, SETTINGS_LIST, SETTINGS_WRITE, SETTINGS_PAGE, SETTINGS_WRITE_CONFIRMED, SCREEN_START, SCREEN_STOP)
+OPERATIONS = (0, 1, 2, 3, 4, SETTINGS_LIST, SETTINGS_WRITE, SETTINGS_PAGE, SETTINGS_WRITE_CONFIRMED, SCREEN_START, SCREEN_STOP,
+              PHONE_HOTSPOT_JOIN)
 MAX_REPLY = 496  # one Bluetooth reply, less the AES-GCM tag
 DOCUMENT_LIMIT = 60_000  # the 2-byte length in front of a document
 WRITE_INTERVAL = .25
@@ -121,6 +128,7 @@ class LiveSession:
     self._screen = None
     self._document = b""
     self._last_write = -math.inf
+    self._last_join_state = None
     self.expires = time.monotonic() + IDLE_SECONDS
 
   def credential_valid(self):
@@ -163,8 +171,14 @@ class LiveSession:
       result = self._start_camera(LIVE_CAMERAS[argument])
     elif operation == CAMERA_STOP:
       self._stop_camera(None if argument == ALL_CAMERAS else LIVE_CAMERAS[argument])
+    elif operation == CAMERA_HOTSPOT and phone_hotspot.configured():
+      link_log.note("live: refused the comma's own hotspot, a phone hotspot is saved")
+      result = json.dumps({"error": "This comma joins your phone's hotspot instead of starting its own.",
+                           "code": "phone_hotspot"}, separators=(",", ":")).encode()
     elif operation == CAMERA_HOTSPOT:
       result = self._poll_camera_hotspot()
+    elif operation == PHONE_HOTSPOT_JOIN:
+      result = self._join_phone_hotspot()
     elif operation == SCREEN_START:
       result = self._start_screen()
     elif operation == SCREEN_STOP:
@@ -265,11 +279,18 @@ class LiveSession:
       if not address.is_private or address.is_loopback or address.is_unspecified or address.is_link_local:
         raise OSError("No local Wi-Fi")
       server = MediaServer((str(address), 0), self._camera_authorized, OFFER_SECONDS, camera=grant)
-    except (OSError, ValueError, RuntimeError):
+    except (OSError, ValueError, RuntimeError) as error:
       grant.close()
       self._release_cameras()
+      if phone_hotspot.configured():
+        # Start joining now: the phone's next request, op 11, then finds it under way.
+        joining = phone_hotspot.JOINER.request("camera")
+        link_log.note(f"live: {name} camera, no Wi-Fi address ({error}); phone hotspot {joining.get('state', joining.get('code'))}")
+      else:
+        link_log.note(f"live: {name} camera, no Wi-Fi address ({error}); no phone hotspot saved")
       return b'{"error":"The comma has no shared Wi-Fi connection.","code":"wifi_unavailable"}'
     self._camera_servers[name] = server
+    link_log.note(f"live: {name} camera granted on {server.origin}")
     return json.dumps({"address": server.origin, "key": grant.key.hex(), "camera": name}, separators=(",", ":")).encode()
 
   def _screen_authorized(self):
@@ -329,6 +350,14 @@ class LiveSession:
     if not any(name != "road" for name in self._camera_servers):
       parked_cameras.stop()
 
+  def _join_phone_hotspot(self):
+    reply = phone_hotspot.JOINER.request("phone")
+    state = reply.get("state", reply.get("code"))
+    if state != self._last_join_state:
+      link_log.note(f"live: phone asked to join its hotspot: {state}")
+      self._last_join_state = state
+    return json.dumps(reply, separators=(",", ":")).encode()
+
   def _poll_camera_hotspot(self):
     from bluepilot.system.bluetooth.hotspot import HotspotWorker
 
@@ -358,4 +387,5 @@ def reconnect(candidates, offered, request):
   if identity is None or not bond.trusted(identity):
     raise PermissionError("Invalid live Bluetooth proof")
   connection = LiveSession(identity, transcript)
+  link_log.note("live: Bluetooth session opened")
   return connection, connection._reply(bytes([CHALLENGE_VERSION]))

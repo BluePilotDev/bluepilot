@@ -288,6 +288,30 @@ class TestLiveTelemetry(unittest.TestCase):
       self.assertEqual(json.loads(reply(5, 4)), {"pending": True})
       worker.assert_called_once()
 
+  def test_phone_hotspot_join_and_refusing_the_comma_hotspot_once_one_is_saved(self):
+    with (patch.object(pairing, "onroad", return_value=True),
+          patch.object(live.setup, "camera_preview_enabled", return_value=True),
+          patch.object(bond, "phones", return_value=(self.identity,)),
+          patch.object(live.link_log, "note"),
+          patch.object(live.phone_hotspot, "configured", return_value=True),
+          patch.object(live.phone_hotspot, "JOINER") as joiner,
+          patch("bluepilot.backend.network.utils.get_wifi_ip", return_value=None),
+          patch("bluepilot.system.bluetooth.hotspot.HotspotWorker") as worker):
+      joiner.request.return_value = {"state": "joining"}
+      connection, _ = live.reconnect(self.identity, self.challenge, self.proof())
+
+      def reply(sequence, operation):
+        return json.loads(self.decode(sequence, connection.command(self.request(sequence, operation))))
+
+      self.assertEqual(reply(1, live.PHONE_HOTSPOT_JOIN), {"state": "joining"})
+      joiner.request.assert_called_with("phone")
+      self.assertEqual(reply(2, live.CAMERA_HOTSPOT)["code"], "phone_hotspot")
+      worker.assert_not_called()
+      self.assertEqual(reply(3, live.CAMERA_START)["code"], "wifi_unavailable")
+      joiner.request.assert_called_with("camera")
+      with self.assertRaises(PermissionError):
+        connection.command(self.request(4, live.PHONE_HOTSPOT_JOIN, 1))
+
   def test_camera_preview_requires_local_opt_in_separately_from_the_live_link(self):
     with (patch.object(pairing, "onroad", return_value=True),
           patch.object(live.setup, "camera_preview_enabled", return_value=False),

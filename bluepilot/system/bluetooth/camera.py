@@ -112,6 +112,9 @@ async def stream_road(offer, payload, profile, address, authorized, answer, topi
   config.disable_auto_negotiation = True
   config.force_media_transport = True
   peer = PeerConnection(config)
+  started = time.monotonic()
+  sent = 0
+  ending = "not negotiated"
   try:
     description = Description(offer, Description.Type.Offer)
     remote_media = description.media(0)
@@ -143,6 +146,7 @@ async def stream_road(offer, payload, profile, address, authorized, answer, topi
           break
       await asyncio.sleep(.02)
     else:
+      ending = "no answer in 5s"
       raise TimeoutError("Could not negotiate the camera connection")
 
     source = None
@@ -150,9 +154,11 @@ async def stream_road(offer, payload, profile, address, authorized, answer, topi
     deadline = time.monotonic() + first_frame_seconds
     recheck = 0.
     closed = {PeerConnection.State.Closed, PeerConnection.State.Failed, PeerConnection.State.Disconnected}
+    ending = "no frames sent before the deadline"
     while peer.state() not in closed and (now := time.monotonic()) < deadline:
       if now >= recheck:
         if not authorized() or (tick is not None and not tick()):
+          ending = "grant ended"
           break
         recheck = now + .1
       if track.is_open():
@@ -164,10 +170,24 @@ async def stream_road(offer, payload, profile, address, authorized, answer, topi
             first_timestamp = timestamp
           pts = (timestamp - first_timestamp) * clock // 1_000_000_000
           track.send_frame(data, FrameInfo((rtp.start_timestamp + pts) & 0xFFFFFFFF))
+          sent += 1
+          ending = "no new frame for 3s"
           deadline = time.monotonic() + 3
           continue
       await asyncio.sleep(.01)
+    if peer.state() in closed:
+      ending = "the phone's side closed"
   finally:
+    from bluepilot.system.bluetooth import link_log
+
+    try:
+      state = str(peer.state()).rsplit(".", 1)[-1]
+      track_open = track.is_open() if "track" in locals() else False
+    except Exception:  # a binding fault must not hide the stream's end
+      state, track_open = "unknown", False
+    track_state = "open" if track_open else "never opened" if not sent else "closed"
+    link_log.note(f"camera stream ended after {time.monotonic() - started:.1f}s: {ending}; peer {state}, " +
+                  f"track {track_state}, {sent} frames sent")
     peer.close()
 
 
@@ -199,7 +219,16 @@ class CameraGrant:
       raise ValueError("Invalid camera offer")
     if not hmac.compare_digest(proof, signal_proof(self.key, b"offer", nonce, sdp)):
       raise PermissionError("Camera offer could not be authenticated")
-    offer, payload, profile = prepare_offer(sdp, phone)
+    from bluepilot.system.bluetooth import link_log
+
+    try:
+      offer, payload, profile = prepare_offer(sdp, phone)
+    except ValueError as error:
+      link_log.note(f"camera offer from {phone} refused: {error}")
+      raise
+    candidates = sum(line.startswith("a=candidate:") for line in offer.splitlines())
+    data = "yes" if "m=application" in offer else "no"
+    link_log.note(f"camera offer from {phone} on {address}: {candidates} host candidates, data channel {data}")
     with self._lock:
       if self._used or self.expired or not self._authorized():
         raise PermissionError("Camera grant expired or used")
