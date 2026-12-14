@@ -36,7 +36,8 @@ from openpilot.bluepilot.selfdrive.car.ford_lateral_support import OFFROAD_ONLY_
 from openpilot.selfdrive.ui.bp.lib.model_path_color_bp import PARAM_KEY as MODEL_PATH_COLOR_PARAM, model_path_color_label
 from openpilot.selfdrive.ui.bp.widgets.model_path_color_dialog_bp import ModelPathColorDialogBP
 from openpilot.selfdrive.ui.bp.lib.blendful import blendful_running
-from openpilot.selfdrive.ui.bp.lib.vehicle_support import battery_supported, blinker_hold_supported, cluster_display_supported, power_flow_supported
+from openpilot.selfdrive.ui.bp.lib.vehicle_support import battery_supported, blinker_hold_supported, cluster_display_supported, lane_nudge_supported, \
+  power_flow_supported
 from openpilot.selfdrive.ui.bp.onroad.augmented_road_view_bp import GaugeStyle
 from openpilot.selfdrive.ui.bp.onroad.rendered_world import DRIVING_SCENE_RENDERED, DRIVING_SCENES_DRAWN, migrate_scenic_scene
 from openpilot.bluepilot.system.car_gps_bp import car_gps_supported
@@ -115,6 +116,7 @@ class BluePilotLayout(Widget):
       ("BPLaneChangeCluster", self._lane_change_cluster),
       ("BPLaneChangeBlinkerHold", self._blinker_hold),
       ("BPLaneChangeOnTap", self._lane_change_on_tap),
+      ("BPLaneNudge", self._lane_nudge),
       ("FordPrefSteerAngleCurvature", self._steer_angle_curvature),
       ("BPCarGps", self._car_gps),
       ("BPDisableLaneLineStatusColor", self._disable_lane_line_status_color),
@@ -203,6 +205,19 @@ class BluePilotLayout(Widget):
       initial_state=self._safe_get_bool(self._params, "BPLaneChangeOnTap"),
       callback=lambda state: self._toggle_callback(state, "BPLaneChangeOnTap"),
       icon=bp_list_icon("blindspot"),
+    )
+
+    # radard reads it at start
+    self._lane_nudge = toggle_item(
+      lambda: tr("Move Over for Trucks"),
+      self._vehicle_note("lane_nudge", lambda: tr("Above 45 mph, shift up to 40 cm toward the clear side of the lane " +
+                                                  "while passing a truck or other long vehicle in the next lane, like " +
+                                                  "BlueCruise; a car close to the line gets up to 20 cm. Needs Blendful. " +
+                                                  "Applies the next time the car starts.")),
+      initial_state=self._safe_get_bool(self._params, "BPLaneNudge"),
+      callback=lambda state: self._toggle_callback(state, "BPLaneNudge"),
+      icon=bp_list_icon("blindspot"),
+      enabled=lambda: "lane_nudge" not in self._unsupported,
     )
 
     # Ford steering-angle curvature measurement (bad-yaw-sensor workaround). Init-time:
@@ -1000,11 +1015,12 @@ class BluePilotLayout(Widget):
         self._reset_menu_btn,
       ]) +
       vehicle_section +
-      _section(tr("BlueCruise Emulation"), tr("Cluster display, blinker hold, one-tap lane changes"), bp_icon("cluster"), [
+      _section(tr("BlueCruise Emulation"), tr("Cluster display, blinker hold, one-tap lane changes, move over for trucks"), bp_icon("cluster"), [
         self._show_hands_free_ui,
         self._lane_change_cluster,
         self._blinker_hold,
         self._lane_change_on_tap,
+        self._lane_nudge,
       ]) +
       _section(tr("Audio"), tr("Engage and disengage sounds"), bp_icon("speaker"), [
         self._use_custom_sounds,
@@ -1191,7 +1207,8 @@ class BluePilotLayout(Widget):
     self._unsupported = {kind for kind, supported in (("battery", battery_supported(ui_state.CP)),
                                                       ("power_flow", power_flow_supported(ui_state.CP)),
                                                       ("cluster", cluster_display_supported(ui_state.CP)),
-                                                      ("blinker_hold", blinker_hold_supported(ui_state.CP))) if not supported}
+                                                      ("blinker_hold", blinker_hold_supported(ui_state.CP)),
+                                                      ("lane_nudge", lane_nudge_supported(ui_state.CP))) if not supported}
 
     # Refresh toggles from params to mirror external changes (use fresh for params we just wrote)
     for key, item in self._refresh_toggles:

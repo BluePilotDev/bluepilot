@@ -9,6 +9,7 @@ With no car known yet, or with an empty opendbc_repo, everything counts as suppo
   (FordFlags.TRON), where the car controller leaves the camera's cluster messages alone (car/ford/carcontroller.py).
 - Holding the blinker through a lane change, and one-tap lane changes with it: the 16-byte Fords (FordFlags.TRON), the
   only ones the camera's turn request was decoded on (bluepilot/selfdrive/controls/bp_desire_helper.py BPLaneChangeHold).
+- Move Over for Trucks: CAN FD Fords, whose radar bus carries the raw MRR detections.
 """
 
 
@@ -61,3 +62,14 @@ def blinker_hold_supported(CP) -> bool:
   except ImportError:
     return True
   return str(CP.brand) == "ford" and bool(CP.flags & getattr(FordFlags, "TRON", 0))
+
+
+def lane_nudge_supported(CP) -> bool:
+  """A CAN FD Ford: its radar bus carries the raw MRR detections."""
+  if CP is None:
+    return True
+  try:
+    from opendbc.car.ford.values import FordFlags
+  except ImportError:
+    return True
+  return str(CP.brand) == "ford" and bool(CP.flags & FordFlags.CANFD)
