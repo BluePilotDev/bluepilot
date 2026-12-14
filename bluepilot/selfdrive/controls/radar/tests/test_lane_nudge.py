@@ -3,7 +3,7 @@ import unittest
 from typing import Any
 import numpy as np
 
-from openpilot.bluepilot.selfdrive.controls.radar.lane_nudge import (LaneNudge, Inputs, SideTrack, Gate, Side, State, car_width,
+from openpilot.bluepilot.selfdrive.controls.radar.lane_nudge import (LaneNudge, Inputs, SideTrack, Gate, Side, State, BODY_WIDTH,
                                                                       CAP_LARGE, CAP_CAR, CAR_WIDTH, ROOM_MARGIN, DT)
 
 X = 192.0 * (np.arange(33) / 32) ** 2
@@ -82,7 +82,8 @@ class TestLaneNudge(unittest.TestCase):
     assert run(LaneNudge(), 6.0, tracks=lead)[-1].offset == 0.0
 
   def test_blocked_when_the_other_side_is_occupied(self):
-    out = run(LaneNudge(), 6.0, tracks=truck('right', gap=0.3) + car('left', gap=0.8))
+    # the car on the left is in its lane and no threat itself (0.9 m past the line; with BODY_WIDTH that reads 0.825 m)
+    out = run(LaneNudge(), 6.0, tracks=truck('right', gap=0.3) + car('left', gap=0.9))
     assert out[-1].offset == 0.0 and out[-1].state == State.BLOCKED
     out = run(LaneNudge(), 6.0, tracks=truck('right', gap=0.3), left_blindspot=True)
     assert out[-1].offset == 0.0
@@ -122,8 +123,8 @@ class TestLaneNudge(unittest.TestCase):
     true = run(LaneNudge(), 6.0, tracks=side(3.6))
     narrow = run(LaneNudge(), 6.0, tracks=side(2.9), lane_w=2.9)
     assert true[-1].threat_side == narrow[-1].threat_side == Side.RIGHT
-    self.assertAlmostEqual(true[0].gap_right, 0.7, places=6)  # before any nudge: the 0.7 m it is past a 3.6 m lane's line
-    self.assertAlmostEqual(narrow[0].gap_right, 0.7, places=6)
+    self.assertAlmostEqual(true[0].gap_right, narrow[0].gap_right, places=6)  # before any nudge
+    self.assertAlmostEqual(true[0].gap_right, 0.7 - (BODY_WIDTH - CAR_WIDTH) / 2, places=6)
     assert true[-1].offset > 0.2 and narrow[-1].offset > 0.2
 
   def test_the_cars_own_move_does_not_release_the_nudge(self):
@@ -152,11 +153,13 @@ class TestLaneNudge(unittest.TestCase):
     self.assertAlmostEqual(curved.gap_right, straight.gap_right, places=3)
     self.assertAlmostEqual(curved.offset, straight.offset, places=3)
 
-  def test_a_wider_car_has_less_clearance(self):
+  def test_clearance_is_to_a_full_size_trucks_body(self):
+    """Every car is taken to be BODY_WIDTH wide: a vehicle's side 3.3 m from our centerline is 1.5 m past a 3.6 m
+    lane's line for the car the thresholds were tuned on, and reads half the difference in width less."""
     tracks = [SideTrack(100 + i, 2.0 + 3.0 * i, -3.4, -2.0, -3.3, 0.0, 50) for i in range(6)]
-    car, wide = run(LaneNudge(), 6.0, tracks=tracks), run(LaneNudge(car_width=car_width("FORD_F_150_MK14")), 6.0, tracks=tracks)
-    self.assertAlmostEqual(car[0].gap_right - wide[0].gap_right, (2.03 - CAR_WIDTH) / 2, places=6)
-    assert car[-1].offset == 0.0 and wide[-1].offset > 0.0  # 1.5 m and 1.425 m: either side of the trigger
+    out = run(LaneNudge(), 6.0, tracks=tracks)
+    self.assertAlmostEqual(out[0].gap_right, 1.5 - (BODY_WIDTH - CAR_WIDTH) / 2, places=6)
+    assert out[-1].offset > 0.0
 
   def test_narrow_lane_limits_the_nudge(self):
     lane_w = 3.0

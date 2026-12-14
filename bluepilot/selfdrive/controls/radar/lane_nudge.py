@@ -46,9 +46,10 @@ CAP_CAR = 0.20
 FULL_GAP = 0.6
 FULL_GAP_CAR = 0.25
 CAR_WIDTH = 1.88  # m, the car the thresholds were tuned on (the room limit uses it for every car)
-# m, body width without mirrors where it is not CAR_WIDTH: the full-size trucks. Keyed by CP.carFingerprint
-CAR_WIDTHS = {"FORD_F_150_MK14": 2.03, "FORD_F_150_MK14_5": 2.03, "FORD_F_150_LIGHTNING_MK1": 2.03, "FORD_EXPEDITION_MK4": 2.03,
-              "FORD_F_SUPER_DUTY_MK5": 2.03}
+# m, the body every car is taken to have when a vehicle's clearance to it is measured: a full-size truck's (F-150,
+# Expedition, Super Duty) without mirrors, the widest of the platforms. The car database carries no width; a narrower
+# car gets up to 7.5 cm more margin
+BODY_WIDTH = 2.03
 # m, the lane width the gap thresholds were tuned in. A vehicle's clearance to the car is turned into the gap to our
 # line it would be for a car centered in a lane this wide, so TRIGGER_* and FULL_GAP* keep their meaning
 REF_LANE_W = 3.6
@@ -109,11 +110,6 @@ class SideTrack:
   yNear: float
   amp: float
   age: int
-
-
-def car_width(platform: str | None) -> float:
-  """The body width for CP.carFingerprint (CAR_WIDTH where the platform has no entry)."""
-  return CAR_WIDTHS.get(str(platform), CAR_WIDTH)
 
 
 def to_model_y(y_radar: float) -> float:
@@ -208,15 +204,14 @@ class LaneNudge:
   offset: float = 0.0
   steer_t: float = -1e9
   out: Output = field(default_factory=Output)
-  car_width: float = CAR_WIDTH  # m, this car's body (car_width(CP.carFingerprint))
 
   @staticmethod
-  def _vehicles(inp: Inputs, large_ids: dict, adjacent_ids: dict, t: float, offset: float = 0.0, width: float = CAR_WIDTH):
+  def _vehicles(inp: Inputs, large_ids: dict, adjacent_ids: dict, t: float, offset: float = 0.0):
     """Group tracks into vehicles per side -> {side: [(gap, large, d_min, v_rel)]} and band occupancy.
 
     gap is the vehicle's clearance to the car, written as a gap to our line (see REF_LANE_W):
       - sideways from where the car will be when it is alongside (the planned curvature), not from straight ahead;
-      - from the car's body (width);
+      - from the car's body (BODY_WIDTH);
       - less what the nudge has already moved the car away (offset, left-positive m). Without that the car's own
         move would open the clearance, release the nudge, and the car would drift back and set it off again."""
     per_side = {Side.LEFT: [], Side.RIGHT: []}
@@ -236,7 +231,7 @@ class LaneNudge:
       else:
         side, cg, away = Side.LEFT, ll - y, -offset
       path = inp.desired_curvature * x ** 2 / 2  # the car's sideways position when it gets to x (model frame)
-      ng = abs(yn - path) - width / 2 - max(away, 0.0) - (REF_LANE_W - CAR_WIDTH) / 2
+      ng = abs(yn - path) - BODY_WIDTH / 2 - max(away, 0.0) - (REF_LANE_W - CAR_WIDTH) / 2
       if not (-0.3 <= cg <= lw + 0.5):
         continue
       if side == Side.RIGHT and inp.edge_stds[1] < EDGE_MAX_STD and len(inp.right_edge) == len(inp.line_x):
@@ -294,7 +289,7 @@ class LaneNudge:
     per_side: dict = {side: [] for side in SIDES}
     occupied = dict.fromkeys(SIDES, False)
     if have_model:
-      per_side, occupied = self._vehicles(inp, self.large_ids, self.adjacent_ids, t, self.offset, self.car_width)
+      per_side, occupied = self._vehicles(inp, self.large_ids, self.adjacent_ids, t, self.offset)
 
     for side in SIDES:
       s = self.sides[side]

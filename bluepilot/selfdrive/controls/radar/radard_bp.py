@@ -8,7 +8,7 @@ from openpilot.common.realtime import config_realtime_process
 from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.pandad import can_capnp_to_list
 from openpilot.bluepilot.selfdrive.controls.radar.mrr_tracker import MrrTracker
-from openpilot.bluepilot.selfdrive.controls.radar.lane_nudge import LaneNudge, car_width, inputs_from_msgs
+from openpilot.bluepilot.selfdrive.controls.radar.lane_nudge import LaneNudge, inputs_from_msgs
 
 PARAM = "BPLaneNudge"
 
@@ -30,7 +30,7 @@ def main(CP, CP_SP) -> None:
   sm = messaging.SubMaster(['modelV2', 'carState', 'radarTracks', 'carControl', 'modelDataV2SP'], poll='modelV2')
   pm = messaging.PubMaster(['radarState', 'laneNudgeBP'])
   params = Params()
-  nudge = LaneNudge(car_width=car_width(CP.carFingerprint))
+  nudge = LaneNudge()
   nudge_enabled = False
   failed = False  # the policy raised once: logged once, and no nudge for the rest of the drive
   frame = 0
