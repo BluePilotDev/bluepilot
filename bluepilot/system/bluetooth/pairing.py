@@ -5,6 +5,7 @@ from dataclasses import dataclass
 import fcntl
 import hmac
 import json
+import os
 from pathlib import Path
 import secrets
 import tempfile
@@ -48,9 +49,14 @@ def onroad() -> bool:
 @contextmanager
 def pairing_lock():
   setup.STATE.mkdir(exist_ok=True)
-  with LOCK.open("a") as f:
-    fcntl.flock(f, fcntl.LOCK_EX)
+  # Read-only: the Companion service (root) usually creates the lock first, and the screen (comma) cannot write to it.
+  # flock needs no write permission.
+  fd = os.open(LOCK, os.O_RDONLY | os.O_CREAT, 0o644)
+  try:
+    fcntl.flock(fd, fcntl.LOCK_EX)
     yield
+  finally:
+    os.close(fd)
 
 
 # Settings writes from every Companion session in this process (each paired phone's, over Bluetooth or Wi-Fi). A
