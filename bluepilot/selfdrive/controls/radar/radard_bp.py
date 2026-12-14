@@ -13,14 +13,11 @@ from openpilot.bluepilot.selfdrive.controls.radar.lane_nudge import LaneNudge, i
 PARAM = "BPLaneNudge"
 
 
-def lane_nudge_enabled(CP, params: Params | None = None) -> bool:
+def lane_nudge_enabled(CP) -> bool:
   """A CAN-FD Ford with a radar and BPLaneNudge on. Read once, when radard starts."""
   if CP.brand != 'ford' or not (CP.flags & FordFlags.CANFD) or CP.radarUnavailable:
     return False
-  try:
-    return (params or Params()).get_bool(PARAM)
-  except Exception:
-    return False
+  return Params().get_bool(PARAM)
 
 
 def main(CP, CP_SP) -> None:
@@ -35,6 +32,7 @@ def main(CP, CP_SP) -> None:
   params = Params()
   nudge = LaneNudge()
   nudge_enabled = False
+  failed = False  # the policy raised once: logged once, and no nudge for the rest of the drive
   frame = 0
   RD = radard.RadarD(CP, CP_SP, CP.radarDelay)
   cloudlog.warning(f"bp radard: lane nudge, raw MRR radar on bus {bus}")
@@ -49,25 +47,24 @@ def main(CP, CP_SP) -> None:
     RD.publish(pm)
 
     if frame % 20 == 0:
-      try:
-        nudge_enabled = params.get_bool(PARAM) and params.get_bool("Blendful")
-      except Exception:
-        nudge_enabled = False
+      nudge_enabled = params.get_bool(PARAM) and params.get_bool("Blendful")
     frame += 1
     msg = messaging.new_message('laneNudgeBP')
     msg.valid = sm.all_checks(['modelV2', 'carState'])
     ln = msg.laneNudgeBP
-    try:
-      o = nudge.update(inputs_from_msgs(sm['carState'], sm['carControl'], sm['modelV2'], sm['modelDataV2SP'],
-                                        tracker.side_tracks, tracker.ready))
-      ln.enabled = nudge_enabled
-      ln.offset, ln.target = o.offset, o.target
-      ln.threatSide, ln.state, ln.gate = o.threat_side, o.state, o.gate
-      ln.gapLeft, ln.gapRight = min(o.gap_left, 99.0), min(o.gap_right, 99.0)
-      ln.largeLeft, ln.largeRight, ln.room = o.large_left, o.large_right, o.room
-    except Exception:
-      cloudlog.exception("bp radard: lane nudge failed")
-      nudge = LaneNudge()
-      ln.enabled = False
+    if not failed:
+      try:
+        o = nudge.update(inputs_from_msgs(sm['carState'], sm['carControl'], sm['modelV2'], sm['modelDataV2SP'],
+                                          tracker.side_tracks, tracker.ready))
+        ln.enabled = nudge_enabled
+        ln.offset, ln.target = o.offset, o.target
+        ln.threatSide, ln.state, ln.gate = int(o.threat_side), int(o.state), int(o.gate)
+        ln.gapLeft, ln.gapRight = min(o.gap_left, 99.0), min(o.gap_right, 99.0)
+        ln.largeLeft, ln.largeRight, ln.room = o.large_left, o.large_right, o.room
+      except Exception:
+        cloudlog.exception("bp radard: lane nudge failed, off until the car restarts")
+        failed = True
+    if failed:  # an empty message, not enabled and not valid: Blendful and the cluster icon read no offset
+      msg = messaging.new_message('laneNudgeBP')
       msg.valid = False
     pm.send('laneNudgeBP', msg)

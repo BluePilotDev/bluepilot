@@ -3,9 +3,8 @@ import unittest
 from typing import Any
 import numpy as np
 
-from openpilot.bluepilot.selfdrive.controls.radar.lane_nudge import (LaneNudge, Inputs, STATE_BLOCKED, STATE_HOLD, GATE_BLINKER, GATE_RADAR,
+from openpilot.bluepilot.selfdrive.controls.radar.lane_nudge import (LaneNudge, Inputs, SideTrack, Gate, Side, State,
                                                                       CAP_LARGE, CAP_CAR, CAR_WIDTH, ROOM_MARGIN, DT)
-from openpilot.bluepilot.selfdrive.controls.radar.mrr_tracker import SideTrack
 
 X = 192.0 * (np.arange(33) / 32) ** 2
 V = 29.0
@@ -35,7 +34,7 @@ def inp(tracks=(), lane_w=3.6, **kw):
           'right_line': np.full(33, lane_w / 2), 'left_edge': np.full(33, -lane_w / 2 - 3.6),
           'right_edge': np.full(33, lane_w / 2 + 3.6), 'line_probs': (0.9, 0.9), 'plan_x': X, 'plan_y': np.zeros(33),
           'desired_curvature': 0.0, 'left_blindspot': False, 'right_blindspot': False, 'left_blinker': False,
-          'right_blinker': False, 'steering_pressed': False, 'lat_active': True, 'lane_change': False, 'blendful_trust': 0.95}
+          'right_blinker': False, 'steering_pressed': False, 'lat_active': True, 'lane_change': False, 'blendful_trust': 0.95, 'radar_ok': True}
   base.update(kw)
   return Inputs(**base)
 
@@ -56,16 +55,16 @@ class TestLaneNudge(unittest.TestCase):
     p = LaneNudge()
     out = run(p, 6.0, tracks=truck('right', gap=0.3))
     assert out[5].offset == 0.0
-    assert out[-1].offset > 0.2 and out[-1].threat_side == 2 and out[-1].large_right
+    assert out[-1].offset > 0.2 and out[-1].threat_side == Side.RIGHT and out[-1].large_right
     assert max(np.diff([o.offset for o in out])) <= 0.10 * DT + 1e-9
 
   def test_truck_on_the_left_moves_us_right(self):
     out = run(LaneNudge(), 6.0, tracks=truck('left', gap=0.3))
-    assert out[-1].offset < -0.2 and out[-1].threat_side == 1
+    assert out[-1].offset < -0.2 and out[-1].threat_side == Side.LEFT
 
   def test_line_hugging_car_nudges_less_than_a_truck(self):
     out = run(LaneNudge(), 6.0, tracks=car('right', gap=0.1))[-1]
-    assert 0.1 < out.offset <= CAP_CAR + 1e-9 and out.threat_side == 2 and not out.large_right
+    assert 0.1 < out.offset <= CAP_CAR + 1e-9 and out.threat_side == Side.RIGHT and not out.large_right
     assert run(LaneNudge(), 6.0, tracks=car('left', gap=0.1))[-1].offset < -0.1
 
   def test_centered_cars_and_distant_trucks_do_not_nudge(self):
@@ -84,7 +83,7 @@ class TestLaneNudge(unittest.TestCase):
 
   def test_blocked_when_the_other_side_is_occupied(self):
     out = run(LaneNudge(), 6.0, tracks=truck('right', gap=0.3) + car('left', gap=0.8))
-    assert out[-1].offset == 0.0 and out[-1].state == STATE_BLOCKED
+    assert out[-1].offset == 0.0 and out[-1].state == State.BLOCKED
     out = run(LaneNudge(), 6.0, tracks=truck('right', gap=0.3), left_blindspot=True)
     assert out[-1].offset == 0.0
 
@@ -92,7 +91,7 @@ class TestLaneNudge(unittest.TestCase):
     p = LaneNudge()
     peak = run(p, 6.0, tracks=truck('right', gap=0.3))[-1].offset
     held = run(p, 5.0, tracks=[], right_blindspot=True)
-    assert held[-1].state == STATE_HOLD and abs(held[-1].offset - peak) < 1e-6
+    assert held[-1].state == State.HOLD and abs(held[-1].offset - peak) < 1e-6
     rel = run(p, 8.0, tracks=[], right_blindspot=False)
     assert rel[int(0.9 / DT)].offset == peak
     assert rel[-1].offset == 0.0
@@ -102,7 +101,7 @@ class TestLaneNudge(unittest.TestCase):
     p = LaneNudge()
     run(p, 6.0, tracks=truck('right', gap=0.3))
     out = run(p, 6.0, tracks=truck('right', gap=0.3), right_blinker=True)
-    assert out[0].gate == GATE_BLINKER and out[-1].offset == 0.0
+    assert out[0].gate == Gate.BLINKER and out[-1].offset == 0.0
     for kw in ({'lat_active': False}, {'v_ego': 15.0}, {'lane_change': True}, {'line_probs': (0.2, 0.9)},
                {'blendful_trust': 0.1}, {'steering_pressed': True}, {'desired_curvature': 2.3 / V ** 2}):
       assert run(LaneNudge(), 6.0, tracks=truck('right', gap=0.3), **kw)[-1].offset == 0.0, kw
@@ -110,7 +109,7 @@ class TestLaneNudge(unittest.TestCase):
   def test_no_nudge_while_the_radars_side_is_not_known(self):
     p = LaneNudge()
     o = run(p, 6.0, tracks=truck('right'), radar_ok=False)[-1]
-    assert o.offset == 0.0 and o.gate == GATE_RADAR
+    assert o.offset == 0.0 and o.gate == Gate.RADAR
     o = run(p, 6.0, tracks=truck('right'))[-1]  # known from here on: the nudge starts
     assert o.offset > 0.1
 

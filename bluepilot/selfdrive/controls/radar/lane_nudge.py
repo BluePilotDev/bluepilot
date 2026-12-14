@@ -1,7 +1,16 @@
 """In-lane nudge policy: move toward the clear side of the lane when a long vehicle, or any vehicle hugging the line,
 is in the next lane. Pure logic on plain values. Radar yRel is left-positive, model y is right-positive; the
-offset is left-positive meters."""
+offset is left-positive meters.
+
+Two frames meet here, and each is converted once:
+  - the radar's tracks (left-positive) go into the model's frame (right-positive) in to_model_y(), where the policy
+    compares them with the lane lines;
+  - the offset (left-positive, as laneNudgeBP and the cluster icon carry it) goes into the model's frame in Blendful,
+    where it moves the lane-center target.
+tests/test_nudge_direction.py runs the radar's frames through the tracker, this policy and Blendful, and checks which
+way the car moves."""
 from dataclasses import dataclass, field
+from enum import IntEnum
 
 import numpy as np
 
@@ -27,7 +36,8 @@ ON_FRAMES = 20
 RELEASE_S = 1.0
 MAX_HOLD_S = 20.0
 
-CAP_LARGE = 0.40
+NUDGE_MAX = 0.40  # m, the most the nudge ever asks for; Blendful clamps what it is given to this same constant
+CAP_LARGE = NUDGE_MAX
 CAP_CAR = 0.20
 FULL_GAP = 0.6
 FULL_GAP_CAR = 0.25
@@ -44,15 +54,63 @@ MIN_TRUST = 0.5
 LANE_W_RANGE = (2.8, 4.5)
 STEER_HOLDOFF_S = 2.0
 
-GATE_OK, GATE_SPEED, GATE_LAT, GATE_LANE_CHANGE, GATE_BLINKER, GATE_DRIVER, GATE_LINES, GATE_CURVE, GATE_NO_MODEL, GATE_RADAR = range(10)
-STATE_IDLE, STATE_NUDGE, STATE_HOLD, STATE_BLOCKED = range(4)
+
+
+class Side(IntEnum):
+  """Where the vehicle is (laneNudgeBP.threatSide). The car moves the other way."""
+  NONE = 0
+  LEFT = 1
+  RIGHT = 2
+
+
+class State(IntEnum):
+  """laneNudgeBP.state"""
+  IDLE = 0
+  NUDGE = 1    # the radar sees the vehicle now
+  HOLD = 2     # the blind-spot flag holds it after the radar lost the vehicle
+  BLOCKED = 3  # the other side is occupied
+
+
+class Gate(IntEnum):
+  """laneNudgeBP.gate: why the nudge is not allowed (OK: it is)."""
+  OK = 0
+  SPEED = 1
+  LAT = 2
+  LANE_CHANGE = 3
+  BLINKER = 4
+  DRIVER = 5
+  LINES = 6
+  CURVE = 7
+  NO_MODEL = 8
+  RADAR = 9  # the radar's side is not known, or the car is in Reverse, or the scan is frozen
+
+
+SIDES = (Side.LEFT, Side.RIGHT)
+
+
+@dataclass
+class SideTrack:
+  """A confirmed radar track plus what the nudge needs (MrrTracker fills it). y is left-positive; yNear is the
+  detection nearest our centerline."""
+  trackId: int
+  dRel: float
+  yRel: float
+  vRel: float
+  yNear: float
+  amp: float
+  age: int
+
+
+def to_model_y(y_radar: float) -> float:
+  """A radar y (left-positive) in the model's frame (right-positive), the frame of the lane lines."""
+  return -y_radar
 
 
 @dataclass
 class Inputs:
   """One 20 Hz frame of everything the policy reads (plain values, filled from cereal by radard_bp)."""
   v_ego: float
-  tracks: list
+  tracks: list[SideTrack]
   line_x: np.ndarray
   left_line: np.ndarray
   right_line: np.ndarray
@@ -70,13 +128,13 @@ class Inputs:
   lat_active: bool
   lane_change: bool
   blendful_trust: float
-  edge_stds: tuple[float, float] = (0.0, 0.0)
   # the radar's left / right is known on this car and it is not in Reverse or frozen (MrrTracker.ready). False: no nudge,
-  # since a side read the wrong way round would move the car toward the vehicle
-  radar_ok: bool = True
+  # since a side read the wrong way round would move the car toward the vehicle. No default: every caller says
+  radar_ok: bool
+  edge_stds: tuple[float, float] = (0.0, 0.0)
 
 
-def inputs_from_msgs(cs, cc, md, mdsp, tracks, radar_ok: bool = True) -> Inputs:
+def inputs_from_msgs(cs, cc, md, mdsp, tracks: list[SideTrack], radar_ok: bool) -> Inputs:
   """Inputs from cereal readers (carState, carControl, modelV2, modelDataV2SP); cc / mdsp may be None."""
   def arr(v):
     return np.asarray(list(v), dtype=float)
@@ -84,8 +142,7 @@ def inputs_from_msgs(cs, cc, md, mdsp, tracks, radar_ok: bool = True) -> Inputs:
   re = md.roadEdges
   probs = list(md.laneLineProbs)
   have = len(ll) >= 3 and len(re) >= 2 and len(probs) >= 3
-  lcs = md.meta.laneChangeState
-  lane_change = str(lcs) != 'off' if not isinstance(lcs, int) else lcs != 0
+  lane_change = md.meta.laneChangeState != 'off'  # a capnp enum reads as its name
   return Inputs(
     v_ego=float(cs.vEgo), tracks=list(tracks),
     line_x=arr(ll[1].x) if have else np.zeros(0), left_line=arr(ll[1].y) if have else np.zeros(0),
@@ -115,9 +172,9 @@ class SideState:
 class Output:
   offset: float = 0.0  # left-positive m, rate-limited
   target: float = 0.0
-  threat_side: int = 0  # 0 none, 1 vehicle on the left, 2 on the right
-  state: int = STATE_IDLE
-  gate: int = GATE_OK
+  threat_side: Side = Side.NONE
+  state: State = State.IDLE
+  gate: Gate = Gate.OK
   gap_left: float = 99.0
   gap_right: float = 99.0
   large_left: bool = False
@@ -128,10 +185,10 @@ class Output:
 @dataclass
 class LaneNudge:
   t: float = 0.0
-  sides: dict = field(default_factory=lambda: {1: SideState(), 2: SideState()})
+  sides: dict = field(default_factory=lambda: {Side.LEFT: SideState(), Side.RIGHT: SideState()})
   large_ids: dict = field(default_factory=dict)
   adjacent_ids: dict = field(default_factory=dict)
-  active_side: int = 0
+  active_side: Side = Side.NONE
   peak: float = 0.0
   offset: float = 0.0
   steer_t: float = -1e9
@@ -140,10 +197,10 @@ class LaneNudge:
   @staticmethod
   def _vehicles(inp: Inputs, large_ids: dict, adjacent_ids: dict, t: float):
     """Group tracks into vehicles per side -> {side: [(gap, large, d_min, v_rel)]} and band occupancy."""
-    per_side = {1: [], 2: []}
-    occupied = {1: False, 2: False}
+    per_side = {Side.LEFT: [], Side.RIGHT: []}
+    occupied = {Side.LEFT: False, Side.RIGHT: False}
     v_min = max(MIN_V_ABS, MIN_V_ABS_FRAC * inp.v_ego)
-    pts = {1: [], 2: []}
+    pts = {Side.LEFT: [], Side.RIGHT: []}
     for tr in inp.tracks:
       if not (0.0 <= tr.dRel <= MAX_D) or inp.v_ego + tr.vRel < v_min:
         continue
@@ -151,17 +208,17 @@ class LaneNudge:
       ll = float(np.interp(x, inp.line_x, inp.left_line))
       rl = float(np.interp(x, inp.line_x, inp.right_line))
       lw = rl - ll
-      y, yn = -tr.yRel, -tr.yNear
+      y, yn = to_model_y(tr.yRel), to_model_y(tr.yNear)
       if y > (ll + rl) / 2:
-        side, cg, ng = 2, y - rl, yn - rl
+        side, cg, ng = Side.RIGHT, y - rl, yn - rl
       else:
-        side, cg, ng = 1, ll - y, ll - yn
+        side, cg, ng = Side.LEFT, ll - y, ll - yn
       if not (-0.3 <= cg <= lw + 0.5):
         continue
-      if side == 2 and inp.edge_stds[1] < EDGE_MAX_STD and len(inp.right_edge) == len(inp.line_x):
+      if side == Side.RIGHT and inp.edge_stds[1] < EDGE_MAX_STD and len(inp.right_edge) == len(inp.line_x):
         if y - float(np.interp(x, inp.line_x, inp.right_edge)) > EDGE_MARGIN:
           continue
-      if side == 1 and inp.edge_stds[0] < EDGE_MAX_STD and len(inp.left_edge) == len(inp.line_x):
+      if side == Side.LEFT and inp.edge_stds[0] < EDGE_MAX_STD and len(inp.left_edge) == len(inp.line_x):
         if float(np.interp(x, inp.line_x, inp.left_edge)) - y > EDGE_MARGIN:
           continue
       pts[side].append((tr.dRel, cg, ng, inp.v_ego + tr.vRel, tr.vRel, tr.trackId))
@@ -199,7 +256,7 @@ class LaneNudge:
         per_side[side].append((gap, large, d_min, v_rel))
     return per_side, occupied
 
-  def update(self, inp: Inputs, enabled_side_effects: bool = True) -> Output:
+  def update(self, inp: Inputs) -> Output:
     self.t += DT
     t = self.t
     o = Output()
@@ -210,9 +267,12 @@ class LaneNudge:
       self.adjacent_ids = {k: v for k, v in self.adjacent_ids.items() if t - v < 30.0}
 
     have_model = len(inp.left_line) == len(inp.line_x) and len(inp.right_line) == len(inp.line_x) and len(inp.line_x) > 0
-    per_side, occupied = self._vehicles(inp, self.large_ids, self.adjacent_ids, t) if have_model else ({1: [], 2: []}, {1: False, 2: False})
+    per_side: dict = {side: [] for side in SIDES}
+    occupied = dict.fromkeys(SIDES, False)
+    if have_model:
+      per_side, occupied = self._vehicles(inp, self.large_ids, self.adjacent_ids, t)
 
-    for side in (1, 2):
+    for side in SIDES:
       s = self.sides[side]
       s.occupied = occupied[side]
       s.gap, s.large = 99.0, False
@@ -230,53 +290,53 @@ class LaneNudge:
       s.threat_frames = s.threat_frames + 1 if threat else 0
       if threat and (s.threat_frames >= ON_FRAMES or side == self.active_side):
         s.last_threat_t = t
-    o.gap_left, o.gap_right = self.sides[1].gap, self.sides[2].gap
-    o.large_left, o.large_right = self.sides[1].large, self.sides[2].large
+    o.gap_left, o.gap_right = self.sides[Side.LEFT].gap, self.sides[Side.RIGHT].gap
+    o.large_left, o.large_right = self.sides[Side.LEFT].large, self.sides[Side.RIGHT].large
 
     lw0 = float(inp.right_line[0] - inp.left_line[0]) if have_model else 0.0
     lat_accel = abs(inp.desired_curvature) * inp.v_ego ** 2
     if not have_model:
-      gate = GATE_NO_MODEL
+      gate = Gate.NO_MODEL
     elif inp.v_ego < SPEED_BP[0]:
-      gate = GATE_SPEED
+      gate = Gate.SPEED
     elif not inp.lat_active:
-      gate = GATE_LAT
+      gate = Gate.LAT
     elif inp.lane_change:
-      gate = GATE_LANE_CHANGE
+      gate = Gate.LANE_CHANGE
     elif inp.left_blinker or inp.right_blinker:
-      gate = GATE_BLINKER
+      gate = Gate.BLINKER
     elif t - self.steer_t < STEER_HOLDOFF_S:
-      gate = GATE_DRIVER
+      gate = Gate.DRIVER
     elif min(inp.line_probs) < MIN_LINE_PROB or inp.blendful_trust < MIN_TRUST or not (LANE_W_RANGE[0] <= lw0 <= LANE_W_RANGE[1]):
-      gate = GATE_LINES
+      gate = Gate.LINES
     elif lat_accel >= CURVE_BP[1]:
-      gate = GATE_CURVE
+      gate = Gate.CURVE
     elif not inp.radar_ok:
-      gate = GATE_RADAR
+      gate = Gate.RADAR
     else:
-      gate = GATE_OK
+      gate = Gate.OK
     o.gate = gate
 
     def held(side):
       s = self.sides[side]
-      bs = inp.left_blindspot if side == 1 else inp.right_blindspot
+      bs = inp.left_blindspot if side == Side.LEFT else inp.right_blindspot
       if bs and side == self.active_side and t - s.last_threat_t < MAX_HOLD_S:
         s.last_hold_t = t
       return t - s.last_threat_t < RELEASE_S or t - s.last_hold_t < RELEASE_S
-    threatened = [side for side in (1, 2) if held(side)]
+    threatened = [side for side in SIDES if held(side)]
     target = 0.0
-    state = STATE_IDLE
-    if len(threatened) == 1 and gate == GATE_OK:
+    state = State.IDLE
+    if len(threatened) == 1 and gate == Gate.OK:
       side = threatened[0]
-      other = 2 if side == 1 else 1
-      other_bs = inp.right_blindspot if other == 2 else inp.left_blindspot
+      other = Side.RIGHT if side == Side.LEFT else Side.LEFT
+      other_bs = inp.right_blindspot if other == Side.RIGHT else inp.left_blindspot
       if self.sides[other].occupied or other_bs:
-        state = STATE_BLOCKED
+        state = State.BLOCKED
       else:
         s = self.sides[side]
         radar_now = t - s.last_threat_t < 2 * DT
-        state = STATE_NUDGE if radar_now else STATE_HOLD
-        direction = 1.0 if side == 2 else -1.0
+        state = State.NUDGE if radar_now else State.HOLD
+        direction = 1.0 if side == Side.RIGHT else -1.0  # away from the vehicle; the offset is left-positive
         raw = 0.0
         if radar_now:
           if s.large:
@@ -303,9 +363,9 @@ class LaneNudge:
         target = direction * amount
         o.threat_side = side
     if target == 0.0 and abs(self.offset) < 1e-3:
-      self.active_side = 0
+      self.active_side = Side.NONE
       self.peak = 0.0
-    if state in (STATE_IDLE, STATE_BLOCKED) or gate != GATE_OK:
+    if state in (State.IDLE, State.BLOCKED) or gate != Gate.OK:
       self.peak = 0.0
 
     up = abs(target) > abs(self.offset) and np.sign(target) == np.sign(self.offset or target)

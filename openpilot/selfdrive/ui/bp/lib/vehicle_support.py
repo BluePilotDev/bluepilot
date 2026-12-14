@@ -67,7 +67,7 @@ def blinker_hold_supported(CP) -> bool:
 
 
 def canfd_radar_supported(CP) -> bool:
-  """Ford Radar Leads can read the front radar: a CAN FD Ford."""
+  """Ford Radar Leads and Move Over for Trucks can read the front radar: a CAN FD Ford."""
   if CP is None:
     return True
   try:
@@ -75,8 +75,3 @@ def canfd_radar_supported(CP) -> bool:
   except ImportError:
     return True
   return str(CP.brand) == "ford" and bool(CP.flags & FordFlags.CANFD)
-
-
-def lane_nudge_supported(CP) -> bool:
-  """Move Over for Trucks reads the same radar as Ford Radar Leads: a CAN FD Ford."""
-  return canfd_radar_supported(CP)

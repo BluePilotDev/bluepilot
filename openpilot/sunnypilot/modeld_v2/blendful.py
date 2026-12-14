@@ -9,6 +9,9 @@ import numpy as np
 from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.common.realtime import DT_MDL
 from openpilot.sunnypilot.modeld_v2.constants import ModelConstants
+# BluePilot: the in-lane nudge's cap, the one constant its policy also uses (m)
+from openpilot.bluepilot.selfdrive.controls.radar.lane_nudge import NUDGE_MAX
+# End BluePilot
 
 LANE_WIDTH_DEFAULT = 3.6  # m
 LANE_WIDTH_CLIP = (2.8, 4.5)  # m
@@ -19,7 +22,6 @@ LINE_STD = (0.2, 0.6)
 POINT_STD = 0.1
 YIELD = (0.2, 0.45)
 X_IDXS = np.array(ModelConstants.X_IDXS)
-NUDGE_MAX = 0.4  # BluePilot: cap on the in-lane nudge (m)
 
 
 class Blendful:

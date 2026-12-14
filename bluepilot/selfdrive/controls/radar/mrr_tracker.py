@@ -9,20 +9,9 @@ from dataclasses import dataclass
 import numpy as np
 
 from opendbc.sunnypilot.car.ford.bluepilot.radar_canfd import DT_SCAN, RadarFrontEnd, Scan
+from openpilot.bluepilot.selfdrive.controls.radar.lane_nudge import SideTrack
 
 RAW_ID_BASE = 1_000_000
-
-
-@dataclass
-class SideTrack:
-  """A confirmed track plus what the nudge needs. y is left-positive; y_near is the detection nearest our centerline."""
-  trackId: int
-  dRel: float
-  yRel: float
-  vRel: float
-  yNear: float
-  amp: float
-  age: int
 
 
 @dataclass
@@ -46,6 +35,13 @@ class MrrTracker:
   CONFIRM_HITS, CONFIRM_WINDOW = 6, 10
   MAX_MISSES = 10
 
+  # one row per track: everything the tracker keeps of it, so a track is dropped or added in one place
+  TRACK = np.dtype([('d', 'f8'), ('y', 'f8'), ('v', 'f8'),      # m ahead, m left-positive, m/s relative
+                    ('id', 'i8'),
+                    ('hits', '?', (CONFIRM_WINDOW,)),            # whether each of the last scans saw it
+                    ('misses', 'i8'), ('confirmed', '?'),
+                    ('y_near', 'f8'), ('amp', 'f8'), ('age', 'i8')])  # nearest return to our centerline, dBsm, scans
+
   def __init__(self, bus: int, platform: str | None = None):
     self.bus = bus
     # the radar's frames into detections; platform (CP.carFingerprint) gives the side's sign where Ford's records have
@@ -57,12 +53,7 @@ class MrrTracker:
 
   def clear(self) -> None:
     """Drop every track. trackIds are never reused."""
-    self.state = np.zeros((0, 3))
-    self.ids = np.zeros(0, dtype=np.int64)
-    self.hits = np.zeros((0, self.CONFIRM_WINDOW), dtype=bool)
-    self.misses = np.zeros(0, dtype=np.int64)
-    self.confirmed = np.zeros(0, dtype=bool)
-    self.extra = np.zeros((0, 3))
+    self.t = np.zeros(0, dtype=self.TRACK)
     self.tracks: list[RawTrack] = []
     self.side_tracks: list[SideTrack] = []
 
@@ -83,8 +74,6 @@ class MrrTracker:
   def objects(self, dets: np.ndarray) -> np.ndarray:
     if len(dets) == 0:
       return np.zeros((0, 5))
-    if dets.shape[1] == 3:
-      dets = np.column_stack([dets, np.zeros(len(dets))])
     md, my, mv = self.MERGE_D, self.MERGE_Y, self.MERGE_V
     objs: list[list[float]] = []
     for d, y, v, a in sorted(dets.tolist()):
@@ -104,68 +93,50 @@ class MrrTracker:
     return np.array([o[4:9] for o in objs]).reshape(-1, 5)
 
   def step(self, objs: np.ndarray, dt: float = DT) -> None:
-    nt = len(self.state)
-    pred = self.state.copy()
-    pred[:, 0] += pred[:, 2] * dt  # dt: the real gap, longer after a dropped scan
+    """One scan's objects, (N, 5) [d, y, v, y_near, amplitude] from objects(), into the tracks."""
+    t = self.t
+    nt = len(t)
+    t['d'] += t['v'] * dt  # predict over dt: the real gap, longer after a dropped scan
+    t['age'] += 1
     assigned_obj = np.full(nt, -1)
     if nt and len(objs):
-      gd = self.GATE_D + self.GATE_D_FRAC * np.abs(pred[:, 0:1])
-      ed = np.abs(objs[None, :, 0] - pred[:, 0:1]) / gd
-      ey = np.abs(objs[None, :, 1] - pred[:, 1:2]) / self.GATE_Y
-      ev = np.abs(objs[None, :, 2] - pred[:, 2:3]) / self.GATE_V
+      gd = self.GATE_D + self.GATE_D_FRAC * np.abs(t['d'][:, None])
+      ed = np.abs(objs[None, :, 0] - t['d'][:, None]) / gd
+      ey = np.abs(objs[None, :, 1] - t['y'][:, None]) / self.GATE_Y
+      ev = np.abs(objs[None, :, 2] - t['v'][:, None]) / self.GATE_V
       ok = (ed < 1) & (ey < 1) & (ev < 1)
       cost = np.where(ok, ed ** 2 + ey ** 2 + ev ** 2, np.inf)
       ti, oi = np.nonzero(ok)
       order = np.argsort(cost[ti, oi])
       used_obj = np.zeros(len(objs), dtype=bool)
       for k in order:
-        t, o = ti[k], oi[k]
-        if assigned_obj[t] < 0 and not used_obj[o]:
-          assigned_obj[t] = o
+        i, o = ti[k], oi[k]
+        if assigned_obj[i] < 0 and not used_obj[o]:
+          assigned_obj[i] = o
           used_obj[o] = True
     hit = assigned_obj >= 0
-    new_state = pred
-    extra = self.extra.copy()
-    extra[:, 2] += 1
     if hit.any():
       z = objs[assigned_obj[hit]]
-      p = pred[hit]
-      new_state[hit, 0] = p[:, 0] + self.ALPHA_D * (z[:, 0] - p[:, 0])
-      new_state[hit, 1] = p[:, 1] + self.ALPHA_Y * (z[:, 1] - p[:, 1])
-      new_state[hit, 2] = p[:, 2] + self.ALPHA_V * (z[:, 2] - p[:, 2])
-      if z.shape[1] >= 5:
-        e = extra[hit]
-        extra[hit, 0] = e[:, 0] + self.ALPHA_Y * (z[:, 3] - e[:, 0])
-        extra[hit, 1] = e[:, 1] + self.ALPHA_AMP * (z[:, 4] - e[:, 1])
-    self.extra = extra
-    self.hits = np.concatenate([self.hits[:, 1:], hit[:, None]], axis=1) if nt else self.hits
-    self.misses = np.where(hit, 0, self.misses + 1)
-    self.state = new_state
-    self.confirmed |= self.hits.sum(axis=1) >= self.CONFIRM_HITS
-    alive = self.misses < self.MAX_MISSES
-    self.state, self.ids, self.hits = self.state[alive], self.ids[alive], self.hits[alive]
-    self.misses, self.confirmed = self.misses[alive], self.confirmed[alive]
-    self.extra = self.extra[alive]
+      for name, col, alpha in (('d', 0, self.ALPHA_D), ('y', 1, self.ALPHA_Y), ('v', 2, self.ALPHA_V),
+                               ('y_near', 3, self.ALPHA_Y), ('amp', 4, self.ALPHA_AMP)):
+        t[name][hit] += alpha * (z[:, col] - t[name][hit])
+    t['hits'] = np.concatenate([t['hits'][:, 1:], hit[:, None]], axis=1)
+    t['misses'] = np.where(hit, 0, t['misses'] + 1)
+    t['confirmed'] |= t['hits'].sum(axis=1) >= self.CONFIRM_HITS
+    t = t[t['misses'] < self.MAX_MISSES]
+
     new = np.ones(len(objs), dtype=bool)
-    if nt and len(objs):
-      new[assigned_obj[assigned_obj >= 0]] = False
+    new[assigned_obj[hit]] = False
     k = int(new.sum())
     if k:
-      first = np.zeros((k, self.CONFIRM_WINDOW), dtype=bool)
-      first[:, -1] = True
-      self.state = np.concatenate([self.state, objs[new][:, :3]])
-      self.ids = np.concatenate([self.ids, np.arange(self.next_id, self.next_id + k)])
-      self.hits = np.concatenate([self.hits, first])
-      self.misses = np.concatenate([self.misses, np.zeros(k, dtype=np.int64)])
-      self.confirmed = np.concatenate([self.confirmed, np.zeros(k, dtype=bool)])
+      born = np.zeros(k, dtype=self.TRACK)
       o = objs[new]
-      ex = np.zeros((k, 3))
-      if o.shape[1] >= 5:
-        ex[:, 0], ex[:, 1] = o[:, 3], o[:, 4]
-      else:
-        ex[:, 0] = o[:, 1]
-      self.extra = np.concatenate([self.extra, ex])
+      born['d'], born['y'], born['v'], born['y_near'], born['amp'] = o[:, 0], o[:, 1], o[:, 2], o[:, 3], o[:, 4]
+      born['id'] = np.arange(self.next_id, self.next_id + k)
+      born['hits'][:, -1] = True
+      t = np.concatenate([t, born])
       self.next_id += k
+    self.t = t
 
   def update(self, can_packets, v_ego: float = 0.0, yaw_rate: float | None = None, reverse: bool = False) -> bool:
     """CAN batches in; True when a scan ended. v_ego m/s, yaw_rate rad/s left-positive and reverse are the car's, for
@@ -183,8 +154,8 @@ class MrrTracker:
           self.step(self.objects(self.detections(self.last_scan)), self.last_scan.dt)
     if not scan_done:
       return False
-    self.tracks = [RawTrack(int(i), float(s[0]), float(s[1]), float(s[2]))
-                   for i, s, c in zip(self.ids, self.state, self.confirmed, strict=True) if c]
-    self.side_tracks = [SideTrack(int(i), float(s[0]), float(s[1]), float(s[2]), float(e[0]), float(e[1]), int(e[2]))
-                        for i, s, e, c in zip(self.ids, self.state, self.extra, self.confirmed, strict=True) if c]
+    seen = self.t[self.t['confirmed']]
+    self.tracks = [RawTrack(int(r['id']), float(r['d']), float(r['y']), float(r['v'])) for r in seen]
+    self.side_tracks = [SideTrack(int(r['id']), float(r['d']), float(r['y']), float(r['v']), float(r['y_near']), float(r['amp']),
+                                  int(r['age'])) for r in seen]
     return True

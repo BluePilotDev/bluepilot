@@ -37,7 +37,7 @@ from openpilot.selfdrive.ui.bp.lib.model_path_color_bp import PARAM_KEY as MODEL
 from openpilot.selfdrive.ui.bp.widgets.model_path_color_dialog_bp import ModelPathColorDialogBP
 from openpilot.selfdrive.ui.bp.lib.blendful import blendful_running
 from openpilot.selfdrive.ui.bp.lib.vehicle_support import battery_supported, blinker_hold_supported, canfd_radar_supported, \
-  cluster_display_supported, lane_nudge_supported, power_flow_supported
+  cluster_display_supported, power_flow_supported
 from openpilot.selfdrive.ui.bp.onroad.augmented_road_view_bp import GaugeStyle
 from openpilot.selfdrive.ui.bp.onroad.rendered_world import DRIVING_SCENE_RENDERED, DRIVING_SCENES_DRAWN, migrate_scenic_scene
 from openpilot.bluepilot.system.car_gps_bp import car_gps_supported
@@ -211,14 +211,14 @@ class BluePilotLayout(Widget):
     # radard reads it at start
     self._lane_nudge = toggle_item(
       lambda: tr("Move Over for Trucks"),
-      self._vehicle_note("lane_nudge", lambda: tr("Above 45 mph, shift up to 40 cm toward the clear side of the lane " +
-                                                  "while passing a truck or other long vehicle in the next lane, like " +
+      self._vehicle_note("canfd_radar", lambda: tr("Above 45 mph, shift up to 40 cm toward the clear side of the lane " +
+                                                   "while passing a truck or other long vehicle in the next lane, like " +
                                                   "BlueCruise; a car close to the line gets up to 20 cm. Needs Blendful. " +
-                                                  "Applies the next time the car starts.")),
+                                                   "Applies the next time the car starts.")),
       initial_state=self._safe_get_bool(self._params, "BPLaneNudge"),
       callback=lambda state: self._toggle_callback(state, "BPLaneNudge"),
       icon=bp_list_icon("blindspot"),
-      enabled=lambda: "lane_nudge" not in self._unsupported,
+      enabled=lambda: "canfd_radar" not in self._unsupported,
     )
 
     # Ford steering-angle curvature measurement (bad-yaw-sensor workaround). Init-time:
@@ -1226,7 +1226,6 @@ class BluePilotLayout(Widget):
                                                       ("power_flow", power_flow_supported(ui_state.CP)),
                                                       ("cluster", cluster_display_supported(ui_state.CP)),
                                                       ("blinker_hold", blinker_hold_supported(ui_state.CP)),
-                                                      ("lane_nudge", lane_nudge_supported(ui_state.CP)),
                                                       ("canfd_radar", canfd_radar_supported(ui_state.CP))) if not supported}
 
     # Refresh toggles from params to mirror external changes (use fresh for params we just wrote)

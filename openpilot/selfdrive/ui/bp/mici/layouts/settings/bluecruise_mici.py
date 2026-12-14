@@ -4,7 +4,7 @@ blinker through a lane change, and one-tap lane changes. Settings a car can't us
 
 from collections.abc import Callable
 
-from openpilot.selfdrive.ui.bp.lib.vehicle_support import blinker_hold_supported, cluster_display_supported, lane_nudge_supported
+from openpilot.selfdrive.ui.bp.lib.vehicle_support import blinker_hold_supported, canfd_radar_supported, cluster_display_supported
 from openpilot.selfdrive.ui.bp.mici.widgets.button_bp import BigParamControlBP
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.lib.multilang import tr
@@ -57,7 +57,7 @@ class BlueCruiseLayoutMici(NavScroller):
     ui_state.update_params()
     self._cluster_supported = cluster_display_supported(ui_state.CP)
     self._hold_supported = blinker_hold_supported(ui_state.CP)
-    self._nudge_supported = lane_nudge_supported(ui_state.CP)
+    self._nudge_supported = canfd_radar_supported(ui_state.CP)
     unsupported = tr("not supported on this vehicle")
     for item in (self.show_hands_free_ui, self.lane_change_cluster):
       item.set_value("" if self._cluster_supported else unsupported)

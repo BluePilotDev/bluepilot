@@ -19,12 +19,15 @@ ESCAPE = CAR.FORD_ESCAPE_MK4_5     # ...to the right
 EXPEDITION = CAR.FORD_EXPEDITION_MK4  # no record: the side is learned on the drive
 
 
-def fold(rate):
+SPANS = (30.95, 36.71, 29.82, 35.58)  # m/s, the spans the radar cycles through from scan to scan
+
+
+def fold(rate, span=SPAN):
   """A true range rate as the radar sends it."""
-  return (rate + 23.0) % SPAN - 23.0
+  return (rate + 23.0) % span - 23.0
 
 
-def scan_frames(dets, scan_index, nanos):
+def scan_frames(dets, scan_index, nanos, span=SPAN):
   """dets: [(d, y, true range rate)], y left-positive on an F-150 -> one scan's frames: the 22 detection frames, then
   the 0x1A0 header (the scan index) and 0x1A3 (the span), which ends the scan."""
   vals = {i: {} for i in range(1, rc.N_FRAMES + 1)}
@@ -33,10 +36,10 @@ def scan_frames(dets, scan_index, nanos):
   for (i, j), (d, y, rr) in zip(SLOTS, dets, strict=False):
     k = f"{i:02d}_{j:02d}"
     vals[i].update({f"CAN_DET_VALID_LEVEL_{k}": 1, f"CAN_DET_RANGE_{k}": math.hypot(d, y),
-                    f"CAN_DET_AZIMUTH_{k}": math.atan2(y, d), f"CAN_DET_RANGE_RATE_{k}": fold(rr)})
+                    f"CAN_DET_AZIMUTH_{k}": math.atan2(y, d), f"CAN_DET_RANGE_RATE_{k}": fold(rr, span)})
   frames = [packer.make_can_msg(f"MRR_Detection_{i:03d}", BUS, vals[i]) for i in range(1, rc.N_FRAMES + 1)]
   frames.append(packer.make_can_msg("MRR_Header_InformationDetections", BUS, {"CAN_SCAN_INDEX": scan_index}))
-  frames.append(packer.make_can_msg("MRR_Header_SensorCoverage", BUS, {"CAN_DOPPLER_COVERAGE": SPAN}))
+  frames.append(packer.make_can_msg("MRR_Header_SensorCoverage", BUS, {"CAN_DOPPLER_COVERAGE": span}))
   return [(nanos, [(a, d, b) for a, d, b in frames])]
 
 
