@@ -34,6 +34,7 @@ class MrrTracker:
   ALPHA_AMP = 0.2
   CONFIRM_HITS, CONFIRM_WINDOW = 6, 10
   MAX_MISSES = 10
+  SILENT_CYCLES = 10  # policy frames (20 Hz) without a scan before the radar counts as silent: 0.5 s
 
   # one row per track: everything the tracker keeps of it, so a track is dropped or added in one place
   TRACK = np.dtype([('d', 'f8'), ('y', 'f8'), ('v', 'f8'),      # m ahead, m left-positive, m/s relative
@@ -49,6 +50,9 @@ class MrrTracker:
     self.front = RadarFrontEnd(platform, amplitude=True)
     self.last_scan: Scan | None = None  # the latest scan's detections (the tools read them)
     self.next_id = RAW_ID_BASE
+    self.scanned = False  # a scan ended since the last cycle()
+    self.quiet = self.SILENT_CYCLES  # cycles in a row without a scan (none has come yet)
+    self.silent = True  # no scan for SILENT_CYCLES cycles, or none yet: no tracks
     self.clear()
 
   def clear(self) -> None:
@@ -59,8 +63,21 @@ class MrrTracker:
 
   @property
   def ready(self) -> bool:
-    """The radar's detections can be used: its side is known and it is not in Reverse or frozen. False: no tracks."""
-    return self.front.orientation is not None and not self.front.unavailable
+    """The radar's detections can be used: it is sending scans, its side is known and it is not in Reverse or frozen.
+    False: no tracks."""
+    return not self.silent and self.front.orientation is not None and not self.front.unavailable
+
+  def cycle(self) -> None:
+    """Call once per policy frame (20 Hz), after that frame's CAN went through update(). A radar that stops sending
+    ends no scan, so update() alone would leave the last tracks standing beside the car: after SILENT_CYCLES frames
+    without a scan the tracks are dropped and ready is False, until a scan comes again."""
+    self.quiet = 0 if self.scanned else self.quiet + 1
+    self.scanned = False
+    if self.quiet < self.SILENT_CYCLES:
+      self.silent = False
+    elif not self.silent:
+      self.silent = True
+      self.clear()
 
   def detections(self, scan: Scan) -> np.ndarray:
     """(N, 4) [d, y, rangeRate, amplitude] of a scan's detections inside the field kept."""
@@ -146,7 +163,7 @@ class MrrTracker:
       for addr, dat, src in frames:
         if src != self.bus or not self.front.frame(addr, dat):
           continue
-        scan_done = True
+        scan_done = self.scanned = True
         self.last_scan = self.front.scan(v_ego, yaw_rate, reverse)
         if self.last_scan is None:  # the side isn't known, Reverse, or a frozen scan: no tracks carry over
           self.clear()

@@ -47,6 +47,7 @@ def run(tr, scans, v_ego, **kw):
   out = []
   for n, dets in enumerate(scans):
     assert tr.update(scan_frames(dets, n + 1, int(n * 5e7)), v_ego, **kw)
+    tr.cycle()
     out.append(list(tr.tracks))
   return out
 
@@ -122,6 +123,25 @@ class TestMrrTracker(unittest.TestCase):
     assert run(tr, scans, 25.0)[-1] and tr.ready
     assert tr.update(scan_frames(scans[0], 16, 0), 0.0, reverse=True)
     assert not tr.ready and not tr.tracks and not tr.side_tracks
+
+  def test_a_silent_radar_drops_its_tracks(self):
+    """The radar stops sending beside a truck: other CAN still arrives, no scan ends. The truck's track must not stand
+    there for the nudge to hold on to."""
+    tr = MrrTracker(BUS, F150)
+    scans = [[(12.0, 3.6, 0.0)] for _ in range(15)]
+    assert run(tr, scans, 25.0)[-1] and tr.ready and tr.side_tracks
+    for n in range(MrrTracker.SILENT_CYCLES):
+      assert tr.ready, n  # a late scan or two is not silence
+      assert not tr.update([(0, [(0x415, b"\x00" * 8, 0)])], 25.0)
+      tr.cycle()
+    assert not tr.ready and not tr.tracks and not tr.side_tracks
+    assert run(tr, scans, 25.0)[-1] and tr.ready  # it sends again: tracks again
+
+  def test_not_ready_before_the_first_scan(self):
+    tr = MrrTracker(BUS, F150)
+    assert not tr.ready
+    tr.cycle()
+    assert not tr.ready
 
   def test_a_dropped_scan_is_predicted_over_its_real_gap(self):
     tr = MrrTracker(BUS, F150)

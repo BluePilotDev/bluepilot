@@ -29,6 +29,7 @@ def drive(platform, y_raw):
   for n in range(int(SECONDS / 0.05)):
     # the span changes every scan, as on the car: that is what lets the unfold tell a return from its neighbors
     assert tracker.update(scan_frames(trailer(y_raw), n + 1, int(n * 5e7), SPANS[n % len(SPANS)]), V)
+    tracker.cycle()
     out = policy.update(inp(tracks=tracker.side_tracks, lane_w=LANE_W, radar_ok=tracker.ready))
     offsets.append(out.offset)
   return out, float(sim(offsets, v=V)[-20:].mean())

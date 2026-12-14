@@ -43,6 +43,7 @@ def main(CP, CP_SP) -> None:
     reverse = str(cs.gearShifter) == 'reverse'
     for nanos, frames in can_capnp_to_list(messaging.drain_sock_raw(can_sock)):
       tracker.update([(nanos, [f for f in frames if f[2] == bus])], cs.vEgo, cs.yawRate, reverse)
+    tracker.cycle()  # a radar that went silent: no tracks, and the radar gate
     RD.update(sm, sm['radarTracks'])
     RD.publish(pm)
 

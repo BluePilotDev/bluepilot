@@ -53,6 +53,7 @@ def replay_route(args):
           latest[w] = getattr(m, w)
         elif w == 'modelV2' and 'carState' in latest and tracker is not None:
           latest['modelV2'] = m.modelV2
+          tracker.cycle()
           inp = inputs_from_msgs(latest['carState'], latest.get('carControl'), m.modelV2, latest.get('modelDataV2SP'),
                                  tracker.side_tracks, tracker.ready)
           o = policy.update(inp)
