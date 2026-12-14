@@ -690,6 +690,7 @@ struct ControllerStateBP @0xcd96dafb67a082d0 {
     openpilot @0;  # BP lateral bypassed (disable_BP_lat_UI)
     curvature @1;
     angle @2;      # BluePilot's own lateral in angle mode
+    database @3;   # firmware control ("Database Tuning"): the steering module's own numbers
   }
 
   # BluePilot: the Ford lateral controller's status, one field per field of
