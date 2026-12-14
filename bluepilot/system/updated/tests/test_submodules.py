@@ -46,6 +46,16 @@ class TestSubmodules(unittest.TestCase):
     self.assertTrue(module["pinnedPresent"])
     self.assertTrue(module["url"].endswith("/library"))
 
+  def test_listing_changes_nothing_under_git(self):
+    # the launcher skips a downloaded update when anything under .git is newer than the updater's marker
+    tracked = self.base / "lib" / "a.txt"
+    os.utime(tracked, ns=(1, 1))  # same content, new time: a plain git status would rewrite the submodule's index
+    git_dir = self.base / ".git"
+    before = {path: path.stat().st_mtime_ns for path in [git_dir, *git_dir.rglob("*")]}
+    module, = submodules.listing(self.base)["submodules"]
+    self.assertFalse(module["dirty"])
+    self.assertEqual({path: path.stat().st_mtime_ns for path in [git_dir, *git_dir.rglob("*")]}, before)
+
   def test_sync_brings_the_submodule_to_its_pin_and_records_the_job(self):
     git(self.base / "lib", "checkout", "-q", self.first)
     self.assertEqual(submodules.sync("lib", self.base), 0)
