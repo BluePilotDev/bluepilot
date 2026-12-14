@@ -28,7 +28,7 @@ def replay_route(args):
   out = os.path.join(out_dir, rid + '.npz')
   if os.path.exists(out):
     return rid, 'cached'
-  tracker = MrrTracker(BUS)
+  tracker = None  # built at carParams: the platform gives the radar's left / right
   policy = LaneNudge()
   latest = {}
   rows = []
@@ -43,14 +43,18 @@ def replay_route(args):
           continue
         if t0 is None:
           t0 = m.logMonoTime
-        if w == 'can':
-          tracker.update([(m.logMonoTime, [(c.address, bytes(c.dat), c.src) for c in m.can if c.src == BUS])])
+        if w == 'carParams' and tracker is None:
+          tracker = MrrTracker(BUS, str(m.carParams.carFingerprint))
+        elif w == 'can' and tracker is not None and 'carState' in latest:
+          cs = latest['carState']
+          tracker.update([(m.logMonoTime, [(c.address, bytes(c.dat), c.src) for c in m.can if c.src == BUS])],
+                         cs.vEgo, cs.yawRate, str(cs.gearShifter) == 'reverse')
         elif w in ('carState', 'carControl', 'modelDataV2SP'):
           latest[w] = getattr(m, w)
-        elif w == 'modelV2' and 'carState' in latest:
+        elif w == 'modelV2' and 'carState' in latest and tracker is not None:
           latest['modelV2'] = m.modelV2
           inp = inputs_from_msgs(latest['carState'], latest.get('carControl'), m.modelV2, latest.get('modelDataV2SP'),
-                                 tracker.side_tracks)
+                                 tracker.side_tracks, tracker.ready)
           o = policy.update(inp)
           cs = latest['carState']
           rows.append(((m.logMonoTime - t0) / 1e9, cs.vEgo, o.offset, o.target, o.threat_side, o.state, o.gate, o.gap_left,

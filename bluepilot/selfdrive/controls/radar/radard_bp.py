@@ -1,5 +1,6 @@
-"""radard with the in-lane nudge (CAN-FD Fords, BPLaneNudge on). RadarD gets radarTracks as stock; raw tracks feed only the nudge."""
-from openpilot.cereal import messaging
+"""radard with the in-lane nudge (CAN-FD Fords, BPLaneNudge on). RadarD gets radarTracks as stock; raw tracks feed only the nudge.
+The radar is read through opendbc's RadarFrontEnd (mrr_tracker.py), which needs the car's speed, yaw rate and Reverse."""
+from openpilot.cereal import car, messaging
 from opendbc.car.ford.fordcan import CanBus
 from opendbc.car.ford.values import FordFlags
 from openpilot.common.params import Params
@@ -27,7 +28,7 @@ def main(CP, CP_SP) -> None:
   config_realtime_process([0, 1, 2, 3], 5)
 
   bus = CanBus(CP).radar
-  tracker = MrrTracker(bus)
+  tracker = MrrTracker(bus, CP.carFingerprint)
   can_sock = messaging.sub_sock('can', conflate=False)
   sm = messaging.SubMaster(['modelV2', 'carState', 'radarTracks', 'carControl', 'modelDataV2SP'], poll='modelV2')
   pm = messaging.PubMaster(['radarState', 'laneNudgeBP'])
@@ -40,8 +41,10 @@ def main(CP, CP_SP) -> None:
 
   while True:
     sm.update()
+    cs = sm['carState']
+    reverse = cs.gearShifter == car.CarState.GearShifter.reverse
     for nanos, frames in can_capnp_to_list(messaging.drain_sock_raw(can_sock)):
-      tracker.update([(nanos, [f for f in frames if f[2] == bus])])
+      tracker.update([(nanos, [f for f in frames if f[2] == bus])], cs.vEgo, cs.yawRate, reverse)
     RD.update(sm, sm['radarTracks'])
     RD.publish(pm)
 
@@ -56,7 +59,7 @@ def main(CP, CP_SP) -> None:
     ln = msg.laneNudgeBP
     try:
       o = nudge.update(inputs_from_msgs(sm['carState'], sm['carControl'], sm['modelV2'], sm['modelDataV2SP'],
-                                        tracker.side_tracks))
+                                        tracker.side_tracks, tracker.ready))
       ln.enabled = nudge_enabled
       ln.offset, ln.target = o.offset, o.target
       ln.threatSide, ln.state, ln.gate = o.threat_side, o.state, o.gate

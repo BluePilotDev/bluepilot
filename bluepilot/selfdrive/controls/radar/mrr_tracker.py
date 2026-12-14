@@ -1,48 +1,16 @@
-"""Tracker for the raw Delphi MRR radar on CAN-FD Fords (FORD_CADS_64, 22 frames per 20 Hz scan on the radar bus)."""
+"""Side tracks for the in-lane nudge from the CAN FD front radar (the Delphi MRR on the radar bus of a CAN-FD Ford).
+
+opendbc's RadarFrontEnd (opendbc/sunnypilot/car/ford/bluepilot/radar_canfd.py) turns the radar's frames into each scan's
+detections: the range rate unfolded, the side as the car's left / right on this platform, nothing in Reverse or from a
+frozen scan. Ford Radar Leads reads the radar through the same front end. This file groups those detections into
+objects and tracks them, keeping what the nudge needs of each: its return nearest our centerline."""
 from dataclasses import dataclass
 
 import numpy as np
 
-from opendbc.can.dbc import DBC
+from opendbc.sunnypilot.car.ford.bluepilot.radar_canfd import DT_SCAN, RadarFrontEnd, Scan
 
-N_MSGS = 22
-POINTS_PER_MSG = 6
-LAST_MSG_POINTS = 3
 RAW_ID_BASE = 1_000_000
-FIRST_ADDR = 0x120
-FRAME_BYTES = 64
-
-_FIELDS = ('VALID_LEVEL', 'SCAN_INDEX_2LSB', 'RANGE', 'AZIMUTH', 'RANGE_RATE')
-EXTRA_FIELDS = ('AMPLITUDE',)
-
-
-class MrrDecoder:
-  """Decodes the needed fields of all 129 detection slots at once; opendbc's CANParser takes ~18 ms per scan on the little cores."""
-
-  def __init__(self, fields: tuple[str, ...] = _FIELDS):
-    dbc = DBC('FORD_CADS_64')
-    slots = [(i, j) for i in range(1, N_MSGS + 1) for j in range(1, (POINTS_PER_MSG if i < N_MSGS else LAST_MSG_POINTS) + 1)]
-    self.fields = {}
-    for f in fields:
-      rows, pos = [], []
-      size = factor = offset = None
-      for i, j in slots:
-        sig = dbc.name_to_msg[f"MRR_Detection_{i:03d}"].sigs[f"CAN_DET_{f}_{i:02d}_{j:02d}" if f != 'SCAN_INDEX_2LSB' else f"CAN_{f}_{i:02d}_{j:02d}"]
-        assert not sig.is_little_endian and not sig.is_signed
-        assert size in (None, sig.size) and factor in (None, sig.factor) and offset in (None, sig.offset)
-        size, factor, offset = sig.size, sig.factor, sig.offset
-        rows.append(i - 1)
-        pos.append((sig.msb // 8) * 8 + 7 - sig.msb % 8)
-      cols = np.array(pos)[:, None] + np.arange(size)[None, :]
-      self.fields[f] = (np.array(rows)[:, None], cols, 1 << np.arange(size - 1, -1, -1), factor, offset)
-
-  def decode(self, frames: np.ndarray) -> dict[str, np.ndarray]:
-    """frames: (22, 64) uint8 -> {field: (129,) physical values}."""
-    bits = np.unpackbits(frames, axis=1)
-    out = {}
-    for f, (rows, cols, w, factor, offset) in self.fields.items():
-      out[f] = (bits[rows, cols] @ w) * factor + offset
-    return out
 
 
 @dataclass
@@ -68,7 +36,7 @@ class RawTrack:
 
 
 class MrrTracker:
-  DT = 0.05
+  DT = DT_SCAN
   MAX_Y = 12.0
   MIN_D, MAX_D = 1.0, 200.0
   MERGE_D, MERGE_Y, MERGE_V = 2.5, 1.5, 1.0
@@ -78,34 +46,38 @@ class MrrTracker:
   CONFIRM_HITS, CONFIRM_WINDOW = 6, 10
   MAX_MISSES = 10
 
-  def __init__(self, bus: int):
+  def __init__(self, bus: int, platform: str | None = None):
     self.bus = bus
-    self.decoder = MrrDecoder(_FIELDS + EXTRA_FIELDS)
-    self.frames = np.zeros((N_MSGS, FRAME_BYTES), dtype=np.uint8)
-    self.trigger = FIRST_ADDR + N_MSGS - 1
+    # the radar's frames into detections; platform (CP.carFingerprint) gives the side's sign where Ford's records have
+    # it, and the front end learns it on the drive where they don't
+    self.front = RadarFrontEnd(platform, amplitude=True)
+    self.last_scan: Scan | None = None  # the latest scan's detections (the tools read them)
+    self.next_id = RAW_ID_BASE
+    self.clear()
+
+  def clear(self) -> None:
+    """Drop every track. trackIds are never reused."""
     self.state = np.zeros((0, 3))
     self.ids = np.zeros(0, dtype=np.int64)
     self.hits = np.zeros((0, self.CONFIRM_WINDOW), dtype=bool)
     self.misses = np.zeros(0, dtype=np.int64)
     self.confirmed = np.zeros(0, dtype=bool)
     self.extra = np.zeros((0, 3))
-    self.next_id = RAW_ID_BASE
     self.tracks: list[RawTrack] = []
     self.side_tracks: list[SideTrack] = []
 
-  def reset(self):
-    self.__init__(self.bus)
+  @property
+  def ready(self) -> bool:
+    """The radar's detections can be used: its side is known and it is not in Reverse or frozen. False: no tracks."""
+    return self.front.orientation is not None and not self.front.unavailable
 
-  def detections(self) -> np.ndarray:
-    """(N, 4) [d, y, rangeRate, amplitude] of this scan's valid detections inside the field kept."""
-    v = self.decoder.decode(self.frames)
-    ok = (v['VALID_LEVEL'] > 0) & (v['SCAN_INDEX_2LSB'] == v['SCAN_INDEX_2LSB'][0])
-    if not ok.any():
-      return np.zeros((0, 4))
-    r, az, rr, amp = v['RANGE'][ok], v['AZIMUTH'][ok], v['RANGE_RATE'][ok], v['AMPLITUDE'][ok]
-    d, y = np.cos(az) * r, np.sin(az) * r
+  def detections(self, scan: Scan) -> np.ndarray:
+    """(N, 4) [d, y, rangeRate, amplitude] of a scan's detections inside the field kept."""
+    d, y = scan.d, scan.y
     keep = (d > self.MIN_D) & (d < self.MAX_D) & (np.abs(y) < self.MAX_Y)
-    return np.stack([d[keep], y[keep], rr[keep], amp[keep]], axis=1)
+    if not keep.any():
+      return np.zeros((0, 4))
+    return np.stack([d[keep], y[keep], scan.rate[keep], scan.amplitude[keep]], axis=1)
 
   def objects(self, dets: np.ndarray) -> np.ndarray:
     if len(dets) == 0:
@@ -130,10 +102,10 @@ class MrrTracker:
         objs.append([d, y, v, 1, d, y, v, y, a])
     return np.array([o[4:9] for o in objs]).reshape(-1, 5)
 
-  def step(self, objs: np.ndarray) -> None:
+  def step(self, objs: np.ndarray, dt: float = DT) -> None:
     nt = len(self.state)
     pred = self.state.copy()
-    pred[:, 0] += pred[:, 2] * self.DT
+    pred[:, 0] += pred[:, 2] * dt  # dt: the real gap, longer after a dropped scan
     assigned_obj = np.full(nt, -1)
     if nt and len(objs):
       gd = self.GATE_D + self.GATE_D_FRAC * np.abs(pred[:, 0:1])
@@ -194,18 +166,22 @@ class MrrTracker:
       self.extra = np.concatenate([self.extra, ex])
       self.next_id += k
 
-  def update(self, can_packets) -> bool:
+  def update(self, can_packets, v_ego: float = 0.0, yaw_rate: float | None = None, reverse: bool = False) -> bool:
+    """CAN batches in; True when a scan ended. v_ego m/s, yaw_rate rad/s left-positive and reverse are the car's, for
+    the unfold, the side check and the Reverse guard."""
     scan_done = False
     for _, frames in can_packets:
       for addr, dat, src in frames:
-        k = addr - FIRST_ADDR
-        if src == self.bus and 0 <= k < N_MSGS:
-          self.frames[k, :] = 0
-          self.frames[k, :len(dat)] = np.frombuffer(dat, dtype=np.uint8)[:FRAME_BYTES]
-          scan_done |= addr == self.trigger
+        if src != self.bus or not self.front.frame(addr, dat):
+          continue
+        scan_done = True
+        self.last_scan = self.front.scan(v_ego, yaw_rate, reverse)
+        if self.last_scan is None:  # the side isn't known, Reverse, or a frozen scan: no tracks carry over
+          self.clear()
+        else:
+          self.step(self.objects(self.detections(self.last_scan)), self.last_scan.dt)
     if not scan_done:
       return False
-    self.step(self.objects(self.detections()))
     self.tracks = [RawTrack(int(i), float(s[0]), float(s[1]), float(s[2]))
                    for i, s, c in zip(self.ids, self.state, self.confirmed, strict=True) if c]
     self.side_tracks = [SideTrack(int(i), float(s[0]), float(s[1]), float(s[2]), float(e[0]), float(e[1]), int(e[2]))

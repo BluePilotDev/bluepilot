@@ -44,7 +44,7 @@ MIN_TRUST = 0.5
 LANE_W_RANGE = (2.8, 4.5)
 STEER_HOLDOFF_S = 2.0
 
-GATE_OK, GATE_SPEED, GATE_LAT, GATE_LANE_CHANGE, GATE_BLINKER, GATE_DRIVER, GATE_LINES, GATE_CURVE, GATE_NO_MODEL = range(9)
+GATE_OK, GATE_SPEED, GATE_LAT, GATE_LANE_CHANGE, GATE_BLINKER, GATE_DRIVER, GATE_LINES, GATE_CURVE, GATE_NO_MODEL, GATE_RADAR = range(10)
 STATE_IDLE, STATE_NUDGE, STATE_HOLD, STATE_BLOCKED = range(4)
 
 
@@ -71,9 +71,12 @@ class Inputs:
   lane_change: bool
   blendful_trust: float
   edge_stds: tuple[float, float] = (0.0, 0.0)
+  # the radar's left / right is known on this car and it is not in Reverse or frozen (MrrTracker.ready). False: no nudge,
+  # since a side read the wrong way round would move the car toward the vehicle
+  radar_ok: bool = True
 
 
-def inputs_from_msgs(cs, cc, md, mdsp, tracks) -> Inputs:
+def inputs_from_msgs(cs, cc, md, mdsp, tracks, radar_ok: bool = True) -> Inputs:
   """Inputs from cereal readers (carState, carControl, modelV2, modelDataV2SP); cc / mdsp may be None."""
   def arr(v):
     return np.asarray(list(v), dtype=float)
@@ -94,7 +97,8 @@ def inputs_from_msgs(cs, cc, md, mdsp, tracks) -> Inputs:
     left_blinker=bool(cs.leftBlinker), right_blinker=bool(cs.rightBlinker),
     steering_pressed=bool(cs.steeringPressed), lat_active=bool(cc.latActive) if cc is not None else False,
     lane_change=lane_change, blendful_trust=float(mdsp.blendfulTrust) if mdsp is not None else 0.0,
-    edge_stds=(float(list(md.roadEdgeStds)[0]), float(list(md.roadEdgeStds)[1])) if len(md.roadEdgeStds) >= 2 else (9.0, 9.0))
+    edge_stds=(float(list(md.roadEdgeStds)[0]), float(list(md.roadEdgeStds)[1])) if len(md.roadEdgeStds) >= 2 else (9.0, 9.0),
+    radar_ok=radar_ok)
 
 
 @dataclass
@@ -247,6 +251,8 @@ class LaneNudge:
       gate = GATE_LINES
     elif lat_accel >= CURVE_BP[1]:
       gate = GATE_CURVE
+    elif not inp.radar_ok:
+      gate = GATE_RADAR
     else:
       gate = GATE_OK
     o.gate = gate

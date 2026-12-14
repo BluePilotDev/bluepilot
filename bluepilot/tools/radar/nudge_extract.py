@@ -8,8 +8,7 @@ from multiprocessing import Pool
 
 import numpy as np
 
-from openpilot.bluepilot.selfdrive.controls.radar.mrr_tracker import (FIRST_ADDR, N_MSGS, FRAME_BYTES, MrrDecoder,
-                                                                       MrrTracker, _FIELDS, EXTRA_FIELDS)
+from openpilot.bluepilot.selfdrive.controls.radar.mrr_tracker import MrrTracker
 
 
 BUS = 1
@@ -30,12 +29,9 @@ def extract(args):
   out = os.path.join(out_dir, name + '.npz')
   if os.path.exists(out):
     return name, 'cached'
-  dec = MrrDecoder(_FIELDS + EXTRA_FIELDS)
-  frames = np.zeros((N_MSGS, FRAME_BYTES), dtype=np.uint8)
-  trigger = FIRST_ADDR + N_MSGS - 1
   v_ego = 0.0
   dets, rows, lines, boundary = [], [], [], 0
-  tracker = MrrTracker(BUS)
+  tracker = None  # built at the segment's carParams: the platform gives the radar's left / right
   tracks = []
   cs = cc = mdsp = None
   t0 = None
@@ -48,31 +44,29 @@ def extract(args):
       t = m.logMonoTime
       if t0 is None:
         t0 = t
-      if w == 'carState':
+      if w == 'carParams' and tracker is None:
+        tracker = MrrTracker(BUS, str(m.carParams.carFingerprint))
+      elif w == 'carState':
         cs = m.carState
         v_ego = cs.vEgo
       elif w == 'carControl':
         cc = m.carControl
       elif w == 'modelDataV2SP':
         mdsp = m.modelDataV2SP
-      elif w == 'can':
+      elif w == 'can' and tracker is not None and cs is not None:
         for c in m.can:
-          if c.src == BUS and 0 <= c.address - FIRST_ADDR < N_MSGS:
-            k = c.address - FIRST_ADDR
-            frames[k, :] = 0
-            dat = bytes(c.dat)
-            frames[k, :len(dat)] = np.frombuffer(dat, dtype=np.uint8)[:FRAME_BYTES]
-            if tracker.update([(t, [(c.address, dat, c.src)])]):
+          if c.src == BUS and 0x120 <= c.address <= 0x1A5:
+            # as radard_bp feeds it: the car's speed, yaw rate and Reverse go to the front end
+            if tracker.update([(t, [(c.address, bytes(c.dat), c.src)])], v_ego, cs.yawRate, str(cs.gearShifter) == 'reverse'):
               if v_ego > min_speed:
                 for s in tracker.side_tracks:
                   if abs(v_ego + s.vRel) > MOVING_ABS and abs(s.yRel) < MAX_Y and s.dRel < 80:
                     tracks.append(((t - t0) / 1e9, s.trackId, s.dRel, s.yRel, s.yNear, s.vRel, s.amp, s.age))
-            if c.address == trigger and v_ego > min_speed:
-              v = dec.decode(frames)
-              ok = (v['VALID_LEVEL'] > 0) & (v['SCAN_INDEX_2LSB'] == v['SCAN_INDEX_2LSB'][0])
-              r, az, rr, amp = v['RANGE'][ok], v['AZIMUTH'][ok], v['RANGE_RATE'][ok], v['AMPLITUDE'][ok]
-              d, y = np.cos(az) * r, np.sin(az) * r
-              v_abs = v_ego + rr / np.maximum(np.cos(az), 0.3)
+              s = tracker.last_scan  # this scan's detections: unfolded, y left-positive (None: side not known, Reverse)
+              if s is None or v_ego <= min_speed:
+                continue
+              d, y, rr, amp = s.d, s.y, s.rate, s.amplitude
+              v_abs = v_ego + rr / np.maximum(d / np.maximum(np.hypot(d, y), 1e-6), 0.3)
               keep = (np.abs(v_abs) > MOVING_ABS) & (np.abs(y) < MAX_Y) & (d > 0.5) & (d < 80)
               n = int(keep.sum())
               if n:

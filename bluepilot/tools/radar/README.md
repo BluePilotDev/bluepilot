@@ -4,7 +4,7 @@ The code on the car lives in `bluepilot/selfdrive/controls/radar/`:
 
 | File | What it does |
 |---|---|
-| `mrr_tracker.py` | Decodes the raw Delphi MRR detections (`FORD_CADS_64`, 22 frames per 20 Hz scan on the radar bus), merges them per object, tracks them, and reports each vehicle's side returns (`side_tracks`) for the nudge. |
+| `mrr_tracker.py` | Takes each 20 Hz scan's detections from opendbc's `RadarFrontEnd` (`radar_canfd.py`, shared with Ford Radar Leads: range rate unfolded, the side as this platform's left / right, nothing in Reverse), merges them per object, tracks them, and reports each vehicle's side returns (`side_tracks`) for the nudge. No tracks, and no nudge (`gate` 9), until the radar's side is known. |
 | `lane_nudge.py` | The policy: which vehicle counts, how long it is, how close its near edge is to our lane line, how far to move and how fast. Pure logic on plain values. |
 | `radard_bp.py` | The radard loop used when `BPLaneNudge` is on: runs the tracker and the policy and publishes `laneNudgeBP`. RadarD still gets `radarTracks` exactly as stock radard gets it, so leads do not change. |
 

@@ -2,7 +2,7 @@
 import unittest
 import numpy as np
 
-from openpilot.bluepilot.selfdrive.controls.radar.lane_nudge import (LaneNudge, Inputs, STATE_BLOCKED, STATE_HOLD, GATE_BLINKER,
+from openpilot.bluepilot.selfdrive.controls.radar.lane_nudge import (LaneNudge, Inputs, STATE_BLOCKED, STATE_HOLD, GATE_BLINKER, GATE_RADAR,
                                                                       CAP_LARGE, CAP_CAR, CAR_WIDTH, ROOM_MARGIN, DT)
 from openpilot.bluepilot.selfdrive.controls.radar.mrr_tracker import SideTrack
 
@@ -105,6 +105,13 @@ class TestLaneNudge(unittest.TestCase):
     for kw in ({'lat_active': False}, {'v_ego': 15.0}, {'lane_change': True}, {'line_probs': (0.2, 0.9)},
                {'blendful_trust': 0.1}, {'steering_pressed': True}, {'desired_curvature': 2.3 / V ** 2}):
       assert run(LaneNudge(), 6.0, tracks=truck('right', gap=0.3), **kw)[-1].offset == 0.0, kw
+
+  def test_no_nudge_while_the_radars_side_is_not_known(self):
+    p = LaneNudge()
+    o = run(p, 6.0, tracks=truck('right'), radar_ok=False)[-1]
+    assert o.offset == 0.0 and o.gate == GATE_RADAR
+    o = run(p, 6.0, tracks=truck('right'))[-1]  # known from here on: the nudge starts
+    assert o.offset > 0.1
 
   def test_narrow_lane_limits_the_nudge(self):
     lane_w = 3.0
