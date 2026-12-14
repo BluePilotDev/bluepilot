@@ -91,7 +91,7 @@ def active_grant() -> Grant | None:
 
 def open_window() -> Grant:
   if not parked():
-    raise PermissionError("Pair with the car parked and Bluetooth enabled")
+    raise PermissionError("Pair with the car off and Bluetooth enabled")
   from bluepilot.system.bluetooth import bond
 
   with pairing_lock():
