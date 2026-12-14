@@ -1,10 +1,14 @@
 """BluePilot: opt-in 2-pole Smith reference model for Ford longitudinal integral anti-windup.
 
-Ford PCM propulsion and ABS braking actuators exhibit ~0.30-0.35 s first-order lag followed by ~0.10 s
-wheel-speed Kalman filter lag in CS.aEgo. Cascading two exact-discrete 1st-order lags on the clipped
-acceleration command produces the expected measured acceleration a_pred; feeding (a_pred - CS.aEgo)
-to LongControl's PI integrator keeps feedforward undelayed while preventing windup on normal actuator
-lag and preserving steady-state grade/load rejection.
+Ford PCM propulsion and ABS braking actuators exhibit first-order lag, followed by wheel-speed Kalman filter
+lag in CS.aEgo. Feeding raw undelayed (a_target - CS.aEgo) into LongControl's PI integrator winds up the
+integrator during normal brake onset or gas steps, while over-estimating brake lag (e.g. 0.30 s + 0.10 s)
+makes the integrator fight braking in the positive direction when real ABS responds faster (~0.10-0.15 s).
+
+Cascading two exact-discrete 1st-order lags (tau_brake=0.10 s, tau_gas=0.25 s for ICE/HEV or 0.15 s for EV,
+and tau_kf=0.05 s) on the clipped acceleration command produces the expected measured acceleration a_pred;
+feeding (a_pred - CS.aEgo) to LongControl's PI integrator keeps feedforward undelayed while preventing windup
+on normal actuator lag and preserving steady-state grade/load rejection.
 
 Off by default behind ``FordSmithLong`` (read once at drive start) so stock longitudinal control is
 unchanged unless enabled.
@@ -15,10 +19,18 @@ import numpy as np
 from openpilot.common.params import Params, UnknownKeyName
 
 SMITH_LONG_PARAM = "FordSmithLong"
-SMITH_TAU_BRAKE = 0.30  # s
-SMITH_TAU_GAS = 0.35  # s
-SMITH_TAU_KF = 0.10  # s
+SMITH_TAU_BRAKE = 0.10  # s: Ford ABS braking actuator 1st-order time constant
+SMITH_TAU_GAS = 0.25  # s: Ford ICE/HEV PCM propulsion actuator 1st-order time constant
+SMITH_TAU_GAS_EV = 0.15  # s: Ford BEV (Lightning / Mach-E) motor propulsion 1st-order time constant
+SMITH_TAU_KF = 0.05  # s: wheel-speed Kalman filter aEgo estimation lag
 POST_OVERRIDE_HOLD_MIN_ACCEL = -0.05  # m/s^2
+POS_INTEGRAL_BLEED_RATE = 2.0  # m/s^2/s: bleed rate for positive integral during mild negative targets
+
+FORD_EV_FINGERPRINTS = frozenset({
+  "FORD_F_150_LIGHTNING_MK1",
+  "FORD_MUSTANG_MACH_E_MK1",
+  "FORD_MUSTANG_MACH_E_MK1_5",
+})
 
 
 def is_smith_long_enabled(params: Params | None = None) -> bool:
@@ -30,13 +42,19 @@ def is_smith_long_enabled(params: Params | None = None) -> bool:
     return False
 
 
+def smith_model_for_car(CP) -> "SmithLongModel":
+  """Build a SmithLongModel with EV gas lag for Ford BEVs and ICE/HEV gas lag for all other Fords."""
+  tau_gas = SMITH_TAU_GAS_EV if str(getattr(CP, "carFingerprint", "")) in FORD_EV_FINGERPRINTS else SMITH_TAU_GAS
+  return SmithLongModel(tau_brake=SMITH_TAU_BRAKE, tau_gas=tau_gas, tau_kf=SMITH_TAU_KF)
+
+
 def make_smith_long(CP, params: Params | None = None) -> "SmithLongModel | None":
   """Return a SmithLongModel for Ford openpilot longitudinal when FordSmithLong is on, else None."""
   if getattr(CP, "brand", "") != "ford" or not getattr(CP, "openpilotLongitudinalControl", False):
     return None
   if not is_smith_long_enabled(params):
     return None
-  return SmithLongModel()
+  return smith_model_for_car(CP)
 
 
 def _discrete_alpha(dt: float, tau: float) -> float:
@@ -75,9 +93,14 @@ class SmithLongModel:
     self.reset(a_ego)
 
   @staticmethod
-  def hold_post_override(should_stop: bool, standstill: bool, last_output_accel: float) -> bool:
-    """Hold 0.0 m/s^2 in stopping while waiting for PCM standstill to clear after a gas-tap override."""
-    return not should_stop and bool(standstill) and last_output_accel >= POST_OVERRIDE_HOLD_MIN_ACCEL
+  def hold_post_override(car_fingerprint: str, should_stop: bool, standstill: bool, last_output_accel: float) -> bool:
+    """Hold 0.0 m/s^2 in stopping on Explorer while waiting for PCM standstill to clear after a gas-tap override."""
+    return (
+      car_fingerprint == "FORD_EXPLORER_MK6"
+      and not should_stop
+      and bool(standstill)
+      and last_output_accel >= POST_OVERRIDE_HOLD_MIN_ACCEL
+    )
 
   def update(self, a_target: float, dt: float) -> float:
     """Advance the 2-pole model by dt (s) for target accel a_target (m/s^2) and return a_pred."""
