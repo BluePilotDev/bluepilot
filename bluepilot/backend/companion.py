@@ -111,7 +111,9 @@ def recording_index(directory, *, external=None):
                     recorded = datetime.fromtimestamp(entry.stat(follow_symlinks=False).st_mtime)
                 except OSError:
                     continue
-            route = routes[name] = {'baseName': name, 'timestamp': recorded.isoformat(), 'segments': 0, 'cameras': set()}
+            # With the comma's offset: without one the phone reads the comma's UTC clock as its own local time.
+            route = routes[name] = {'baseName': name, 'timestamp': recorded.astimezone().isoformat(), 'segments': 0,
+                                    'cameras': set()}
         route['segments'] += 1
         if external_source:
             external_segments[name] = external_segments.get(name, 0) + 1
