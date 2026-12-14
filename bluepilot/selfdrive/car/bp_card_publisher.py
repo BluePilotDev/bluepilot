@@ -12,6 +12,7 @@ import openpilot.cereal.messaging as messaging
 from openpilot.cereal import custom
 from openpilot.common.params import Params
 from openpilot.bluepilot.selfdrive.car.ford_lateral_support import record_degraded
+from opendbc.bluepilot_lateral.host_types import LateralController
 
 _SETTINGS_INTERVAL = 5.0  # re-read params at most every 5 s
 _settings_last_read: float = 0.0
@@ -148,6 +149,8 @@ def publish_controller_state_bp(CI, pm):
   LateralMode = custom.ControllerStateBP.LateralMode
   if not st.active:
     cs_bp.activeLateralMode = LateralMode.openpilot
+  elif st.controller == LateralController.firmware:
+    cs_bp.activeLateralMode = LateralMode.database
   elif classic is not None and classic.primary_lateral_control == 1:
     cs_bp.activeLateralMode = LateralMode.angle
   else:
