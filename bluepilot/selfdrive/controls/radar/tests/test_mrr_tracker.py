@@ -52,6 +52,7 @@ class TestMrrTracker(unittest.TestCase):
   def test_parse_round_trip(self):
     tr = MrrTracker(BUS, F150)
     tr.update(scan_frames([(60.0, 1.2, -5.0), (30.0, -2.0, -5.0)], 1, 0), 5.0)
+    assert tr.last_scan is not None
     dets = tr.detections(tr.last_scan)
     got = sorted(map(tuple, np.round(dets[:, :3], 1)))
     assert got == [(30.0, -2.0, -5.0), (60.0, 1.2, -5.0)]
@@ -126,7 +127,7 @@ class TestMrrTracker(unittest.TestCase):
       tr.update(scan_frames([(d(n), 0.0, -10.0)], n + 1, 0), 10.0)
     tid = tr.tracks[0].trackId
     tr.update(scan_frames([(d(14), 0.0, -10.0)], 15, 0), 10.0)  # scans 13 and 14 never came
-    assert tr.last_scan.dt == 3 * 0.05
+    assert tr.last_scan is not None and tr.last_scan.dt == 3 * 0.05
     assert [t.trackId for t in tr.tracks] == [tid]
     assert abs(tr.tracks[0].dRel - d(14)) < 0.3
 

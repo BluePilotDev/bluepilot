@@ -1,5 +1,6 @@
 """BluePilot: in-lane nudge policy (lane_nudge.py)."""
 import unittest
+from typing import Any
 import numpy as np
 
 from openpilot.bluepilot.selfdrive.controls.radar.lane_nudge import (LaneNudge, Inputs, STATE_BLOCKED, STATE_HOLD, GATE_BLINKER, GATE_RADAR,
@@ -30,7 +31,7 @@ def car(side='right', d=10.0, gap=0.3, lane_w=3.6, tid=500, v_rel=-2.0):
 
 
 def inp(tracks=(), lane_w=3.6, **kw):
-  base = {'v_ego': V, 'tracks': list(tracks), 'line_x': X, 'left_line': np.full(33, -lane_w / 2),
+  base: dict[str, Any] = {'v_ego': V, 'tracks': list(tracks), 'line_x': X, 'left_line': np.full(33, -lane_w / 2),
           'right_line': np.full(33, lane_w / 2), 'left_edge': np.full(33, -lane_w / 2 - 3.6),
           'right_edge': np.full(33, lane_w / 2 + 3.6), 'line_probs': (0.9, 0.9), 'plan_x': X, 'plan_y': np.zeros(33),
           'desired_curvature': 0.0, 'left_blindspot': False, 'right_blindspot': False, 'left_blinker': False,

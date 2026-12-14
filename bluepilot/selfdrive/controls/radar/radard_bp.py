@@ -1,6 +1,6 @@
 """radard with the in-lane nudge (CAN-FD Fords, BPLaneNudge on). RadarD gets radarTracks as stock; raw tracks feed only the nudge.
 The radar is read through opendbc's RadarFrontEnd (mrr_tracker.py), which needs the car's speed, yaw rate and Reverse."""
-from openpilot.cereal import car, messaging
+from openpilot.cereal import messaging
 from opendbc.car.ford.fordcan import CanBus
 from opendbc.car.ford.values import FordFlags
 from openpilot.common.params import Params
@@ -42,7 +42,7 @@ def main(CP, CP_SP) -> None:
   while True:
     sm.update()
     cs = sm['carState']
-    reverse = cs.gearShifter == car.CarState.GearShifter.reverse
+    reverse = str(cs.gearShifter) == 'reverse'
     for nanos, frames in can_capnp_to_list(messaging.drain_sock_raw(can_sock)):
       tracker.update([(nanos, [f for f in frames if f[2] == bus])], cs.vEgo, cs.yawRate, reverse)
     RD.update(sm, sm['radarTracks'])

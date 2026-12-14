@@ -65,7 +65,8 @@ def extract(args):
               s = tracker.last_scan  # this scan's detections: unfolded, y left-positive (None: side not known, Reverse)
               if s is None or v_ego <= min_speed:
                 continue
-              d, y, rr, amp = s.d, s.y, s.rate, s.amplitude
+              d, y, rr = s.d, s.y, s.rate
+              amp = s.amplitude if s.amplitude is not None else np.zeros(len(d))
               v_abs = v_ego + rr / np.maximum(d / np.maximum(np.hypot(d, y), 1e-6), 0.3)
               keep = (np.abs(v_abs) > MOVING_ABS) & (np.abs(y) < MAX_Y) & (d > 0.5) & (d < 80)
               n = int(keep.sum())

@@ -77,7 +77,8 @@ class MrrTracker:
     keep = (d > self.MIN_D) & (d < self.MAX_D) & (np.abs(y) < self.MAX_Y)
     if not keep.any():
       return np.zeros((0, 4))
-    return np.stack([d[keep], y[keep], scan.rate[keep], scan.amplitude[keep]], axis=1)
+    amp = scan.amplitude if scan.amplitude is not None else np.zeros(len(d))
+    return np.stack([d[keep], y[keep], scan.rate[keep], amp[keep]], axis=1)
 
   def objects(self, dets: np.ndarray) -> np.ndarray:
     if len(dets) == 0:
