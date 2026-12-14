@@ -5,6 +5,8 @@ With no car known yet, or with an empty opendbc_repo, everything counts as suppo
 - Hybrid/EV gauges: the car code sets a CarParams flag for each set of hybrid messages it saw at start-up
   (opendbc sunnypilot/car/ford/bluepilot/interfaces_ext.py) and fills carStateBP.hybridDrive / hybridBattery only
   with that flag.
+- Regen coasting: a hybrid/EV (the cluster's hybrid data), the car's regen is what the setting uses. The deeper floor
+  further needs a BEV with a pack limit, which the car code decides at start-up; the setting is harmless without it.
 - The BlueCruise display on the cluster, and lane changes on it: CAN FD Fords, and not the 16-byte ones
   (FordFlags.TRON), where the car controller leaves the camera's cluster messages alone (car/ford/carcontroller.py).
 - Holding the blinker through a lane change, and one-tap lane changes with it: the 16-byte Fords (FordFlags.TRON), the
@@ -32,6 +34,11 @@ def _hybrid_supported(CP, index: int) -> bool:
 
 def power_flow_supported(CP) -> bool:
   """The car sends Cluster_HEV_Data2: the power flow gauge has data."""
+  return _hybrid_supported(CP, 0)
+
+
+def regen_supported(CP) -> bool:
+  """A hybrid or EV: regen coasting has regen to use (an ICE Ford's negative propulsion request is engine braking)."""
   return _hybrid_supported(CP, 0)
 
 

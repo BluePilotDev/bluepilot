@@ -3472,6 +3472,20 @@
           "description": "Use stock longitudinal logic instead of BluePilot TTC/coasting tuning."
         },
         {
+          "key": "BPLongRegenBlend",
+          "widget": "toggle",
+          "needs_onroad_cycle": true,
+          "title": "[Longitudinal Tuning] Regen Coasting (Stock-Like Decel)",
+          "description": "Slow with regen like stock Ford ACC and use the friction brakes only for firmer braking. Hybrid and electric Fords only. Turning it on takes effect after a restart; turning it off is immediate.",
+          "enablement": [
+            {
+              "type": "capability",
+              "field": "regen_supported",
+              "equals": true
+            }
+          ]
+        },
+        {
           "key": "disable_downhill_comp_UI",
           "widget": "toggle",
           "title": "[Longitudinal Tuning] Disable Downhill Compensation",
