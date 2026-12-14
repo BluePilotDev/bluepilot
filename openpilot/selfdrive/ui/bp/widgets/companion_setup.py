@@ -158,12 +158,16 @@ class CompanionSetup(NavScroller):
     if pair_value != self._pair_phone.value:
       self._pair_phone.set_value(pair_value)
     can_forget = can_forget_phone()
+    # A greyed-out Forget says why: the comma forgets a phone only with the car off
+    forget_value = tr("Forget") if can_forget else tr("Car off to forget")
     for place, row in enumerate(self._phone_rows):
       phone = self._phones[place] if place < len(self._phones) else None
       row.set_visible(phone is not None)
       if phone is None:
         continue
       row.set_enabled(can_forget)
+      if forget_value != row.value:
+        row.set_value(forget_value)
       if (label := phone_label(phone, place)) != row.text:
         row.set_text(label)
     self._bluetooth.set_checked(setup.enabled())
