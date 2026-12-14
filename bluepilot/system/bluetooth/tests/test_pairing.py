@@ -1,5 +1,6 @@
 import fcntl
 import hmac
+import os
 import tempfile
 import time
 import unittest
@@ -81,6 +82,7 @@ class TestPairingLock(unittest.TestCase):
       except BlockingIOError:
         return False
 
+  @unittest.skipIf(os.geteuid() == 0, "root can write to any file, so this would pass without the fix")
   def test_a_lock_file_without_write_permission_can_be_taken(self):
     # The Companion service runs as root and creates the lock first; the screen (comma) cannot write to it
     pairing.LOCK.touch(mode=0o444)
