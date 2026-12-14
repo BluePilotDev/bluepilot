@@ -52,8 +52,10 @@ from openpilot.sunnypilot.selfdrive.controls.lib.relc import RoadEdgeLaneChangeC
 from openpilot.common.bluepilot import is_bluepilot
 from openpilot.bluepilot.selfdrive.modeld.low_speed_curvature import (
   LOW_SPEED_CURVATURE_PARAM,
+  LOW_SPEED_HOLD_MAX_SPEED,
   LowSpeedHoldState,
   apply_low_speed_curvature,
+  hold_within_wheels,
 )
 # End BluePilot
 # BluePilot: JetLink, the big driving model on a computer on the USB-C port
@@ -521,6 +523,10 @@ def main(demo=False):
         if bp_low_speed_hold is not None:
           bp_low_speed_hold.reset()
         # End BluePilot
+      # BluePilot: below 1.5 m/s keep held curvature within the wheels' own (BPLowSpeedCurvature)
+      elif bp_low_speed_hold is not None and v_ego < LOW_SPEED_HOLD_MAX_SPEED:
+        prev_action.desiredCurvature = hold_within_wheels(prev_action.desiredCurvature, sm['controlsState'].curvature)
+      # End BluePilot
       # BluePilot: pass optional low_speed_hold state for BPLowSpeedCurvature
       action = get_action_from_model(model_output, prev_action, lat_action_t, long_action_t, v_ego,
                                      low_speed_hold=bp_low_speed_hold)
