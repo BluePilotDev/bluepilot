@@ -7,6 +7,7 @@ frame they send must be equal, and the settings, the lead, the per-frame inputs 
 code (a test changes each one and sees the frames change)."""
 import math
 from collections import defaultdict
+from dataclasses import fields
 from unittest import mock
 
 import openpilot.cereal.messaging as messaging
@@ -39,7 +40,10 @@ def convert_carControlSP(struct) -> structs.CarControlSP:
   out.leadTwo = structs.LeadData(**remove_deprecated(d.get('leadTwo', {})))
   out.intelligentCruiseButtonManagement = structs.IntelligentCruiseButtonManagement(
     **remove_deprecated(d.get('intelligentCruiseButtonManagement', {})))
-  out.lateralInputs = structs.LateralInputs(**remove_deprecated(d.get('lateralInputs', {})))
+  # the library's dataclass has the fields the steering reads. A message field it doesn't carry (inLaneNudge, which the
+  # cluster code reads from the message itself) was never part of this conversion
+  known = {f.name for f in fields(structs.LateralInputs)}
+  out.lateralInputs = structs.LateralInputs(**{k: v for k, v in remove_deprecated(d.get('lateralInputs', {})).items() if k in known})
   return out
 
 
@@ -80,7 +84,8 @@ def _sm(step: int, lead: bool, button: str, path_curv: float) -> _SM:
   sd.intelligentCruiseButtonManagement.sendButton = button
   sd.mads.enabled = True
   sm = _SM(modelV2=model, vehicleParameters=vp, radarState=radar, selfdriveStateSP=sd,
-           lateralDelay=messaging.new_message('lateralDelay').lateralDelay)
+           lateralDelay=messaging.new_message('lateralDelay').lateralDelay,
+           laneNudgeBP=messaging.new_message('laneNudgeBP').laneNudgeBP)
   ps = messaging.new_message('pandaStates', 1).pandaStates
   ps[0].controlsAllowed = True
   ps[0].safetyModel = structs.CarParams.SafetyModel.ford

@@ -143,7 +143,7 @@ class TestCompanionSettingsCatalog(unittest.TestCase):
     document, vehicle = items_of(catalog, cs.VEHICLE_PANEL)
     section = next(section for section in document["sections"] if section["title"] == "BlueCruise Emulation")
     keys = ["send_hands_free_cluster_msg", "BPLaneChangeCluster", "BPLaneChangeBlinkerHold", "BPLaneChangeOnTap"]
-    self.assertEqual([item["key"] for item in section["items"]], keys)
+    self.assertEqual([item["key"] for item in section["items"]], keys + ["BPLaneNudge"])  # Move Over for Trucks is its last row
     for key in ("BPLaneChangeBlinkerHold", "BPLaneChangeOnTap"):
       self.assertEqual((vehicle[key]["driving"], vehicle[key]["onroad"], vehicle[key]["confirm"]), (True, True, True), key)
       self.assertFalse(vehicle[key].get("disabledReason"), key)
