@@ -7,9 +7,11 @@ With no car known yet, or with an empty opendbc_repo, everything counts as suppo
   with that flag.
 - The BlueCruise display on the cluster, and lane changes on it: CAN FD Fords, and not the 16-byte ones
   (FordFlags.TRON), where the car controller leaves the camera's cluster messages alone (car/ford/carcontroller.py).
+- Ford Radar Leads: CAN FD Fords, 16-byte ones included; the car code also checks for the radar on bus 1 at car start
+  (opendbc sunnypilot/car/ford/bluepilot/radar_canfd.py).
 - Holding the blinker through a lane change, and one-tap lane changes with it: the 16-byte Fords (FordFlags.TRON), the
   only ones the camera's turn request was decoded on (bluepilot/selfdrive/controls/bp_desire_helper.py BPLaneChangeHold).
-- Move Over for Trucks: CAN FD Fords, whose radar bus carries the raw MRR detections.
+- Move Over for Trucks: CAN FD Fords, as Ford Radar Leads; it reads the same radar.
 """
 
 
@@ -64,8 +66,8 @@ def blinker_hold_supported(CP) -> bool:
   return str(CP.brand) == "ford" and bool(CP.flags & getattr(FordFlags, "TRON", 0))
 
 
-def lane_nudge_supported(CP) -> bool:
-  """A CAN FD Ford: its radar bus carries the raw MRR detections."""
+def canfd_radar_supported(CP) -> bool:
+  """Ford Radar Leads can read the front radar: a CAN FD Ford."""
   if CP is None:
     return True
   try:
@@ -73,3 +75,8 @@ def lane_nudge_supported(CP) -> bool:
   except ImportError:
     return True
   return str(CP.brand) == "ford" and bool(CP.flags & FordFlags.CANFD)
+
+
+def lane_nudge_supported(CP) -> bool:
+  """Move Over for Trucks reads the same radar as Ford Radar Leads: a CAN FD Ford."""
+  return canfd_radar_supported(CP)

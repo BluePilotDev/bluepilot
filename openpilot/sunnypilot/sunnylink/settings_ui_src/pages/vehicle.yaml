@@ -412,6 +412,17 @@ sections:
     title: '[Vehicle] Use Car GPS'
     description: Use the car's built-in GPS when the device has no GPS fix or only a weak one, for example behind a
       windshield film that blocks GPS. CAN FD Fords only.
+  # BluePilot: Ford Radar Leads, read at car start (opendbc sunnypilot/car/ford/bluepilot/radar_canfd.py)
+  - key: FordPrefCanFdRadarLeads
+    widget: toggle
+    title: '[Vehicle] Ford Radar Leads'
+    needs_onroad_cycle: true
+    description: Use the front radar's own detections as lead tracks instead of the camera's single object. openpilot
+      still matches them to the driving model's lead, as on every radar car. CAN FD Fords. Where the radar's mounting
+      isn't on record, the camera's object is used until a turn early in each drive confirms the radar's left and
+      right. Off by default and still being road-tested. Applies the next time the car starts.
+    enablement:
+    - $ref: '#/macros/offroad'
   - key: vbatt_pause_charging
     widget: option
     title: '[Vehicle] 12V Battery Limit'

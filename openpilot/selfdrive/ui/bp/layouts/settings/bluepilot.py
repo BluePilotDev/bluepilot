@@ -36,8 +36,8 @@ from openpilot.bluepilot.selfdrive.car.ford_lateral_support import OFFROAD_ONLY_
 from openpilot.selfdrive.ui.bp.lib.model_path_color_bp import PARAM_KEY as MODEL_PATH_COLOR_PARAM, model_path_color_label
 from openpilot.selfdrive.ui.bp.widgets.model_path_color_dialog_bp import ModelPathColorDialogBP
 from openpilot.selfdrive.ui.bp.lib.blendful import blendful_running
-from openpilot.selfdrive.ui.bp.lib.vehicle_support import battery_supported, blinker_hold_supported, cluster_display_supported, lane_nudge_supported, \
-  power_flow_supported
+from openpilot.selfdrive.ui.bp.lib.vehicle_support import battery_supported, blinker_hold_supported, canfd_radar_supported, \
+  cluster_display_supported, lane_nudge_supported, power_flow_supported
 from openpilot.selfdrive.ui.bp.onroad.augmented_road_view_bp import GaugeStyle
 from openpilot.selfdrive.ui.bp.onroad.rendered_world import DRIVING_SCENE_RENDERED, DRIVING_SCENES_DRAWN, migrate_scenic_scene
 from openpilot.bluepilot.system.car_gps_bp import car_gps_supported
@@ -119,6 +119,7 @@ class BluePilotLayout(Widget):
       ("BPLaneNudge", self._lane_nudge),
       ("FordPrefSteerAngleCurvature", self._steer_angle_curvature),
       ("BPCarGps", self._car_gps),
+      ("FordPrefCanFdRadarLeads", self._canfd_radar_leads),
       ("BPDisableLaneLineStatusColor", self._disable_lane_line_status_color),
       ("BPHideCameraView", self._hide_camera_view),
       ("BPParkSensors", self._park_sensors),
@@ -241,6 +242,21 @@ class BluePilotLayout(Widget):
       callback=lambda state: self._toggle_callback(state, "BPCarGps"),
       icon=bp_list_icon("gps"),
       enabled=lambda: car_gps_supported(ui_state.CP),
+    )
+
+    # Ford Radar Leads: the CAN FD front radar's own detections as lead tracks (opendbc radar_canfd.py). Read at car
+    # start, so changed offroad only
+    self._canfd_radar_leads = toggle_item(
+      lambda: tr("Ford Radar Leads"),
+      self._vehicle_note("canfd_radar", lambda: tr(
+        "Use the front radar's own detections as lead tracks instead of the camera's single object. openpilot still " +
+        "matches them to the driving model's lead, as on every radar car. CAN FD Fords. Where the radar's mounting " +
+        "isn't on record, the camera's object is used until a turn early in each drive confirms the radar's left and " +
+        "right. Off by default and still being road-tested. Applies the next time the car starts.")),
+      initial_state=self._safe_get_bool(self._params, "FordPrefCanFdRadarLeads"),
+      callback=lambda state: self._toggle_callback(state, "FordPrefCanFdRadarLeads"),
+      icon=bp_list_icon("radar"),
+      enabled=lambda: "canfd_radar" not in self._unsupported and ui_state.is_offroad(),
     )
 
     # Lane line status color toggle (issue #109: option to keep lane lines grey instead of green when engaged)
@@ -997,9 +1013,11 @@ class BluePilotLayout(Widget):
 
     lateral_section = [lateral_header] + lateral_items + [angle_header] + angle_items + [curv_header] + curv_items
 
-    vehicle_section = _section(tr("Vehicle"), tr("Pinion yaw sensor, car GPS, 12V battery"), sp_icons + "icon_vehicle.png", [
+    vehicle_section = _section(tr("Vehicle"), tr("Pinion yaw sensor, car GPS, radar leads, 12V battery"),
+                               sp_icons + "icon_vehicle.png", [
       self._steer_angle_curvature,
       self._car_gps,
+      self._canfd_radar_leads,
       self._vbatt_pause_charging,
       self._fw_report_btn,
     ])
@@ -1208,7 +1226,8 @@ class BluePilotLayout(Widget):
                                                       ("power_flow", power_flow_supported(ui_state.CP)),
                                                       ("cluster", cluster_display_supported(ui_state.CP)),
                                                       ("blinker_hold", blinker_hold_supported(ui_state.CP)),
-                                                      ("lane_nudge", lane_nudge_supported(ui_state.CP))) if not supported}
+                                                      ("lane_nudge", lane_nudge_supported(ui_state.CP)),
+                                                      ("canfd_radar", canfd_radar_supported(ui_state.CP))) if not supported}
 
     # Refresh toggles from params to mirror external changes (use fresh for params we just wrote)
     for key, item in self._refresh_toggles:
