@@ -9,7 +9,7 @@ from multiprocessing import Pool
 import numpy as np
 
 from openpilot.bluepilot.selfdrive.controls.radar.mrr_tracker import MrrTracker
-from openpilot.bluepilot.selfdrive.controls.radar.lane_nudge import LaneNudge, inputs_from_msgs
+from openpilot.bluepilot.selfdrive.controls.radar.lane_nudge import LaneNudge, car_width, inputs_from_msgs
 
 BUS = 1
 COLS = ('t', 'v', 'offset', 'target', 'side', 'state', 'gate', 'gap_l', 'gap_r', 'large_l', 'large_r', 'room',
@@ -45,6 +45,7 @@ def replay_route(args):
           t0 = m.logMonoTime
         if w == 'carParams' and tracker is None:
           tracker = MrrTracker(BUS, str(m.carParams.carFingerprint))
+          policy.car_width = car_width(m.carParams.carFingerprint)
         elif w == 'can' and tracker is not None and 'carState' in latest:
           cs = latest['carState']
           tracker.update([(m.logMonoTime, [(c.address, bytes(c.dat), c.src) for c in m.can if c.src == BUS])],

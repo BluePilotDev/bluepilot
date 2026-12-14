@@ -3,7 +3,7 @@ import unittest
 from typing import Any
 import numpy as np
 
-from openpilot.bluepilot.selfdrive.controls.radar.lane_nudge import (LaneNudge, Inputs, SideTrack, Gate, Side, State,
+from openpilot.bluepilot.selfdrive.controls.radar.lane_nudge import (LaneNudge, Inputs, SideTrack, Gate, Side, State, car_width,
                                                                       CAP_LARGE, CAP_CAR, CAR_WIDTH, ROOM_MARGIN, DT)
 
 X = 192.0 * (np.arange(33) / 32) ** 2
@@ -112,6 +112,51 @@ class TestLaneNudge(unittest.TestCase):
     assert o.offset == 0.0 and o.gate == Gate.RADAR
     o = run(p, 6.0, tracks=truck('right'))[-1]  # known from here on: the nudge starts
     assert o.offset > 0.1
+
+  def test_lines_that_read_the_lane_narrow_do_not_hide_a_truck(self):
+    """A truck whose side is 2.5 m from our centerline, 0.7 m past the line of a 3.6 m lane. The model reads the lane
+    as 2.9 m: measured from its line the gap would be 1.05 m more than half a lane, past the trigger. The clearance
+    is the same whatever the lines say, and the nudge is the same."""
+    def side(lane_w):
+      return [SideTrack(100 + i, 2.0 + 3.0 * i, -2.6, -2.0, -2.5, 0.0, 50) for i in range(6)]
+    true = run(LaneNudge(), 6.0, tracks=side(3.6))
+    narrow = run(LaneNudge(), 6.0, tracks=side(2.9), lane_w=2.9)
+    assert true[-1].threat_side == narrow[-1].threat_side == Side.RIGHT
+    self.assertAlmostEqual(true[0].gap_right, 0.7, places=6)  # before any nudge: the 0.7 m it is past a 3.6 m lane's line
+    self.assertAlmostEqual(narrow[0].gap_right, 0.7, places=6)
+    assert true[-1].offset > 0.2 and narrow[-1].offset > 0.2
+
+  def test_the_cars_own_move_does_not_release_the_nudge(self):
+    """The car follows the offset, so the truck's radar position moves away by as much. The nudge must hold steady,
+    not let go and come back."""
+    p = LaneNudge()
+    offs = []
+    for _ in range(int(12.0 / DT)):
+      moved = p.offset  # the car is where the nudge asked (left-positive), so a truck on the right is that much further
+      tracks = [SideTrack(100 + i, 2.0 + 3.0 * i, -(3.2 + moved), -2.0, -(3.1 + moved), 0.0, 50) for i in range(6)]
+      offs.append(p.update(inp(tracks=tracks)).offset)
+    settled = np.array(offs[int(6.0 / DT):])
+    assert settled.min() > 0.05, settled.min()
+    self.assertLess(settled.max() - settled.min(), 1e-6)
+
+  def test_clearance_is_measured_from_the_cars_path_in_a_curve(self):
+    """The same truck beside the same lane, straight and in a curve to the right (1 m/s^2): the same gap."""
+    k = 1.0 / V ** 2
+    bend = k * (X ** 2) / 2
+    def side(curve):
+      return [SideTrack(100 + i, d, -(2.6 + curve * (d + 1.52) ** 2 / 2), -2.0, -(2.5 + curve * (d + 1.52) ** 2 / 2), 0.0, 50)
+              for i, d in enumerate(np.arange(2.0, 18.0, 3.0))]
+    straight = run(LaneNudge(), 6.0, tracks=side(0.0))[-1]
+    curved = run(LaneNudge(), 6.0, tracks=side(k), desired_curvature=k, left_line=-1.8 + bend, right_line=1.8 + bend,
+                 left_edge=-5.4 + bend, right_edge=5.4 + bend)[-1]
+    self.assertAlmostEqual(curved.gap_right, straight.gap_right, places=3)
+    self.assertAlmostEqual(curved.offset, straight.offset, places=3)
+
+  def test_a_wider_car_has_less_clearance(self):
+    tracks = [SideTrack(100 + i, 2.0 + 3.0 * i, -3.4, -2.0, -3.3, 0.0, 50) for i in range(6)]
+    car, wide = run(LaneNudge(), 6.0, tracks=tracks), run(LaneNudge(car_width=car_width("FORD_F_150_MK14")), 6.0, tracks=tracks)
+    self.assertAlmostEqual(car[0].gap_right - wide[0].gap_right, (2.03 - CAR_WIDTH) / 2, places=6)
+    assert car[-1].offset == 0.0 and wide[-1].offset > 0.0  # 1.5 m and 1.425 m: either side of the trigger
 
   def test_narrow_lane_limits_the_nudge(self):
     lane_w = 3.0

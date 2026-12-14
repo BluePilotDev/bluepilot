@@ -2,6 +2,10 @@
 is in the next lane. Pure logic on plain values. Radar yRel is left-positive, model y is right-positive; the
 offset is left-positive meters.
 
+What sets a nudge off is the vehicle's clearance to the car, from the radar alone (see _vehicles). The lane lines say
+which side a vehicle is on and whether it is in the next lane; they do not measure how close it is. The model's
+lines can read a lane narrower than it is, and a gap measured from them to a radar position then comes out too large.
+
 Two frames meet here, and each is converted once:
   - the radar's tracks (left-positive) go into the model's frame (right-positive) in to_model_y(), where the policy
     compares them with the lane lines;
@@ -41,7 +45,13 @@ CAP_LARGE = NUDGE_MAX
 CAP_CAR = 0.20
 FULL_GAP = 0.6
 FULL_GAP_CAR = 0.25
-CAR_WIDTH = 1.88
+CAR_WIDTH = 1.88  # m, the car the thresholds were tuned on (the room limit uses it for every car)
+# m, body width without mirrors where it is not CAR_WIDTH: the full-size trucks. Keyed by CP.carFingerprint
+CAR_WIDTHS = {"FORD_F_150_MK14": 2.03, "FORD_F_150_MK14_5": 2.03, "FORD_F_150_LIGHTNING_MK1": 2.03, "FORD_EXPEDITION_MK4": 2.03,
+              "FORD_F_SUPER_DUTY_MK5": 2.03}
+# m, the lane width the gap thresholds were tuned in. A vehicle's clearance to the car is turned into the gap to our
+# line it would be for a car centered in a lane this wide, so TRIGGER_* and FULL_GAP* keep their meaning
+REF_LANE_W = 3.6
 ROOM_MARGIN = 0.30
 ROOM_MARGIN_EDGE = 0.45
 SPEED_BP, SPEED_V = (20.1, 22.4), (0.0, 1.0)
@@ -99,6 +109,11 @@ class SideTrack:
   yNear: float
   amp: float
   age: int
+
+
+def car_width(platform: str | None) -> float:
+  """The body width for CP.carFingerprint (CAR_WIDTH where the platform has no entry)."""
+  return CAR_WIDTHS.get(str(platform), CAR_WIDTH)
 
 
 def to_model_y(y_radar: float) -> float:
@@ -193,10 +208,17 @@ class LaneNudge:
   offset: float = 0.0
   steer_t: float = -1e9
   out: Output = field(default_factory=Output)
+  car_width: float = CAR_WIDTH  # m, this car's body (car_width(CP.carFingerprint))
 
   @staticmethod
-  def _vehicles(inp: Inputs, large_ids: dict, adjacent_ids: dict, t: float):
-    """Group tracks into vehicles per side -> {side: [(gap, large, d_min, v_rel)]} and band occupancy."""
+  def _vehicles(inp: Inputs, large_ids: dict, adjacent_ids: dict, t: float, offset: float = 0.0, width: float = CAR_WIDTH):
+    """Group tracks into vehicles per side -> {side: [(gap, large, d_min, v_rel)]} and band occupancy.
+
+    gap is the vehicle's clearance to the car, written as a gap to our line (see REF_LANE_W):
+      - sideways from where the car will be when it is alongside (the planned curvature), not from straight ahead;
+      - from the car's body (width);
+      - less what the nudge has already moved the car away (offset, left-positive m). Without that the car's own
+        move would open the clearance, release the nudge, and the car would drift back and set it off again."""
     per_side = {Side.LEFT: [], Side.RIGHT: []}
     occupied = {Side.LEFT: False, Side.RIGHT: False}
     v_min = max(MIN_V_ABS, MIN_V_ABS_FRAC * inp.v_ego)
@@ -210,9 +232,11 @@ class LaneNudge:
       lw = rl - ll
       y, yn = to_model_y(tr.yRel), to_model_y(tr.yNear)
       if y > (ll + rl) / 2:
-        side, cg, ng = Side.RIGHT, y - rl, yn - rl
+        side, cg, away = Side.RIGHT, y - rl, offset
       else:
-        side, cg, ng = Side.LEFT, ll - y, ll - yn
+        side, cg, away = Side.LEFT, ll - y, -offset
+      path = inp.desired_curvature * x ** 2 / 2  # the car's sideways position when it gets to x (model frame)
+      ng = abs(yn - path) - width / 2 - max(away, 0.0) - (REF_LANE_W - CAR_WIDTH) / 2
       if not (-0.3 <= cg <= lw + 0.5):
         continue
       if side == Side.RIGHT and inp.edge_stds[1] < EDGE_MAX_STD and len(inp.right_edge) == len(inp.line_x):
@@ -270,7 +294,7 @@ class LaneNudge:
     per_side: dict = {side: [] for side in SIDES}
     occupied = dict.fromkeys(SIDES, False)
     if have_model:
-      per_side, occupied = self._vehicles(inp, self.large_ids, self.adjacent_ids, t)
+      per_side, occupied = self._vehicles(inp, self.large_ids, self.adjacent_ids, t, self.offset, self.car_width)
 
     for side in SIDES:
       s = self.sides[side]

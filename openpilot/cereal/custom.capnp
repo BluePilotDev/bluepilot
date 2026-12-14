@@ -805,7 +805,7 @@ struct LaneNudgeBP @0xbd443b539493bc68 {
   threatSide @3 :UInt8;    # 0 none, 1 vehicle on the left (we move right), 2 on the right (we move left)
   state @4 :UInt8;         # 0 idle, 1 nudging (radar), 2 holding (blind-spot flag), 3 blocked (other side occupied)
   gate @5 :UInt8;          # 0 ok, 1 speed, 2 lat inactive, 3 lane change, 4 blinker, 5 driver, 6 lines, 7 curve, 8 no model, 9 radar (side not known, Reverse, frozen)
-  gapLeft @6 :Float32;     # m, near edge to our line (99 = none)
+  gapLeft @6 :Float32;     # m, the vehicle's clearance to the car, as the gap to our line it is in a 3.6 m lane (99 = none)
   gapRight @7 :Float32;
   largeLeft @8 :Bool;
   largeRight @9 :Bool;
