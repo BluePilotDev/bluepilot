@@ -202,7 +202,7 @@ class TestCompanionSettingsCatalog(unittest.TestCase):
     self.assertEqual(items["custom_path_offset_curv"]["unit"], "m")
     _, toyota = self.build(brand="toyota")
     _, items = items_of(toyota, cs.VEHICLE_PANEL)
-    self.assertEqual(set(items), {"ToyotaEnforceStockLongitudinal", "ToyotaStopAndGoHack", "ToyotaTSS2Smooth"})
+    self.assertEqual(set(items), {"ToyotaEnforceStockLongitudinal", "ToyotaEnhancedBsm", "ToyotaStopAndGoHack", "ToyotaTSS2Smooth"})
 
   def test_database_tuning_and_device_only_items(self):
     _, public = self.build()
