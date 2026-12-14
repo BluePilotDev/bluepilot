@@ -99,7 +99,7 @@ def start_pairing() -> pairing.Grant | None:
     try:
       return pairing.open_window()
     except OSError:
-      show_notice(tr("Unable to open Bluetooth pairing. Try again while parked."))
+      show_notice(tr("Unable to open Bluetooth pairing. Try again with the car off."))
   elif phones_full():
     show_notice(tr("{} phones are paired. Forget one to pair another.").format(bond.MAX_PHONES))
   return None
@@ -171,7 +171,7 @@ class CompanionSetup(NavScroller):
     self._bluetooth.set_enabled(can_toggle_bluetooth())
     parked = ui_state.is_offroad()
     self._live.set_checked(setup.live_preview_enabled())
-    self._live.set_value(tr("Read-only, change while parked"))
+    self._live.set_value(tr("Read-only, change with car off"))
     self._live.set_enabled(parked and setup.enabled())
     self._camera.set_checked(setup.camera_preview_enabled())
     self._camera.set_value(tr("Needs live view") if not setup.live_preview_enabled() else tr("Over Wi-Fi"))
