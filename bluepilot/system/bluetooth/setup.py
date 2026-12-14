@@ -89,6 +89,14 @@ def status() -> str:
   if enabled() and ADAPTER.exists():
     return "Bluetooth is on"
   if enabled():
+    from bluepilot.system.bluetooth import bond, pairing
+
+    # With the car on the radio runs only for a paired phone's Live View (should_run): otherwise it is off on purpose
+    if read(pairing.PARAMS / "IsOffroad") == "0":
+      if not bond.paired():
+        return "Off while the car is on. Pair a phone with the car off."
+      if not live_preview_enabled():
+        return "Off while the car is on. Turn on Live View to keep it on."
     return "Starting Bluetooth"
   return "Off"
 

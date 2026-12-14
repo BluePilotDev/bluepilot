@@ -42,7 +42,7 @@ def _state() -> tuple[str, rl.Color]:
     if count > 1:
       return tr("{} phones paired").format(count), BPColors.GOOD
     return (tr("Phone paired"), BPColors.GOOD) if count else (tr("Ready to pair"), BPColors.ACCENT)
-  if status == "Off":
+  if status == "Off" or status.startswith("Off while the car is on."):
     return tr("Bluetooth off"), BPColors.DISABLED
   if status == "Starting Bluetooth":
     return tr("Setting up"), BPColors.WARNING
