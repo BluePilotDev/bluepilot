@@ -1,4 +1,4 @@
-"""Restart, reboot and cleanup for a paired comma, refused unless it is parked and offroad.
+"""Restart, reboot, cleanup and calibration reset for a paired comma, refused unless it is parked and offroad.
 
 Each action takes two commands: arm returns a short-lived token for the phone's confirmation dialog, and confirm
 runs it. Both check that the comma is parked and offroad, so an action armed while parked cannot run after the car
@@ -16,7 +16,7 @@ import time
 from bluepilot.system.bluetooth import pairing
 from bluepilot.system.bluetooth.log_sources import crash_files
 
-ACTIONS = ("restart_openpilot", "restart_ui", "reboot", "clear_crashes", "restart_process")
+ACTIONS = ("restart_openpilot", "restart_ui", "reboot", "clear_crashes", "restart_process", "reset_calibration")
 PROCESS_ACTION = ACTIONS.index("restart_process") + 1
 RESTART_REQUEST = "BPCompanionRestartProcess"
 OPENPILOT_UNIT = "comma.service"
@@ -24,6 +24,8 @@ ARM_SECONDS = 20
 PARK_FIRST = "Park the comma and wait for it to go offroad."
 UI_REASON = "The manager does not restart one process. Restart openpilot to restart the UI."
 PROCESS_REASON = "This BluePilot cannot restart one process. Restart openpilot instead."
+# What the comma's own Device screen clears to reset calibration (selfdrive/ui/layouts/settings/device.py)
+CALIBRATION_PARAMS = ("CalibrationParams", "LiveTorqueParameters", "LiveParametersV2", "LiveDelay")
 
 
 def parked(params):
@@ -57,6 +59,7 @@ def availability(params):
     "reboot": None,
     "clear_crashes": None if crash_files() else "There are no crash logs.",
     "restart_process": None if restart_supported(params) else PROCESS_REASON,
+    "reset_calibration": None,
   }
 
 
@@ -125,4 +128,9 @@ class Actions:
         except OSError:
           pass
       return f"Removed {removed} crash {'log' if removed == 1 else 'logs'}."
+    if action == "reset_calibration":
+      for key in CALIBRATION_PARAMS:
+        self.params.remove(key)
+      self.params.put_bool("OnroadCycleRequested", True)
+      return "Calibration was reset. The comma calibrates again on the next drive."
     raise ValueError("Unknown device action")

@@ -106,6 +106,14 @@ class TestDeviceActions(unittest.TestCase):
     self.assertTrue(outside.exists())
     self.assertEqual(sorted(path.name for path in self.crashes.iterdir()), ["keep", "link.log"])
 
+  def test_resetting_calibration_clears_what_the_device_screen_clears(self):
+    armed = self.actions.arm(self.number("reset_calibration"))
+    self.params.remove.assert_not_called()
+    self.assertTrue(self.actions.confirm(armed["token"])["done"])
+    self.assertEqual([call.args[0] for call in self.params.remove.call_args_list],
+                     ["CalibrationParams", "LiveTorqueParameters", "LiveParametersV2", "LiveDelay"])
+    self.params.put_bool.assert_called_once_with("OnroadCycleRequested", True)
+
   def test_a_revoked_session_cannot_arm_or_confirm(self):
     armed = self.actions.arm(self.number("reboot"))
     self.authorized.return_value = False
