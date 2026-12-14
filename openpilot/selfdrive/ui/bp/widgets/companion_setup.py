@@ -46,6 +46,8 @@ SHORT_STATUS = {
   "Could not start Bluetooth service": "Radio won't start",
   "Bluetooth radio did not come up": "Radio not starting",
   "Could not start Companion Bluetooth pairing": "Companion failed",
+  "Off while the car is on. Pair a phone with the car off.": "Off while car is on",
+  "Off while the car is on. Turn on Live View to keep it on.": "Off while car is on",
 }
 
 

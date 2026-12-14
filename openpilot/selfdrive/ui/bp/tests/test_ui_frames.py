@@ -38,6 +38,8 @@ COMPANION_BLUETOOTH_STATES = {
   "no AGNOS radio": ("Bluetooth needs sunnypilot AGNOS", False, False),
   "radio did not come up": ("Bluetooth radio did not come up", True, True),
   "companion did not start": ("Could not start Companion Bluetooth pairing", True, True),
+  "car on, no phone": ("Off while the car is on. Pair a phone with the car off.", True, True),
+  "car on, live view off": ("Off while the car is on. Turn on Live View to keep it on.", True, True),
 }
 # the Companion page with this many phones paired, on each device (ui_frames_child.draw_companion_phones)
 COMPANION_PHONE_COUNTS = (1, 2, 3)

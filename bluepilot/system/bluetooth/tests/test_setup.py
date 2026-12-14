@@ -103,6 +103,31 @@ class TestBluetoothSetup(unittest.TestCase):
         setup.ERROR.write_text("Bluetooth radio stopped")
         self.assertEqual(setup.status(), "Bluetooth radio stopped")
 
+  def test_status_with_the_car_on_says_why_bluetooth_is_off(self):
+    with tempfile.TemporaryDirectory() as directory:
+      root = Path(directory)
+      params = root / "params"
+      params.mkdir()
+      offroad = params / "IsOffroad"
+      with (
+        patch.multiple(setup, STATE=root, ENABLED=root / "enabled", ERROR=root / "error", ADAPTER=root / "hci0",
+                       LIVE_PREVIEW=root / "live-preview"),
+        patch.object(setup, "available", return_value=True),
+        patch("bluepilot.system.bluetooth.pairing.PARAMS", params),
+        patch("bluepilot.system.bluetooth.bond.BOND_FILE", root / "bond.json"),
+      ):
+        setup.ENABLED.touch()
+        offroad.write_text("0")
+        self.assertEqual(setup.status(), "Off while the car is on. Pair a phone with the car off.")
+        (root / "bond.json").write_text("{}")
+        self.assertEqual(setup.status(), "Off while the car is on. Turn on Live View to keep it on.")
+        setup.LIVE_PREVIEW.write_text("1")
+        self.assertEqual(setup.status(), "Starting Bluetooth")  # the radio runs for the phone; hci0 is coming up
+        (root / "bond.json").unlink()
+        self.assertEqual(setup.status(), "Off while the car is on. Pair a phone with the car off.")
+        offroad.write_text("1")
+        self.assertEqual(setup.status(), "Starting Bluetooth")
+
   def test_radio_starts_attach_before_bluez_and_stops_in_reverse(self):
     with patch.object(setup.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as run:
       self.assertEqual(setup.radio("start"), 0)
