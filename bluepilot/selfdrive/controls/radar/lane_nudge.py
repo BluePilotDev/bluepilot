@@ -32,7 +32,10 @@ LARGE_LEN = 8.0  # m chain length; trucks 9.7-31 m, cars 3.1-5.4 m
 NEAR_D = 25.0
 PULL_AWAY_V = 1.0
 
-TRIGGER_LARGE = 1.5
+# The radar places a vehicle we are catching up to at the middle of its returns, not at its near side: a truck centered
+# in the next lane reads 1.4-1.9 m here, about a metre more than its side is. 2.2 m takes in every truck in the next
+# lane; how far the car moves still scales with how near it reads
+TRIGGER_LARGE = 2.2
 TRIGGER_CAR = 0.75
 MIN_CENTER_GAP = 0.4  # m past our line; keeps a lead in our own lane, seen at its corner, from counting
 RELEASE_MARGIN = 0.3
@@ -43,7 +46,7 @@ MAX_HOLD_S = 20.0
 NUDGE_MAX = 0.40  # m, the most the nudge ever asks for; Blendful clamps what it is given to this same constant
 CAP_LARGE = NUDGE_MAX
 CAP_CAR = 0.20
-FULL_GAP = 0.6
+FULL_GAP = 1.3
 FULL_GAP_CAR = 0.25
 CAR_WIDTH = 1.88  # m, the car the thresholds were tuned on (the room limit uses it for every car)
 # m, the body every car is taken to have when a vehicle's clearance to it is measured: a full-size truck's (F-150,

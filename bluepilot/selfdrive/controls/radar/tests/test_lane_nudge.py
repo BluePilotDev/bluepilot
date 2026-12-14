@@ -69,7 +69,9 @@ class TestLaneNudge(unittest.TestCase):
 
   def test_centered_cars_and_distant_trucks_do_not_nudge(self):
     assert run(LaneNudge(), 6.0, tracks=car('right', gap=0.85))[-1].offset == 0.0
-    assert run(LaneNudge(), 6.0, tracks=truck('right', gap=1.7))[-1].offset == 0.0
+    assert run(LaneNudge(), 6.0, tracks=truck('right', gap=2.4))[-1].offset == 0.0
+    # a truck centered in the next lane reads about 1.7 m: the radar sees the middle of it, not its near side
+    assert run(LaneNudge(), 6.0, tracks=truck('right', gap=1.7))[-1].offset > 0.1
     assert run(LaneNudge(), 6.0, tracks=truck('right', gap=1.0))[-1].offset > 0.1
     assert run(LaneNudge(), 6.0, tracks=car('right', gap=1.0))[-1].offset == 0.0
 
