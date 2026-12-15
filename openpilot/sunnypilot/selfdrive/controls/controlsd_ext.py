@@ -123,7 +123,11 @@ class ControlsExt(ModelStateBase):
     # for every Ford), and the BPx settings; other cars leave them empty
     if self.CP_SP.lateralInputsRequired:
       self.fill_lateral_inputs(CC_SP.lateralInputs, sm)
-      CC_SP.params = self.published_params()
+      params = self.published_params()
+      coast_hold = getattr(self, "coast_hold", None)
+      if coast_hold is not None and coast_hold.active:
+        params = params + coast_hold.published()
+      CC_SP.params = params
     # End BluePilot
 
     return CC_SP

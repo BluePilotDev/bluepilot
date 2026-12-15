@@ -24,8 +24,11 @@ from openpilot.selfdrive.modeld.modeld import LAT_SMOOTH_SECONDS
 from openpilot.selfdrive.locationd.helpers import PoseCalibrator, Pose
 
 from openpilot.sunnypilot.selfdrive.controls.controlsd_ext import ControlsExt
-# BluePilot: cluster gap bars for the five personalities (#572)
+# BluePilot: cluster gap bars for the five personalities (#572); Coast Downhills PID hold
 from openpilot.bluepilot.selfdrive.controls.personality_bp import lead_distance_bars
+from openpilot.common.bluepilot import is_bluepilot
+if is_bluepilot():
+  from openpilot.bluepilot.selfdrive.controls.coast_downhills import CoastHold, supported as coast_supported
 # End BluePilot
 
 State = log.SelfdriveState.OpenpilotState
@@ -62,6 +65,9 @@ class Controls(ControlsExt):
 
     self.LoC = LongControl(self.CP, self.CP_SP)
     self.VM = VehicleModel(self.CP)
+    # BluePilot: Coast Downhills' hold on the longitudinal PID
+    self.coast_hold = CoastHold() if is_bluepilot() and coast_supported(self.CP) else None
+    # End BluePilot
     self.LaC: LatControl
     if self.CP.steerControlType == car.CarParams.SteerControlType.angle:
       self.LaC = LatControlAngle(self.CP, self.CP_SP, self.CI, DT_CTRL)
@@ -139,6 +145,11 @@ class Controls(ControlsExt):
 
     # accel PID loop
     pid_accel_limits = self.CI.get_pid_accel_limits(self.CP, self.CP_SP, CS.vEgo, CS.vCruise * CV.KPH_TO_MS)
+    # BluePilot: Coast Downhills: while the plan forbids braking, the PID asks for neither brake nor gas
+    if self.coast_hold is not None:
+      plan_live = self.sm.recv_frame['longitudinalPlan'] > 0 and self.sm.alive['longitudinalPlan'] and self.sm.valid['longitudinalPlan']
+      pid_accel_limits = self.coast_hold.update(self.LoC, pid_accel_limits, long_plan.allowBrake, plan_live, should_stop=long_plan.shouldStop)
+    # End BluePilot
     actuators.accel = float(self.LoC.update(CC.longActive, CS, long_plan.aTarget, long_plan.shouldStop, pid_accel_limits))
 
     # Steering PID loop and lateral MPC
