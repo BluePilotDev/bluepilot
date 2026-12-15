@@ -404,6 +404,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"BPUseCustomSounds", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"BPCustSoundsSelection", {PERSISTENT | BACKUP, INT, "0"}},  // 0=Comma 4, 1=Comma 3x, 2=Tesla
     {"BpShowLateralControl", {PERSISTENT | BACKUP, BOOL, "0"}},
+    {"BPSpeedDelay", {PERSISTENT | BACKUP, BOOL, "0"}},  // stock speed-dependent lateral delay on Ford vehicles (bluepilot/selfdrive/modeld/speed_delay.py)
     {"BPLaneChangeBlinkerHold", {PERSISTENT | BACKUP, BOOL, "0"}},  // BluePilot: TRON holds the blinker through openpilot's lane change; off by default
     {"BPLaneChangeOnTap", {PERSISTENT | BACKUP, BOOL, "0"}},  // BluePilot: with the hold, a tap changes lanes once the blind spot clears
     {"BPDisableLaneLineStatusColor", {PERSISTENT | BACKUP, BOOL, "0"}},

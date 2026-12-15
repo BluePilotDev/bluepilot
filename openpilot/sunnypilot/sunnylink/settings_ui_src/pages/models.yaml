@@ -57,6 +57,17 @@ sections:
         key: LagdToggle
         equals: true
     - $ref: '#/macros/advanced_only'
+  # BluePilot: Steer Delay by Speed (BPSpeedDelay) toggle on Ford vehicles
+  - key: BPSpeedDelay
+    widget: toggle
+    needs_onroad_cycle: true
+    title: Steer Delay by Speed
+    description: Adjust steering delay with speed on Ford vehicles. At low speeds, allow more time for steering to respond. Takes effect on the next drive.
+    visibility:
+    - type: capability
+      field: brand
+      equals: ford
+  # End BluePilot
 - id: lateral_control
   title: Lateral Control
   description: Neural network lateral control for supported models

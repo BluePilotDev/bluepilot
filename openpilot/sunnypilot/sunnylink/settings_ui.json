@@ -2103,6 +2103,20 @@
                   "equals": true
                 }
               ]
+            },
+            {
+              "key": "BPSpeedDelay",
+              "widget": "toggle",
+              "needs_onroad_cycle": true,
+              "title": "Steer Delay by Speed",
+              "description": "Adjust steering delay with speed on Ford vehicles. At low speeds, allow more time for steering to respond. Takes effect on the next drive.",
+              "visibility": [
+                {
+                  "type": "capability",
+                  "field": "brand",
+                  "equals": "ford"
+                }
+              ]
             }
           ]
         },

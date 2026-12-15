@@ -35,6 +35,7 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.common.params import Params
 from openpilot.common.hardware.usb import cable_connected, usb_host_connected
 from openpilot.common.filter_simple import FirstOrderFilter
+from openpilot.bluepilot.selfdrive.modeld.speed_delay import resolve_speed_delay
 from openpilot.common.realtime import config_realtime_process, DT_MDL
 from openpilot.common.transformations.camera import DEVICE_CAMERAS
 from openpilot.system.camerad.cameras.nv12_info import get_nv12_info
@@ -373,6 +374,9 @@ def main(demo=False):
   long_delay = CP.longitudinalActuatorDelay + LONG_SMOOTH_SECONDS
   prev_action = log.ModelDataV2.Action()
 
+  # BluePilot: stock speed-dependent steering delay on Ford vehicles (BPSpeedDelay, off by default)
+  bp_speed_delay = is_bluepilot() and params.get_bool("BPSpeedDelay")
+  # End BluePilot
   DH = DesireHelper()
   RELC = RoadEdgeLaneChangeController()
 
@@ -419,6 +423,11 @@ def main(demo=False):
     # BluePilot: honor the same delay selection as modeld_v2
     if is_bluepilot():
       lat_delay = model.lat_delay + LAT_SMOOTH_SECONDS
+    # End BluePilot
+    # BluePilot: stock speed-dependent lateral delay on Ford vehicles (BPSpeedDelay)
+    if bp_speed_delay:
+      if (speed_delay := resolve_speed_delay(CP.carFingerprint, CP.brand, True, v_ego, sm["lateralDelay"])) is not None:
+        lat_delay = speed_delay + LAT_SMOOTH_SECONDS
     # End BluePilot
     if sm.updated["extrinsicsCalibration"] and sm.seen['narrowRoadCameraState'] and sm.seen['deviceState']:
       device_from_calib_euler = np.array(sm["extrinsicsCalibration"].rpyCalib, dtype=np.float32)

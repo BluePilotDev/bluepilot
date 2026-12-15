@@ -34,6 +34,7 @@ from openpilot.common.bluepilot import sentry
 from openpilot.common.params import Params
 from openpilot.common.hardware.usb import cable_connected
 from openpilot.common.filter_simple import FirstOrderFilter
+from openpilot.bluepilot.selfdrive.modeld.speed_delay import resolve_speed_delay
 from openpilot.common.realtime import config_realtime_process, DT_MDL
 from openpilot.common.transformations.camera import DEVICE_CAMERAS
 from openpilot.common.transformations.model import get_warp_matrix
@@ -56,6 +57,7 @@ from openpilot.sunnypilot.modeld_v2.model_adapters import get_model_adapter
 from openpilot.sunnypilot.models.helpers import get_active_bundle
 from openpilot.sunnypilot.selfdrive.controls.lib.relc import RoadEdgeLaneChangeController
 # BluePilot: JetLink, the big driving model on a computer on the USB-C port
+from openpilot.common.bluepilot import is_bluepilot
 from openpilot.bluepilot import jetlink_adapter
 from openpilot.bluepilot.jetlink_adapter import telemetry as jetlink_telemetry
 # End BluePilot
@@ -395,6 +397,9 @@ def main(demo=False):
   long_delay = CP.longitudinalActuatorDelay + model.LONG_SMOOTH_SECONDS
   prev_action = log.ModelDataV2.Action()
 
+  # BluePilot: stock speed-dependent steering delay on Ford vehicles (BPSpeedDelay, off by default)
+  bp_speed_delay = is_bluepilot() and params.get_bool("BPSpeedDelay")
+  # End BluePilot
   DH = DesireHelper()
   desire_frames = [q.shape[0] for m in (model, small_model) if m is not None for name, q in m.adapter.input_queues.items() if 'desire' in name]
   if desire_frames:
@@ -448,6 +453,11 @@ def main(demo=False):
       camera_offset_helper.load_offset(params)
       blendful_enabled = params.get_bool("Blendful")
     lat_delay = model.lat_delay + model.LAT_SMOOTH_SECONDS
+    # BluePilot: apply BPSpeedDelay on Ford vehicles
+    if bp_speed_delay:
+      if (speed_delay := resolve_speed_delay(CP.carFingerprint, CP.brand, True, v_ego, sm["lateralDelay"])) is not None:
+        lat_delay = speed_delay + model.LAT_SMOOTH_SECONDS
+    # End BluePilot
     if sm.updated["extrinsicsCalibration"] and sm.seen['narrowRoadCameraState'] and sm.seen['deviceState']:
       device_from_calib_euler = np.array(sm["extrinsicsCalibration"].rpyCalib, dtype=np.float32)
       dc = DEVICE_CAMERAS[(str(sm['deviceState'].deviceType), str(sm['narrowRoadCameraState'].sensor))]

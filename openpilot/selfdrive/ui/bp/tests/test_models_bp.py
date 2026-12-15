@@ -20,6 +20,10 @@ class TestCameraOffset(unittest.TestCase):
     self.assertEqual(models_bp.format_camera_offset(-0.12), "0.12 m right")
     self.assertEqual(models_bp.format_camera_offset(0.35), "0.35 m left")
 
+  def test_speed_delay_param_registered(self):
+    self.assertEqual(models_bp.SPEED_DELAY_PARAM, "BPSpeedDelay")
+    Params().check_key(models_bp.SPEED_DELAY_PARAM)
+
 
 if __name__ == "__main__":
   unittest.main()

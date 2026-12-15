@@ -29,6 +29,7 @@ from openpilot.common.bluepilot import is_bluepilot
 if is_bluepilot():
   from openpilot.selfdrive.ui.bp.lib.bp_icon import BP_ICON
   from openpilot.selfdrive.ui.bp.layouts.settings.bluepilot import BluePilotLayout
+  from openpilot.selfdrive.ui.bp.layouts.settings.models_bp import ModelsLayoutBP
   from openpilot.selfdrive.ui.bp.layouts.settings.software_bp import SoftwareLayoutBP
   from openpilot.selfdrive.ui.bp.layouts.settings.companion_panel import CompanionPanel
   from openpilot.selfdrive.ui.bp.layouts.settings.remote_support_panel import RemoteSupportPanel
@@ -160,8 +161,9 @@ class SettingsLayoutSP(OP.SettingsLayout):
                PanelType.COMPANION, PanelType.REMOTE_SUPPORT, PanelType.FIREHOSE, PanelType.DEVELOPER]
       rank = {panel: i for i, panel in enumerate(order)}
       self._panels = dict(sorted(self._panels.items(), key=lambda item: rank.get(item[0], len(order))))
-    # BluePilot: the Big Model panel's SELECT opens the Models panel's big-model picker
+    # BluePilot: use BluePilot's Models panel (Steer Delay by Speed) and wire Big Model's SELECT to it
     if is_bluepilot():
+      self._panels[PanelType.MODELS].instance = ModelsLayoutBP()
       big_model, models = self._panels[PanelType.BIG_MODEL].instance, self._panels[PanelType.MODELS].instance
       if isinstance(big_model, BigModelLayout) and isinstance(models, ModelsLayout):
         big_model.set_pick_model_callback(lambda: models._open_source_dialog("chestnut"))

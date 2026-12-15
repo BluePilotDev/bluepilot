@@ -191,6 +191,15 @@ class TestUiFrames(unittest.TestCase):
         self.assertIsNone(result["error"], result["error"])
         self.assertEqual(result["calls"].get("lanefull locked pages drawn"), 2)
 
+  def test_speed_delay_toggle_drawn(self):
+    # Steer Delay by Speed (BPSpeedDelay) on Models panel: visible on Ford, hidden on non-Ford
+    for family in ("tici", "mici"):
+      with self.subTest(family=family):
+        self._check(family, "models/speed delay ", 1)
+        result = self._results(family)["models/speed delay toggle"]
+        self.assertIsNone(result["error"], result["error"])
+        self.assertEqual(result["calls"].get("speed delay states drawn"), 2)
+
   def test_mici_jetlink_link_list_drawn(self):
     # #314: the JetLink link button opens its Off / USB / iOS list
     results = self._results("mici")

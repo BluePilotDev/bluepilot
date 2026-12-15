@@ -773,6 +773,55 @@ def main() -> None:
         put("Blendful", False)
     attempt("settings/lanefull locked", lanefull_locked)
 
+    # Steer Delay by Speed (BPSpeedDelay) on the Models panel: visible and toggled on Ford, hidden on non-Ford
+    def speed_delay_toggle():
+      prev_cp_bytes = params.get("CarParamsPersistent")
+      prev_cp = ui_state.CP
+      prev_speed_delay = params.get("BPSpeedDelay")
+      try:
+        ford_cp = car.CarParams.new_message(carFingerprint="FORD_F_150_MK14", brand="ford")
+        toyota_cp = car.CarParams.new_message(carFingerprint="TOYOTA_RAV4_TSS2", brand="toyota")
+        put("BPSpeedDelay", True)
+        for cp, expect_visible in ((ford_cp, True), (toyota_cp, False)):
+          put("CarParamsPersistent", cp.to_bytes())
+          ui_state.update_params()
+          if FAMILY == "tici":
+            from openpilot.selfdrive.ui.bp.layouts.settings.models_bp import ModelsLayoutBP
+            tici_page = ModelsLayoutBP()
+            tici_page.show_event()
+            tici_page._update_state()
+            assert tici_page.speed_delay_toggle.is_visible == expect_visible, (
+              f"speed_delay_toggle visible={tici_page.speed_delay_toggle.is_visible}, expected {expect_visible} for {cp.brand}"
+            )
+            if expect_visible:
+              assert tici_page.speed_delay_toggle.action_item.get_state(), "BPSpeedDelay toggle not shown as on"
+              assert "Steer Delay by Speed" in tici_page.lagd_toggle.description, "LagdToggle description missing speed delay note"
+            draw(tici_page, 3)
+          else:
+            from openpilot.selfdrive.ui.bp.mici.layouts.models_bp import ModelsLayoutMiciBP
+            mici_page = ModelsLayoutMiciBP()
+            mici_page.show_event()
+            mici_page._update_state()
+            assert mici_page.speed_delay_toggle.is_visible == expect_visible, (
+              f"speed_delay_toggle visible={mici_page.speed_delay_toggle.is_visible}, expected {expect_visible} for {cp.brand}"
+            )
+            if expect_visible:
+              assert mici_page.speed_delay_toggle._checked, "BPSpeedDelay toggle not shown as checked on mici"
+            draw(mici_page, 3)
+          calls["speed delay states drawn"] += 1
+      finally:
+        if prev_speed_delay is None:
+          params.remove("BPSpeedDelay")
+        else:
+          put("BPSpeedDelay", prev_speed_delay)
+        if prev_cp_bytes is None:
+          params.remove("CarParamsPersistent")
+        else:
+          put("CarParamsPersistent", prev_cp_bytes)
+        ui_state.CP = prev_cp
+        ui_state.update_params()
+    attempt("models/speed delay toggle", speed_delay_toggle)
+
   # flush: a line longer than the pipe buffer is written straight through while its newline stays buffered,
   # and raylib's close_window log (flushed C stdout) would land on the same line
   print("RESULTS " + json.dumps(results), flush=True)
