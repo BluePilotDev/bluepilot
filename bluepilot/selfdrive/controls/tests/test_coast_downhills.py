@@ -155,6 +155,13 @@ class TestCoastDownhills(unittest.TestCase):
 class TestCoastHold(unittest.TestCase):
   F150_LIMITS = (-5.0, 0.0)
 
+  def test_stop_request_ends_coasting_even_before_planner_refresh(self):
+    loc = SimpleNamespace(reset=lambda: None)
+    hold = CoastHold()
+    self.assertEqual(hold.update(loc, self.F150_LIMITS, False, True), (0., 0.))
+    self.assertEqual(hold.update(loc, self.F150_LIMITS, False, True, should_stop=True), self.F150_LIMITS)
+    self.assertEqual(hold.published(), [])
+
   def test_hold_pins_pid_resets_on_transitions_and_publishes(self):
     loc = SimpleNamespace(resets=0)
     loc.reset = lambda: setattr(loc, 'resets', loc.resets + 1)

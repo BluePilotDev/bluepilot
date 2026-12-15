@@ -155,10 +155,10 @@ class CoastHold:
   def __init__(self):
     self.active = False  # coasting this control frame (100 Hz)
 
-  def update(self, LoC, limits: tuple[float, float], allow_brake: bool, plan_live: bool) -> tuple[float, float]:
+  def update(self, LoC, limits: tuple[float, float], allow_brake: bool, plan_live: bool, *, should_stop: bool = False) -> tuple[float, float]:
     """The PID limits for this frame (m/s^2). allow_brake: the plan's allowBrake; plan_live: a plan has arrived and
     plannerd is alive and valid (a plan never received reads allowBrake False, a dead one keeps its last value)."""
-    coasting = plan_live and not allow_brake  # the plan, live, forbids braking
+    coasting = plan_live and not allow_brake and not should_stop  # a local stop hold takes priority over coasting
     if coasting != self.active:  # entering or leaving a coast:
       LoC.reset()  # start the PID afresh: no integrator carried into the hold, nor out of it into braking
     self.active = coasting  # remember for the next frame and for the car code
