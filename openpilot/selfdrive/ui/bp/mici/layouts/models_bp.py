@@ -9,7 +9,6 @@ steers: modeld_v2's CameraOffsetHelper shears the model's input transform, re-re
 BPSpeedDelay ("Steer Delay by Speed") mirrors the comma 3X Models panel toggle on Ford vehicles: off by default,
 applies on the next drive.
 """
-from openpilot.bluepilot.selfdrive.modeld.speed_delay import supports_speed_delay
 from openpilot.selfdrive.ui.mici.widgets.button import BigParamControl
 from openpilot.selfdrive.ui.sunnypilot.mici.layouts.models import ModelsLayoutMici
 from openpilot.selfdrive.ui.bp.mici.widgets.floatbutton import BigParamFloatControl
@@ -40,13 +39,10 @@ class ModelsLayoutMiciBP(ModelsLayoutMici):
     self.speed_delay_toggle = BigParamControl(
       tr("steer delay by speed"),
       SPEED_DELAY_PARAM,
-      description=tr("Use a speed-dependent steering delay on Ford vehicles (verified stock curve or " +
-                     "hybrid highway-anchor fallback) in place of a single fixed or live delay. " +
-                     "Takes effect on the next drive."),
+      description=tr("Adjust steering delay with speed on Ford vehicles. " +
+                     "At low speeds, allow more time for steering to respond. Takes effect on the next drive."),
     )
-    self.speed_delay_toggle.set_visible(
-      lambda: ui_state.CP is not None and supports_speed_delay(ui_state.CP.carFingerprint, ui_state.CP.brand)
-    )
+    self.speed_delay_toggle.set_visible(lambda: ui_state.CP is not None and ui_state.CP.brand == "ford")
     self._scroller.add_widget(self.speed_delay_toggle)
 
     low, high = CAMERA_OFFSET_RANGE

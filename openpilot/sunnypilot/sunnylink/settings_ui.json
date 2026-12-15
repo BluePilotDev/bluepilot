@@ -2109,7 +2109,7 @@
               "widget": "toggle",
               "needs_onroad_cycle": true,
               "title": "Steer Delay by Speed",
-              "description": "Use a speed-dependent steering delay on Ford vehicles (verified stock curve or hybrid highway-anchor fallback) in place of a single fixed or live delay. Takes effect on the next drive.",
+              "description": "Adjust steering delay with speed on Ford vehicles. At low speeds, allow more time for steering to respond. Takes effect on the next drive.",
               "visibility": [
                 {
                   "type": "capability",
