@@ -50,13 +50,7 @@ from openpilot.sunnypilot.modeld_v2.modeld_base import ModelStateBase
 from openpilot.sunnypilot.selfdrive.controls.lib.relc import RoadEdgeLaneChangeController
 # BluePilot: use the selected lateral delay for the model action time
 from openpilot.common.bluepilot import is_bluepilot
-from openpilot.bluepilot.selfdrive.modeld.low_speed_curvature import (
-  LOW_SPEED_CURVATURE_PARAM,
-  LOW_SPEED_HOLD_MAX_SPEED,
-  LowSpeedHoldState,
-  apply_low_speed_curvature,
-  hold_within_wheels,
-)
+from openpilot.bluepilot.selfdrive.modeld.low_speed_curvature import LOW_SPEED_CURVATURE_PARAM, LowSpeedHoldState
 # End BluePilot
 # BluePilot: JetLink, the big driving model on a computer on the USB-C port
 from openpilot.bluepilot import jetlink_adapter
@@ -90,22 +84,17 @@ def get_action_from_model(model_output: dict[str, np.ndarray], prev_action: log.
   else:
     desired_accel = model_output['action'][0,1]
     desired_curvature = model_output['action'][0,0] / (max(2.5, v_ego))**2
-  # BluePilot: optional low-speed plan curvature blend, sharp-turn floor, and mid-turn stop hold (BPLowSpeedCurvature)
-  hold_curvature = v_ego <= MIN_LAT_CONTROL_SPEED
+  # BluePilot: hold through a stop and blend in the plan at low speed.
   if low_speed_hold is not None:
-    desired_curvature, hold_curvature = apply_low_speed_curvature(
-      model_output, prev_action.desiredCurvature, desired_curvature, v_ego, lat_action_t,
-      ModelConstants.T_IDXS, Plan, MIN_LAT_CONTROL_SPEED, hold_state=low_speed_hold,
-    )
+    desired_curvature = low_speed_hold.update(model_output, prev_action.desiredCurvature, desired_curvature, v_ego,
+                                              lat_action_t, ModelConstants.T_IDXS, MIN_LAT_CONTROL_SPEED)
   # End BluePilot
   stop = should_stop(v_ego, desired_accel)
   desired_accel = smooth_value(desired_accel, prev_action.desiredAcceleration, LONG_SMOOTH_SECONDS)
-  # BluePilot: hold previous curvature during standstill or mid-turn stop hold
-  if not hold_curvature:
+  if v_ego > MIN_LAT_CONTROL_SPEED and not (low_speed_hold and low_speed_hold.holding):  # BluePilot
     desired_curvature = smooth_value(desired_curvature, prev_action.desiredCurvature, LAT_SMOOTH_SECONDS)
   else:
     desired_curvature = prev_action.desiredCurvature
-  # End BluePilot
 
   return log.ModelDataV2.Action(desiredCurvature=float(desired_curvature),
                                 desiredAcceleration=float(desired_accel),
@@ -519,17 +508,11 @@ def main(demo=False):
 
       if not sm['carControl'].latActive:
         prev_action.desiredCurvature = sm['controlsState'].curvature
-        # BluePilot: clear low-speed hold hysteresis on disengage
-        if bp_low_speed_hold is not None:
-          bp_low_speed_hold.reset()
-        # End BluePilot
-      # BluePilot: below 1.5 m/s keep held curvature within the wheels' own (BPLowSpeedCurvature)
-      elif bp_low_speed_hold is not None and v_ego < LOW_SPEED_HOLD_MAX_SPEED:
-        prev_action.desiredCurvature = hold_within_wheels(prev_action.desiredCurvature, sm['controlsState'].curvature)
-      # End BluePilot
-      # BluePilot: pass optional low_speed_hold state for BPLowSpeedCurvature
-      action = get_action_from_model(model_output, prev_action, lat_action_t, long_action_t, v_ego,
-                                     low_speed_hold=bp_low_speed_hold)
+      # BluePilot: leave disengaged predictions out of the next turn's history.
+      hold = bp_low_speed_hold
+      if hold is not None:
+        hold = hold.prepare(sm['carControl'].latActive, prev_action, sm['controlsState'].curvature, v_ego)
+      action = get_action_from_model(model_output, prev_action, lat_action_t, long_action_t, v_ego, low_speed_hold=hold)
       # End BluePilot
       prev_action = action
       fill_model_msg(modelv2_send, model_output, action,

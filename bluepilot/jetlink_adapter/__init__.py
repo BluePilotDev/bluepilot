@@ -86,24 +86,24 @@ def chestnut_cable(connected: bool | None = None) -> bool:
   return bool(connected) and not link_on()
 
 
-def with_blendful(get_action_from_model, lat_smooth_seconds: float, min_lat_control_speed: float, dt: float,
-                  should_hold=None):
+def with_blendful(get_action_from_model, lat_smooth_seconds: float, min_lat_control_speed: float, dt: float):
   """Stock modeld's action function, which comma's large model drives on, taking Blendful's callback as BluePilot's
   modeld_v2 passes it to the small model's ModelState.get_action_from_model(..., blendful=): the correction is added
-  to the raw curvature, before the curvature smoothing, and only when curvature is not held (above
-  min_lat_control_speed and outside a low-speed mid-turn stop hold), where modeld holds the previous curvature instead.
+  to the raw curvature, before the curvature smoothing, and skipped during a low-speed hold.
 
   Stock smooths as smooth_value(raw, prev, tau) = a * raw + (1 - a) * prev, with a = 1 - exp(-dt / tau) (1 at tau
   0, BluePilot's LAT_SMOOTH_SECONDS today). So the raw curvature is (smoothed - (1 - a) * prev) / a and the
-  correction added before smoothing is a * correction after it: exact for any tau, not only 0. While held the
+  correction added before smoothing is a * correction after it: exact for any tau, not only 0. Below the speed the
   callback still runs every frame, as on the small model, on the held curvature: Blendful fades there anyway."""
   alpha = 1 - math.exp(-dt / lat_smooth_seconds) if lat_smooth_seconds > 0 else 1.
 
-  def action_from_model(model_output, prev_action, lat_action_t, long_action_t, v_ego, blendful=None):
-    action = get_action_from_model(model_output, prev_action, lat_action_t, long_action_t, v_ego)
+  def action_from_model(model_output, prev_action, lat_action_t, long_action_t, v_ego, blendful=None, low_speed_hold=None):
+    if low_speed_hold is None:
+      action = get_action_from_model(model_output, prev_action, lat_action_t, long_action_t, v_ego)
+    else:
+      action = get_action_from_model(model_output, prev_action, lat_action_t, long_action_t, v_ego, low_speed_hold=low_speed_hold)
     if blendful is not None:
-      held = v_ego <= min_lat_control_speed or (should_hold is not None and should_hold(model_output, v_ego, lat_action_t))
-      if not held:
+      if v_ego > min_lat_control_speed and not (low_speed_hold and low_speed_hold.holding):
         raw = (action.desiredCurvature - (1 - alpha) * prev_action.desiredCurvature) / alpha
         action.desiredCurvature = float(action.desiredCurvature + alpha * blendful(raw))
       else:
@@ -138,25 +138,9 @@ def _adapter_class():
       # comma's large model on stock modeld's action function, with Blendful's correction as modeld_v2 gives the
       # small model. The lateral delay (livedelay) is not the function's: modeld writes model.lat_delay every
       # 60 frames and the joined model passes it to whichever model drives
-      from openpilot.bluepilot.selfdrive.modeld.low_speed_curvature import LOW_SPEED_CURVATURE_PARAM, LowSpeedHoldState
-      from openpilot.common.bluepilot import is_bluepilot
-      from openpilot.common.params import Params
       from openpilot.common.realtime import DT_MDL
       from openpilot.selfdrive.modeld.modeld import LAT_SMOOTH_SECONDS, MIN_LAT_CONTROL_SPEED, get_action_from_model
-
-      if not (is_bluepilot() and Params().get_bool(LOW_SPEED_CURVATURE_PARAM)):
-        return with_blendful(get_action_from_model, LAT_SMOOTH_SECONDS, MIN_LAT_CONTROL_SPEED, DT_MDL)
-
-      hold_state = LowSpeedHoldState()
-
-      def get_action(model_output, prev_action, lat_action_t, long_action_t, v_ego):
-        return get_action_from_model(model_output, prev_action, lat_action_t, long_action_t, v_ego,
-                                     low_speed_hold=hold_state)
-
-      action_fn = with_blendful(get_action, LAT_SMOOTH_SECONDS, MIN_LAT_CONTROL_SPEED, DT_MDL,
-                                should_hold=lambda *_args: hold_state.holding)
-      action_fn.reset_low_speed_hold = hold_state.reset
-      return action_fn
+      return with_blendful(get_action_from_model, LAT_SMOOTH_SECONDS, MIN_LAT_CONTROL_SPEED, DT_MDL)
 
     def engaged(self, sm) -> bool:
       # selfdrived's enabled or mads.enabled, as controlsd republishes them. MADS counts with its lateral paused
