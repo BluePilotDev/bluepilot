@@ -144,7 +144,7 @@ def _frames(firmware: bool, written: dict, lead=True, button="none", path_curv=0
       CC.enabled = CC.latActive = True
       CC.longActive = not stock_acc
       CC.actuators.curvature = 0.002
-      CC.actuators.accel = -1.0
+      CC.actuators.accel = -0.3  # below the no-lead braking threshold in ford-op/opendbc#86
       CC.cruiseControl.cancel = False
       CC_SP = ext.state_control_ext(_sm(step, lead, button, path_curv)).as_reader()
       out.append(drive.step((step + 1) * 10_000_000, CC.as_reader(), convert_carControlSP(CC_SP) if convert else CC_SP))
@@ -179,7 +179,7 @@ class TestFordReadsCapnpCarControlSP(OpenpilotTestCase):
     self.assertTrue(base != _frames(False, {}, lead=False), "leadOne")
     self.assertNotEqual(_frames(False, {}, stock_acc=True), _frames(False, {}, stock_acc=True, button="increase"),
                         "intelligentCruiseButtonManagement")
-    # no lead above 50 mph: BP longitudinal coasts, stock brakes
+    # With no lead above 50 mph, only BluePilot coasts through this gentle slowdown.
     self.assertTrue(_frames(False, {}, lead=False) != _frames(False, {"disable_BP_long_UI": True}, lead=False),
                     "params: a BPx setting")
     self.assertTrue(base != _frames(False, {"FordPrefLateralControl": 1}), "params: a lateral setting (angle mode)")
