@@ -152,7 +152,7 @@ DISPLAY_PARAMS = ("FordPrefShowRadarLeadOverlay", "FordPrefRadarOverlayStyle", "
 
 def build_messages(opts: dict) -> dict:
   from openpilot.cereal import custom, log, messaging
-  engaged = opts.get("engaged", True)
+  engaged = opts.get("engaged", not opts.get("reverse"))
   msgs = {}
 
   def msg(service, size=None):
@@ -189,6 +189,12 @@ def build_messages(opts: dict) -> dict:
   if opts.get("reverse"):
     from opendbc.car.structs import car
     cs.gearShifter = car.CarState.GearShifter.reverse
+    cs.vEgo = cs.vEgoCluster = 0.9
+    cs.cruiseState.enabled = False
+    cs.vCruise = cs.vCruiseCluster = 255.0
+    ss.alertType = "reverseGear/permanent"
+    ss.alertText1 = "Reverse\nGear"
+    ss.alertSize = log.SelfdriveState.AlertSize.full
   cs.rightBlindspot = bool(opts.get("blind_spot") or opts.get("right_blind_spot"))
   cs.brakePressed = bool(opts.get("brakes"))
 

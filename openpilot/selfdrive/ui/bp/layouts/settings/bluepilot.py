@@ -341,8 +341,8 @@ class BluePilotLayout(Widget):
 
     self._park_sensors = toggle_item(
       lambda: tr("Park Sensors"),
-      lambda: tr("Show park sensor zones in the lower right when an obstacle is nearby. "
-                 + "Also show rear cross-traffic alerts in Reverse. Ford enables these below about 11 mph."),
+      lambda: tr("Show nearby obstacles in the lower right. Ford turns on the parking sensors below about 11 mph. "
+                 + "In Reverse, also show Ford's rear cross-traffic alerts."),
       initial_state=self._safe_get_bool(self._params, "BPParkSensors"),
       callback=lambda state: self._toggle_callback(state, "BPParkSensors"),
       icon=bp_list_icon("park_sensors")
