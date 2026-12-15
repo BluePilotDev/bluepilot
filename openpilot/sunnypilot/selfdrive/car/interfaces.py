@@ -75,13 +75,6 @@ def _cleanup_unsupported_params(CP: structs.CarParams, CP_SP: structs.CarParamsS
     params.remove("EnforceTorqueControl")
     params.remove("LateralJerkTorqueController")
 
-  # BluePilot: on Ford, runtime-gate ICBM, CustomAcc, and SCC-V/M instead of wiping user params
-  from openpilot.common.bluepilot import is_bluepilot
-  if is_bluepilot() and CP.brand == "ford":
-    set_speed_limit_assist_availability(CP, CP_SP, params)
-    return
-  # End BluePilot
-
   if not CP_SP.intelligentCruiseButtonManagementAvailable or CP.openpilotLongitudinalControl:
     cloudlog.warning("ICBM not available or openpilot Longitudinal Control enabled, cleaning up params")
     params.remove("IntelligentCruiseButtonManagement")

@@ -42,13 +42,6 @@ class LongitudinalPlannerSP:
     self.source = LongitudinalPlanSource.cruise
     self.e2e_alerts_helper = E2EAlertsHelper()
     self.openpilot_longitudinal = CP.openpilotLongitudinalControl
-    # BluePilot: Ford-only stock-ACC raw inputs and runtime SCC-V/M gate (icbm_bp.py)
-    from openpilot.common.bluepilot import is_bluepilot
-    self._bp_planner = None
-    if is_bluepilot():
-      from openpilot.bluepilot.selfdrive.car.icbm_bp import make_ford_planner_sp
-      self._bp_planner = make_ford_planner_sp(CP, CP_SP)
-    # End BluePilot
 
     self.output_v_target = 0.
     self.output_a_target = 0.
@@ -65,10 +58,6 @@ class LongitudinalPlannerSP:
 
   def update_targets(self, sm: messaging.SubMaster, v_ego: float, a_ego: float, v_cruise: float) -> tuple[float, float]:
     CS = sm['carState']
-    # BluePilot: feed live car speed/accel under Ford stock ACC instead of drifted filter state
-    if self._bp_planner is not None:
-      v_ego, a_ego = self._bp_planner.resolve_inputs(CS, v_ego, a_ego)
-    # End BluePilot
     v_cruise_cluster_kph = min(CS.vCruiseCluster, V_CRUISE_MAX)
     v_cruise_cluster = v_cruise_cluster_kph * CV.KPH_TO_MS
 
@@ -76,10 +65,7 @@ class LongitudinalPlannerSP:
     long_override = sm['carControl'].cruiseControl.override
 
     # Smart Cruise Control
-    # BluePilot: runtime-gate SCC-V/M on Ford when neither openpilot longitudinal nor ICBM is active
-    if self._bp_planner is None or self._bp_planner.scc_available:
-      self.scc.update(sm, long_enabled, long_override, v_ego, a_ego, v_cruise)
-    # End BluePilot
+    self.scc.update(sm, long_enabled, long_override, v_ego, a_ego, v_cruise)
 
     # Speed Limit Resolver
     self.resolver.update(v_ego, sm)
@@ -95,10 +81,6 @@ class LongitudinalPlannerSP:
       LongitudinalPlanSource.sccMap: (self.scc.map.output_v_target, self.scc.map.output_a_target),
       LongitudinalPlanSource.speedLimitAssist: (self.sla.output_v_target, self.sla.output_a_target),
     }
-    # BluePilot: exclude SCC-V/M targets on Ford when runtime-gated
-    if self._bp_planner is not None:
-      self._bp_planner.filter_targets(targets)
-    # End BluePilot
 
     self.source = min(targets, key=lambda k: targets[k][0])
     self.output_v_target, self.output_a_target = targets[self.source]
