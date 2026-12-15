@@ -41,8 +41,8 @@ class TestFordPlanner(OpenpilotTestCase):
       with self.subTest(brand=brand, op_long=op_long):
         params = mock.Mock()
         params.get_bool.return_value = False
-        cp = NS(brand=brand, openpilotLongitudinalControl=op_long, steerControlType=structs.CarParams.SteerControlType.angle)
-        cp_sp = NS(intelligentCruiseButtonManagementAvailable=False, pcmCruiseSpeed=True)
+        cp = structs.CarParams.new_message(brand=brand, openpilotLongitudinalControl=op_long, steerControlType="angle")
+        cp_sp = structs.CarParamsSP(intelligentCruiseButtonManagementAvailable=False, pcmCruiseSpeed=True)
         with mock.patch("openpilot.sunnypilot.selfdrive.car.interfaces.set_speed_limit_assist_availability") as sla:
           _cleanup_unsupported_params(cp, cp_sp, params)
         sla.assert_called_once_with(cp, cp_sp, params)
