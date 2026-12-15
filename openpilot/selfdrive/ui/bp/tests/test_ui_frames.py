@@ -127,7 +127,7 @@ class TestUiFrames(unittest.TestCase):
     # page in each state
     self._check("mici", "settings/", 101 + 3 + 4 + JETSON_STATS_STATES + 1 + 7 + 2 + 4 + 4 + UPDATER_STATES +
                 COMMA_UTILITY_STATES + UTILITIES_KEY_STATES + 1 + MICI_REPAIR_STATES + MICI_RESET_PHASES +
-                MICI_SUBMODULE_STATES + 7 + MICI_REMOTE_SUPPORT_STATES)
+                MICI_SUBMODULE_STATES + 7 + MICI_REMOTE_SUPPORT_STATES + 1)  # Smith Longitudinal Control
 
   def test_comma_utility_drawn_in_each_download_state(self):
     for family in ("tici", "mici"):

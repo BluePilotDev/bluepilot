@@ -14,15 +14,18 @@ class LongitudinalLayoutMici(NavScroller):
       self.set_back_callback(back_callback)
 
     self.disable_BP_long = BigParamControlBP("Bypass BP Longitudinal Control", "disable_BP_long_UI")
+    self.smith_long = BigParamControlBP("Smith Longitudinal Control", "FordSmithLong")
     self.disable_downhill_comp = BigParamControlBP("Disable Downhill Compensation", "disable_downhill_comp_UI")
 
     self._scroller.add_widgets([
       self.disable_BP_long,
+      self.smith_long,
       self.disable_downhill_comp,
     ])
 
     self._refresh_toggles = (
       ("disable_BP_long_UI", self.disable_BP_long),
+      ("FordSmithLong", self.smith_long),
       ("disable_downhill_comp_UI", self.disable_downhill_comp),
     )
 

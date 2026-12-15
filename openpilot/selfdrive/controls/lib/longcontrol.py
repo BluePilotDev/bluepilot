@@ -47,9 +47,20 @@ class LongControl:
     self.pid = PIDController(0.0, (CP.longitudinalTuning.kiBP, CP.longitudinalTuning.kiV),
                              rate=1 / DT_CTRL)
     self.last_output_accel = 0.0
+    # BluePilot: opt-in 2-pole Smith reference model for Ford openpilot longitudinal (FordSmithLong)
+    from openpilot.common.bluepilot import is_bluepilot
+    self._smith_long = None
+    if is_bluepilot():
+      from openpilot.bluepilot.selfdrive.controls.smith_long_bp import make_smith_long
+      self._smith_long = make_smith_long(CP)
+    # End BluePilot
 
   def reset(self):
     self.pid.reset()
+    # BluePilot: a fresh PID run starts from measured acceleration.
+    if self._smith_long is not None:
+      self._smith_long.reset()
+    # End BluePilot
 
   def update(self, active, CS, a_target, should_stop, accel_limits):
     """Update longitudinal control. This updates the state machine and runs a PID loop"""
@@ -69,10 +80,18 @@ class LongControl:
         output_accel = min(output_accel, 0.0)
         # TODO: can we just go straight to stopAccel?
         output_accel -= 1.0 * DT_CTRL  # m/s^2/s while trying to stop
+      # BluePilot: wait for Explorer standstill release after an override.
+      if self._smith_long is not None and self._smith_long.hold_post_override(should_stop, CS.cruiseState.standstill, self.last_output_accel):
+        output_accel = 0.
+      # End BluePilot
       self.reset()
 
     else:  # LongCtrlState.pid
       error = a_target - CS.aEgo
+      # BluePilot: compensate for response lag and unwind the integral during braking.
+      if self._smith_long is not None:
+        error = self._smith_long.pid_error(self.pid, a_target, CS.aEgo)
+      # End BluePilot
       output_accel = self.pid.update(error, speed=CS.vEgo,
                                      feedforward=a_target)
 
