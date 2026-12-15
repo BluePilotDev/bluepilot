@@ -141,6 +141,7 @@ class SessionServer(ThreadingHTTPServer):
         raise PermissionError("Challenge unavailable")
       self._last_open = now
       opened, hello = self._worker.submit(session.reconnect, self.phones, stored[0], proof).result()
+      opened.over_wifi = True
       handle = secrets.token_bytes(16)
       previous = self._sessions.get(opened.phone)
       self._sessions[opened.phone] = handle, opened

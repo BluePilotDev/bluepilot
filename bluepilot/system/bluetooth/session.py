@@ -33,6 +33,9 @@ MAX_ROUTE_QUERY = 2048
 PHONE_HOTSPOT_KEY = b"BluePilot Companion v2 phone hotspot\0"
 PHONE_HOTSPOT_AAD = b"BluePilot Companion v2 phone hotspot"
 MAX_PHONE_HOTSPOT = 512
+WIFI_KEY = b"BluePilot Companion v2 wifi\0"
+WIFI_AAD = b"BluePilot Companion v2 wifi"
+MAX_WIFI_CHANGE = 4096
 IDLE_SECONDS = 180
 # Queue an export of the comma's own onroad screen over the selected range (rendered from the full log).
 ONROAD_EXPORT = 100
@@ -55,6 +58,12 @@ WEB_BUNDLE = 106
 # the sealed size, and PHONE_HOTSPOT_MORE continues it, as route searches do (48 and 49): AES-GCM under PHONE_HOTSPOT_KEY,
 # its nonce the first command's sequence, over {"ssid", "password"}. The reply is the status, or {"error"}.
 PHONE_HOTSPOT, PHONE_HOTSPOT_SAVE, PHONE_HOTSPOT_MORE = 107, 108, 109
+# The comma's Wi-Fi (wifi.py). WIFI reads the networks in range and the saved ones (argument 0), or scans first (1).
+# WIFI_CHANGE starts a sealed change, its argument the sealed size, and WIFI_MORE continues it, as PHONE_HOTSPOT_SAVE does:
+# AES-GCM under WIFI_KEY, its nonce the first command's sequence. The reply is {"token", "state": "waiting", "seconds"}
+# while the comma's screen asks the driver, or {"error", "code"}. WIFI_RESULT reads a change by its token, WIFI_CANCEL
+# withdraws one still waiting. Changes are refused on a session over Wi-Fi.
+WIFI, WIFI_CHANGE, WIFI_MORE, WIFI_RESULT, WIFI_CANCEL = 110, 111, 112, 113, 114
 PARKED_CAMERAS = ("road", "wide", "driver")
 MAX_PAYLOAD = 496
 DOCUMENT_LIMIT = 65_535
@@ -76,6 +85,9 @@ LIVE_CAMERAS_CAPABILITY = 16  # live.py's camera ops take a camera: road, wide r
 WEB_BUNDLE_CAPABILITY = 32  # WEB_BUNDLE
 RETIRE_CAPABILITY = 64  # op 6 with argument 1 retires the pairing phone's earlier pairing (RETIRE_REQUEST)
 PHONE_HOTSPOT_CAPABILITY = 128  # PHONE_HOTSPOT, PHONE_HOTSPOT_SAVE and PHONE_HOTSPOT_MORE here, live.PHONE_HOTSPOT_JOIN driving
+# The second capability byte is full too; this third one is read only by apps that know it.
+WIFI_CAPABILITY = 1  # WIFI to WIFI_CANCEL
+MORE_CAPABILITIES = WIFI_CAPABILITY
 EXTENDED_CAPABILITIES = (MAPS_CAPABILITY | REPAIRS_CAPABILITY | SCREEN_CAPABILITY | PARKED_CAMERAS_CAPABILITY |
                          LIVE_CAMERAS_CAPABILITY | WEB_BUNDLE_CAPABILITY | RETIRE_CAPABILITY | PHONE_HOTSPOT_CAPABILITY)
 PARKED_CAPABILITIES = (HOTSPOT_POLL_CAPABILITY | STORAGE_CAPABILITY | ROUTE_REFRESH_CAPABILITY | DIAGNOSTICS_CAPABILITY |
@@ -90,7 +102,8 @@ SETTINGS_RESTORE = 74
 SETTINGS_COLOR = 75
 SETTINGS_TEXT = 76
 SETTINGS_WRITES = (SETTINGS_WRITE, SETTINGS_RESTORE, SETTINGS_COLOR, SETTINGS_TEXT)
-FRAGMENT_OPERATIONS = (6, 48, 49, 70, PHONE_NAME, MAPS_SELECT, *SETTINGS_WRITES, PHONE_HOTSPOT_SAVE, PHONE_HOTSPOT_MORE)
+FRAGMENT_OPERATIONS = (6, 48, 49, 70, PHONE_NAME, MAPS_SELECT, *SETTINGS_WRITES, PHONE_HOTSPOT_SAVE, PHONE_HOTSPOT_MORE, WIFI_CHANGE,
+                       WIFI_MORE)
 CAMERAS = ("lq", "front", "wide", "driver")
 SPAN_CAMERAS = {34: "lq", 37: "front", 38: "wide", 39: "driver"}
 MODEL_COMMANDS = (22, 23, 24, 25)
@@ -174,6 +187,9 @@ def reconnect(candidates, challenge, request):
 
 
 class Session:
+  # Set on sessions the local Wi-Fi network carries (lan.py): they cannot change the comma's Wi-Fi.
+  over_wifi = False
+
   def __init__(self, secret, nonce, params, enrollment=None, trusted=None):
     self._params = params
     self._command_key = hmac.digest(secret, COMMAND_KEY + nonce, "sha256")
@@ -181,6 +197,8 @@ class Session:
     self._route_cipher = AESGCM(hmac.digest(secret, ROUTE_QUERY_KEY + nonce, "sha256"))
     self._hotspot_cipher = AESGCM(hmac.digest(secret, PHONE_HOTSPOT_KEY + nonce, "sha256"))
     self._hotspot_request = None
+    self._wifi_cipher = AESGCM(hmac.digest(secret, WIFI_KEY + nonce, "sha256"))
+    self._wifi_request = None
     self._sequence = 0
     self._routes = None
     self._route_search = None
@@ -229,7 +247,7 @@ class Session:
 
   def hello(self):
     capabilities = PARKED_CAPABILITIES | (TERMINAL_CAPABILITY | TERMINAL_PTY_CAPABILITY if terminal.available() else 0)
-    return self.reply(self.settings() + bytes([capabilities, EXTENDED_CAPABILITIES]))
+    return self.reply(self.settings() + bytes([capabilities, EXTENDED_CAPABILITIES, MORE_CAPABILITIES]))
 
   def _display_preferences(self, update=None):
     from bluepilot.backend.companion import display_settings, set_display_setting
@@ -341,6 +359,60 @@ class Session:
       return self._start_document(phone_hotspot.status())
     except (OSError, EOFError):
       return self._start_document({"error": "The comma could not read its Wi-Fi settings."})
+
+  def _wifi(self, operation, argument):
+    from bluepilot.system.bluetooth import wifi
+
+    if self._trusted is None:
+      raise PermissionError("Pair before reading the comma's Wi-Fi")
+    if operation == WIFI:
+      return self._start_document(wifi.REQUESTS.read(self._trusted.id, self._params, scan=argument == 1))
+    if operation == WIFI_RESULT:
+      return self._start_document(wifi.REQUESTS.result(self._trusted.id, argument))
+    return self._start_document(wifi.REQUESTS.cancel(self._trusted.id, argument))
+
+  def _wifi_change(self, sequence, operation, argument, fragment):
+    """Assemble a sealed change as a phone hotspot save is assembled, then ask the comma's screen. b"" until the last fragment."""
+    from cryptography.exceptions import InvalidTag
+
+    from bluepilot.system.bluetooth import wifi
+
+    if self._trusted is None:
+      raise PermissionError("Pair before changing the comma's Wi-Fi")
+    if operation == WIFI_CHANGE:
+      self._wifi_request = None
+      if not 16 < argument <= MAX_WIFI_CHANGE:
+        raise ValueError("Invalid Wi-Fi change size")
+      self._wifi_request = sequence, argument, bytearray()
+    if self._wifi_request is None:
+      raise ValueError("Start a Wi-Fi change before continuing")
+    initial, size, sealed = self._wifi_request
+    remaining = size - len(sealed)
+    if operation == WIFI_MORE:
+      if fragment and argument:
+        self._wifi_request = None
+        raise ValueError("Invalid Wi-Fi fragment")
+      if not fragment:
+        fragment = argument.to_bytes(3, "big")[:remaining]
+    if len(fragment) > remaining:
+      self._wifi_request = None
+      raise ValueError("Invalid Wi-Fi fragment")
+    sealed.extend(fragment)
+    if len(sealed) < size:
+      return b""
+    self._wifi_request = None
+    try:
+      value = json.loads(self._wifi_cipher.decrypt(initial.to_bytes(12, "big"), bytes(sealed), WIFI_AAD))
+    except InvalidTag as error:
+      raise ValueError("Invalid Wi-Fi change authentication") from error
+    if self.over_wifi:
+      return self._start_document({"error": "Change the comma's Wi-Fi over Bluetooth.", "code": "bluetooth_only"})
+    if not self.credential_valid():
+      raise PermissionError("Pair before changing the comma's Wi-Fi")
+    try:
+      return self._start_document(wifi.REQUESTS.submit(self._trusted.id, value, self._params))
+    except ValueError as error:
+      return self._start_document({"error": str(error) or "Invalid Wi-Fi change", "code": "invalid"})
 
   def _search_route_page(self, sequence, operation, argument, fragment):
     from cryptography.exceptions import InvalidTag
@@ -1230,6 +1302,10 @@ class Session:
       result = self._phone_hotspot(forget=argument == 1)
     elif operation in (PHONE_HOTSPOT_SAVE, PHONE_HOTSPOT_MORE):
       result = self._phone_hotspot_save(sequence, operation, argument, fragment)
+    elif (operation == WIFI and argument in (0, 1)) or operation in (WIFI_RESULT, WIFI_CANCEL):
+      result = self._wifi(operation, argument)
+    elif operation in (WIFI_CHANGE, WIFI_MORE):
+      result = self._wifi_change(sequence, operation, argument, fragment)
     elif operation in diagnostic_tools.COMMANDS:
       if self._trusted is None:
         raise PermissionError("Pair before reading diagnostics")

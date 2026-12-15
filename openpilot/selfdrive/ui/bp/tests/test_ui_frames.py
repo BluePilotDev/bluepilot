@@ -43,6 +43,15 @@ COMPANION_BLUETOOTH_STATES = {
 }
 # the Companion page with this many phones paired, on each device (ui_frames_child.draw_companion_phones)
 COMPANION_PHONE_COUNTS = (1, 2, 3)
+# the prompt for a phone's Wi-Fi change, on each device (ui_frames_child.draw_companion_wifi_approval): case, change, network,
+# whether the comma knows the phone's name
+COMPANION_WIFI_PROMPTS = (
+  ("connect", "connect", "Home network 5G", True),
+  ("connect, longest name", "connect", "W" * 32, True),
+  ("forget", "forget", "Coffee shop", True),
+  ("order", "order", "", True),
+  ("unnamed phone", "connect", "Home network 5G", False),
+)
 STEERING_DATABASE_STATES = 12  # the comma 3X Steering Database card's states (ui_frames_child.steering_database_states())
 DC_CHARGE_STATES = 5  # the DC charge screen's states, on each device (ui_frames_child.draw_dc_charge_screen)
 
@@ -164,6 +173,10 @@ class TestUiFrames(unittest.TestCase):
   def test_companion_lists_each_paired_phone(self):
     for family in ("tici", "mici"):
       self._check(family, "companion/phones, ", len(COMPANION_PHONE_COUNTS))
+
+  def test_companion_wifi_prompt_drawn_for_each_change(self):
+    for family in ("tici", "mici"):
+      self._check(family, "companion/wifi, ", len(COMPANION_WIFI_PROMPTS))
 
   def test_jetson_stats_drawn_in_each_state(self):
     for family in ("tici", "mici"):

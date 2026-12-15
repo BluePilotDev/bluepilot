@@ -74,7 +74,7 @@ class TestBluetoothSession(unittest.TestCase):
     original = self.connection.reply(self.connection.settings())
     self.assertEqual(self.decode(0, original), bytes([5]))
     self.assertEqual(original.hex(), "df28a1093d030d057dfe97831c57e3ac88")
-    self.assertEqual(self.decode(0, self.connection.hello()), bytes([5, session.PARKED_CAPABILITIES, session.EXTENDED_CAPABILITIES]))
+    self.assertEqual(self.decode(0, self.connection.hello()), bytes([5, session.PARKED_CAPABILITIES, session.EXTENDED_CAPABILITIES, session.MORE_CAPABILITIES]))
     command = self.request(1, 1, 0)
     self.connection.command(command)
     self.params.put_bool.assert_called_once_with("BPHideOnroadBorder", True, block=True)
@@ -262,7 +262,7 @@ class TestBluetoothSession(unittest.TestCase):
         connection, reply = session.reconnect(saved, challenge, self.nonce + tag)
         key = hmac.digest(saved.secret, session.RESPONSE_KEY + challenge + self.nonce, "sha256")
         self.assertEqual(AESGCM(key).decrypt(bytes(12), reply, session.RESPONSE_AAD),
-                         bytes([5, session.PARKED_CAPABILITIES, session.EXTENDED_CAPABILITIES]))
+                         bytes([5, session.PARKED_CAPABILITIES, session.EXTENDED_CAPABILITIES, session.MORE_CAPABILITIES]))
         with self.assertRaises(PermissionError):
           session.reconnect(saved, bytes(16), self.nonce + tag)
         with patch.object(session.pairing, "parked", return_value=False):
