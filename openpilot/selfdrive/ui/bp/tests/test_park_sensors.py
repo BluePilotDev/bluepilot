@@ -1,6 +1,7 @@
 """BluePilot: the park sensors overlay (onroad/park_sensors_bp.py)."""
 import math
 import unittest
+from unittest import mock
 
 import raylib_nb as rl
 
@@ -8,9 +9,9 @@ from opendbc.car.structs import car
 from openpilot.cereal import messaging
 from openpilot.common.params import Params
 from openpilot.common.prefix import OpenpilotPrefix
-from openpilot.selfdrive.ui.bp.onroad.park_sensors_bp import (HOLD_S, ParkSensorsOverlay, ParkZones, band,
-                                                               is_reverse_gear_alert, layout, reverse_layout, zone_arcs,
-                                                               zones_from_park_aid)
+from openpilot.selfdrive.ui.bp.onroad.park_sensors_bp import (CROSS_TRAFFIC_FLASH_S, FADE_IN_S, HOLD_S, ParkSensorsOverlay, ParkZones,
+                                                               band, draw_cross_traffic, is_reverse_gear_alert, layout,
+                                                               reverse_layout, zone_arcs, zones_from_park_aid)
 from openpilot.selfdrive.ui.onroad.alert_renderer import ALERT_CRITICAL_REBOOT, Alert
 
 
@@ -24,12 +25,15 @@ class FakeParams:
 
 
 class FakeSM:
-  def __init__(self, front=(15,) * 4, rear=(15,) * 4, status=1, available=True, gear=None):
+  def __init__(self, front=(15,) * 4, rear=(15,) * 4, status=1, available=True, gear=None,
+               left_alert=False, right_alert=False):
     self.msg = messaging.new_message("carStateBP")
     aid = self.msg.carStateBP.parkAid
     aid.dataAvailable = available
     aid.frontStatus = aid.rearStatus = status
     aid.frontZones, aid.rearZones = list(front), list(rear)
+    self.msg.carStateBP.crossTraffic.leftAlert = left_alert
+    self.msg.carStateBP.crossTraffic.rightAlert = right_alert
     self.recv_frame = {"carStateBP": 10}
     self.alive = {"carStateBP": True}
     self.valid = {"carStateBP": True}
@@ -180,6 +184,56 @@ class TestOverlay(unittest.TestCase):
       t += 0.05
       overlay.update(sm, started_frame=10, now=t)  # recv_frame 10 is not after the start
     self.assertFalse(overlay.visible)
+
+  def test_cross_traffic_reverse_visibility_flash_and_alpha(self):
+    reverse, drive = car.CarState.GearShifter.reverse, car.CarState.GearShifter.drive
+    rect = rl.Rectangle(0, 0, 2160, 1080)
+
+    # hidden when setting off or in Drive
+    off = ParkSensorsOverlay(FakeParams(False))
+    self._run(off, FakeSM(available=False, gear=reverse, right_alert=True), 0.0, 0.5)
+    self.assertFalse(off.visible)
+
+    overlay = ParkSensorsOverlay(FakeParams(True))
+    self._run(overlay, FakeSM(available=False, gear=drive, right_alert=True), 0.0, 0.5)
+    self.assertFalse(overlay.visible)
+
+    # shows in Reverse even without park aid, fades with self._alpha, and respects flash duty cycle
+    sm = FakeSM(available=False, gear=reverse, left_alert=True)
+    overlay.update(sm, 0, now=1.0)
+    # The first update uses the capped 100 ms step. Another 50 ms completes the fade.
+    self.assertTrue(0.0 < overlay._alpha < 1.0)
+    self.assertAlmostEqual(overlay._alpha, 0.1 / FADE_IN_S)
+    with mock.patch("openpilot.selfdrive.ui.bp.onroad.park_sensors_bp.draw_park_sensors"), \
+         mock.patch("openpilot.selfdrive.ui.bp.onroad.park_sensors_bp.draw_cross_traffic") as draw_cta:
+      overlay.render(rect)
+      draw_cta.assert_called_once()
+      self.assertEqual(draw_cta.call_args.args[1], -1)
+      self.assertAlmostEqual(draw_cta.call_args.args[2], overlay._alpha)
+
+    overlay.update(sm, 0, now=1.05)
+    self.assertAlmostEqual(overlay._alpha, 1.0)
+
+    # second half of flash period suppresses draw_cross_traffic
+    overlay.update(sm, 0, now=1.0 + CROSS_TRAFFIC_FLASH_S * 0.75)
+    with mock.patch("openpilot.selfdrive.ui.bp.onroad.park_sensors_bp.draw_park_sensors"), \
+         mock.patch("openpilot.selfdrive.ui.bp.onroad.park_sensors_bp.draw_cross_traffic") as draw_cta:
+      overlay.render(rect)
+      draw_cta.assert_not_called()
+
+    # draw_cross_traffic scales every color's alpha byte by alpha (no hardcoded 255)
+    with mock.patch.object(rl, "draw_rectangle_rounded") as draw_rect, \
+         mock.patch.object(rl, "draw_rectangle_rounded_lines_ex") as draw_lines, \
+         mock.patch.object(rl, "draw_line_ex") as draw_line, \
+         mock.patch.object(rl, "draw_circle_v") as draw_circle:
+      draw_cross_traffic(rect, 1, alpha=0.5)
+      alphas = [c.args[-1].a for m in (draw_rect, draw_lines, draw_line, draw_circle) for c in m.call_args_list]
+      self.assertTrue(alphas and all(a == 127 for a in alphas))
+
+    # stale carStateBP clears active cross-traffic sides
+    sm.alive["carStateBP"] = False
+    overlay.update(sm, 0, now=2.0)
+    self.assertEqual(overlay._cross_traffic_started, {})
 
 
 class TestSetting(unittest.TestCase):
