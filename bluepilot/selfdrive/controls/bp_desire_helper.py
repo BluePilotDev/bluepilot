@@ -9,24 +9,19 @@ from openpilot.sunnypilot.selfdrive.controls.lib.blinker_pause_lateral import Bl
 from openpilot.cereal import log
 from opendbc.car.structs import car
 from openpilot.common.params import Params
-from openpilot.common.realtime import DT_MDL
 from opendbc.car.ford.values import FordFlags
 
 
 class BPBlinkerPause:
   """Manages blinker-based lane change pause logic for BluePilot."""
-  PARAMS_REFRESH_FRAMES = 20  # 1 Hz at modeld's 20 Hz (DT_MDL)
 
   def __init__(self, en_param: str = "BlinkerPauseLaneChange"):
     self.blinker_pause_lateral = BlinkerPauseLateral(en_param=en_param)
-    self._param_read_counter = 0
 
   def update(self, carstate) -> bool:
     """Returns True if lane changes should be paused due to blinker logic."""
-    if self._param_read_counter % self.PARAMS_REFRESH_FRAMES == 0:
-      self.blinker_pause_lateral.get_params()
-    self._param_read_counter += 1
-    return self.blinker_pause_lateral.update(carstate, DT_MDL)
+    self.blinker_pause_lateral.get_params()
+    return self.blinker_pause_lateral.update(carstate)
 
 
 class BPLaneChangeHold:
