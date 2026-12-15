@@ -36,7 +36,9 @@ PULL_AWAY_V = 1.0
 # in the next lane reads 1.4-1.9 m here, about a metre more than its side is. 2.2 m takes in every truck in the next
 # lane; how far the car moves still scales with how near it reads
 TRIGGER_LARGE = 2.2
-TRIGGER_CAR = 0.75
+# A car pulling ahead of us is seen at its near side, and one centered in the next lane then reads 0.4-0.85 m.
+# 0.3 m is a car about half a metre nearer than that
+TRIGGER_CAR = 0.3
 MIN_CENTER_GAP = 0.4  # m past our line; keeps a lead in our own lane, seen at its corner, from counting
 RELEASE_MARGIN = 0.3
 ON_FRAMES = 20
@@ -47,7 +49,7 @@ NUDGE_MAX = 0.40  # m, the most the nudge ever asks for; Blendful clamps what it
 CAP_LARGE = NUDGE_MAX
 CAP_CAR = 0.20
 FULL_GAP = 1.3
-FULL_GAP_CAR = 0.25
+FULL_GAP_CAR = -0.2
 CAR_WIDTH = 1.88  # m, the car the thresholds were tuned on (the room limit uses it for every car)
 # m, the body every car is taken to have when a vehicle's clearance to it is measured: a full-size truck's (F-150,
 # Expedition, Super Duty) without mirrors, the widest of the platforms. The car database carries no width; a narrower
