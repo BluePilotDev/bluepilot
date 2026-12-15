@@ -54,6 +54,7 @@ XS = np.array([NEAR_X, 4.0, 6.0, 9.0, 12.0, 16.0, 20.0, 25.0, 31.0, 38.0, 46.0, 
                94.0, 111.0, 130.0, 152.0, 176.0, 200.0], dtype=np.float32)
 
 CENTER_FROM_PROB, CENTER_FULL_PROB = 0.3, 0.6  # your lane's lines start to set the lane center, then set it alone
+LANE_REACH_FROM, LANE_REACH_FULL = 0.7, 0.9  # both lane lines must be this sure to extend the road
 REF_IDX = int(np.searchsorted(XS, 10.0))  # the depth sample a lane-center jump is judged at
 
 FOG_START, FOG_END, FOG_MAX = 30.0, 260.0, 0.85
@@ -304,6 +305,7 @@ class SceneModel:
   max_x: float = 150.0        # m of road drawn ahead
   edge_std: float = 0.0  # uncertainty in the road edges, for map blending
   path_max_x: float = 100.0   # m of path drawn ahead (the plan's length)
+  edge_stds: tuple[float, float] | None = None  # separate left and right uncertainties when available
 
 
 @dataclass
@@ -476,11 +478,31 @@ def has_road_edges(model: SceneModel) -> bool:
   return len(model.road_edges) >= 2 and all(e.shape[0] >= 2 for e in model.road_edges[:2])
 
 
-def road_bounds(model: SceneModel, xs: np.ndarray) -> Edges | None:
+def lane_support(model: SceneModel, probs: np.ndarray) -> float:
+  """How strongly both sides of a continuous lane support drawing the road past uncertain edges."""
+  if model.edge_stds is None or not has_road_edges(model) or len(model.lane_lines) < 3:
+    return 0.0
+  left, right = model.lane_lines[1:3]
+  confidence = min(probs[1], probs[2])
+  if confidence <= LANE_REACH_FROM or min(len(left), len(right)) < 2 or min(left[-1, 0], right[-1, 0]) < model.max_x:
+    return 0.0
+  # A split beyond the visible road doesn't matter. Check through the exact end, between depth samples.
+  visible = np.append(XS[XS < model.max_x], np.float32(model.max_x))
+  width = line_y(right, visible) - line_y(left, visible)
+  if not np.all((width >= 2.0) & (width <= 5.0)):
+    return 0.0
+  return min(1.0, float(confidence - LANE_REACH_FROM) / (LANE_REACH_FULL - LANE_REACH_FROM))
+
+
+def road_bounds(model: SceneModel, xs: np.ndarray, lane_weight: float = 0.0) -> Edges | None:
   """Left and right edge of the drawn road at xs: the road edges, widened to hold every drawn lane line."""
   if not has_road_edges(model):
     return None
   left, right = line_y(model.road_edges[0], xs), line_y(model.road_edges[1], xs)
+  if lane_weight and model.edge_stds is not None:
+    # Pull each doubtful edge back to the lane margin. Other visible lines still hold their own pavement below.
+    left += lane_weight * (1.0 - edge_confidence(model.edge_stds[0])) * (line_y(model.lane_lines[1], xs) - 0.3 - left)
+    right += lane_weight * (1.0 - edge_confidence(model.edge_stds[1])) * (line_y(model.lane_lines[2], xs) + 0.3 - right)
   for i, ln in enumerate(model.lane_lines):
     if ln.shape[0] >= 2 and model.lane_line_probs[i] >= LANE_LINE_MIN_PROB:
       ys = line_y(ln, xs)
@@ -585,6 +607,7 @@ class SceneSmoother:
     self._center: np.ndarray | None = None  # your lane's center at XS, filtered
     self._center_ref = 0.0
     self._edge_std: float | None = None
+    self._lane_weight: float | None = None
     self._map: np.ndarray | None = None   # the map road as last lined up with the model
     self._map_on = 0.0                    # 0..1: how far the map road is in
 
@@ -595,7 +618,8 @@ class SceneSmoother:
     probs[:min(n, len(model.lane_line_probs))] = np.asarray(model.lane_line_probs, dtype=np.float32)[:n]
     lines = [line_y(ln, xs) if ln.shape[0] >= 2 else None for ln in model.lane_lines]
     filtered_probs = probs if self._probs is None or self._probs.shape != probs.shape else self._probs
-    bounds = road_bounds(model, xs)  # widened by this frame's lines, then filtered with the edges
+    lane_weight = lane_support(model, probs)
+    bounds = road_bounds(model, xs, lane_weight)
     center = lane_center(lines, filtered_probs, model.path, xs, bounds)
     center_ref = float(center[REF_IDX])
 
@@ -631,6 +655,10 @@ class SceneSmoother:
     model_center = self._center
     std = self._smooth_std(model.edge_std, dt)
     max_x = road_reach(std, model.max_x)
+    # At a split, the far lane width can cross the cutoff repeatedly. Ease the reach between frames.
+    prev = self._lane_weight
+    self._lane_weight = lane_weight if prev is None else prev + dt / (PROB_TAU + dt) * (lane_weight - prev)
+    max_x += self._lane_weight * (model.max_x - max_x)
     if not map_enabled:
       self._map, self._map_on = None, 0.0
     drawn_center, edges = model_center, self._edges

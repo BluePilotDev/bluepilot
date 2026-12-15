@@ -270,6 +270,45 @@ class TestSceneSmoother(unittest.TestCase):
     model.road_edges = []
     self.assertIsNone(edge_bounds(SceneSmoother().smooth(model, 0.05), XS))
 
+  def test_clear_lane_survives_one_uncertain_road_edge(self):
+    model = three_lane_model()
+    model.lane_line_probs[:] = [0.0, 0.985, 0.971, 0.0]
+    model.edge_std = 50.83
+    model.edge_stds = (50.83, 0.8)
+    drawn = SceneSmoother().smooth(model, 0.05, map_enabled=False)
+    self.assertEqual(drawn.max_x, 150.0)
+    left, right = drawn.road_edges
+    np.testing.assert_allclose(left[:, 1], -2.1)
+    np.testing.assert_allclose(right[:, 1], 6.0)
+
+    model.edge_stds = (50.83, 2.51)
+    self.assertEqual(SceneSmoother().smooth(model, 0.05).max_x, 150.0)
+    model.lane_line_probs[2] = 0.2
+    self.assertEqual(SceneSmoother().smooth(model, 0.05).max_x, UNSURE_REACH)
+
+  def test_lane_support_is_limited_to_the_visible_road(self):
+    model = three_lane_model()
+    model.edge_std = 4.0
+    model.edge_stds = (4.0, 0.8)
+    model.lane_lines[2][-1, 1] = 5.0  # a split beyond the visible road
+    self.assertEqual(SceneSmoother().smooth(model, 0.05).max_x, 150.0)
+    model.lane_lines[2] = straight(1.8, length=20.0)
+    self.assertEqual(SceneSmoother().smooth(model, 0.05).max_x, UNSURE_REACH)
+    model.lane_lines[2] = straight(-2.0)
+    self.assertEqual(SceneSmoother().smooth(model, 0.05).max_x, UNSURE_REACH)
+
+  def test_a_lane_split_eases_the_road_back_instead_of_flashing(self):
+    model = three_lane_model()
+    model.edge_std = 4.0
+    model.edge_stds = (4.0, 1.0)
+    smoother = SceneSmoother()
+    self.assertEqual(smoother.smooth(model, 0.05).max_x, 150.0)
+    model.lane_lines[2] = straight(3.3)
+    self.assertGreater(smoother.smooth(model, 0.05).max_x, 125.0)
+    for _ in range(100):
+      drawn = smoother.smooth(model, 0.05)
+    self.assertAlmostEqual(drawn.max_x, UNSURE_REACH, delta=1.0)
+
   def test_unreliable_model_edges_shorten_the_road_with_maps_off(self):
     model = three_lane_model()
     model.edge_std = 4.0
