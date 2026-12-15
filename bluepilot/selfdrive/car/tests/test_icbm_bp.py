@@ -2,6 +2,8 @@
 from types import SimpleNamespace as NS
 import unittest
 
+from opendbc.car import structs
+
 from openpilot.bluepilot.selfdrive.car.icbm_bp import (
   BP_ICBM_STEP_FRAMES,
   FordIcbmBP,
@@ -26,8 +28,8 @@ class TestFordIcbmBP(OpenpilotTestCase):
     self.assertIsNone(make_ford_icbm(cp_toyota))
 
   def test_ford_icbm_half_unit_hysteresis_and_zero_integer_bias(self):
-    cp = NS(brand="ford")
-    cp_sp = NS(pcmCruiseSpeed=False)
+    cp = structs.CarParams(brand="ford")
+    cp_sp = structs.CarParamsSP(pcmCruiseSpeed=False)
     icbm = IntelligentCruiseButtonManagement(cp, cp_sp)
     icbm.is_metric = False
     cs = NS(cruiseState=NS(speedCluster=60 * CV.MPH_TO_MS))
