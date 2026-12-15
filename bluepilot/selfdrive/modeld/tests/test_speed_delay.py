@@ -1,11 +1,7 @@
-"""Behavioral tests for BPSpeedDelay curves, Ford hybrid fallback, and LatDelayBP caching."""
+"""Behavioral tests for BPSpeedDelay curves, Ford hybrid fallback, and gating."""
 import unittest
 from types import SimpleNamespace
-from unittest import mock
 
-from opendbc.car.structs import car
-from openpilot.bluepilot.selfdrive.controls import lat_delay_bp
-from openpilot.bluepilot.selfdrive.controls.lat_delay_bp import LatDelayBP
 from openpilot.bluepilot.selfdrive.modeld.speed_delay import (
   FORD_HYBRID_HIGHWAY_SEED,
   MAX_SPEED_DELAY,
@@ -15,45 +11,8 @@ from openpilot.bluepilot.selfdrive.modeld.speed_delay import (
   speed_delay_table,
   supports_speed_delay,
 )
-from openpilot.cereal import custom, log
+from openpilot.cereal import log
 from openpilot.common.constants import CV
-from openpilot.sunnypilot import PARAMS_UPDATE_PERIOD
-from openpilot.sunnypilot.selfdrive.controls import controlsd_ext
-from openpilot.sunnypilot.selfdrive.controls.controlsd_ext import ControlsExt
-
-
-class _CountingParams:
-  def __init__(self, values: dict):
-    self.values = dict(values)
-    self.reads = 0
-
-  def get_bool(self, key: str) -> bool:
-    self.reads += 1
-    return bool(self.values.get(key, False))
-
-  def get(self, key: str, return_default: bool = False):
-    self.reads += 1
-    if key in self.values:
-      return self.values[key]
-    return (True if key == "LagdToggle" else 0.2) if return_default else None
-
-
-def _make_controls_ext(fingerprint="FORD_F_150_MK14", brand="ford", *, bp_speed_delay=False,
-                       lagd_toggle: bool | None = True, lagd_value_cache=0.28):
-  ext = ControlsExt.__new__(ControlsExt)
-  ext.CP = car.CarParams.new_message(carFingerprint=fingerprint, brand=brand, steerControlType="angle")
-  ext.CP_SP = custom.CarParamsSP.new_message()
-  init_vals: dict = {"BPSpeedDelay": bp_speed_delay, "LagdValueCache": lagd_value_cache}
-  if lagd_toggle is not None:
-    init_vals["LagdToggle"] = lagd_toggle
-  params = _CountingParams(init_vals)
-  ext.params = params
-  ext._param_update_time = 100.0
-  ext.blinker_pause_lateral = SimpleNamespace(get_params=mock.Mock())
-  ext.lat_delay = lagd_value_cache
-  ext._bp_lat_delay = LatDelayBP(ext.CP, params, lagd_value_cache)  # type: ignore[arg-type]
-  params.reads = 0
-  return ext, params
 
 
 class TestSpeedDelay(unittest.TestCase):
@@ -90,39 +49,11 @@ class TestSpeedDelay(unittest.TestCase):
     self.assertAlmostEqual(hybrid_ford_lat_delay(80 * CV.KPH_TO_MS, SimpleNamespace(status="estimated", lateralDelay=0.10)),
                            MIN_SPEED_DELAY)
 
-  def test_lat_delay_bp_precedence_timer_refresh_and_non_bp_passthrough(self):
-    sm = {"lateralDelay": log.LateralDelay.new_message(status="estimated", lateralDelay=0.33)}
-
-    # 1. BPSpeedDelay overrides both LagdToggle=True and False with zero per-frame disk reads
-    ext, params = _make_controls_ext("FORD_F_150_MK14", "ford", bp_speed_delay=True, lagd_toggle=False, lagd_value_cache=0.19)
-    with mock.patch.object(lat_delay_bp, "is_bluepilot", return_value=True):
-      self.assertAlmostEqual(ext._bp_lat_delay.lat_delay(sm, 20 * CV.KPH_TO_MS), 0.38)
-      self.assertAlmostEqual(ext._bp_lat_delay.lat_delay(sm, 100 * CV.KPH_TO_MS), 0.22)
-    self.assertEqual(params.reads, 0)
-
-    # 2. LagdToggle=True/unset follows live lateralDelay with zero disk reads
-    ext_live, params_live = _make_controls_ext(bp_speed_delay=False, lagd_toggle=None, lagd_value_cache=0.19)
-    with mock.patch.object(lat_delay_bp, "is_bluepilot", return_value=True):
-      self.assertAlmostEqual(ext_live._bp_lat_delay.lat_delay(sm, 15.0), 0.33)
-    self.assertEqual(params_live.reads, 0)
-
-    # 3. LagdToggle=False serves cached LagdValueCache and refreshes only on PARAMS_UPDATE_PERIOD
-    ext_c, params_c = _make_controls_ext(bp_speed_delay=False, lagd_toggle=False, lagd_value_cache=0.28)
-    with mock.patch.object(lat_delay_bp, "is_bluepilot", return_value=True):
-      params_c.values["LagdValueCache"] = 0.31
-      with mock.patch.object(controlsd_ext.time, "monotonic", return_value=100.0 + PARAMS_UPDATE_PERIOD - 0.1):
-        ext_c.get_params_sp(sm)
-      self.assertEqual(params_c.reads, 0)
-      self.assertAlmostEqual(ext_c._bp_lat_delay.lat_delay(sm, 15.0), 0.28)
-
-      with mock.patch.object(controlsd_ext.time, "monotonic", return_value=100.0 + PARAMS_UPDATE_PERIOD + 0.1):
-        ext_c.get_params_sp(sm)
-      self.assertGreater(params_c.reads, 0)
-      self.assertAlmostEqual(ext_c._bp_lat_delay.lat_delay(sm, 15.0), 0.31)
-
-    # 4. Non-BluePilot passes through raw live lateralDelay
-    with mock.patch.object(lat_delay_bp, "is_bluepilot", return_value=False):
-      self.assertAlmostEqual(ext._bp_lat_delay.lat_delay(sm, 20 * CV.KPH_TO_MS), 0.33)
+  def test_off_and_other_brands_leave_control_delay_live(self):
+    for brand, enabled in (("ford", False), ("toyota", True)):
+      for delay in (0.33, 0.28):
+        msg = log.LateralDelay.new_message(status="estimated", lateralDelay=delay)
+        self.assertIsNone(resolve_speed_delay("FORD_EXPLORER_MK6", brand, enabled, 15.0, msg))
 
 
 if __name__ == "__main__":

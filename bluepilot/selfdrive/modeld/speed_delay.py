@@ -76,11 +76,9 @@ def resolve_speed_delay(
   lateral_delay_msg: Any = None,
 ) -> float | None:
   """Return active speed-dependent steering delay in seconds (before LAT_SMOOTH_SECONDS), or None."""
-  if not enabled:
+  if not enabled or brand != "ford":
     return None
   table = SPEED_DELAY.get(fingerprint)
   if table is not None:
     return lat_delay_for_speed(table, v_ego)
-  if brand == "ford":
-    return hybrid_ford_lat_delay(v_ego, lateral_delay_msg)
-  return None
+  return hybrid_ford_lat_delay(v_ego, lateral_delay_msg)

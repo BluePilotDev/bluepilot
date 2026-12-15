@@ -820,7 +820,7 @@ def main() -> None:
           put("CarParamsPersistent", prev_cp_bytes)
         ui_state.CP = prev_cp
         ui_state.update_params()
-    attempt("settings/speed delay toggle", speed_delay_toggle)
+    attempt("models/speed delay toggle", speed_delay_toggle)
 
   # flush: a line longer than the pipe buffer is written straight through while its newline stays buffered,
   # and raylib's close_window log (flushed C stdout) would land on the same line

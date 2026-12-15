@@ -7,6 +7,7 @@ from opendbc.car.structs import car
 import openpilot.cereal.messaging as messaging
 from openpilot.common.constants import CV
 from openpilot.common.params import Params
+from openpilot.bluepilot.selfdrive.modeld.speed_delay import resolve_speed_delay
 from openpilot.common.realtime import config_realtime_process, DT_CTRL, Priority, Ratekeeper
 from openpilot.common.swaglog import cloudlog
 
@@ -24,8 +25,7 @@ from openpilot.selfdrive.modeld.modeld import LAT_SMOOTH_SECONDS
 from openpilot.selfdrive.locationd.helpers import PoseCalibrator, Pose
 
 from openpilot.sunnypilot.selfdrive.controls.controlsd_ext import ControlsExt
-# BluePilot: cluster gap bars for the five personalities (#572) and steering-delay hook
-from openpilot.common.bluepilot import is_bluepilot
+# BluePilot: cluster gap bars for the five personalities (#572)
 from openpilot.bluepilot.selfdrive.controls.personality_bp import lead_distance_bars
 # End BluePilot
 
@@ -45,6 +45,10 @@ class Controls(ControlsExt):
 
     # Initialize sunnypilot controlsd extension and base model state
     ControlsExt.__init__(self, self.CP, self.params)
+    # BluePilot: read once at startup, as in both model loops.
+    from openpilot.common.bluepilot import is_bluepilot
+    self.bp_speed_delay = is_bluepilot() and self.CP.brand == "ford" and self.params.get_bool("BPSpeedDelay")
+    # End BluePilot
 
     self.CI = interfaces[self.CP.carFingerprint](self.CP, self.CP_SP)
 
@@ -153,9 +157,11 @@ class Controls(ControlsExt):
                                                                self.lateral_accel_limit(self.sm))
     # End BluePilot
     lat_delay = self.sm["lateralDelay"].lateralDelay + LAT_SMOOTH_SECONDS
-    # BluePilot: feed active BPSpeedDelay or live/cached Lagd delay into LaC without 100 Hz disk reads
-    if is_bluepilot() and self._bp_lat_delay is not None:
-      lat_delay = self._bp_lat_delay.lat_delay(self.sm, CS.vEgo) + LAT_SMOOTH_SECONDS
+    # BluePilot: keep the live control delay unless the Ford curve is enabled.
+    if self.bp_speed_delay:
+      speed_delay = resolve_speed_delay(self.CP.carFingerprint, self.CP.brand, True, CS.vEgo, self.sm["lateralDelay"])
+      if speed_delay is not None:
+        lat_delay = speed_delay + LAT_SMOOTH_SECONDS
     # End BluePilot
 
     actuators.curvature = self.desired_curvature
