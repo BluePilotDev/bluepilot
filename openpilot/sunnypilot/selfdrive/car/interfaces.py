@@ -115,6 +115,7 @@ def initialize_params(params) -> list[dict[str, Any]]:
     "FordLateralSupport",
     "send_hands_free_cluster_msg",  # BluePilot: with BPLaneChangeCluster, apply_lane_change_safety_param sets the lane-change display bit
     "BPLaneChangeCluster",
+    "BPLongRegenBlend",  # BluePilot: apply_regen_safety_param asks the panda for the deeper regen floor on a BEV with a pack limit
   ])
 
   # hyundai
