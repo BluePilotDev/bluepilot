@@ -956,7 +956,7 @@ def draw_mici_excessive_actuation(layout, params, draw, attempt) -> None:
     check(alert_item.alert_data.visible and alert_item._click_callback is not None, "alert missing or has no tap action")
     alert_item._click_callback()
     dialog = gui_app._nav_stack[-1]
-    check(isinstance(dialog, BigConfirmationDialog), f"tap pushed {type(dialog).__name__}, not BigConfirmationDialog")
+    assert isinstance(dialog, BigConfirmationDialog), f"unexpected dialog after tap: {type(dialog).__name__}"
     draw(dialog, 5)
     check(params.get(key) is not None, "alert cleared before the slide")
     poll()  # stale background poll queued before confirm must be cleared by _acknowledge
