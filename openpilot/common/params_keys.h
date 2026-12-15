@@ -349,6 +349,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"ShowBlindspotOverlay", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"send_hands_free_cluster_msg", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"BPLaneChangeCluster", {PERSISTENT | BACKUP, BOOL, "1"}},
+    {"BPLowSpeedCurvature", {PERSISTENT | BACKUP, BOOL, "0"}},  // low-speed plan curvature blend and mid-turn stop hold (off by default)
     // the lateral settings' names before the curvature / angle split (params_migration.py seeds the new ones from them)
     {"enable_human_turn_detection", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"lane_change_factor_high", {PERSISTENT | BACKUP, FLOAT, "0.85"}},

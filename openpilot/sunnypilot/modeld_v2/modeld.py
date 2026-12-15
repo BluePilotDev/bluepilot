@@ -56,8 +56,10 @@ from openpilot.sunnypilot.modeld_v2.model_adapters import get_model_adapter
 from openpilot.sunnypilot.models.helpers import get_active_bundle
 from openpilot.sunnypilot.selfdrive.controls.lib.relc import RoadEdgeLaneChangeController
 # BluePilot: JetLink, the big driving model on a computer on the USB-C port
+from openpilot.common.bluepilot import is_bluepilot
 from openpilot.bluepilot import jetlink_adapter
 from openpilot.bluepilot.jetlink_adapter import telemetry as jetlink_telemetry
+from openpilot.bluepilot.selfdrive.modeld.low_speed_curvature import LOW_SPEED_CURVATURE_PARAM, LowSpeedHoldState
 # End BluePilot
 
 PROCESS_NAME = "openpilot.selfdrive.modeld.modeld_tinygrad"
@@ -241,7 +243,8 @@ class ModelState(ModelStateBase):
 
   def get_action_from_model(self, model_output: dict[str, np.ndarray], prev_action: log.ModelDataV2.Action,
                             lat_action_t: float, long_action_t: float, v_ego: float,
-                            blendful: Callable[[float], float] | None = None) -> log.ModelDataV2.Action:
+                            blendful: Callable[[float], float] | None = None,
+                            low_speed_hold: LowSpeedHoldState | None = None) -> log.ModelDataV2.Action:  # BluePilot
     if 'action' not in model_output:
       plan = model_output['plan'][0]
       desired_accel = get_accel_from_plan(plan[:, Plan.VELOCITY][:, 0], plan[:, Plan.ACCELERATION][:, 0], self.constants.T_IDXS,
@@ -253,13 +256,20 @@ class ModelState(ModelStateBase):
     else:
       desired_accel = model_output['action'][0, 1]
       desired_curvature = model_output['action'][0, 0] / (max(2.5, v_ego))**2
+    # BluePilot: hold through a stop and blend in the plan at low speed.
+    if low_speed_hold is not None:
+      desired_curvature = low_speed_hold.update(model_output, prev_action.desiredCurvature, desired_curvature, v_ego,
+                                                lat_action_t, self.constants.T_IDXS, self.MIN_LAT_CONTROL_SPEED)
+    # End BluePilot
     if blendful is not None:
       desired_curvature += blendful(desired_curvature)
 
     stop = v_ego < 0.3 and desired_accel < 0.1
     desired_accel = smooth_value(desired_accel, prev_action.desiredAcceleration, self.LONG_SMOOTH_SECONDS)
 
-    if self.generation is not None and self.generation >= 10: # smooth curvature for post FOF models
+    if low_speed_hold is not None and low_speed_hold.holding:  # BluePilot
+      desired_curvature = prev_action.desiredCurvature
+    elif self.generation is not None and self.generation >= 10: # smooth curvature for post FOF models
       if v_ego > self.MIN_LAT_CONTROL_SPEED:
         desired_curvature = smooth_value(desired_curvature, prev_action.desiredCurvature, self.LAT_SMOOTH_SECONDS)
       else:
@@ -393,6 +403,9 @@ def main(demo=False):
 
   # TODO Move smooth seconds to action function
   long_delay = CP.longitudinalActuatorDelay + model.LONG_SMOOTH_SECONDS
+  # BluePilot: one history follows the car across model switches.
+  bp_low_speed_hold = LowSpeedHoldState() if is_bluepilot() and params.get_bool(LOW_SPEED_CURVATURE_PARAM) else None
+  # End BluePilot
   prev_action = log.ModelDataV2.Action()
 
   DH = DesireHelper()
@@ -535,9 +548,15 @@ def main(demo=False):
 
       if not sm['carControl'].latActive:
         prev_action.desiredCurvature = sm['controlsState'].curvature
+      # BluePilot: leave disengaged predictions out of the next turn's history.
+      hold = bp_low_speed_hold
+      if hold is not None:
+        hold = hold.prepare(sm['carControl'].latActive, prev_action, sm['controlsState'].curvature, v_ego)
+      # End BluePilot
       blendful_active = desire == log.Desire.none and DH.lane_change_state == log.LaneChangeState.off
       action = model.get_action_from_model(model_output, prev_action, lat_action_t, long_action_t, v_ego,
-                                           partial(blendful.update, model_output, v_ego, blendful_active, enabled=blendful_enabled))
+                                           partial(blendful.update, model_output, v_ego, blendful_active, enabled=blendful_enabled),
+                                           low_speed_hold=hold)  # BluePilot
       prev_action = action
       fill_model_msg(drivingdata_send, modelv2_send, model_output, action,
                      publish_state, meta_main.frame_id, meta_extra.frame_id, frame_id,
