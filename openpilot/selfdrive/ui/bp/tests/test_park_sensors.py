@@ -9,7 +9,7 @@ from opendbc.car.structs import car
 from openpilot.cereal import messaging
 from openpilot.common.params import Params
 from openpilot.common.prefix import OpenpilotPrefix
-from openpilot.selfdrive.ui.bp.onroad.park_sensors_bp import (CROSS_TRAFFIC_FLASH_S, HOLD_S, ParkSensorsOverlay, ParkZones,
+from openpilot.selfdrive.ui.bp.onroad.park_sensors_bp import (CROSS_TRAFFIC_FLASH_S, FADE_IN_S, HOLD_S, ParkSensorsOverlay, ParkZones,
                                                                band, draw_cross_traffic, is_reverse_gear_alert, layout,
                                                                reverse_layout, zone_arcs, zones_from_park_aid)
 from openpilot.selfdrive.ui.onroad.alert_renderer import ALERT_CRITICAL_REBOOT, Alert
@@ -201,14 +201,18 @@ class TestOverlay(unittest.TestCase):
     # shows in Reverse even without park aid, fades with self._alpha, and respects flash duty cycle
     sm = FakeSM(available=False, gear=reverse, left_alert=True)
     overlay.update(sm, 0, now=1.0)
-    overlay.update(sm, 0, now=1.05)  # mid fade-in: 0 < alpha < 1
+    # The first update uses the capped 100 ms step. Another 50 ms completes the fade.
     self.assertTrue(0.0 < overlay._alpha < 1.0)
+    self.assertAlmostEqual(overlay._alpha, 0.1 / FADE_IN_S)
     with mock.patch("openpilot.selfdrive.ui.bp.onroad.park_sensors_bp.draw_park_sensors"), \
          mock.patch("openpilot.selfdrive.ui.bp.onroad.park_sensors_bp.draw_cross_traffic") as draw_cta:
       overlay.render(rect)
       draw_cta.assert_called_once()
       self.assertEqual(draw_cta.call_args.args[1], -1)
       self.assertAlmostEqual(draw_cta.call_args.args[2], overlay._alpha)
+
+    overlay.update(sm, 0, now=1.05)
+    self.assertAlmostEqual(overlay._alpha, 1.0)
 
     # second half of flash period suppresses draw_cross_traffic
     overlay.update(sm, 0, now=1.0 + CROSS_TRAFFIC_FLASH_S * 0.75)
