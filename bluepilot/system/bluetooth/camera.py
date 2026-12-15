@@ -183,6 +183,9 @@ async def stream_road(offer, payload, profile, address, authorized, answer, topi
   peer.on_data_channel(on_data_channel)
   started = time.monotonic()
   sent = 0
+  # BP view is on the phone while its frames go out: the comma's own screen dims (bpview_streaming.py)
+  from bluepilot.system.bluetooth.bpview_streaming import StreamingBeat
+  showing = StreamingBeat()
   ending = "not negotiated"
   try:
     description = Description(offer, Description.Type.Offer)
@@ -243,6 +246,8 @@ async def stream_road(offer, payload, profile, address, authorized, answer, topi
           pts = (timestamp - first_timestamp) * clock // 1_000_000_000
           track.send_frame(data, FrameInfo((rtp.start_timestamp + pts) & 0xFFFFFFFF))
           sent += 1
+          if overlay:
+            showing.beat()
           ending = "no new frame for 3s"
           deadline = time.monotonic() + 3
           continue
@@ -252,6 +257,7 @@ async def stream_road(offer, payload, profile, address, authorized, answer, topi
   finally:
     from bluepilot.system.bluetooth import link_log
 
+    showing.end()
     try:
       state = str(peer.state()).rsplit(".", 1)[-1]
       track_open = track.is_open() if "track" in locals() else False
