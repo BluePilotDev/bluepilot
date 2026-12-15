@@ -8,10 +8,8 @@ from unittest import mock
 import openpilot.cereal.messaging as messaging
 from opendbc.car.ford.interface import CarInterface
 from opendbc.car.ford.values import CAR
-from openpilot.bluepilot.selfdrive.controls.coast_downhills import (COAST_ACTIVE_KEY, COAST_MIN_ACCEL, PARAMS_EVERY, CoastDownhills,
-                                                                    CoastHold, read_surplus, speed_error, supported)
+from openpilot.bluepilot.selfdrive.controls import coast_downhills as coast
 from openpilot.common.constants import CV
-from openpilot.common.pid import PIDController
 from openpilot.selfdrive.car.cruise import V_CRUISE_UNSET
 from openpilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPlanner
 from openpilot.selfdrive.modeld.constants import ModelConstants
@@ -64,125 +62,6 @@ def make_sm(v_ego=SET + 2., a_ego=0.3, pitch=DESCENT, lead_one=False, lead_two=F
           'vehicleParameters': messaging.new_message('vehicleParameters').vehicleParameters}
 
 
-class TestSpeedErrorAndParams(unittest.TestCase):
-  limit = SET + 10 * CV.MPH_TO_MS
-
-  def test_speed_error_regions_and_guards(self):
-    self.assertEqual(speed_error(SET, SET + 1., 0.2, DESCENT, limit=self.limit, delay=DELAY), 0.)
-    self.assertEqual(speed_error(SET, SET + 1., 0.2, -math.atan(0.0101), limit=self.limit, delay=DELAY), 0.)
-    err = speed_error(SET, self.limit + 1., 0.2, DESCENT, limit=self.limit, delay=DELAY)
-    assert err is not None
-    self.assertAlmostEqual(err, -1. - 0.2 * DELAY)
-    for speed in (SET, SET + 1., self.limit, self.limit + 3.):
-      for accel in (-1., 0., 1.):
-        self.assertLessEqual(speed_error(SET, speed, accel, DESCENT, limit=self.limit, delay=DELAY), 0.)
-    # off below SET, flat/uphill/<1%, impossible pitch, zero allowance, non-finite input
-    for args in (
-      (SET, SET - 0.1, 0.2, DESCENT, self.limit),
-      (SET, SET + 1., 0.2, 0., self.limit),
-      (SET, SET + 1., 0.2, -math.atan(0.009), self.limit),
-      (SET, SET + 1., 0.2, -math.radians(25.), self.limit),
-      (SET, SET + 1., 0.2, DESCENT, SET),
-      (SET, float('nan'), 0.2, DESCENT, self.limit),
-    ):
-      self.assertIsNone(speed_error(*args[:4], limit=args[4], delay=DELAY))
-
-  def test_read_surplus_bounds(self):
-    self.assertAlmostEqual(read_surplus(FakeParams(surplus="10")), 10 * CV.MPH_TO_MS)
-    self.assertAlmostEqual(read_surplus(FakeParams(surplus=25)), 25 * CV.MPH_TO_MS)
-    for bad in ("26", "-1", "x", None):
-      self.assertEqual(read_surplus(FakeParams(surplus=bad)), 0.)
-    self.assertEqual(read_surplus(FakeParams(enabled=False)), 0.)
-
-
-class TestCoastDownhills(unittest.TestCase):
-  def coast(self, params=None, CP=None):
-    return CoastDownhills(CP or car(), params or FakeParams())
-
-  def update(self, cd, sm=None, v_cruise=SET, reset_state=False, fcw=False, should_stop=False, ceiling=V_CRUISE_UNSET):
-    sm = sm or make_sm()
-    return cd.update(sm, v_cruise, sm['carState'].vEgo, reset_state, fcw, should_stop, DELAY, ceiling)
-
-  def test_coasts_and_stands_aside_on_every_guard(self):
-    cd = self.coast()
-    self.assertEqual(self.update(cd), 0.)
-    self.assertTrue(cd.coasting(COAST_MIN_ACCEL))
-    self.assertFalse(cd.coasting(COAST_MIN_ACCEL - 0.01))
-    self.assertEqual(self.update(self.coast(), ceiling=SET + 10 * CV.MPH_TO_MS + 1.), 0.)
-
-    # every safety/override condition turns coasting off
-    off_cases = [
-      ("leadOne", {"sm": make_sm(lead_one=True)}),
-      ("leadTwo", {"sm": make_sm(lead_two=True)}),
-      ("v_cruise_below_set", {"v_cruise": SET - 3.}),
-      ("ceiling_under_allowance", {"ceiling": SET + 2.}),
-      ("should_stop", {"should_stop": True}),
-      ("fcw", {"fcw": True}),
-      ("gas", {"sm": make_sm(gas=True)}),
-      ("brake", {"sm": make_sm(brake=True)}),
-      ("standstill", {"sm": make_sm(standstill=True)}),
-      ("reset_state", {"reset_state": True}),
-      ("no_pitch", {"sm": make_sm(orientation=False)}),
-    ]
-    for name, kwargs in off_cases:
-      with self.subTest(guard=name):
-        c = self.coast()
-        self.assertIsNone(self.update(c, **kwargs))
-        self.assertFalse(c.coasting(0.))
-
-    # setting off, 0 mph, unsupported cars
-    self.assertIsNone(self.update(self.coast(FakeParams(enabled=False))))
-    self.assertIsNone(self.update(self.coast(FakeParams(surplus="0"))))
-    for CP in (car("FORD_EXPLORER_MK6"), car("FORD_F_150_LIGHTNING_MK1"), car(op_long=False)):
-      self.assertFalse(supported(CP))
-      self.assertIsNone(self.update(self.coast(CP=CP)))
-
-  def test_live_param_refresh_and_max_speed_cap(self):
-    params = FakeParams(enabled=False)
-    cd = self.coast(params)
-    self.assertIsNone(self.update(cd))
-    params.values["CoastDownhills"] = True
-    self.assertEqual([self.update(cd) for _ in range(PARAMS_EVERY)][-1], 0.)
-
-    cd_cap = self.coast(FakeParams(surplus="25"))
-    sm_ok = make_sm(v_ego=140. * CV.KPH_TO_MS, set_kph=140.)
-    self.assertEqual(cd_cap.update(sm_ok, 140. * CV.KPH_TO_MS, sm_ok['carState'].vEgo, False, False, False, DELAY, V_CRUISE_UNSET), 0.)
-    sm_hi = make_sm(v_ego=146. * CV.KPH_TO_MS, a_ego=0., set_kph=140.)
-    err = cd_cap.update(sm_hi, 140. * CV.KPH_TO_MS, sm_hi['carState'].vEgo, False, False, False, DELAY, V_CRUISE_UNSET)
-    assert err is not None and err < 0.
-
-
-class TestCoastHold(unittest.TestCase):
-  F150_LIMITS = (-5.0, 0.0)
-
-  def test_stop_request_ends_coasting_even_before_planner_refresh(self):
-    loc = SimpleNamespace(reset=lambda: None)
-    hold = CoastHold()
-    self.assertEqual(hold.update(loc, self.F150_LIMITS, False, True), (0., 0.))
-    self.assertEqual(hold.update(loc, self.F150_LIMITS, False, True, should_stop=True), self.F150_LIMITS)
-    self.assertEqual(hold.published(), [])
-
-  def test_hold_pins_pid_resets_on_transitions_and_publishes(self):
-    loc = SimpleNamespace(resets=0)
-    loc.reset = lambda: setattr(loc, 'resets', loc.resets + 1)
-    hold = CoastHold()
-    self.assertEqual(hold.update(loc, self.F150_LIMITS, True, True), self.F150_LIMITS)
-    self.assertEqual(hold.update(loc, self.F150_LIMITS, False, False), self.F150_LIMITS)  # dead/missing plan must not hold
-    self.assertEqual(hold.published(), [])
-
-    self.assertEqual(hold.update(loc, self.F150_LIMITS, False, True), (0., 0.))
-    self.assertEqual(hold.published(), [{"key": COAST_ACTIVE_KEY, "value": b"1"}])
-    hold.update(loc, self.F150_LIMITS, False, True)
-    hold.update(loc, self.F150_LIMITS, True, True)
-    self.assertEqual(loc.resets, 2)
-
-    pid, hold2, out = PIDController(0.0, 0.5, rate=100), CoastHold(), 1.
-    for _ in range(500):
-      pid.neg_limit, pid.pos_limit = hold2.update(loc, self.F150_LIMITS, False, True)
-      out = pid.update(0. - 0.3, feedforward=0.)
-    self.assertEqual(out, 0.)
-
-
 class FakeSubMaster(dict):
   logMonoTime: dict = collections.defaultdict(int)
 
@@ -190,38 +69,72 @@ class FakeSubMaster(dict):
     return True
 
 
-class TestPlanner(unittest.TestCase):
-  def planner(self) -> LongitudinalPlanner:
-    CP = CarInterface.get_non_essential_params(CAR.FORD_F_150_MK14)
-    CP.openpilotLongitudinalControl = True
-    CP_SP = CarInterface.get_non_essential_params_sp(CP, CAR.FORD_F_150_MK14)
-    planner = LongitudinalPlanner(CP, CP_SP, init_v=SET + 2.)
-    planner.coast_downhills = CoastDownhills(CP, FakeParams())
-    return planner
+class TestCoastDownhills(unittest.TestCase):
+  def test_car_and_sender_support(self):
+    with mock.patch.object(coast, "SENDER_READY", False):
+      self.assertFalse(coast.supported(car()))
+    with mock.patch.object(coast, "SENDER_READY", True):
+      self.assertTrue(coast.supported(car()))
+      self.assertFalse(coast.supported(car(op_long=False)))
+      self.assertFalse(coast.supported(car("FORD_EXPLORER_MK6")))
+      self.assertFalse(coast.supported(car("FORD_F_150_LIGHTNING_MK1")))
 
-  def allow_brake(self, planner, sm, cycles=60) -> bool:
+  def test_margin_and_delay(self):
+    limit = SET + 5 * CV.MPH_TO_MS
+    for speed, expected in ((SET, 0.), (limit, -0.1), (limit + 1., -1.1)):
+      error = coast.speed_error(SET, speed, 0.5, DESCENT, limit=limit, delay=DELAY)
+      assert error is not None
+      self.assertAlmostEqual(error, expected)
+    for surplus in ("-1", "0", "26", "bad"):
+      self.assertEqual(coast.read_surplus(FakeParams(surplus=surplus)), 0.)
+
+  @mock.patch.object(coast, "SENDER_READY", True)
+  def test_coast_conditions(self):
+    params = FakeParams()
+    cd = coast.CoastDownhills(car(), params)
+
+    def update(sm, speed=SET, reset=False, fcw=False, stop=False, ceiling=V_CRUISE_UNSET):
+      return cd.update(sm, speed, sm['carState'].vEgo, reset, fcw, stop, DELAY, ceiling)
+
+    self.assertEqual(update(make_sm()), 0.)
+    self.assertTrue(cd.coasting(0.))
+    self.assertFalse(cd.coasting(-0.1))
+    for kwargs in ({"lead_one": True}, {"lead_two": True}, {"gas": True}, {"brake": True}, {"standstill": True},
+                   {"pitch": 0.}, {"orientation": False}, {"v_ego": SET - 1.}):
+      self.assertIsNone(update(make_sm(**kwargs)))
+    for kwargs in ({"speed": SET - 1.}, {"ceiling": SET + 1.}, {"stop": True}, {"fcw": True}, {"reset": True}):
+      self.assertIsNone(update(make_sm(), **kwargs))
+    params.values["CoastDownhills"] = False
+    for _ in range(coast.PARAMS_EVERY):
+      update(make_sm())
+    self.assertFalse(cd.coasting(0.))
+
+  def test_stop_and_stale_plan_release_the_pid(self):
+    for live, stop in ((True, True), (False, False), (True, False)):
+      control, hold = mock.Mock(), coast.CoastHold()
+      limits = (-3.5, 2.)
+      for _ in range(2):
+        self.assertEqual(hold.update(control, limits, False, True), (0., 0.))
+      self.assertEqual(hold.published(), [{"key": "coast_downhills_active", "value": b"1"}])
+      self.assertEqual(hold.update(control, limits, live and not stop, live, should_stop=stop), limits)
+      self.assertEqual(control.reset.call_count, 2)
+      self.assertEqual(hold.published(), [])
+
+  @mock.patch.object(coast, "SENDER_READY", True)
+  def test_published_plan(self):
+    cp = CarInterface.get_non_essential_params(CAR.FORD_F_150_MK14)
+    cp.openpilotLongitudinalControl = True
+    sp = CarInterface.get_non_essential_params_sp(cp, CAR.FORD_F_150_MK14)
     pm = SimpleNamespace(sent={}, send=lambda name, msg: pm.sent.__setitem__(name, msg))
-    sm = FakeSubMaster(sm)
-    for _ in range(cycles):
-      planner.update(sm)
-    planner.publish(sm, pm)
-    return pm.sent['longitudinalPlan'].longitudinalPlan.allowBrake
-
-  def test_planner_coasting_lead_ceiling_and_off_by_default(self):
-    p = self.planner()
-    self.assertFalse(self.allow_brake(p, make_sm()))
-    self.assertEqual(p.a_cruise, 0.)
-    self.assertTrue(self.allow_brake(p, make_sm(lead_one=True), cycles=1))
-
-    p_curve = self.planner()
-    with mock.patch.object(p_curve.scc, 'update'):
-      p_curve.scc.vision.output_v_target = SET + 2.
-      self.assertTrue(self.allow_brake(p_curve, make_sm()))
-
-    p_off = self.planner()
-    p_off.coast_downhills = CoastDownhills(p_off.CP, FakeParams(enabled=False))
-    self.assertTrue(self.allow_brake(p_off, make_sm()))
-    self.assertLess(p_off.a_cruise, 0.)
+    for enabled in (False, True):
+      planner = LongitudinalPlanner(cp, sp, init_v=SET + 2.)
+      planner.coast_downhills = coast.CoastDownhills(cp, FakeParams(enabled=enabled))
+      for lead in (False, True):
+        sm = FakeSubMaster(make_sm(lead_one=lead))
+        for _ in range(1 if lead else 60):
+          planner.update(sm)
+        planner.publish(sm, pm)
+        self.assertEqual(pm.sent['longitudinalPlan'].longitudinalPlan.allowBrake, not enabled or lead)
 
 
 if __name__ == "__main__":

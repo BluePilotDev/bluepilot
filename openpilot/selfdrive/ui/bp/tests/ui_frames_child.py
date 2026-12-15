@@ -2042,6 +2042,7 @@ def draw_tici_settings(layout, draw, attempt, calls) -> None:
 
 def draw_coast_downhills(draw, attempt, put) -> None:
   """Coast Downhills' toggle and allowance in each state they show: off (allowance grayed), on at 0 and at 25 mph."""
+  from openpilot.bluepilot.selfdrive.controls.coast_downhills import SENDER_READY
   if FAMILY == "tici":
     from openpilot.selfdrive.ui.bp.layouts.settings.bluepilot import BluePilotLayout
   else:
@@ -2055,16 +2056,16 @@ def draw_coast_downhills(draw, attempt, put) -> None:
         items = (page._coast_downhills, page._downhill_speed_surplus)
         for item in items:
           draw(item, 3, rect=rl.Rectangle(0, 0, 2000, 200))
-        if bool(items[1].action_item.enabled) != enabled:
-          raise AssertionError(f"the allowance is {'live' if not enabled else 'grayed'} with the toggle {enabled}")
+        if items[0].action_item.enabled != SENDER_READY or items[1].action_item.enabled != (enabled and SENDER_READY):
+          raise AssertionError("coast controls do not match the sender and toggle")
       else:
         page = LongitudinalLayoutMici()
         page.show_event()
         draw(page, 3)
         for item in (page.coast_downhills, page.downhill_speed_surplus):
           draw(item, 3, rect=rl.Rectangle(0, 0, 400, 240))
-        if page._coast_downhills_on != enabled or page.coast_downhills._checked != enabled:
-          raise AssertionError(f"the toggle shows {page.coast_downhills._checked} with CoastDownhills {enabled}")
+        if page.coast_downhills.enabled != SENDER_READY or page.coast_downhills._checked != (enabled and SENDER_READY):
+          raise AssertionError("coast controls do not match the sender and toggle")
     attempt(f"settings/coast downhills {name}", run)
 
 

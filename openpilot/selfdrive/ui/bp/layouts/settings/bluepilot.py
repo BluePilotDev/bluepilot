@@ -39,6 +39,7 @@ from openpilot.selfdrive.ui.bp.lib.blendful import blendful_running
 from openpilot.selfdrive.ui.bp.lib.vehicle_support import battery_supported, blinker_hold_supported, cluster_display_supported, power_flow_supported
 from openpilot.selfdrive.ui.bp.onroad.augmented_road_view_bp import GaugeStyle
 from openpilot.selfdrive.ui.bp.onroad.rendered_world import DRIVING_SCENE_RENDERED, DRIVING_SCENES_DRAWN, migrate_scenic_scene
+from openpilot.bluepilot.selfdrive.controls.coast_downhills import SENDER_READY as COAST_AVAILABLE
 from openpilot.bluepilot.system.car_gps_bp import car_gps_supported
 from openpilot.bluepilot.system.fw_status import report as fw_status_report
 
@@ -866,24 +867,23 @@ class BluePilotLayout(Widget):
     )
 
     # Coast Downhills (StarPilot's): on a descent, cruise holds off braking up to the allowance over SET
-    self._coast_downhills_on = self._safe_get_bool(self._params, "CoastDownhills")
     self._coast_downhills = toggle_item(
       lambda: tr("Coast Downhills"),
-      lambda: tr("On a descent steeper than 1%, cruise lets the truck run up to the amount below over SET before it " +
-                 "brakes, and never adds gas. Off with a lead car, a speed limit or curve slowdown, a stop, a collision " +
-                 "warning or a pedal press. 2021-23 F-150 with openpilot longitudinal only."),
-      initial_state=self._coast_downhills_on,
+      lambda: tr("Allow coasting above the set speed on descents of 1% or more. Available on the 2021-23 F-150 with openpilot longitudinal control.")
+      if COAST_AVAILABLE else tr("Requires Ford car software that supports downhill coasting and braking without a lead."),
+      initial_state=COAST_AVAILABLE and self._safe_get_bool(self._params, "CoastDownhills"),
+      enabled=COAST_AVAILABLE,
       callback=lambda state: self._toggle_callback(state, "CoastDownhills"),
       icon=bp_list_icon("downhill_off")
     )
     self._downhill_speed_surplus = int_control_item(
       lambda: tr("Downhill Speed Over SET (mph)"),
-      lambda: tr("How far over the set speed Coast Downhills lets the truck run before cruise brakes, 0-25 mph."),
+      lambda: tr("Set the coasting margin from 0 to 25 mph. Actual speed can exceed the margin."),
       param="DownhillSpeedSurplus",
       min_value=0,
       max_value=25,
       step=1,
-      enabled=lambda: self._coast_downhills_on,  # grayed while Coast Downhills is off (kept by _update_toggles, not read per frame)
+      enabled=lambda: COAST_AVAILABLE and self._coast_downhills.action_item.get_state(),
       icon=bp_list_icon("downhill_off")
     )
 
@@ -1221,9 +1221,7 @@ class BluePilotLayout(Widget):
     # Refresh toggles from params to mirror external changes (use fresh for params we just wrote)
     for key, item in self._refresh_toggles:
       state = fresh[key] if key in fresh else self._safe_get_bool(ui_state.params, key)
-      item.action_item.set_state(state)
-      if key == "CoastDownhills":  # the allowance stepper is grayed while the toggle is off
-        self._coast_downhills_on = state
+      item.action_item.set_state(state if key != "CoastDownhills" or COAST_AVAILABLE else False)
     # While Blendful runs, both Lanefull toggles show off and are locked (enabled states below); nothing is written
     self._blendful_locked = blendful_running()
     if self._blendful_locked:
