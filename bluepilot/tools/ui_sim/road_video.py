@@ -134,7 +134,8 @@ class RoadVideo:
       self.encode_id += 2  # the gap makes the camera stream wait for the next keyframe
       return None
     header, data, keyframe = frame_parts(self._units[index.segmentId])
-    msg = self._new_message(ENCODE)
+    # valid, as the encoder sends it: the comma's camera stream drops an invalid frame, and new_message makes one
+    msg = self._new_message(ENCODE, valid=True)
     encode = getattr(msg, ENCODE)
     idx = encode.idx
     idx.frameId = index.frameId

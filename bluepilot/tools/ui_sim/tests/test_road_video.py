@@ -106,6 +106,11 @@ class TestRoadVideo(unittest.TestCase):
     self.assertEqual(second.header, b"")
     self.assertEqual(first.idx.len, len(first.data))
 
+  def test_frames_are_valid_as_the_encoder_sends_them(self):
+    # cereal's new_message makes an invalid message, and the comma's camera stream drops those: BP view got no picture
+    self.video.send(Index(0, 0x80004008), 0)
+    self.assertTrue(messaging.log_from_bytes(self.sent[0][1]).valid)
+
   def test_a_missing_frame_leaves_a_gap_the_stream_waits_out(self):
     self.video.send(Index(0, 0x80004008), 0)
     self.video.send(Index(5, 0x4010), 0)
