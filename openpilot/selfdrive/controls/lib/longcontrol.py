@@ -8,9 +8,6 @@ from openpilot.selfdrive.modeld.constants import ModelConstants
 CONTROL_N_T_IDX = ModelConstants.T_IDXS[:CONTROL_N]
 
 LongCtrlState = car.CarControl.Actuators.LongControlState
-# BluePilot: bleed rate (m/s^2/s) for a positive integral during mild negative targets; strong braking zeroes immediately
-POS_INTEGRAL_BLEED_RATE = 2.0
-# End BluePilot
 
 
 def long_control_state_trans(CP_SP, active, long_control_state,
@@ -60,6 +57,10 @@ class LongControl:
 
   def reset(self):
     self.pid.reset()
+    # BluePilot: a fresh PID run starts from measured acceleration.
+    if self._smith_long is not None:
+      self._smith_long.reset()
+    # End BluePilot
 
   def update(self, active, CS, a_target, should_stop, accel_limits):
     """Update longitudinal control. This updates the state machine and runs a PID loop"""
@@ -72,10 +73,6 @@ class LongControl:
     if self.long_control_state == LongCtrlState.off:
       self.reset()
       output_accel = 0.
-      # BluePilot: track live aEgo while off for bumpless Smith entry
-      if self._smith_long is not None:
-        self._smith_long.on_inactive(CS.aEgo)
-      # End BluePilot
 
     elif self.long_control_state == LongCtrlState.stopping:
       output_accel = self.last_output_accel
@@ -83,28 +80,17 @@ class LongControl:
         output_accel = min(output_accel, 0.0)
         # TODO: can we just go straight to stopAccel?
         output_accel -= 1.0 * DT_CTRL  # m/s^2/s while trying to stop
-      # BluePilot: hold 0.0 m/s^2 on Explorer during post-override standstill release and track live aEgo
-      if self._smith_long is not None:
-        if self._smith_long.hold_post_override(self.CP.carFingerprint, should_stop, CS.cruiseState.standstill, self.last_output_accel):
-          output_accel = 0.0
-        self._smith_long.on_inactive(CS.aEgo)
+      # BluePilot: wait for Explorer standstill release after an override.
+      if self._smith_long is not None and self._smith_long.hold_post_override(should_stop, CS.cruiseState.standstill, self.last_output_accel):
+        output_accel = 0.
       # End BluePilot
       self.reset()
 
     else:  # LongCtrlState.pid
       error = a_target - CS.aEgo
-      # BluePilot: use Smith disturbance-only error (a_pred - CS.aEgo) while keeping feedforward undelayed,
-      # and drop/bleed a wound-up positive integral while the plan asks to slow down
+      # BluePilot: compensate for response lag and unwind the integral during braking.
       if self._smith_long is not None:
-        error = self._smith_long.pid_error(a_target, CS.aEgo, accel_limits, DT_CTRL)
-        if a_target < 0.0:
-          if self.pid.i > 0.0:
-            if a_target <= -0.20 or error < 0.0:
-              self.pid.i = 0.0
-            else:
-              self.pid.i = max(0.0, self.pid.i - POS_INTEGRAL_BLEED_RATE * DT_CTRL)
-          if a_target <= -0.10:
-            self.pid.pos_limit = 0.0
+        error = self._smith_long.pid_error(self.pid, a_target, CS.aEgo)
       # End BluePilot
       output_accel = self.pid.update(error, speed=CS.vEgo,
                                      feedforward=a_target)
