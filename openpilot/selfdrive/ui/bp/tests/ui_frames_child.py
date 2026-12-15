@@ -727,6 +727,7 @@ def main() -> None:
       draw_big_model_shortcut(layout, draw, attempt)
       draw_steering_database(layout, draw, attempt)
     else:
+      draw_mici_excessive_actuation(layout, params, draw, attempt)
       draw_mici_settings(layout, draw, attempt)
     draw_jetson_stats(layout, draw, attempt)
 
@@ -915,6 +916,58 @@ def draw_driving_models(layout, draw, attempt, calls, wrap, feed) -> None:
       finally:
         gui_app.pop_widgets_to(layout, instant=True)
     attempt("home/driving models page tap opens the Models panel", tap_opens_models)
+
+
+def draw_mici_excessive_actuation(layout, params, draw, attempt) -> None:
+  """The comma four's Excessive Actuation alert: tap hint, slide-to-acknowledge dialog, and clearing the param."""
+  from openpilot.selfdrive.selfdrived.alertmanager import set_offroad_alert
+  from openpilot.selfdrive.ui.mici.widgets.dialog import BigConfirmationDialog
+  from openpilot.system.ui.lib.application import gui_app
+  key, alerts = "Offroad_ExcessiveActuation", layout._alerts_layout
+  alert_item = next(i for i in alerts.alert_items if i.alert_data.key == key)
+
+  def check(ok, msg):
+    if not ok:
+      raise AssertionError(msg)
+
+  def poll():
+    alerts._pending_params = {"UpdaterNewDescription": params.get("UpdaterNewDescription")} | {a.key: params.get(a.key) for a in alerts.sorted_alerts}
+
+  def refresh(frames=2):  # what the 5 s param thread + nav-stack tick hand the next frame
+    poll()
+    alerts._refresh_state()
+    draw(alerts, frames)
+
+  def run_case(fn):
+    try:
+      set_offroad_alert(key, True, extra_text="lateral")
+      fn()
+    finally:
+      params.remove(key)
+      gui_app.pop_widgets_to(layout, instant=True)
+
+  def shown():
+    check(alerts._refresh_state in gui_app._nav_stack_ticks, "alerts._refresh_state not registered as a nav-stack tick")
+    refresh(5)
+    check(alert_item.alert_data.visible and alert_item.alert_data.text.endswith("Tap to acknowledge."), f"missing tap hint: {alert_item.alert_data.text!r}")
+
+  def slide_acknowledges():
+    refresh()
+    check(alert_item.alert_data.visible and alert_item._click_callback is not None, "alert missing or has no tap action")
+    alert_item._click_callback()
+    dialog = gui_app._nav_stack[-1]
+    assert isinstance(dialog, BigConfirmationDialog), f"unexpected dialog after tap: {type(dialog).__name__}"
+    draw(dialog, 5)
+    check(params.get(key) is not None, "alert cleared before the slide")
+    poll()  # stale background poll queued before confirm must be cleared by _acknowledge
+    dialog._confirm_callback()
+    alerts._refresh_state()
+    check(params.get(key) is None and not alert_item.alert_data.visible, "slide did not clear and hide alert")
+    refresh()
+    check(not alert_item.alert_data.visible, "alert came back at the next refresh")
+
+  attempt("alerts/excessive actuation shown", lambda: run_case(shown))
+  attempt("alerts/excessive actuation slide acknowledges", lambda: run_case(slide_acknowledges))
 
 
 SOFTWARE_STATES = {
