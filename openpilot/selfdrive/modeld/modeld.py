@@ -35,6 +35,7 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.common.params import Params
 from openpilot.common.hardware.usb import cable_connected, usb_host_connected
 from openpilot.common.filter_simple import FirstOrderFilter
+from openpilot.bluepilot.selfdrive.modeld.speed_delay import resolve_speed_delay
 from openpilot.common.realtime import config_realtime_process, DT_MDL
 from openpilot.common.transformations.camera import DEVICE_CAMERAS
 from openpilot.system.camerad.cameras.nv12_info import get_nv12_info
@@ -50,7 +51,6 @@ from openpilot.sunnypilot.modeld_v2.modeld_base import ModelStateBase
 from openpilot.sunnypilot.selfdrive.controls.lib.relc import RoadEdgeLaneChangeController
 # BluePilot: use the selected lateral delay for the model action time
 from openpilot.common.bluepilot import is_bluepilot
-from openpilot.bluepilot.selfdrive.modeld.speed_delay import resolve_speed_delay
 # End BluePilot
 # BluePilot: JetLink, the big driving model on a computer on the USB-C port
 from openpilot.bluepilot import jetlink_adapter
@@ -372,11 +372,11 @@ def main(demo=False):
   # TODO this needs more thought, use .2s extra for now to estimate other delays
   # TODO Move smooth seconds to action function
   long_delay = CP.longitudinalActuatorDelay + LONG_SMOOTH_SECONDS
+  prev_action = log.ModelDataV2.Action()
+
   # BluePilot: stock speed-dependent steering delay on Ford vehicles (BPSpeedDelay, off by default)
   bp_speed_delay = is_bluepilot() and params.get_bool("BPSpeedDelay")
   # End BluePilot
-  prev_action = log.ModelDataV2.Action()
-
   DH = DesireHelper()
   RELC = RoadEdgeLaneChangeController()
 

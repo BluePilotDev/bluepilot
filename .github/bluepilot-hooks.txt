@@ -26,14 +26,14 @@ openpilot/common/hardware/comma/hardware.py                                     
 openpilot/common/params_keys.h                                                         # BluePilot params
 openpilot/selfdrive/car/card.py                                                        # publishes controllerStateBP / carStateBP; crash reporting
 openpilot/selfdrive/car/cruise.py                                                      # ICBM target follows the Ford cluster set speed (#232)
-openpilot/selfdrive/controls/controlsd.py                                              # the Ford lateral accel cap on the plan; LatDelayBP hook into LatControl; gap bars for five personalities (#572)
+openpilot/selfdrive/controls/controlsd.py                                              # the Ford lateral accel cap on the plan; gap bars for five personalities (#572)
 openpilot/selfdrive/controls/lib/accel_boost.py                                        # YOLO and Texas take aggressive's accel boost (#572)
 openpilot/selfdrive/controls/lib/desire_helper.py                                      # blinker lane change pause, blinker hold, one-tap lane changes
 openpilot/selfdrive/controls/lib/drive_helpers.py                                      # clip_curvature takes the steering's lateral accel limit
 openpilot/selfdrive/controls/lib/longitudinal_mpc_lib/long_mpc.py                      # YOLO and Texas following times and jerk factor (#572)
 openpilot/selfdrive/controls/plannerd.py                                               # subscribes to controllerStateBP for the curve speed's lateral accel limit
 openpilot/selfdrive/controls/tests/test_following_distance.py                          # also runs YOLO and Texas (#572)
-openpilot/selfdrive/modeld/modeld.py                                                   # JetLink: the big model on a USB host; stock speed-dependent lateral delay (BPSpeedDelay)
+openpilot/selfdrive/modeld/modeld.py                                                   # JetLink: the big model on a USB host
 openpilot/selfdrive/selfdrived/alerts_offroad.json                                     # JetLink's offroad alert; the Ford lateral support notice
 openpilot/selfdrive/selfdrived/events.py                                               # personality alert shows YOLO in capitals (#572)
 openpilot/selfdrive/selfdrived/selfdrived.py                                           # commIssue debounce; the Ford steering module's limit raises steerSaturated; distance button cycles five personalities (#572)
@@ -55,11 +55,11 @@ openpilot/selfdrive/ui/ui.py                                                    
 openpilot/selfdrive/ui/widgets/pairing_dialog.py                                       # pairing on the selected connect backend
 openpilot/sunnypilot/mads/state.py                                                     # MADS pauses, not refuses, in JetLink's second after a model swap
 openpilot/sunnypilot/mapd/mapd_installer.py                                            # crash reporting
-openpilot/sunnypilot/modeld_v2/modeld.py                                               # crash reporting; JetLink: the big model on a USB host; stock speed-dependent lateral delay (BPSpeedDelay)
+openpilot/sunnypilot/modeld_v2/modeld.py                                               # crash reporting; JetLink: the big model on a USB host
 openpilot/sunnypilot/models/manager.py                                                 # JetLink's big-model list
 openpilot/sunnypilot/selfdrive/car/intelligent_cruise_button_management/controller.py  # ICBM target cap at the cluster set speed
 openpilot/sunnypilot/selfdrive/car/interfaces.py                                       # Ford params read at car init: who steers, Database Tuning, the module's last answer, the cluster lane-change display
-openpilot/sunnypilot/selfdrive/controls/controlsd_ext.py                               # publishes the BPx settings to the car code; wires LatDelayBP cache on get_params_sp()'s timer
+openpilot/sunnypilot/selfdrive/controls/controlsd_ext.py                               # publishes the BPx settings to the car code
 openpilot/sunnypilot/selfdrive/controls/lib/blinker_pause_lateral.py                   # enable param can be chosen
 openpilot/sunnypilot/selfdrive/controls/lib/smart_cruise_control/tests/test_vision_controller.py  # tests for the steering limit on the curve speed
 openpilot/sunnypilot/selfdrive/controls/lib/smart_cruise_control/vision_controller.py  # SCC-V curve speed held to the steering's lateral accel limit
@@ -71,6 +71,7 @@ openpilot/sunnypilot/sunnylink/docs/README.md                                   
 openpilot/sunnypilot/sunnylink/settings_ui.json                                        # compiled from the settings_ui_src changes below
 openpilot/sunnypilot/sunnylink/settings_ui_src/_macros.yaml                            # comma-four-only and Edge MK2 rules
 openpilot/sunnypilot/sunnylink/settings_ui_src/pages/cruise.yaml                       # YOLO and Texas driving personalities (#572)
+# BPSpeedDelay also uses the existing modeld, modeld_v2, controlsd and controlsd_ext hooks.
 openpilot/sunnypilot/sunnylink/settings_ui_src/pages/models.yaml                       # Steer Delay by Speed (BPSpeedDelay) toggle on Ford vehicles
 openpilot/sunnypilot/sunnylink/settings_ui_src/pages/vehicle.yaml                      # BluePilot's Ford settings
 openpilot/sunnypilot/sunnylink/tests/test_ford_settings.py                             # Ford lateral: sunnylink's Ford section against the manifest (Database Tuning, grayed tuning)

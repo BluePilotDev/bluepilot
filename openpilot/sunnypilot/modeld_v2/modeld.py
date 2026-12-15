@@ -34,6 +34,7 @@ from openpilot.common.bluepilot import sentry
 from openpilot.common.params import Params
 from openpilot.common.hardware.usb import cable_connected
 from openpilot.common.filter_simple import FirstOrderFilter
+from openpilot.bluepilot.selfdrive.modeld.speed_delay import resolve_speed_delay
 from openpilot.common.realtime import config_realtime_process, DT_MDL
 from openpilot.common.transformations.camera import DEVICE_CAMERAS
 from openpilot.common.transformations.model import get_warp_matrix
@@ -59,7 +60,6 @@ from openpilot.sunnypilot.selfdrive.controls.lib.relc import RoadEdgeLaneChangeC
 from openpilot.common.bluepilot import is_bluepilot
 from openpilot.bluepilot import jetlink_adapter
 from openpilot.bluepilot.jetlink_adapter import telemetry as jetlink_telemetry
-from openpilot.bluepilot.selfdrive.modeld.speed_delay import resolve_speed_delay
 # End BluePilot
 
 PROCESS_NAME = "openpilot.selfdrive.modeld.modeld_tinygrad"
@@ -395,11 +395,11 @@ def main(demo=False):
 
   # TODO Move smooth seconds to action function
   long_delay = CP.longitudinalActuatorDelay + model.LONG_SMOOTH_SECONDS
+  prev_action = log.ModelDataV2.Action()
+
   # BluePilot: stock speed-dependent steering delay on Ford vehicles (BPSpeedDelay, off by default)
   bp_speed_delay = is_bluepilot() and params.get_bool("BPSpeedDelay")
   # End BluePilot
-  prev_action = log.ModelDataV2.Action()
-
   DH = DesireHelper()
   desire_frames = [q.shape[0] for m in (model, small_model) if m is not None for name, q in m.adapter.input_queues.items() if 'desire' in name]
   if desire_frames:
