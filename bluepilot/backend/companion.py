@@ -274,6 +274,36 @@ def cached_route_summary(route, clips, metric):
     return details
 
 
+COMMA_CONNECT = "https://connect.comma.ai"
+DONGLE_ID = re.compile(r"[0-9a-f]{16}")
+# The route names comma connect knows: the older date names and the counter names openpilot uses now.
+CONNECT_ROUTE = re.compile(r"\d{4}-\d{2}-\d{2}--\d{2}-\d{2}-\d{2}|[0-9a-f]{8}--[0-9a-f]{10}")
+
+
+def comma_connect_url(params, route):
+  """The route's page on comma connect while this comma is paired to an account there, else None.
+
+  The comma's UI writes PrimeType from comma's API: -1 unpaired, -2 not known yet, 0 and up paired. An unregistered
+  comma has no dongle ID of its own (UnregisteredDevice), so it has no page either.
+  """
+  from openpilot.common.params import UnknownKeyName
+
+  try:
+    dongle = params.get("DongleId")
+    prime = params.get("PrimeType")
+  except (UnknownKeyName, TypeError, ValueError):
+    return None
+  if isinstance(dongle, bytes):
+    dongle = dongle.decode(errors="replace")
+  try:
+    paired = prime is not None and int(prime) >= 0
+  except (TypeError, ValueError):
+    return None
+  if not paired or not isinstance(dongle, str) or not DONGLE_ID.fullmatch(dongle) or not CONNECT_ROUTE.fullmatch(route):
+    return None
+  return f"{COMMA_CONNECT}/{dongle}/{route}"
+
+
 def display_settings(params, writable, keys=DISPLAY_PREFERENCES):
     selected = {key: COMPANION_DISPLAY_PREFERENCES[key] for key in keys}
     return {

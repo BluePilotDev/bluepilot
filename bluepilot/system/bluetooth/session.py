@@ -359,7 +359,7 @@ class Session:
     return len(body).to_bytes(2, "big") + body[:MAX_PAYLOAD - 2]
 
   def _route_index(self, index):
-    from bluepilot.backend.companion import cached_route_summary, external_recording_root, full_log, route_clips
+    from bluepilot.backend.companion import cached_route_summary, comma_connect_url, external_recording_root, full_log, route_clips
     from bluepilot.backend.companion_download import full_resolution_available
     from bluepilot.backend.config import FFMPEG_BINARY, FFPROBE_BINARY, ROUTES_DIR
     from bluepilot.backend.recording_storage import volume_identity
@@ -398,6 +398,8 @@ class Session:
       "exportCameras": camera_tracks,
       "previewCameras": camera_tracks,
       **({"keepLonger": is_prioritized(name)} if self._trusted is not None else {}),
+      # The page names this comma's dongle ID, so only a paired phone gets it.
+      **({"connect": url} if self._trusted is not None and (url := comma_connect_url(self._params, name)) else {}),
       "details": cached_route_summary(name, clips, metric),
     })
     self._active_clips = clips
