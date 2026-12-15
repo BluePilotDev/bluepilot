@@ -119,8 +119,7 @@ pin in `bp-dev`. Each PR carries public dependency pins and meets the [driving r
 Restate the drive evidence in public terms (route, car, device and logs a public reviewer can open) and leave out
 links and references to private repositories, branches, issues and routes.
 
-The [private twin sync proposal](proposals/private-twin-sync.md) describes how the private repositories would track
-their public sources nightly. It is not active yet.
+See [Private Ford control work](proposals/private-twin-sync.md).
 
 ## Submodule pins
 
