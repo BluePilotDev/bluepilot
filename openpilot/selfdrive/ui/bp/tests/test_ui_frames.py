@@ -125,10 +125,10 @@ class TestUiFrames(unittest.TestCase):
     # repairs, reset page and submodules page in each state
     # the Remote Support entry adds 7 (its press, the page, presses on its four buttons and the start slider), and its
     # page in each state
-    # + 2 presses on Longitudinal (Coast Downhills, Downhill mph Over SET) + 3 Coast Downhills states
-    self._check("mici", "settings/", 101 + 3 + 4 + JETSON_STATS_STATES + 1 + 7 + 2 + 4 + 4 + UPDATER_STATES +
+    # Two extra button presses and three Coast Downhills states.
+    self._check("mici", "settings/", 101 + 2 + 3 + 3 + 4 + JETSON_STATS_STATES + 1 + 7 + 2 + 4 + 4 + UPDATER_STATES +
                 COMMA_UTILITY_STATES + UTILITIES_KEY_STATES + 1 + MICI_REPAIR_STATES + MICI_RESET_PHASES +
-                MICI_SUBMODULE_STATES + 7 + MICI_REMOTE_SUPPORT_STATES + 2 + 3)
+                MICI_SUBMODULE_STATES + 7 + MICI_REMOTE_SUPPORT_STATES)
 
   def test_comma_utility_drawn_in_each_download_state(self):
     for family in ("tici", "mici"):
