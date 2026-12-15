@@ -202,6 +202,9 @@ class CameraGrant:
     self._used = False
     self._lock = Lock()
     self._closed = Event()
+    # Wi-Fi power save off from now until the grant ends: the phone's offer and the stream come over Wi-Fi
+    from bluepilot.system.bluetooth.wifi_awake import hold_for_camera
+    hold_for_camera(lambda: not self.expired)
 
   @property
   def expired(self):
