@@ -26,7 +26,9 @@ What the driver must act on is the car running wide, so this also needs one of t
     with no chime. On some modules that is nearly every curve, so it is the driver's choice.
   - The car's half width is taken as HALF_WIDTH, a full-size truck's, for every Ford: a narrower car is warned a
     little before its side reaches the line. Lane lines the model is unsure of (LINE_PROB) count for nothing, so on an
-    unmarked road only the shortfall applies.
+    unmarked road only the shortfall applies. Nor do they count during a lane change (LANE_CHANGING, the states
+    selfdrived raises laneChange in): one to the outside of a curve crosses the outer line on purpose, and on a module
+    that reports its limit in most curves it would sound the alert every time. The shortfall still applies.
   - Once per curve: after it has fired, the alert comes back only once the request has dropped below selfdrived's
     `turning` threshold or the driver has taken over, so a module flickering between "close" and "reached" through one
     curve gives one alert.
@@ -43,6 +45,7 @@ this. A Ford whose module reports no limit status never sets the flag, so only o
 """
 from collections import deque
 
+from openpilot.cereal import log
 import openpilot.cereal.messaging as messaging
 from openpilot.common.params import Params
 from openpilot.common.realtime import DT_CTRL
@@ -58,6 +61,7 @@ CLEARANCE = 0.1  # m: the car's side this close to the outer lane line (or over 
 NEAR_HOLD = 0.3  # s: held this long, with the module's flag seen in the curve
 HALF_WIDTH = 1.0  # m: half a full-size Ford truck's body, used for every Ford
 LINE_PROB = 0.5  # the model's confidence in a lane line, under which it counts for nothing
+LANE_CHANGING = (log.LaneChangeState.laneChangeStarting, log.LaneChangeState.laneChangeFinishing)
 
 HOLD_FRAMES = int(round(HOLD / DT_CTRL))
 LAG_FRAMES = int(round(LAG / DT_CTRL)) + 1
@@ -103,8 +107,11 @@ class SteerLimitBP:
   @staticmethod
   def _outer_clearance(model, desired_lateral_accel: float) -> float | None:
     """From the car's side to the lane line outside the turn, m (negative: over it), by the model's nearest lane lines
-    at the car. None without a line the model is sure of. The model's y is to the right; a left turn runs wide right."""
+    at the car. None without a line the model is sure of, or during a lane change. The model's y is to the right; a
+    left turn runs wide right."""
     if model is None or len(model.laneLines) < 3 or len(model.laneLineProbs) < 3:
+      return None
+    if model.meta.laneChangeState in LANE_CHANGING:
       return None
     left = desired_lateral_accel > 0
     i = 2 if left else 1

@@ -1,6 +1,7 @@
 import time
 from types import SimpleNamespace
 
+from openpilot.cereal import log
 import openpilot.cereal.messaging as messaging
 from openpilot.common.params import Params
 from openpilot.common.test import OpenpilotTestCase
@@ -12,6 +13,7 @@ from bluepilot.selfdrive.selfdrived.steer_limit_bp import (CLEARANCE, HALF_WIDTH
 V = 20.  # m/s
 ASKED = 2.5  # m/s^2 of turn asked, to the left
 MADE = ASKED / V  # rad/s of yaw that makes all of it
+LaneChangeState = log.LaneChangeState
 
 
 def _status(alert: bool):
@@ -38,11 +40,12 @@ def _helper(alert: bool | None, age: float = 0.) -> tuple[SteerLimitBP, _SM]:
   return SteerLimitBP(sm), sm
 
 
-def _lanes(clearance: float = 0.8, prob: float = 0.9):
-  """modelV2's lane lines with the car's side `clearance` m inside each of the two nearest (y to the right)."""
+def _lanes(clearance: float = 0.8, prob: float = 0.9, lane_change=LaneChangeState.off):
+  """modelV2's lane lines with the car's side `clearance` m inside each of the two nearest (y to the right), and its
+  lane change state."""
   y = HALF_WIDTH + clearance
   lines = [SimpleNamespace(y=[-y - 3.6]), SimpleNamespace(y=[-y]), SimpleNamespace(y=[y]), SimpleNamespace(y=[y + 3.6])]
-  return SimpleNamespace(laneLines=lines, laneLineProbs=[prob] * 4)
+  return SimpleNamespace(laneLines=lines, laneLineProbs=[prob] * 4, meta=SimpleNamespace(laneChangeState=lane_change))
 
 
 class _Drive:
@@ -272,3 +275,34 @@ class TestSteerLimitBPLaneLine(OpenpilotTestCase):
     drive.run(50)
     drive.model = _lanes(0.)
     self.assertFalse(any(drive.run(300)))
+
+  def test_a_lane_change_to_the_outside_of_the_curve(self):
+    """Moving out a lane in the curve crosses the outer line on purpose: no alert, while the car's side nears and
+    crosses it, after the model's lines move to the new lane, or once it is in the new lane."""
+    drive, _ = self._curve()
+    for clearance in (0.5, 0., -0.5, -1.0):
+      drive.model = _lanes(clearance, lane_change=LaneChangeState.laneChangeStarting)
+      self.assertFalse(any(drive.run(NEAR_HOLD_FRAMES + 5)), clearance)
+    drive.model = _lanes(lane_change=LaneChangeState.laneChangeFinishing)
+    self.assertFalse(any(drive.run(50)))
+    drive.model = _lanes()
+    self.assertFalse(any(drive.run(300)), "in the new lane, inside its lines")
+
+  def test_the_line_counts_again_after_the_lane_change(self):
+    drive, _ = self._curve()
+    drive.model = _lanes(-0.5, lane_change=LaneChangeState.laneChangeStarting)
+    drive.run(50)
+    drive.model = _lanes(0.)
+    out = drive.run(NEAR_HOLD_FRAMES + 5)
+    self.assertEqual(out.index(True), NEAR_HOLD_FRAMES - 1, "held anew once the lane change is over")
+
+  def test_waiting_to_change_lanes_still_counts(self):
+    """preLaneChange: the blinker is on and the car hasn't started to move over, so drifting out is running wide."""
+    drive, _ = self._curve()
+    drive.model = _lanes(0., lane_change=LaneChangeState.preLaneChange)
+    self.assertTrue(any(drive.run(NEAR_HOLD_FRAMES + 5)))
+
+  def test_the_shortfall_still_applies_in_a_lane_change(self):
+    drive = _Drive(_helper(True)[0])
+    drive.model = _lanes(-0.5, lane_change=LaneChangeState.laneChangeStarting)
+    self.assertTrue(any(drive.short(HOLD_FRAMES + 5)))
