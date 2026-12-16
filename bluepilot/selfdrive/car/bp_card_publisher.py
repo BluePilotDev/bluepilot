@@ -185,7 +185,12 @@ def publish_controller_state_bp(CI, pm):
 
 def publish_car_state_bp(CI, pm, can_valid):
   """Publish carStateBP (hybrid gauges, brake lights) from the BluePilot car state; nothing before its first update."""
-  car_state_bp = getattr(getattr(CI.CS, "bp", None), "car_state_bp", None)
+  bp = getattr(CI.CS, "bp", None)
+  if bp is not None:
+    # This cereal has CarStateBP.illumination, so the car code may add it from its next update on (opendbc holds it back
+    # until asked: a host without the field can't publish a key it doesn't know)
+    bp.publish_illumination = True
+  car_state_bp = getattr(bp, "car_state_bp", None)
   if not car_state_bp:
     return
   cs_bp_send = messaging.new_message('carStateBP')
