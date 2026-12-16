@@ -12,7 +12,7 @@ from uuid import uuid4
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from bluepilot.system.bluetooth import bond, lan, session
+from bluepilot.system.bluetooth import bond, lan, links, session
 from bluepilot.system.companion_tailnet import tailnet
 
 
@@ -23,6 +23,8 @@ class TestCompanionWifiSession(unittest.TestCase):
     # No tailnet node unless a test writes its record
     self.enterContext(patch.dict(os.environ, {"BP_COMPANION_TAILNET_SHM": str(root / "tailnet"),
                                               "BP_COMPANION_LINKS": str(root / "links.json")}))
+    # the open sessions live in the links module, not the file: start each test without the last one's
+    self.enterContext(patch.dict(links._open, clear=True))
     self.params = Mock()
     self.params.get_bool.side_effect = lambda key: key == "IsOffroad"
     self.enterContext(patch.object(bond, "BOND_FILE", root / "bond.json"))
