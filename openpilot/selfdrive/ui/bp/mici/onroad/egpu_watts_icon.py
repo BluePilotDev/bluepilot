@@ -91,6 +91,8 @@ class EgpuWattsIcon(Widget):
     self._texture: rl.Texture = gui_app.texture("../../../bluepilot/assets/icons_mici/bp_egpu_blank.png", self._icon_w, self._icon_h)
     self._loading_texture: rl.Texture = gui_app.texture("icons_mici/chestnut.png", self._icon_w, self._icon_h)
     self._failed_texture: rl.Texture = gui_app.texture("icons_mici/chestnut_orange.png", self._icon_w, self._failed_h)
+    # the same art with LINK where GPU is, for a JetLink fault
+    self._link_failed_texture: rl.Texture = gui_app.texture("../../../bluepilot/assets/icons_mici/bp_egpu_link_failed.png", self._icon_w, self._failed_h)
     self._font: rl.Font = gui_app.font(FontWeight.BOLD)
     self._alpha_filter = FirstOrderFilter(0.0, 0.15, 1 / gui_app.target_fps)
     self._watts: float | None = None
@@ -164,7 +166,7 @@ class EgpuWattsIcon(Widget):
     x = column_center_x - self._icon_w / 2
 
     if mode == "failed":
-      rl.draw_texture_ex(self._failed_texture, rl.Vector2(x, y), 0.0, 1.0,
+      rl.draw_texture_ex(self._link_failed_texture if link is not None else self._failed_texture, rl.Vector2(x, y), 0.0, 1.0,
                          rl.Color(255, 255, 255, int(255 * FAILED_OPACITY * alpha)))
       reason_size = round(REASON_FONT_SIZE * s)
       reason = link.label if link is not None else self._reason
