@@ -91,7 +91,8 @@ class EgpuWattsIcon(Widget):
     self._texture: rl.Texture = gui_app.texture("../../../bluepilot/assets/icons_mici/bp_egpu_blank.png", self._icon_w, self._icon_h)
     self._loading_texture: rl.Texture = gui_app.texture("icons_mici/chestnut.png", self._icon_w, self._icon_h)
     self._failed_texture: rl.Texture = gui_app.texture("icons_mici/chestnut_orange.png", self._icon_w, self._failed_h)
-    # the same art with LINK where GPU is, for a JetLink fault
+    # the same art with LINK where GPU is, for a JetLink host
+    self._link_loading_texture: rl.Texture = gui_app.texture("../../../bluepilot/assets/icons_mici/bp_egpu_link_loading.png", self._icon_w, self._icon_h)
     self._link_failed_texture: rl.Texture = gui_app.texture("../../../bluepilot/assets/icons_mici/bp_egpu_link_failed.png", self._icon_w, self._failed_h)
     self._font: rl.Font = gui_app.font(FontWeight.BOLD)
     self._alpha_filter = FirstOrderFilter(0.0, 0.15, 1 / gui_app.target_fps)
@@ -178,7 +179,7 @@ class EgpuWattsIcon(Widget):
 
     if loading:
       pulse = PULSE_MIN + (1.0 - PULSE_MIN) * (0.5 - 0.5 * math.cos(rl.get_time() * PULSE_RATE))
-      rl.draw_texture_ex(self._loading_texture, rl.Vector2(x, y), 0.0, 1.0,
+      rl.draw_texture_ex(self._link_loading_texture if link is not None else self._loading_texture, rl.Vector2(x, y), 0.0, 1.0,
                          rl.Color(255, 255, 255, int(255 * ICON_OPACITY * pulse * alpha)))
       return
 
