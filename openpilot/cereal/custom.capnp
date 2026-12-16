@@ -807,50 +807,62 @@ struct CustomReserved17 @0xa30662f84033036c {
 }
 
 # BluePilot: a DC fast-charge session on an F-150 Lightning, for the charge screen (claims the CustomReserved18 slot).
-# bluepilot/selfdrive/dc_charge/dc_charged.py sends it once a second while a session runs: bus 0 values, and with comma
-# power the values of its last poll of the charge module over the OBD-II port. NaN: not read (yet). Temperatures C, power
-# kW, energy kWh.
+# bluepilot/selfdrive/dc_charge/dc_charged.py sends it once a second while a session runs, and once with active false
+# when it ends. Bus 0 values, and with comma power the values of its last poll of the charge module over the OBD-II
+# port. holdOffroad: an OBD session runs; hardwared keeps the device offroad and pandad keeps the OBD-II port on while
+# this message is alive with it set, so a process that dies releases the device within 10 s.
+# NaN: not read (yet). Temperatures C, power kW, energy kWh, current A, voltage V.
 struct DcChargeBP @0xc86a3d38d13eb3ef {
-  active @0 :Bool;                 # a session runs: the device is offroad and polls the charge module
-  elapsedS @1 :Float32;            # s since the session started
-  pollAgeS @2 :Float32;            # s since the last poll
-  dcStatus @3 :Text;               # the charge module's DC status (OBDb names: CHARGING, WAIT, ...)
-  powerKw @4 :Float32;             # into the pack
-  socDisplayed @5 :Float32;        # %
-  energyKwh @6 :Float32;           # left in the pack
-  packVoltage @7 :Float32;
-  packCurrent @8 :Float32;         # A, negative while charging
-  currentRequested @9 :Float32;    # A the truck asks the station for
-  truckMaxCurrent @10 :Float32;    # A
-  powerLimitKw @11 :Float32;       # what the pack takes now
-  stationMaxCurrent @12 :Float32;  # A
-  stationMaxVoltage @13 :Float32;  # V
-  chargerOutputPercent @14 :Float32;   # the truck's charger output, reduced below 100 for temperature
-  pinTemp1 @15 :Float32;           # DC coupler (charge port pin) temperatures
-  pinTemp3 @16 :Float32;
-  packTempMin @17 :Float32;
+  active @0 :Bool;
+  holdOffroad @1 :Bool;
+  obd @2 :Bool;                    # the OBD-II port answered: pins, station and truck limits, heater
+  elapsedS @3 :Float32;            # since the session started
+  pollAgeS @4 :Float32;            # since the last poll
+  dcStatus @5 :Text;               # CHARGING, or the charge module's / the display's other states
+  limit @6 :Limit;                 # what limits the power now
+  history @7 :List(Point);         # the power since plug-in
+
+  # bus 0, or the OBD-II port when it answers
+  powerKw @8 :Float32;             # into the pack
+  socDisplayed @9 :Float32;        # %
+  energyKwh @10 :Float32;          # left in the pack
+  packVoltage @11 :Float32;
+  packCurrent @12 :Float32;        # negative while charging
+  packTempMin @13 :Float32;
+  packTempMax @14 :Float32;
+  # bus 0 only
+  cellMvMin @15 :Float32;
+  cellMvMax @16 :Float32;
+  coolantTemp @17 :Float32;
+  # OBD-II port only
   packTempAvg @18 :Float32;
-  packTempMax @19 :Float32;
-  coolantInletTemp @20 :Float32;
-  heaterKw @21 :Float32;           # coolant heater
-  powerKwMax @22 :Float32;         # this session
-  powerKwAvg @23 :Float32;         # this session, time-weighted from the first point above 5 kW
-  socStart @24 :Float32;
-  packTempMaxSession @25 :Float32;
-  energyAddedKwh @26 :Float32;
-  etaTargetPercent @27 :Float32;   # the time-to estimate: to this displayed SOC
-  etaMinutes @28 :Float32;         # NaN: no estimate
-  limit @29 :Limit;                # what limits the power now
-  historyS @30 :List(Float32);     # the power since plug-in: s since the start
-  historyKw @31 :List(Float32);
-  historyLimit @32 :List(Limit);
-  obd @33 :Bool;                   # the OBD-II port answered (comma power): pins, station and truck limits, heater
-  cellMvMin @34 :Float32;          # lowest and highest cell, mV (0x444 on bus 0)
-  cellMvMax @35 :Float32;
-  coolantTemp @36 :Float32;        # battery coolant (bus 0)
+  currentRequested @19 :Float32;   # what the truck asks the station for
+  truckMaxCurrent @20 :Float32;
+  powerLimitKw @21 :Float32;       # what the pack takes now
+  stationMaxCurrent @22 :Float32;
+  stationMaxVoltage @23 :Float32;
+  chargerOutputPercent @24 :Float32;   # below 100: reduced for temperature
+  pinTemp1 @25 :Float32;           # DC coupler (charge port pin) temperatures
+  pinTemp3 @26 :Float32;
+  coolantInletTemp @27 :Float32;
+  heaterKw @28 :Float32;           # coolant heater
+  # this session
+  powerKwMax @29 :Float32;
+  powerKwAvg @30 :Float32;         # time-weighted from the first point above 5 kW
+  socStart @31 :Float32;
+  packTempMaxSession @32 :Float32;
+  energyAddedKwh @33 :Float32;
+  etaTargetPercent @34 :Float32;   # the time-to estimate: to this displayed SOC
+  etaMinutes @35 :Float32;
+
+  struct Point {
+    t @0 :Float32;                 # s since the session started
+    powerKw @1 :Float32;
+    limit @2 :Limit;
+  }
 
   enum Limit {
-    unknown @0;    # no current yet, or no request read
+    unknown @0;    # no current yet, or no request read (CAN mode)
     full @1;       # the truck asks for its full current
     station @2;    # the station gives less than the truck asks
     pins @3;       # charge port pins at their limit

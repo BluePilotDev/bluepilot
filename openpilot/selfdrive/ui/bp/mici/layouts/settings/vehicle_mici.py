@@ -5,12 +5,12 @@ import threading
 from collections.abc import Callable
 
 from openpilot.bluepilot.system.car_gps_bp import car_gps_supported
-from openpilot.bluepilot.selfdrive.dc_charge.gate import dc_charge_supported
 from openpilot.bluepilot.system.fw_status import report as fw_status_report
 from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.ui.bp.mici.widgets.button_bp import BigButtonBP, BigMultiParamToggleBP, BigParamControlBP
 from openpilot.selfdrive.ui.bp.mici.widgets.floatbutton import BigParamFloatControl
+from openpilot.selfdrive.ui.bp.lib.vehicle_support import dc_charge_supported
 from openpilot.selfdrive.ui.bp.mici.widgets.vehicle_select_mici import (VEHICLE_ICON, VEHICLE_ICON_SIZE, VehicleMakeSelectMici,
                                                                          load_car_platforms, vehicle_status_text)
 from openpilot.selfdrive.ui.mici.widgets.dialog import BigConfirmationDialog, BigDialog, SettingDescriptionDialog

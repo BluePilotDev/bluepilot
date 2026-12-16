@@ -34,7 +34,7 @@ openpilot/selfdrive/controls/lib/longitudinal_mpc_lib/long_mpc.py               
 openpilot/selfdrive/controls/plannerd.py                                               # subscribes to controllerStateBP for the curve speed's lateral accel limit
 openpilot/selfdrive/controls/tests/test_following_distance.py                          # also runs YOLO and Texas (#572)
 openpilot/selfdrive/modeld/modeld.py                                                   # JetLink: the big model on a USB host
-openpilot/selfdrive/pandad/pandad.cc                                                   # OBD-II port on (ELM327, OBD multiplexing, no power save) while a DC charge session holds the device offroad
+openpilot/selfdrive/pandad/pandad.cc                                                   # ELM327 with OBD multiplexing (the OBD-II port) while a DC charge OBD session (dcChargeBP) holds the device offroad
 openpilot/selfdrive/selfdrived/alerts_offroad.json                                     # JetLink's offroad alert; the Ford lateral support notice
 openpilot/selfdrive/selfdrived/events.py                                               # personality alert shows YOLO in capitals (#572)
 openpilot/selfdrive/selfdrived/selfdrived.py                                           # commIssue debounce; the Ford steering module's limit raises steerSaturated; distance button cycles five personalities (#572)
@@ -81,7 +81,7 @@ openpilot/sunnypilot/system/params_migration.py                                 
 openpilot/system/athena/athenad.py                                                     # keeps vehicle RPCs working with an unreadable cache
 openpilot/system/athena/registration.py                                                # dongle ID per connect backend
 openpilot/system/hardware/fan_controller.py                                            # fan setpoint 77C
-openpilot/system/hardware/hardwared.py                                                 # JetLink's host powers off before the comma does; offroad while a DC charge session reads the OBD-II port
+openpilot/system/hardware/hardwared.py                                                 # JetLink's host powers off before the comma does; offroad while a DC charge OBD session (dcChargeBP) reads the OBD-II port
 openpilot/system/loggerd/deleter.py                                                    # apply Companion recording priority and coordinate recording mutations
 openpilot/system/manager/manager.py                                                    # crash reporting; Companion process restart
 openpilot/system/manager/process.py                                                    # crash reporting

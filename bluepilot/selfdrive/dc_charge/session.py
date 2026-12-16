@@ -2,23 +2,47 @@
 BluePilot: the DC charge session logic, without I/O so the tests can drive it.
 
 - Trigger: when a session starts (WATCH, onroad, from the `can` socket).
-- EndRules: when a session ends (one step per poll).
+- EndRules (OBD mode) and CanEndRules (CAN mode): when a session ends. Time-based, so they do not depend on the poll rate.
 - ChargeState: what the screen shows: the values of the last poll, session min / max, the power since plug-in, the
   energy added, what limits the power now and the time to 80 %.
 """
+import enum
 import itertools
 import math
 from collections import deque
 
 from openpilot.bluepilot.selfdrive.dc_charge.dids import AC_TYPES, DC_ACTIVE
 
+
+class Debounce:
+  """How long a condition has held, on the caller's clock."""
+
+  def __init__(self):
+    self.since: float | None = None
+
+  def update(self, cond: bool, now: float) -> float:
+    if not cond:
+      self.since = None
+      return 0.0
+    if self.since is None:
+      self.since = now
+    return now - self.since
+
+  def held(self, now: float) -> float:
+    """The time held so far, without a new reading (a failed read keeps the count)."""
+    return 0.0 if self.since is None else now - self.since
+
+  def reset(self) -> None:
+    self.since = None
+
+
 # ---------- start ----------
 
 DC_DISP = 8          # 0x440 ChrgStat_D2_Dsply: ChargingDCFastChange
 AC_DISP = 7          # 0x440 ChrgStat_D2_Dsply: ChargingAC
 DC_RQ_OFF = 65532    # 0x449 DC max current request, raw: NotDcCharging
-PLUG_N = 2           # checks in a row with the plug active and DC asked, in Park
-ARM_S = 5.0          # s of DC status 8 in Park (the fallback for a truck turned on while it already charges)
+PLUG_S = 3.0         # the plug active and DC asked, in Park, this long
+ARM_S = 5.0          # DC status 8 in Park this long (the fallback for a truck turned on while it already charges)
 
 
 def decode_watch_frame(address: int, dat: bytes) -> tuple[str, int | bool] | None:
@@ -37,108 +61,97 @@ def decode_watch_frame(address: int, dat: bytes) -> tuple[str, int | bool] | Non
   return None
 
 
+class TriggerState(enum.Enum):
+  ARMED = "armed"                # both starts allowed
+  DONE = "done"                  # a session ran for this charge: nothing starts until the plug comes out
+  DONE_DC_IDLE = "done, idle"    # ... or the DC status left 8 (then a new DC charge on the same plug may start)
+
+
 class Trigger:
-  """One step per WATCH check. A session starts on the plug and a DC request in Park ("plug"), or on DC status 8 for
-  ARM_S in Park ("dc"). After a session it re-arms only on a plug-out or a DC status other than 8, so one charge
-  starts one session."""
+  """One step per WATCH check. A session starts on the plug and a DC request in Park ("plug"), or on DC status 8 in Park
+  ("dc"). One charge starts one session."""
 
   def __init__(self):
-    self.armed = self.plug_armed = True
-    self.since: float | None = None
-    self.plugged = 0
+    self.state = TriggerState.ARMED
+    self.plug_held, self.dc_held = Debounce(), Debounce()
 
   def step(self, now: float, parked: bool, disp, plug, dc_asked) -> str | None:
     """parked: Park, stopped, not engaged. disp, plug, dc_asked: the decode_watch_frame values, None when not seen."""
-    if disp is not None and disp != DC_DISP:
-      self.armed = True
     if plug == 0:
-      self.plug_armed, self.plugged = True, 0
+      self.state = TriggerState.ARMED
+    elif self.state is TriggerState.DONE and disp is not None and disp != DC_DISP:
+      self.state = TriggerState.DONE_DC_IDLE
     if not parked:
-      self.since, self.plugged = None, 0
+      self.plug_held.reset()
+      self.dc_held.reset()
       return None
-    if plug == 1 and self.plug_armed and dc_asked is True and disp != AC_DISP:
-      self.plugged += 1
-      if self.plugged >= PLUG_N:
-        self.plugged = 0
+    if plug is not None:
+      plugged = plug == 1 and dc_asked is True and disp != AC_DISP and self.state is TriggerState.ARMED
+      if self.plug_held.update(plugged, now) >= PLUG_S:
         return "plug"
-    elif plug == 1:
-      self.plugged = 0                    # plugged in without a DC request: an AC charger, or not yet
-    if self.armed and disp == DC_DISP:
-      self.since = self.since if self.since is not None else now
-      if now - self.since >= ARM_S:
-        self.since = None
+    if disp is not None:
+      dc = disp == DC_DISP and self.state is not TriggerState.DONE
+      if self.dc_held.update(dc, now) >= ARM_S:
         return "dc"
-    elif disp is not None:
-      self.since = None
     return None
 
-  def session_done(self):
-    self.armed = self.plug_armed = False
-    self.since, self.plugged = None, 0
+  def session_done(self) -> None:
+    self.state = TriggerState.DONE
+    self.plug_held.reset()
+    self.dc_held.reset()
 
 
 # ---------- end ----------
 
 MAX_S = 4 * 3600
+PLUG_OUT_S = 6.0     # the charger type NONE this long (twice as long before the type was ever known after a plug-in)
+AC_S = 6.0
+IDLE_S = 60.0
+SILENT_S = 15.0
+TRUCK_OFF_S = 30.0   # CAN mode: offroad this long (after an OBD session the device needs a few s to go onroad again)
 
 
 class EndRules:
-  """One step per poll; returns why the session ends, or None. A failed read of the DC status is not "not charging"."""
+  """OBD mode, one step per poll: why the session ends, or None. A failed read of the DC status is not "not charging"."""
 
-  def __init__(self, poll_s: float, kind: str):
-    self.poll_s, self.kind = poll_s, kind
-    self.plug_out = self.idle = self.silent = self.ac = 0
+  def __init__(self, kind: str):
+    self.kind = kind
     self.typed = False      # the charger type was something other than NONE (after a plug-in that can take a few s)
+    self.none, self.ac, self.idle, self.silent = Debounce(), Debounce(), Debounce(), Debounce()
 
-  def polls(self, seconds: float) -> int:
-    return max(3, round(seconds / max(1.0, self.poll_s)))
-
-  def step(self, row: dict, failed: set[str], elapsed_s: float) -> str | None:
+  def step(self, row: dict, failed: set[str], now: float, elapsed_s: float) -> str | None:
     """row: the decoded values of one poll. failed: the names whose read failed in this poll."""
     gear, evse, status = row.get("gear"), row.get("evseType"), row.get("dcStatus")
-    if gear not in (None, "PARK"):
-      return f"gear {gear}"
-    self.plug_out = self.plug_out + 1 if evse == "NONE" else 0
     self.typed = self.typed or evse not in (None, "NONE")
-    self.ac = self.ac + 1 if evse in AC_TYPES else 0
-    if "dcStatus" not in failed:
-      self.idle = self.idle + 1 if status not in DC_ACTIVE else 0
-    self.silent = self.silent + 1 if {"evseType", "dcStatus"} <= failed else 0
-    if self.plug_out >= (3 if self.typed or self.kind == "dc" else 6):
-      return "plug out"
-    if self.ac >= 3:
-      return f"AC charger ({evse})"
-    if self.idle >= self.polls(60):
-      return f"DC status {status} for 60 s"
-    if self.silent >= self.polls(15):
-      return "charge module silent"
-    if elapsed_s > MAX_S:
-      return "max time"
-    return None
+    plug_out_s = PLUG_OUT_S if self.typed or self.kind == "dc" else 2 * PLUG_OUT_S
+    idle_s = self.idle.held(now) if "dcStatus" in failed else self.idle.update(status not in DC_ACTIVE, now)
+    rules = (
+      (gear not in (None, "PARK"), f"gear {gear}"),
+      (self.none.update(evse == "NONE", now) >= plug_out_s, "plug out"),
+      (self.ac.update(evse in AC_TYPES, now) >= AC_S, f"AC charger ({evse})"),
+      (idle_s >= IDLE_S, f"DC status {status} for 60 s"),
+      (self.silent.update({"evseType", "dcStatus"} <= failed, now) >= SILENT_S, "charge module silent"),
+      (elapsed_s > MAX_S, "max time"),
+    )
+    return next((reason for hit, reason in rules if hit), None)
 
 
 class CanEndRules:
-  """CAN mode, one step per poll: the truck turned off, the gear out of Park, the plug out (0x368) for 3 polls, not DC
-  charging (0x440) for 60 s, or MAX_S."""
+  """CAN mode, one step per poll: the device offroad for TRUCK_OFF_S (truck off), the gear out of Park, the plug out
+  (0x368), not DC charging (0x440) for 60 s, or MAX_S."""
 
-  def __init__(self, poll_s: float):
-    self.poll_s = poll_s
-    self.plug_out = self.idle = 0
+  def __init__(self):
+    self.off, self.plug_out, self.idle = Debounce(), Debounce(), Debounce()
 
-  def step(self, started: bool, gear: str | None, plug, status: str | None, elapsed_s: float) -> str | None:
-    if not started:
-      return "truck off"
-    if gear not in (None, "park"):
-      return f"gear {gear}"
-    self.plug_out = self.plug_out + 1 if plug == 0 else 0
-    self.idle = self.idle + 1 if status is not None and status != "CHARGING" else 0
-    if self.plug_out >= 3:
-      return "plug out"
-    if self.idle >= max(3, round(60 / max(1.0, self.poll_s))):
-      return f"DC status {status} for 60 s"
-    if elapsed_s > MAX_S:
-      return "max time"
-    return None
+  def step(self, started: bool, gear: str | None, plug, status: str | None, now: float, elapsed_s: float) -> str | None:
+    rules = (
+      (self.off.update(not started, now) >= TRUCK_OFF_S, "truck off"),
+      (gear not in (None, "park"), f"gear {gear}"),
+      (self.plug_out.update(plug == 0, now) >= PLUG_OUT_S, "plug out"),
+      (self.idle.update(status is not None and status != "CHARGING", now) >= IDLE_S, f"DC status {status} for 60 s"),
+      (elapsed_s > MAX_S, "max time"),
+    )
+    return next((reason for hit, reason in rules if hit), None)
 
 
 # ---------- what limits the power ----------
@@ -148,7 +161,6 @@ class CanEndRules:
 # warm-pack request curve), else the SOC curve.
 FULL_A, PIN_C, PACK_C, COLD_C, STATION = 480.0, 79.0, 44.5, 25.0, 0.85
 WARM_REQ_A = ((64, 500.0), (81, 305.0), (101, 152.0))    # displayed SOC below -> request of a warm pack, A
-LIMITS = ("unknown", "full", "station", "pins", "packHot", "packCold", "socCurve")   # the DcChargeBP.Limit names
 LIMIT_HOLD = 2           # a new limit shows after this many polls in a row (no flicker at a boundary)
 
 
@@ -226,6 +238,20 @@ class ChargeState:
     if soc is not None:
       self.soc_hist.append((t, soc))
     self.row, self.t_poll = r, t
+
+  def summary(self, now: float) -> dict:
+    """The session values of the message (DcChargeBP), by field name."""
+    return {
+      "elapsedS": now - self.t0,
+      "pollAgeS": None if self.t_poll is None else now - self.t_poll,
+      "powerKwMax": (self.mm.get("powerKw") or [None, None])[1],
+      "powerKwAvg": self.avg_kw(),
+      "socStart": (self.mm.get("socDisplayed") or [None])[0],
+      "packTempMaxSession": (self.mm.get("packTempMax") or [None, None])[1],
+      "energyAddedKwh": self.energy_added(),
+      "etaTargetPercent": ETA_SOC,
+      "etaMinutes": self.eta_min(),
+    }
 
   def energy_added(self, since: float | None = None) -> float | None:
     """kWh into the pack since plug-in (or since `since`, s from the start): trapezoids of the power, no negative power."""

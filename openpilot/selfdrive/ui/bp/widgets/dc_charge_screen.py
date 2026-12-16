@@ -13,8 +13,10 @@ import time
 import raylib_nb as rl
 
 import openpilot.cereal.messaging as messaging
-from openpilot.system.ui.lib.application import FONT_SCALE, FontWeight, gui_app
-from openpilot.system.ui.lib.text_measure import measure_text_cached
+from openpilot.bluepilot.selfdrive.dc_charge.message import FLOAT_FIELDS
+from openpilot.bluepilot.selfdrive.dc_charge.session import PIN_C
+from openpilot.selfdrive.ui.bp.lib.scaled_canvas import ScaledCanvas
+from openpilot.system.ui.lib.application import gui_app
 from openpilot.system.ui.widgets import Widget
 
 BG = rl.Color(0, 0, 0, 255)
@@ -29,9 +31,8 @@ BLUE = rl.Color(88, 166, 255, 255)
 GRAY = rl.Color(150, 150, 150, 255)
 GRID = rl.Color(51, 51, 51, 255)
 
-PIN_LIMIT_C = 79.0        # the truck reduces the current at about this pin temperature (session.PIN_C)
 STALE_S = 15.0            # no poll for this long: "waiting for data"
-GONE_S = 5.0              # no dcChargeBP for this long: the session is over
+GONE_S = 5.0              # no dcChargeBP for this long (it comes once a second): the session is over
 LIMIT_TEXT = {"full": ("Full power", TEAL), "station": ("Charger limited", AMBER), "pins": ("Truck: pins hot", RED),
               "packHot": ("Truck: pack hot", RED), "packCold": ("Truck: pack cold", BLUE), "socCurve": ("Truck: SOC curve", GRAY)}
 
@@ -46,42 +47,22 @@ def fmt(v, nd: int = 0) -> str:
 
 
 class Charge:
-  """A plain copy of one dcChargeBP, so drawing does not hold a capnp reader."""
+  """One dcChargeBP as plain values, so drawing holds no capnp reader: every Float32 field by its name (message.py)."""
 
   def __init__(self, m):
-    self.elapsedS = float(m.elapsedS)
-    self.pollAgeS = float(m.pollAgeS)
-    self.powerKw = float(m.powerKw)
-    self.socDisplayed = float(m.socDisplayed)
-    self.energyKwh = float(m.energyKwh)
-    self.packCurrent = float(m.packCurrent)
-    self.currentRequested = float(m.currentRequested)
-    self.truckMaxCurrent = float(m.truckMaxCurrent)
-    self.powerLimitKw = float(m.powerLimitKw)
-    self.stationMaxCurrent = float(m.stationMaxCurrent)
-    self.stationMaxVoltage = float(m.stationMaxVoltage)
-    self.chargerOutputPercent = float(m.chargerOutputPercent)
-    self.pinTemp1 = float(m.pinTemp1)
-    self.pinTemp3 = float(m.pinTemp3)
-    self.packTempMin = float(m.packTempMin)
-    self.packTempAvg = float(m.packTempAvg)
-    self.packTempMax = float(m.packTempMax)
-    self.coolantInletTemp = float(m.coolantInletTemp)
-    self.heaterKw = float(m.heaterKw)
-    self.powerKwMax = float(m.powerKwMax)
-    self.powerKwAvg = float(m.powerKwAvg)
-    self.socStart = float(m.socStart)
-    self.packTempMaxSession = float(m.packTempMaxSession)
-    self.energyAddedKwh = float(m.energyAddedKwh)
-    self.etaTargetPercent = float(m.etaTargetPercent)
-    self.etaMinutes = float(m.etaMinutes)
-    if not math.isfinite(self.pollAgeS):
-      self.pollAgeS = 0.0     # nothing read yet: the session is starting, not stale
+    self._f = {name: float(getattr(m, name)) for name in FLOAT_FIELDS}
+    if not math.isfinite(self._f["pollAgeS"]):
+      self._f["pollAgeS"] = 0.0     # nothing read yet: the session is starting, not stale
     self.dcStatus = str(m.dcStatus)
     self.obd = bool(m.obd)
-    self.cellMvMin, self.cellMvMax, self.coolantTemp = float(m.cellMvMin), float(m.cellMvMax), float(m.coolantTemp)
     self.limit = str(m.limit)
-    self.history = list(zip(m.historyS, m.historyKw, [str(x) for x in m.historyLimit], strict=False))
+    self.history = [(p.t, p.powerKw, str(p.limit)) for p in m.history]
+
+  def __getattr__(self, name: str) -> float:
+    try:
+      return self.__dict__["_f"][name]
+    except KeyError:
+      raise AttributeError(name) from None
 
   def header(self) -> str:
     mins = max(0, int(self.elapsedS / 60))
@@ -93,7 +74,7 @@ class Charge:
     pins = [x for x in (fin(self.pinTemp1), fin(self.pinTemp3)) if x is not None]
     if not pins:
       return ""
-    return "at the limit" if max(pins) >= PIN_LIMIT_C else f"{PIN_LIMIT_C - max(pins):.0f} C to limit"
+    return "at the limit" if max(pins) >= PIN_C else f"{PIN_C - max(pins):.0f} C to limit"
 
   def cells_text(self) -> str:
     lo, hi = fin(self.cellMvMin), fin(self.cellMvMax)
@@ -107,47 +88,19 @@ class Charge:
     return "" if fin(self.etaMinutes) is None else f"{self.etaTargetPercent:.0f} % in ~{max(1, round(self.etaMinutes))} min"
 
 
-class Painter:
-  """Draws on a design-size canvas scaled into a rect. Sizes are the drawn pixel sizes (FONT_SCALE taken out)."""
+class Painter(ScaledCanvas):
+  """The charge screen's drawing on a ScaledCanvas: its value style, the limit badge and the power graph."""
 
-  def __init__(self, rect: rl.Rectangle, design_w: float, design_h: float):
-    self.s = min(rect.width / design_w, rect.height / design_h)
-    self.ox = rect.x + (rect.width - design_w * self.s) / 2
-    self.oy = rect.y + (rect.height - design_h * self.s) / 2
-    self.fr, self.fb = gui_app.font(FontWeight.MEDIUM), gui_app.font(FontWeight.BOLD)
-
-  def v(self, x: float, y: float) -> rl.Vector2:
-    return rl.Vector2(self.ox + x * self.s, self.oy + y * self.s)
-
-  def _size(self, size: float) -> int:
-    return max(1, round(size * self.s / FONT_SCALE))
-
-  def width(self, text: str, size: float, bold: bool = False) -> float:
-    return measure_text_cached(self.fb if bold else self.fr, text, self._size(size)).x / self.s
-
-  def text(self, text: str, x: float, y: float, size: float, color: rl.Color, bold: bool = False) -> float:
-    """Draws text at design (x, y); returns its design width."""
-    if text:
-      rl.draw_text_ex(self.fb if bold else self.fr, text, self.v(x, y), self._size(size), 0, color)
-    return self.width(text, size, bold)
-
-  def value(self, x: float, y: float, val: str, unit: str, size: float, color: rl.Color = WHITE, usize: float = 48) -> None:
-    w = self.text(val, x, y, size, color, bold=True)
-    self.text(" " + unit, x + w, y + size - usize - size * 0.12, usize, UNIT)
-
-  def line(self, x0: float, y0: float, x1: float, y1: float, thick: float, color: rl.Color) -> None:
-    rl.draw_line_ex(self.v(x0, y0), self.v(x1, y1), thick * self.s, color)
-
-  def rect(self, x: float, y: float, w: float, h: float, color: rl.Color) -> None:
-    rl.draw_rectangle_rec(rl.Rectangle(self.ox + x * self.s, self.oy + y * self.s, w * self.s, h * self.s), color)
+  def value(self, x: float, y: float, val: str, unit: str, size: float, color: rl.Color = WHITE, unit_color: rl.Color = UNIT,
+            unit_size: float = 48) -> None:
+    super().value(x, y, val, unit, size, color, unit_color, unit_size)
 
   def badge(self, x: float, y: float, limit: str, size: float, pad: float) -> None:
     if limit not in LIMIT_TEXT:
       return
     text, col = LIMIT_TEXT[limit]
     w = self.width(text, size, bold=True) + 2 * pad
-    rl.draw_rectangle_rounded(rl.Rectangle(self.ox + x * self.s, self.oy + y * self.s, w * self.s, (size + pad) * self.s), 0.5, 8,
-                              rl.Color(col.r, col.g, col.b, 60))
+    rl.draw_rectangle_rounded(self.r(x, y, w, size + pad), 0.5, 8, rl.Color(col.r, col.g, col.b, 60))
     self.text(text, x + pad, y + pad / 2, size, col, bold=True)
 
   def power_graph(self, c: Charge, x0: float, y0: float, x1: float, y1: float, line: float, strip: float, grid_size: float = 0) -> None:
@@ -195,12 +148,12 @@ def draw_tici(rect: rl.Rectangle, c: Charge) -> None:
 
   p.text("Power into pack", 70, 195, 56, LABEL)
   p.badge(500, 182, c.limit, 44, 22)
-  p.value(70, 250, fmt(c.powerKw, 1), "kW", 200, usize=62)
+  p.value(70, 250, fmt(c.powerKw, 1), "kW", 200, unit_size=62)
   p.text("  ".join(x for x in (f"max {fmt(c.powerKwMax, 1)}" if fin(c.powerKwMax) is not None else "",
                                f"avg {fmt(c.powerKwAvg, 1)}" if fin(c.powerKwAvg) is not None else "") if x), 70, 470, 54, MUTED)
   w = p.text("SOC", 70, 565, 56, LABEL)
   p.text("  " + c.eta_text(), 70 + w, 565, 56, TEAL)
-  p.value(70, 625, fmt(c.socDisplayed, 1) + " %", f"{fmt(c.energyKwh, 1)} kWh", 104, usize=56)
+  p.value(70, 625, fmt(c.socDisplayed, 1) + " %", f"{fmt(c.energyKwh, 1)} kWh", 104, unit_size=56)
   added = fin(c.energyAddedKwh)
   p.text(f"from {fmt(c.socStart, 1)} %" + (f"  +{added:.1f} kWh" if added else ""), 70, 740, 54, MUTED)
   if not c.obd:
@@ -239,7 +192,7 @@ def draw_tici(rect: rl.Rectangle, c: Charge) -> None:
   x = gx0
   for label, val, unit, sub, col, weight in cells:
     p.text(label, x, 765, 52, LABEL)
-    p.value(x, 825, val, unit, 88, col, usize=48)
+    p.value(x, 825, val, unit, 88, col, unit_size=48)
     p.text(sub, x, 935, 48, MUTED)
     x += (gx1 - gx0) * weight / total
 
@@ -250,11 +203,11 @@ def draw_mici(rect: rl.Rectangle, c: Charge) -> None:
   rl.draw_rectangle_rec(rect, BG)
   p.text(c.header() if c.pollAgeS <= STALE_S else f"waiting for data ({c.pollAgeS:.0f} s)", 16, 8, 22,
          TEAL if c.pollAgeS <= STALE_S else AMBER)
-  p.value(16, 34, fmt(c.powerKw, 0), "kW", 92, usize=26)
+  p.value(16, 34, fmt(c.powerKw, 0), "kW", 92, unit_size=26)
   p.badge(16, 134, c.limit, 18, 10)
   p.text(f"max {fmt(c.powerKwMax, 0)}  avg {fmt(c.powerKwAvg, 0)}", 16, 168, 18, MUTED)
 
-  p.value(296, 34, fmt(c.socDisplayed, 1), "%", 44, usize=22)
+  p.value(296, 34, fmt(c.socDisplayed, 1), "%", 44, unit_size=22)
   p.text(c.eta_text(), 296, 84, 18, TEAL)
   added = fin(c.energyAddedKwh)
   p.text(f"from {fmt(c.socStart, 0)} %" + (f"  +{added:.1f} kWh" if added else ""), 296, 106, 18, MUTED)

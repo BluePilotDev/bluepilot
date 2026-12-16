@@ -33,10 +33,7 @@ from openpilot.common.version import terms_version, training_version, get_build_
 # BluePilot: JetLink's host powers off with the comma, and its offroad alert
 from openpilot.bluepilot.system.hardware.jetlink_shutdown import JetlinkShutdown
 # End BluePilot
-# BluePilot: a DC charge session holds the device offroad (bluepilot/selfdrive/dc_charge)
-from openpilot.common.bluepilot import is_bluepilot
-from openpilot.bluepilot.selfdrive.dc_charge import gate as dc_charge_gate
-# End BluePilot
+from openpilot.common.bluepilot import is_bluepilot  # BluePilot: a DC charge OBD session holds the device offroad
 
 ThermalStatus = log.DeviceState.ThermalStatus
 NetworkType = log.DeviceState.NetworkType
@@ -209,6 +206,9 @@ def hardware_thread(end_event, hw_queue) -> None:
   system_stats = LinuxSystemStats() if sys.platform == "linux" else None
   pm = messaging.PubMaster(['deviceState'])
   sm = messaging.SubMaster(["peripheralState", "gpsLocationExternal", "selfdriveState", "pandaStates", "chestnutState"], poll="pandaStates")
+  # BluePilot: a DC charge OBD session (bluepilot/selfdrive/dc_charge) holds the device offroad
+  sm_bp = messaging.SubMaster(["dcChargeBP"]) if is_bluepilot() else None
+  # End BluePilot
 
   count = 0
 
@@ -386,10 +386,11 @@ def hardware_thread(end_event, hw_queue) -> None:
     jetlink_shutdown.update_alert(set_offroad_alert_if_changed)
     # End BluePilot
 
-    # BluePilot: offroad while a DC charge session reads the charge module over the OBD-II port; the session renews its
-    # deadline at every poll, so the device goes onroad again when it ends or its process dies
-    if is_bluepilot():
-      onroad_conditions["not_dc_charge_session"] = not dc_charge_gate.session_active(params)
+    # BluePilot: offroad while a DC charge OBD session reads the charge module over the OBD-II port. dcChargeBP is sent
+    # once a second with holdOffroad set; when the session ends, or its process dies (10 s), the device goes onroad again
+    if sm_bp is not None:
+      sm_bp.update(0)
+      onroad_conditions["not_dc_charge_session"] = not (sm_bp.alive["dcChargeBP"] and sm_bp["dcChargeBP"].holdOffroad)
     # End BluePilot
 
     # user-forced status

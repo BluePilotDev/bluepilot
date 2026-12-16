@@ -1,10 +1,10 @@
 import math
-import time
 import unittest
 from types import SimpleNamespace
 from unittest import mock
 
 from openpilot.bluepilot.selfdrive.dc_charge import can_signals, dc_charged, dids, gate, session
+from openpilot.selfdrive.ui.bp.lib.vehicle_support import dc_charge_supported
 from openpilot.bluepilot.selfdrive.dc_charge.session import CanEndRules, ChargeState, EndRules, Trigger, decode_watch_frame, limit_of
 
 
@@ -86,35 +86,51 @@ class TestWatch(unittest.TestCase):
 
 class TestEndRules(unittest.TestCase):
   def test_gear_out_of_park_ends_at_once(self):
-    self.assertEqual(EndRules(2, "plug").step(charging_row(gear="DRIVE"), set(), 10), "gear DRIVE")
+    self.assertEqual(EndRules("plug").step(charging_row(gear="DRIVE"), set(), 10, 10), "gear DRIVE")
 
-  def test_plug_out(self):
-    r = EndRules(2, "plug")
-    r.step(charging_row(), set(), 0)
-    self.assertIsNone(r.step(charging_row(evseType="NONE"), set(), 2))
-    self.assertIsNone(r.step(charging_row(evseType="NONE"), set(), 4))
-    self.assertEqual(r.step(charging_row(evseType="NONE"), set(), 6), "plug out")
+  def test_plug_out_after_6_s(self):
+    r = EndRules("plug")
+    r.step(charging_row(), set(), 0, 0)
+    reasons = [r.step(charging_row(evseType="NONE"), set(), t, t) for t in (2, 4, 6, 8)]
+    self.assertEqual(reasons, [None, None, None, "plug out"])
+
+  def test_plug_out_waits_longer_before_the_charger_type_is_known(self):
+    r = EndRules("plug")
+    reasons = [r.step(charging_row(evseType="NONE"), set(), t, t) for t in range(0, 14, 2)]
+    self.assertEqual(reasons[-2:], [None, "plug out"])
 
   def test_ac_charger(self):
-    r = EndRules(2, "plug")
-    reasons = [r.step(charging_row(evseType="LEVEL_2"), set(), i) for i in range(3)]
+    r = EndRules("plug")
+    reasons = [r.step(charging_row(evseType="LEVEL_2"), set(), t, t) for t in (0, 2, 4, 6)]
     self.assertEqual(reasons[-1], "AC charger (LEVEL_2)")
 
   def test_failed_status_read_is_not_idle(self):
-    r = EndRules(2, "dc")
-    for i in range(100):
-      self.assertIsNone(r.step(charging_row(dcStatus=None), {"dcStatus"}, i * 2))
+    r = EndRules("dc")
+    for t in range(0, 200, 2):
+      self.assertIsNone(r.step(charging_row(dcStatus=None), {"dcStatus"}, t, t))
+
+  def test_failed_status_read_keeps_the_idle_time(self):
+    r = EndRules("dc")
+    reasons = [r.step(charging_row(dcStatus="DONE"), set(), t, t) for t in range(0, 40, 2)]
+    reasons += [r.step(charging_row(dcStatus=None), {"dcStatus"}, t, t) for t in range(40, 62, 2)]
+    self.assertEqual(reasons[-1], "DC status None for 60 s")
 
   def test_idle_60_s(self):
-    r = EndRules(2, "dc")
-    reasons = [r.step(charging_row(dcStatus="DONE"), set(), i * 2) for i in range(30)]
+    r = EndRules("dc")
+    reasons = [r.step(charging_row(dcStatus="DONE"), set(), t, t) for t in range(0, 62, 2)]
     self.assertIsNone(reasons[-2])
     self.assertEqual(reasons[-1], "DC status DONE for 60 s")
 
   def test_silent_module(self):
-    r = EndRules(2, "dc")
-    reasons = [r.step({}, {"evseType", "dcStatus"}, i * 2) for i in range(8)]
+    r = EndRules("dc")
+    reasons = [r.step({}, {"evseType", "dcStatus"}, t, t) for t in range(0, 18, 2)]
     self.assertEqual(reasons[-1], "charge module silent")
+
+  def test_rules_do_not_depend_on_the_poll_rate(self):
+    for dt in (1, 2, 5):
+      r = EndRules("dc")
+      reasons = [r.step(charging_row(dcStatus="DONE"), set(), t, t) for t in range(0, 61, dt)]
+      self.assertEqual(reasons[-1], "DC status DONE for 60 s")
 
 
 class TestLimit(unittest.TestCase):
@@ -129,7 +145,11 @@ class TestLimit(unittest.TestCase):
     self.assertEqual(limit_of(charging_row(packCurrent=-5.0)), "unknown")
 
   def test_every_limit_is_a_message_value(self):
-    self.assertEqual(session.LIMITS, ("unknown", "full", "station", "pins", "packHot", "packCold", "socCurve"))
+    from openpilot.cereal import custom
+    names = set(custom.DcChargeBP.Limit.schema.enumerants)
+    rows = (charging_row(), charging_row(currentRequested=350.0, stationMaxCurrent=350.0), charging_row(packCurrent=-5.0),
+            charging_row(currentRequested=300.0, packCurrent=-300.0, pinTemp1=80.0))
+    self.assertTrue({limit_of(r) for r in rows} <= names)
 
 
 class TestChargeState(unittest.TestCase):
@@ -174,12 +194,25 @@ class TestChargeState(unittest.TestCase):
     self.assertLessEqual(len(st.hist), session.HIST_MAX)
 
   def test_message(self):
-    msg = dc_charged.to_message(self.run_session(), 241.0).dcChargeBP
-    self.assertTrue(msg.active)
+    st = self.run_session()
+    msg = dc_charged.to_message(st, 241.0, hold_offroad=True).dcChargeBP
+    self.assertTrue(msg.active and msg.holdOffroad)
     self.assertEqual(str(msg.limit), "full")
-    self.assertEqual(len(msg.historyKw), len(msg.historyS))
+    self.assertEqual(len(msg.history), len(st.hist))
+    self.assertEqual((msg.history[-1].powerKw, str(msg.history[-1].limit)), (200.0, "full"))
     self.assertTrue(math.isnan(msg.heaterKw))
-    self.assertFalse(dc_charged.to_message(None, 0.0).dcChargeBP.active)
+    self.assertAlmostEqual(msg.powerKw, 200.0)
+    end = dc_charged.to_message(None, 0.0).dcChargeBP
+    self.assertFalse(end.active or end.holdOffroad)
+
+  def test_every_float_field_is_filled_or_nan(self):
+    from openpilot.bluepilot.selfdrive.dc_charge.message import FLOAT_FIELDS
+    st = self.run_session()
+    values = {**st.row, **st.summary(241.0)}
+    msg = dc_charged.to_message(st, 241.0).dcChargeBP
+    for name in FLOAT_FIELDS:
+      v = getattr(msg, name)
+      self.assertTrue(math.isnan(v) if values.get(name) is None else abs(v - values[name]) < 1e-3, name)
 
 
 class TestCanSignals(unittest.TestCase):
@@ -214,15 +247,21 @@ class TestCanSignals(unittest.TestCase):
     self.assertEqual(can_signals.motorola(bytes(dat), 4, 14, signed=True), -4000)
 
   def test_can_end_rules(self):
-    r = CanEndRules(2)
-    self.assertEqual(r.step(False, "park", 1, "CHARGING", 0), "truck off")
-    self.assertEqual(CanEndRules(2).step(True, "drive", 1, "CHARGING", 0), "gear drive")
-    r = CanEndRules(2)
-    self.assertEqual([r.step(True, "park", 0, "CHARGING", i) for i in range(3)][-1], "plug out")
-    r = CanEndRules(2)
-    reasons = [r.step(True, "park", 1, "DISPLAY_0", i * 2) for i in range(30)]
+    r = CanEndRules()
+    self.assertEqual([r.step(False, "park", 1, "CHARGING", t, t) for t in (0, 10, 20, 30)][-1], "truck off")
+    self.assertEqual(CanEndRules().step(True, "drive", 1, "CHARGING", 0, 0), "gear drive")
+    r = CanEndRules()
+    self.assertEqual([r.step(True, "park", 0, "CHARGING", t, t) for t in (0, 2, 4, 6)][-1], "plug out")
+    r = CanEndRules()
+    reasons = [r.step(True, "park", 1, "DISPLAY_0", t, t) for t in range(0, 62, 2)]
     self.assertEqual(reasons[-1], "DC status DISPLAY_0 for 60 s")
-    self.assertIsNone(CanEndRules(2).step(True, "park", None, None, 10))
+    self.assertIsNone(CanEndRules().step(True, "park", None, None, 10, 10))
+
+  def test_offroad_for_a_few_s_is_not_truck_off(self):
+    r = CanEndRules()       # after an OBD session the device needs a few s to go onroad again
+    self.assertIsNone(r.step(False, None, 1, "CHARGING", 0, 0))
+    self.assertIsNone(r.step(False, None, 1, "CHARGING", 10, 10))
+    self.assertIsNone(r.step(True, "park", 1, "CHARGING", 12, 12))
 
   def test_message_says_whether_obd_answered(self):
     st = ChargeState(0.0)
@@ -263,19 +302,10 @@ class TestReadDid(unittest.TestCase):
 
 class TestGate(unittest.TestCase):
   def test_supported_cars(self):
-    self.assertTrue(gate.dc_charge_supported(None))
-    self.assertTrue(gate.dc_charge_supported(SimpleNamespace(carFingerprint="")))
-    self.assertTrue(gate.dc_charge_supported(SimpleNamespace(carFingerprint="FORD_F_150_LIGHTNING_MK1")))
-    self.assertFalse(gate.dc_charge_supported(SimpleNamespace(carFingerprint="FORD_MUSTANG_MACH_E_MK1")))
-
-  def test_session_deadline(self):
-    params = mock.Mock()
-    params.get.return_value = gate.boot_time() + 10
-    self.assertTrue(gate.session_active(params))
-    params.get.return_value = gate.boot_time() - 1
-    self.assertFalse(gate.session_active(params))
-    params.get.return_value = None
-    self.assertFalse(gate.session_active(params))
+    self.assertTrue(dc_charge_supported(None))
+    self.assertTrue(dc_charge_supported(SimpleNamespace(carFingerprint="")))
+    self.assertTrue(dc_charge_supported(SimpleNamespace(carFingerprint="FORD_F_150_LIGHTNING_MK1")))
+    self.assertFalse(dc_charge_supported(SimpleNamespace(carFingerprint="FORD_MUSTANG_MACH_E_MK1")))
 
   def test_should_run_follows_the_setting(self):
     params = mock.Mock()
@@ -284,9 +314,6 @@ class TestGate(unittest.TestCase):
       params.get.return_value = value
       self.assertEqual(gate.mode(params), mode)
       self.assertEqual(gate.should_run(False, params, None), runs)
-
-  def test_boot_clock(self):
-    self.assertAlmostEqual(gate.boot_time(), time.clock_gettime(getattr(time, "CLOCK_BOOTTIME", time.CLOCK_MONOTONIC)), delta=1.0)
 
 
 if __name__ == "__main__":

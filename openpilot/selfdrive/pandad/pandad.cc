@@ -165,25 +165,9 @@ void fill_panda_can_state(cereal::PandaState::PandaCanState::Builder &cs, const 
   cs.setCanCoreResetCnt(can_health.can_core_reset_cnt);
 }
 
-// BluePilot: a DC charge session (bluepilot/selfdrive/dc_charge) reads the charge module over the OBD-II port while the
-// device is offroad. It holds BPDcChargeSession, a deadline on the boot clock (nanos_since_boot), and renews it at every
-// poll. Read once a second: a param read is a file read
-static bool bp_dc_charge_session() {
-  static Params params;
-  static double last_read = -1.0;
-  static bool active = false;
-  const double now = nanos_since_boot() * 1e-9;
-  if (last_read < 0.0 || now - last_read >= 1.0) {
-    last_read = now;
-    const std::string deadline = params.get("BPDcChargeSession");
-    try {
-      active = !deadline.empty() && std::stod(deadline) > now;
-    } catch (...) {
-      active = false;
-    }
-  }
-  return active;
-}
+// BluePilot: a DC charge OBD session (bluepilot/selfdrive/dc_charge) holds the device offroad while dcChargeBP is alive
+// with holdOffroad set; the main loop below reads it
+static bool bp_dc_charge_hold = false;
 // End BluePilot
 
 std::optional<bool> send_panda_states(PubMaster *pm, Panda *panda, bool is_onroad, bool spoofing_started, bool always_offroad) {
@@ -220,21 +204,15 @@ std::optional<bool> send_panda_states(PubMaster *pm, Panda *panda, bool is_onroa
   }
 
   bool power_save_desired = !ignition_local;
-  // BluePilot: during a DC charge session the OBD-II port stays on (no power save) and the panda reads it in ELM327 mode
-  // with OBD multiplexing (bus 1 on the OBD-II port; the harness relay stays closed). Ignition on and offroad only
-  const bool bp_dc_session = ignition_local && !is_onroad && bp_dc_charge_session();
-  if (bp_dc_session) {
-    power_save_desired = false;
-  }
-  // End BluePilot
   if (((health.flags_pkt & HEALTH_FLAG_POWER_SAVE_ENABLED) != 0U) != power_save_desired) {
     panda->set_power_saving(power_save_desired);
   }
 
   // set safety mode to NO_OUTPUT when car is off or we're not onroad. ELM327 is an alternative if we want to leverage athenad/connect
   bool should_close_relay = !ignition_local || !is_onroad;
-  // BluePilot: see bp_dc_session above
-  if (bp_dc_session) {
+  // BluePilot: during a DC charge OBD session (ignition on, so no power save) the panda reads the OBD-II port: ELM327 with
+  // OBD multiplexing (bus 1 on the OBD-II port; the harness relay stays closed) in place of the offroad NO_OUTPUT
+  if (bp_dc_charge_hold && ignition_local && !is_onroad) {
     should_close_relay = false;
     if (health.safety_mode_pkt != (uint8_t)(cereal::CarParams::SafetyModel::ELM327) || health.safety_param_pkt != 0U) {
       panda->set_safety_model(cereal::CarParams::SafetyModel::ELM327, 0U);
@@ -395,6 +373,7 @@ void pandad_run(Panda *panda) {
 
   RateKeeper rk("pandad", 100);
   SubMaster sm({"selfdriveState", "deviceState", "selfdriveStateSP"});
+  SubMaster sm_bp({"dcChargeBP"});  // BluePilot: a DC charge OBD session (see bp_dc_charge_hold)
   PubMaster pm({"can", "pandaStates", "peripheralState"});
   PandaSafety panda_safety(panda);
   bool engaged = false;
@@ -420,6 +399,10 @@ void pandad_run(Panda *panda) {
       }
       engaged_mads = process_mads_heartbeat(&sm);
       always_offroad = panda_safety.getOffroadMode();
+      // BluePilot: a DC charge OBD session (see bp_dc_charge_hold)
+      sm_bp.update(0);
+      bp_dc_charge_hold = sm_bp.alive("dcChargeBP") && sm_bp["dcChargeBP"].getDcChargeBP().getHoldOffroad();
+      // End BluePilot
       process_panda_state(panda, &pm, engaged, engaged_mads, is_onroad, spoofing_started, always_offroad);
       panda_safety.configureSafetyMode(is_onroad);
     }
