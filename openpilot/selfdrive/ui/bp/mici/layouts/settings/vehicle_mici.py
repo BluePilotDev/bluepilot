@@ -70,8 +70,8 @@ class VehicleLayoutMici(NavScroller):
     # reads the charge module over the OBD-II port (optional comma power), with BluePilot offroad for the charge
     self.dc_charge_screen = BigMultiParamToggleBP("DC Charge Screen", "BPDcChargeMode", ["off", "can", "can + obd"])
     self.dc_charge_screen.set_enabled(lambda: dc_charge_supported(ui_state.CP))
-    # F-150 Lightning only: the truck's trailer side view while the turn signal is held (opendbc trailer_light.py). Read at
-    # car start for the panda's bit
+    # a CAN FD Ford (not TRON): the vehicle's trailer side view while the turn signal is held (opendbc trailer_light.py).
+    # Read at car start for the panda's bit
     self.trailer_side_view = BigParamControlBP("Trailer Side View on Turn Signal", "BPTrailerLightSideView")
     self.trailer_side_view.set_enabled(lambda: trailer_light_supported(ui_state.CP))
     self.vbatt_pause_charging = BigParamFloatControl("12V Battery Limit", "vbatt_pause_charging", min=11.0, max=14.0, step=0.1)

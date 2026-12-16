@@ -11,19 +11,16 @@ With no car known yet, or with an empty opendbc_repo, everything counts as suppo
   only ones the camera's turn request was decoded on (bluepilot/selfdrive/controls/bp_desire_helper.py BPLaneChangeHold).
 - The DC charge screen: the F-150 Lightning, the car its bus 0 signals and DIDs were found on
   (bluepilot/selfdrive/dc_charge).
-- The trailer side view on the turn signal: the F-150 Lightning, the truck its trailer-light frames were logged on
-  (opendbc sunnypilot/car/ford/bluepilot/trailer_light.py SUPPORTED_CARS).
+- The trailer side view on the turn signal: a CAN FD Ford that isn't a 16-byte one, the frame layout the relay copies
+  (opendbc sunnypilot/car/ford/bluepilot/trailer_light.py apply_trailer_light_safety_param).
 """
 
 DC_CHARGE_CARS = ("FORD_F_150_LIGHTNING_MK1",)
-TRAILER_LIGHT_CARS = ("FORD_F_150_LIGHTNING_MK1",)
 
 
 def trailer_light_supported(CP) -> bool:
-  """The trailer side view on the turn signal: the F-150 Lightning."""
-  if CP is None or not CP.carFingerprint:
-    return True
-  return str(CP.carFingerprint) in TRAILER_LIGHT_CARS
+  """The trailer side view on the turn signal: a CAN FD Ford that isn't a 16-byte one, the same rule as the car code's."""
+  return cluster_display_supported(CP)
 
 
 def _hybrid_flags() -> tuple[int, int] | None:

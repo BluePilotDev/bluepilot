@@ -418,17 +418,20 @@ sections:
       label: CAN + OBD
     visibility:
     - {type: capability, field: platform, equals: FORD_F_150_LIGHTNING_MK1}
-  # BluePilot: the trailer-light relay (opendbc sunnypilot/car/ford/bluepilot/trailer_light.py), the Lightning only
+  # BluePilot: the trailer-light relay (opendbc sunnypilot/car/ford/bluepilot/trailer_light.py). The schema has no CAN FD
+  # or 16-byte field, so every Ford sees it; the car code sets its bit only on a CAN FD Ford that isn't a 16-byte one
   - key: BPTrailerLightSideView
     widget: toggle
     title: '[Vehicle] Trailer Side View on Turn Signal'
     needs_onroad_cycle: true
-    description: 'F-150 Lightning only. While you hold the turn signal in a forward gear, the truck shows its own
-      Trailer Side View camera for that side, as it does with a trailer light plugged in. From the first signal until
-      you stop, the truck acts as if a light is plugged in, so blind-spot monitoring stays on and the rear parking
-      sensors pause. Applies the next time the truck starts.'
+    description: 'While you hold the turn signal in a forward gear, the vehicle shows its own Trailer Side View camera
+      for that side, as it does with a trailer light plugged in. Needs Trailer Side View, from the factory or enabled
+      with FORScan. Works on the 2021-23 F-150, F-150 Lightning, 2022-24 Expedition, 2023-24 Escape and Kuga, 2021-24
+      Mustang Mach-E, 2024 Ranger and Mondeo; not yet on the 2024+ F-150, Super Duty or other newer Fords. From the
+      first signal until you stop, the vehicle acts as if a light is plugged in, so blind-spot monitoring stays on and
+      the rear parking sensors pause. Applies the next time the vehicle starts. Driven on an F-150 Lightning only.'
     visibility:
-    - {type: capability, field: platform, equals: FORD_F_150_LIGHTNING_MK1}
+    - {type: capability, field: brand, equals: ford}
   - key: vbatt_pause_charging
     widget: option
     title: '[Vehicle] 12V Battery Limit'

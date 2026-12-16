@@ -247,16 +247,17 @@ class BluePilotLayout(Widget):
     )
     self._dc_charge_screen.action_item.set_enabled(lambda: "dc_charge" not in self._unsupported)
 
-    # F-150 Lightning: the truck's trailer side view while the turn signal is held (opendbc trailer_light.py). Read at car
-    # start for the panda's bit
+    # a CAN FD Ford (not TRON): the vehicle's trailer side view while the turn signal is held (opendbc trailer_light.py).
+    # Read at car start for the panda's bit
     self._trailer_side_view = toggle_item(
       lambda: tr("Trailer Side View on Turn Signal"),
-      self._vehicle_note("trailer_light", lambda: tr("While you hold the turn signal in a forward gear, the truck shows its own " +
-                                                     "Trailer Side View camera for that side, as it does with a trailer light " +
-                                                     "plugged in. From the first signal until you stop, the truck acts as if a " +
-                                                     "light is plugged in, so blind-spot monitoring stays on and the rear " +
-                                                     "parking sensors pause. Applies the next time the truck starts. F-150 " +
-                                                     "Lightning only.")),
+      self._vehicle_note("trailer_light", lambda: tr("While you hold the turn signal in a forward gear, the vehicle shows its " +
+                                                     "own Trailer Side View camera for that side, as it does with a trailer " +
+                                                     "light plugged in. Needs Trailer Side View, from the factory or enabled " +
+                                                     "with FORScan. From the first signal until you stop, the vehicle acts as " +
+                                                     "if a light is plugged in, so blind-spot monitoring stays on and the " +
+                                                     "rear parking sensors pause. Applies the next time the vehicle starts. " +
+                                                     "Driven on an F-150 Lightning only.")),
       initial_state=self._safe_get_bool(self._params, "BPTrailerLightSideView"),
       callback=lambda state: self._toggle_callback(state, "BPTrailerLightSideView"),
       icon=bp_list_icon("turn"),
