@@ -39,17 +39,14 @@ SHADOW_COLOR = rl.Color(0, 0, 0, 170)
 
 
 class EgpuBadgeBP:
-  def __init__(self, scale: float = 1.0, reader: BadgeReader | None = None, jetlink_only: bool = False):
+  def __init__(self, scale: float = 1.0, reader: BadgeReader | None = None):
     self._s = scale
-    self._jetlink_only = jetlink_only
     self._reader = reader if reader is not None else BadgeReader()
     self._font = gui_app.font(FontWeight.BOLD)
     self.badge: Badge | None = None
 
   def update(self) -> Badge | None:
     self.badge = self._reader.update()
-    if self._jetlink_only and not self._reader.jetlink:
-      self.badge = None   # a chestnut has the wattage icon on the road view
     return self.badge
 
   def size(self) -> tuple[float, float]:

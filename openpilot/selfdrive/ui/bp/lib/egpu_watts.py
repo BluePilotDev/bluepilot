@@ -3,6 +3,8 @@
 States are the values of ui_state.ChestnutState."""
 from itertools import pairwise
 
+from openpilot.selfdrive.ui.bp.lib.egpu_badge import Level
+
 
 def badge_mode(state: str, watts_enabled: bool) -> str | None:
   """'watts' (big model running), 'loading', 'failed' (the big model tried to load and failed, so the small model is
@@ -16,6 +18,20 @@ def badge_mode(state: str, watts_enabled: bool) -> str | None:
   if state == "loading":
     return "loading"
   return None
+
+
+def jetlink_mode(badge) -> str:
+  """What the icon shows for a JetLink badge (egpu_badge.jetlink_badge): 'failed' for a fault, 'loading' while it
+  prepares or connects, else 'link' (driving, waiting for a re-engage, ready)."""
+  if badge.level == Level.FAULT:
+    return "failed"
+  if badge.label in ("PREPARING", "CONNECTING"):
+    return "loading"
+  return "link"
+
+
+# JetLink's USB line by badge level, in the temperature's slot: green, orange, blue, gray
+LINK_COLORS = {Level.GOOD: (60, 220, 100), Level.WARN: (255, 140, 0), Level.READY: (120, 180, 255), Level.IDLE: (255, 255, 255)}
 
 
 def usage_fraction(percent: float | None) -> float:

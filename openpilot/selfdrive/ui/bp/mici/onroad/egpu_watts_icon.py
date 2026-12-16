@@ -21,8 +21,9 @@ import raylib_nb as rl
 
 from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.common.params import Params
-from openpilot.selfdrive.ui.bp.lib.egpu_badge import BadgeMode, read_mode
-from openpilot.selfdrive.ui.bp.lib.egpu_watts import badge_mode, failure_reason, temp_color, temp_text, usage_fraction
+from openpilot.selfdrive.ui.bp.lib.egpu_badge import Badge, BadgeMode, BadgeReader, read_mode
+from openpilot.selfdrive.ui.bp.lib.egpu_watts import (LINK_COLORS, badge_mode, failure_reason, jetlink_mode, temp_color, temp_text,
+                                                      usage_fraction)
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.lib.application import gui_app, FontWeight
 from openpilot.system.ui.lib.text_measure import measure_text_cached
@@ -97,12 +98,17 @@ class EgpuWattsIcon(Widget):
     self._temp_c: float | None = None
     self._usage_filter = FirstOrderFilter(0.0, 0.5, 1 / gui_app.target_fps)
     self._reason = "FAILED"
+    self._reader = BadgeReader(self._params)
+    self._link: Badge | None = None   # JetLink's badge while a JetLink host is on the port, else None
 
   def _update_state(self) -> None:
     self._param_counter += 1
     if self._param_counter >= PARAM_REFRESH_FRAMES:
       self._param_counter = 0
       self._enabled = read_mode(self._params) != BadgeMode.off
+
+    badge = self._reader.update()
+    self._link = badge if self._reader.jetlink else None
 
     sm = ui_state.sm
     if sm.alive["chestnutState"] and sm.valid["chestnutState"] and sm["chestnutState"].powerDrawW > 0:
@@ -143,6 +149,11 @@ class EgpuWattsIcon(Widget):
 
   def _render(self, rect: rl.Rectangle) -> None:
     mode = badge_mode(ui_state.chestnut_state.value, bool(self._enabled))
+    link = self._link
+    if mode is None and link is not None:   # JetLink's: the same icon with LINK where the wattage goes
+      mode = jetlink_mode(link)
+    else:
+      link = None
     loading = mode == "loading"
     alpha = self._alpha_filter.update(1.0 if mode is not None else 0.0)
     if alpha < 1e-2:
@@ -156,10 +167,11 @@ class EgpuWattsIcon(Widget):
       rl.draw_texture_ex(self._failed_texture, rl.Vector2(x, y), 0.0, 1.0,
                          rl.Color(255, 255, 255, int(255 * FAILED_OPACITY * alpha)))
       reason_size = round(REASON_FONT_SIZE * s)
-      size = measure_text_cached(self._font, self._reason, reason_size)
+      reason = link.label if link is not None else self._reason
+      size = measure_text_cached(self._font, reason, reason_size)
       pos = rl.Vector2(column_center_x - size.x / 2, y + self._failed_h + REASON_GAP * s)
-      rl.draw_text_ex(self._font, self._reason, rl.Vector2(pos.x + s, pos.y + s), reason_size, 0, rl.Color(0, 0, 0, int(160 * alpha)))
-      rl.draw_text_ex(self._font, self._reason, pos, reason_size, 0, rl.Color(REASON_COLOR.r, REASON_COLOR.g, REASON_COLOR.b, int(255 * alpha)))
+      rl.draw_text_ex(self._font, reason, rl.Vector2(pos.x + s, pos.y + s), reason_size, 0, rl.Color(0, 0, 0, int(160 * alpha)))
+      rl.draw_text_ex(self._font, reason, pos, reason_size, 0, rl.Color(REASON_COLOR.r, REASON_COLOR.g, REASON_COLOR.b, int(255 * alpha)))
       return
 
     if loading:
@@ -169,7 +181,7 @@ class EgpuWattsIcon(Widget):
       return
 
     # temperature placement first: the backdrop has to cover it
-    t = temp_text(self._temp_c)
+    t = link.label if link is not None else temp_text(self._temp_c)
     icon_w, icon_h, pad = self._icon_w, self._icon_h, BACKDROP_PAD * s
     temp_font = round(TEMP_FONT_SIZE * s)
     tsize = measure_text_cached(self._font, t, temp_font)
@@ -189,7 +201,7 @@ class EgpuWattsIcon(Widget):
 
     rl.draw_texture_ex(self._texture, rl.Vector2(x, y), 0.0, 1.0, rl.Color(255, 255, 255, int(255 * ICON_OPACITY * alpha)))
 
-    text = self.watts_text()
+    text = "LINK" if link is not None else self.watts_text()
     font_size = round(MAX_FONT_SIZE * s)
     size = measure_text_cached(self._font, text, font_size)
     scale = min(1.0, self._icon_w * TEXT_MAX_W / max(size.x, 1), self._icon_h * TEXT_MAX_H / max(size.y, 1))
@@ -202,7 +214,7 @@ class EgpuWattsIcon(Widget):
     rl.draw_text_ex(self._font, text, pos, font_size, 0, color)
 
     # utilization bar: a rounded track with the fill drawn over it
-    fill = self._usage_filter.update(usage_fraction(self._usage))
+    fill = self._usage_filter.update(usage_fraction(None if link is not None else self._usage))
     bar_w, bar_h = icon_w * BAR_W, BAR_H * s
     bar = rl.Rectangle(column_center_x - bar_w / 2, y + icon_h * BAR_CENTER_Y - bar_h / 2, bar_w, bar_h)
     rl.draw_rectangle_rounded(bar, 1.0, 8, rl.Color(BAR_TRACK_COLOR.r, BAR_TRACK_COLOR.g, BAR_TRACK_COLOR.b, int(BAR_TRACK_COLOR.a * alpha)))
@@ -213,4 +225,5 @@ class EgpuWattsIcon(Widget):
 
     # temperature beside the connector tab, colored by heat, with a shadow
     rl.draw_text_ex(self._font, t, rl.Vector2(tpos.x + s, tpos.y + s), temp_font, 0, rl.Color(0, 0, 0, int(160 * alpha)))
-    rl.draw_text_ex(self._font, t, tpos, temp_font, 0, rl.Color(*temp_color(self._temp_c), int(255 * alpha)))
+    t_color = LINK_COLORS[link.level] if link is not None else temp_color(self._temp_c)
+    rl.draw_text_ex(self._font, t, tpos, temp_font, 0, rl.Color(*t_color, int(255 * alpha)))

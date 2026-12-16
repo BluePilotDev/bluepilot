@@ -192,10 +192,11 @@ def onroad_cases(family: str, theme_packs: list[str]) -> list[tuple[str, dict, d
     ("egpu icon, no external GPU", {}, {}, model + hud + ["!egpu icon drawn", "!EgpuBadgeBP.draw"]),
     ("egpu icon, rad racer", {"BPThemePack": "rad_racer"}, driving, ["RadRacerTheme.render_background", "egpu icon drawn"]),
   ]
-  # JetLink has no icon yet: its badge, drawn for the link on with no chestnut
+  # JetLink's states on the same icon (LINK where the wattage goes), the link on with no chestnut
   cases += [
-    ("egpu badge, JetLink driving", {}, {"jetlink": "active"}, model + hud_badge + ["EgpuBadgeBP.draw", "!egpu icon drawn"]),
-    ("egpu badge, JetLink failed", {}, {"jetlink": "failed"}, model + hud_badge + ["EgpuBadgeBP.draw", "!egpu icon drawn"]),
+    ("egpu icon, JetLink driving", {}, {"jetlink": "active"}, model + hud_badge + ["egpu icon drawn"]),
+    ("egpu icon, JetLink preparing", {}, {"jetlink": "preparing"}, model + hud_badge + ["egpu icon drawn"]),
+    ("egpu icon, JetLink failed", {}, {"jetlink": "failed"}, model + hud_badge + ["egpu icon drawn"]),
   ]
   if family == "tici":
     cases.append(("egpu icon, developer UI", {"DevUIInfo": 3}, driving, model + hud_badge + ["egpu icon drawn"]))
