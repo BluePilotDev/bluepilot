@@ -219,10 +219,10 @@ class TestOnroadOverrides(OpenpilotTestCase):
                  "turn_signal_controller", "circular_alerts_renderer"):
       setattr(hud, name, mock.Mock())
     car_state = SimpleNamespace(vEgo=26.8224, vEgoCluster=27.7166, vCruiseCluster=0.0,  # 60 mph true, 62 mph on the cluster
-                                cruiseState=SimpleNamespace(speedCluster=0.0))
+                                cruiseState=SimpleNamespace(speedCluster=0.0), aEgo=0.0, brakePressed=False)
     light = SimpleNamespace(dataAvailable=True, brakeLightsOn=brakes_on)
     sm = _HudSM(carState=car_state, controlsState=SimpleNamespace(deprecated=SimpleNamespace(vCruise=0.0)),
-                carStateBP=SimpleNamespace(brakeLightStatus=light))
+                carStateBP=SimpleNamespace(brakeLightStatus=light, longitudinal=SimpleNamespace(frictionBrake=False, regenDecel=0.0)))
     with (mock.patch.object(self.ui_state, "sm", sm), mock.patch.object(self.ui_state, "_started_frame", 0),
           mock.patch.object(self.ui_state, "is_metric", False), mock.patch.object(self.ui_state, "CP_SP", None),
           mock.patch.object(self.ui_state, "true_v_ego_ui", true_v_ego_ui, create=True), mock.patch.object(rl, "draw_text_ex") as draw):
