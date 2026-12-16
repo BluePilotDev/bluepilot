@@ -202,6 +202,7 @@ def publish_car_state_bp(CI, pm, can_valid):
     # This cereal has CarStateBP.illumination, so the car code may add it from its next update on (opendbc holds it back
     # until asked: a host without the field can't publish a key it doesn't know)
     bp.publish_illumination = True
+    bp.publish_blind_spot_off = True  # and CarStateBP.blindSpotMonitoringOff (Turn Signal Views)
   car_state_bp = getattr(bp, "car_state_bp", None)
   if not car_state_bp:
     return

@@ -33,7 +33,7 @@ from openpilot.sunnypilot.selfdrive.car.intelligent_cruise_button_management.con
 from openpilot.sunnypilot.selfdrive.selfdrived.button_state_tracker import ButtonStateTracker
 from openpilot.sunnypilot.selfdrive.selfdrived.events import EventsSP
 # BluePilot: BluePilot's onroad events, JetLink's swap events among them
-from openpilot.bluepilot.selfdrive.selfdrived.events_bp import EventsBP
+from openpilot.bluepilot.selfdrive.selfdrived.events_bp import EventsBP, EventNameBP
 from openpilot.bluepilot.selfdrive.selfdrived.jetlink_events import JetlinkEvents
 from openpilot.bluepilot.selfdrive.controls.personality_bp import next_closer  # the distance button's cycle (#572)
 # End BluePilot
@@ -109,6 +109,7 @@ class SelfdriveD:
     self.car_state_sock = messaging.sub_sock('carState', timeout=20)
 
     ignore = self.sensor_packets + self.gps_packets + ['alertDebug', 'lateralManeuverPlan'] + ['modelDataV2SP', 'longitudinalPlanSP']
+    ignore += ['carStateBP']  # BluePilot: a Ford's only, for Turn Signal Views' alert; no other car sends it
     if SIMULATION:
       ignore += ['cabinCameraState', 'managerState']
     if REPLAY:
@@ -118,7 +119,7 @@ class SelfdriveD:
                                    'carOutput', 'driverMonitoringState', 'longitudinalPlan', 'deviceMotion', 'lateralDelay',
                                    'managerState', 'vehicleParameters', 'radarState', 'lateralTorqueParameters',
                                    'controlsState', 'carControl', 'driverAssistance', 'alertDebug', 'userBookmark',
-                                   'lateralManeuverPlan', 'modelDataV2SP', 'longitudinalPlanSP'] + \
+                                   'lateralManeuverPlan', 'modelDataV2SP', 'longitudinalPlanSP'] + ['carStateBP'] + \
                                    self.camera_packets + self.sensor_packets + self.gps_packets,
                                   ignore_alive=ignore, ignore_avg_freq=ignore,
                                   ignore_valid=ignore, frequency=int(1/DT_CTRL))
@@ -256,6 +257,9 @@ class SelfdriveD:
     # BluePilot: JetLink's big model joining or leaving mid-drive. In control: the adapter's engaged() rule,
     # openpilot or MADS, MADS paused included
     self.jetlink.update(self.sm, self.enabled or self.mads.enabled, self.events, self.events_sp, self.events_bp)
+    # Turn Signal Views: the truck's blind-spot monitoring is off; opendbc reads that side as occupied, and this says why
+    if self.sm.alive['carStateBP'] and self.sm['carStateBP'].blindSpotMonitoringOff:
+      self.events_bp.add(EventNameBP.blindSpotMonitoringOff)
     # End BluePilot
 
     if self.sm.recv_frame['lateralManeuverPlan'] > 0:

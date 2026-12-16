@@ -593,6 +593,7 @@ struct OnroadEventBP @0x9ccdc8676701b412 {
   enum EventName {
     bigModelAvailable @0;  # JetLink: the big model is ready while engaged; re-engage to switch to it
     bigModelLinkLost @1;   # JetLink: the big model's link fell while engaged; the small model drives on
+    blindSpotMonitoringOff @2;  # Turn Signal Views: the truck's blind-spot monitoring is off; lane changes held
   }
 }
 # End BluePilot
@@ -740,6 +741,9 @@ struct CarStateBP @0xb057204d7deadf3f {
   parkAid @4 :ParkAid;
   longitudinal @5 :Longitudinal;
   illumination @6 :Illumination;
+  # Turn Signal Views: the truck has blind-spot monitoring off on a side (not On), which openpilot reads as occupied
+  # (opendbc sunnypilot/car/ford/bluepilot/trailer_light.py blind_spot_off)
+  blindSpotMonitoringOff @7 :Bool;
 
   # Ford APIM GPS; ubloxd's fallback when the u-blox has no fix
   struct Gps {

@@ -38,6 +38,17 @@ EVENTS_BP: dict[int, dict[str, Alert | AlertCallbackType]] = {
       AlertStatus.normal, AlertSize.mid,
       Priority.LOW, VisualAlert.none, AudibleAlert.prompt, .2),
   },
+
+  # Turn Signal Views: the truck switched its blind-spot monitoring off (Trailer_Tow_Off), on a Ford that takes the
+  # emulated light differently or with a real light plugged in during a session. opendbc reads that side as occupied,
+  # which holds lane changes toward it; this says why, in or out of control (selfdrived.py)
+  EventNameBP.blindSpotMonitoringOff: {
+    ET.PERMANENT: Alert(
+      "Blind Spot Monitoring Off",
+      "Lane changes paused. Check your mirrors",
+      AlertStatus.normal, AlertSize.mid,
+      Priority.LOW, VisualAlert.none, AudibleAlert.prompt, .2),
+  },
 }
 
 
