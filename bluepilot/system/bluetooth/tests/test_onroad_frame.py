@@ -1,7 +1,7 @@
 import json
 import math
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from openpilot.cereal import messaging
 from bluepilot.system.bluetooth import camera, onroad_frame
@@ -376,6 +376,24 @@ class TestOnroadSender(unittest.TestCase):
       sender.tick(None, 0, 90_000)
       self.assertFalse(sender.fresh(42.))
 
+  def test_sidebar_status_only_reports_states_and_expires_pings(self):
+    now = 100_000_000_000
+    _, device = struct("deviceState", lastAthenaPingTime=now - 1)
+    panda = messaging.new_message("pandaStates", 1)
+    panda.pandaStates[0].pandaType = "blackPanda"
+    params = {"SunnylinkDongleId": "private", "LastSunnylinkPingTime": str(now - 80_000_000_000)}
+
+    class Params:
+      get_bool = staticmethod(lambda key: True)
+      get = staticmethod(params.get)
+
+    sample = onroad_frame.sidebar_sample(device, panda.pandaStates, Params(), now)
+    self.assertEqual((sample["vehicle"], sample["connect"], sample["sunnylink"]), ("online", "online", "error"))
+    self.assertNotIn("private", json.dumps(sample))
+    params.clear()
+    self.assertEqual(onroad_frame.sunnylink_state(Params(), now), "registering")
+    self.assertEqual(onroad_frame.sidebar_sample(device, [], None, now)["vehicle"], "offline")
+
   def test_device_sample_requires_new_data_and_is_rate_limited(self):
     source = onroad_frame.OnroadSource()
     source.latest = drive()
@@ -385,7 +403,8 @@ class TestOnroadSender(unittest.TestCase):
     with patch.object(camera.time, "monotonic", return_value=10.) as now:
       source._device_at = 10.
       self.assertEqual(source.message()["device"], {"cpu": 26, "gpu": 15, "memory": 54, "network": "wifi", "strength": 3,
-                                                    "gpuTemp": 48.5, "maxTemp": 52., "fan": 35})
+                                                    "gpuTemp": 48.5, "maxTemp": 52., "fan": 35,
+                                                    "vehicle": None, "connect": "offline", "sunnylink": None})
       source._device_at = 10.4
       now.return_value = 10.4
       self.assertNotIn("device", source.message())
@@ -428,7 +447,7 @@ class TestOnroadSender(unittest.TestCase):
   def test_a_data_fault_stops_the_data_and_never_raises(self):
     channel, source = FakeChannel(), FakeSource()
     source.camera_time = 1
-    channel.send = lambda _text: (_ for _ in ()).throw(RuntimeError("DataChannel is closed"))
+    channel.send = Mock(side_effect=RuntimeError("DataChannel is closed"))
     sender = camera.OnroadSender(channel, source)
     with patch("sys.stderr"):
       sender.tick(0, 0, 90_000)
@@ -476,7 +495,7 @@ class TestOnroadSender(unittest.TestCase):
           patch.object(messaging, "recv_one_or_none", side_effect=lambda sock: replies.get(sock, [None]).pop(0) if replies.get(sock) else None),
           patch.object(onroad_frame.os.path, "exists", side_effect=lambda path: path in map(camera.queue_path, replies))):
       source = onroad_frame.OnroadSource()
-      source._params = Params()
+      source._params = Mock(wraps=Params())
       source.poll()
       reads = Params.reads
       source._next_poll = 0.

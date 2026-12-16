@@ -12,6 +12,7 @@ from threading import Event, Lock, Thread
 import time
 
 ROAD_TOPIC = "qNarrowRoadEncodeData"
+HD_ATTRIBUTE = "a=x-bp-road:hd"
 OFFER_SECONDS = 25
 MAX_SIGNAL_BYTES = 16 * 1024
 MAX_FRAME_AGE_NS = 500_000_000
@@ -99,6 +100,9 @@ class RoadFrames:
     self._sock = None
     self._previous = None
 
+  def require_keyframe(self):
+    self._previous = None
+
   def latest(self):
     if self._sock is None:
       if not os.path.exists(queue_path(self._topic)):
@@ -117,6 +121,57 @@ class RoadFrames:
       return None
     self._previous = idx.encodeId
     return idx.timestampEof, data.header + data.data
+
+
+class PreferredRoadFrames:
+  """Keep qcamera flowing during encoder startup. Switch only on a newer keyframe on the same camera clock."""
+
+  def __init__(self):
+    from bluepilot.system.bluetooth import parked_cameras
+
+    self._request = parked_cameras.request
+    self._standard = RoadFrames()
+    self._hd = RoadFrames(parked_cameras.TOPICS["road"])
+    self._ask_at = 0.
+    self._deadline = time.monotonic() + 8.
+    self._last = -1
+    self._pause_until = 0.
+
+  def latest(self):
+    now = time.monotonic()
+    if self._hd is not None:
+      if now >= self._deadline:
+        self._hd = None  # stop refreshing the shared encoder lease, leave other viewers alone
+        if self._standard is None:
+          self._standard = RoadFrames()  # require a fresh standard keyframe on fallback
+      else:
+        if now >= self._ask_at:
+          self._ask_at = now + 1.
+          try:
+            self._request(limited=False)
+          except OSError:
+            pass  # optional encoder unavailable
+        frame = self._hd.latest()
+        if frame and frame[0] > self._last:
+          self._standard = None
+          self._deadline = now + 1.2
+          self._last = frame[0]
+          return frame
+        if frame:
+          # A delayed IDR must not be followed by a P frame from a different encode.
+          self._hd.require_keyframe()
+          # The higher bitrate encoder may trail qcamera. Leave one GOP for a newer HD keyframe.
+          self._pause_until = now + .35
+          if self._standard is not None:
+            self._standard.require_keyframe()
+    if self._standard is not None and now >= self._pause_until:
+      frame = self._standard.latest()
+      if frame and frame[0] > self._last:
+        self._last = frame[0]
+        return frame
+      if frame:
+        self._standard.require_keyframe()
+    return None
 
 
 class OnroadSender:
@@ -176,9 +231,18 @@ class OnroadSender:
       print(f"companion camera: onroad data stopped: {exc!r}", file=sys.stderr)
 
 
+def wants_high_res(offer, topic):
+  return topic == ROAD_TOPIC and HD_ATTRIBUTE in offer.splitlines() and "m=application " in offer
+
+
 async def stream_road(offer, payload, profile, address, authorized, answer, topic=ROAD_TOPIC, first_frame_seconds=12, tick=None):
   from libdatachannel import (Configuration, Description, FrameInfo, H264RtpPacketizer, NalUnit, PeerConnection,
                              RtcpNackResponder, RtcpSrReporter, RtpPacketizationConfig)
+
+  # The authenticated SDP extension belongs only to the onroad road grant. Parked and other cameras keep their topic.
+  high_res = wants_high_res(offer, topic)
+  if high_res:
+    offer = offer.replace(HD_ATTRIBUTE + "\r\n", "")
 
   config = Configuration()
   config.bind_address = address
@@ -249,7 +313,7 @@ async def stream_road(offer, payload, profile, address, authorized, answer, topi
         recheck = now + .1
       if track.is_open():
         if source is None:
-          source = RoadFrames(topic)
+          source = PreferredRoadFrames() if high_res else RoadFrames(topic)
         if overlay:
           overlay[0].tick(first_timestamp, rtp.start_timestamp, clock)
         if frame := source.latest():

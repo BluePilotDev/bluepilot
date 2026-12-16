@@ -15,7 +15,7 @@ from bluepilot.system.bluetooth.camera import queue_path
 SERVICES = ("modelV2", "carState", "selfdriveState", "radarState", "controlsState", "extrinsicsCalibration",
             "narrowRoadCameraState", "deviceState", "driverStateV2", "driverMonitoringState", "longitudinalPlan",
             "carOutput", "controllerStateBP", "carStateBP", "longitudinalPlanSP", "liveMapDataSP", "carControl",
-            "selfdriveStateSP", "onroadEvents")
+            "selfdriveStateSP", "onroadEvents", "pandaStates")
 POLL_SECONDS = .05
 FALLBACK_HEIGHT_M = 1.22
 SETTINGS_SECONDS = 5.
@@ -379,13 +379,35 @@ def message(msgs, trip, rtp=None, settings=None, held=None):
           "trip": trip.as_dict(), "frame": frame}
 
 
-def sidebar_sample(device):
+def link_state(ping_ns, now_ns):
+  if not ping_ns:
+    return "offline"
+  return "online" if 0 <= now_ns - ping_ns < 80_000_000_000 else "error"
+
+
+def sunnylink_state(params, now_ns):
+  if params is None:
+    return None
+  try:
+    if not params.get_bool("SunnylinkEnabled"):
+      return "disabled"
+    ping_ns = int(params.get("LastSunnylinkPingTime") or 0)
+    if not ping_ns and not params.get("SunnylinkDongleId"):
+      return "registering"
+    return link_state(ping_ns, now_ns)
+  except (OSError, TypeError, ValueError, KeyError, RuntimeError):
+    return None
+
+
+def sidebar_sample(device, pandas, params, now_ns):
   """A small display-only sample. Never include a network name or a device identifier."""
   cpu = list(device.cpuUsagePercent)
   gpu = list(device.gpuTempC)
   return {"cpu": round(sum(cpu) / len(cpu)) if cpu else None, "gpu": device.gpuUsagePercent,
           "maxTemp": _num(device.maxTempC, 1), "gpuTemp": _num(gpu[0], 1) if gpu else None,
           "memory": device.memoryUsagePercent, "fan": device.fanSpeedPercentDesired,
+          "vehicle": None if pandas is None else "online" if pandas and str(pandas[0].pandaType) != "unknown" else "offline",
+          "connect": link_state(device.lastAthenaPingTime, now_ns), "sunnylink": sunnylink_state(params, now_ns),
           "network": str(device.networkType), "strength": device.networkStrength.raw}
 
 
@@ -406,6 +428,7 @@ class OnroadSource:
     self._model_frame = None
     self._next_metrics = 0.
     self._device_at = None
+    self._panda_at = None
     self._next_poll = 0.
 
   def _refresh_settings(self, now):
@@ -439,6 +462,8 @@ class OnroadSource:
       self.latest[service] = getattr(msg, service)
       if service == "deviceState":
         self._device_at = now
+      elif service == "pandaStates":
+        self._panda_at = now
       elif service == "carState":
         selfdrive = self.latest.get("selfdriveState")
         self.trip.update(msg.logMonoTime, msg.carState.vEgo, selfdrive is not None and selfdrive.enabled)
@@ -460,7 +485,10 @@ class OnroadSource:
         self._next_metrics = now + 1.
         if now - self._device_at < 2.:
           try:
-            result["device"] = sidebar_sample(self.latest["deviceState"])
+            pandas = self.latest.get("pandaStates")
+            if self._panda_at is not None and now - self._panda_at >= 2.:
+              pandas = []
+            result["device"] = sidebar_sample(self.latest["deviceState"], pandas, self._params, time.monotonic_ns())
           except (AttributeError, TypeError, ValueError, OverflowError):
             pass  # optional instruments cannot interrupt the road stream
         self._device_at = None
