@@ -96,7 +96,7 @@ openpilot/system/ui/spinner.py                                                  
 openpilot/system/ui/sunnypilot/widgets/screen_saver.py                                 # screensaver text is BluePilot (#255)
 panda                                                                                  # points at BluePilotDev/bluepilot-panda bp-panda: sunnypilot's panda plus the 16-byte F-150's CAN-only ignition
 pyproject.toml                                                                         # lint and spelling skip bluepilot/vendor
-scripts/lint/lint.sh                                                                   # ruff also lints bluepilot/ (#306)
+scripts/lint/lint.sh                                                                   # ruff also lints bluepilot/ (#306); sunnylink settings_ui.json checked at 256 KB, not 120
 tools/release/build_release.sh                                                         # JetLink on the release build's PYTHONPATH
 tools/release/check-submodules.sh                                                      # JetLink's pin must be a tagged release
 tools/release/release_files.py                                                         # ships only JetLink's device code
