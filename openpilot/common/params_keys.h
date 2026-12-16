@@ -358,6 +358,9 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"ShowBlindspotOverlay", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"send_hands_free_cluster_msg", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"BPLaneChangeCluster", {PERSISTENT | BACKUP, BOOL, "1"}},
+    // Ford Radar Leads: the CAN FD front radar's own detections as radar tracks in place of the camera's 0x3D7 object,
+    // read at car start (opendbc sunnypilot/car/ford/bluepilot/radar_canfd.py)
+    {"FordPrefCanFdRadarLeads", {PERSISTENT | BACKUP, BOOL, "0"}},
     // the lateral settings' names before the curvature / angle split (params_migration.py seeds the new ones from them)
     {"enable_human_turn_detection", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"lane_change_factor_high", {PERSISTENT | BACKUP, FLOAT, "0.85"}},
@@ -416,6 +419,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"BPCustSoundsSelection", {PERSISTENT | BACKUP, INT, "0"}},  // 0=Comma 4, 1=Comma 3x, 2=Tesla
     {"BpShowLateralControl", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"BPLaneChangeBlinkerHold", {PERSISTENT | BACKUP, BOOL, "0"}},  // BluePilot: TRON holds the blinker through openpilot's lane change; off by default
+    {"BPLaneNudge", {PERSISTENT | BACKUP, BOOL, "0"}},  // BluePilot: move over for trucks (read when radard starts; needs Blendful)
     {"BPLaneChangeOnTap", {PERSISTENT | BACKUP, BOOL, "0"}},  // BluePilot: with the hold, a tap changes lanes once the blind spot clears
     {"BPDisableLaneLineStatusColor", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"BPUIDebugLog", {PERSISTENT, BOOL, "0"}},

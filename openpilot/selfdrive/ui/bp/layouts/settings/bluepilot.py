@@ -37,7 +37,8 @@ from openpilot.selfdrive.ui.bp.lib.model_path_color_bp import PARAM_KEY as MODEL
 from openpilot.selfdrive.ui.bp.widgets.model_path_color_dialog_bp import ModelPathColorDialogBP
 from openpilot.selfdrive.ui.bp.lib.blendful import blendful_running
 from openpilot.selfdrive.ui.bp.lib.vehicle_support import (battery_supported, blinker_hold_supported, cabin_brightness_supported,
-                                                            cluster_display_supported, dc_charge_supported, power_flow_supported)
+                                                            canfd_radar_supported, cluster_display_supported, dc_charge_supported,
+                                                            power_flow_supported)
 from openpilot.selfdrive.ui.bp.onroad.augmented_road_view_bp import GaugeStyle
 from openpilot.selfdrive.ui.bp.onroad.rendered_world import DRIVING_SCENE_RENDERED, DRIVING_SCENES_DRAWN, migrate_scenic_scene
 from openpilot.bluepilot.system.car_gps_bp import car_gps_supported
@@ -116,8 +117,10 @@ class BluePilotLayout(Widget):
       ("BPLaneChangeCluster", self._lane_change_cluster),
       ("BPLaneChangeBlinkerHold", self._blinker_hold),
       ("BPLaneChangeOnTap", self._lane_change_on_tap),
+      ("BPLaneNudge", self._lane_nudge),
       ("FordPrefSteerAngleCurvature", self._steer_angle_curvature),
       ("BPCarGps", self._car_gps),
+      ("FordPrefCanFdRadarLeads", self._canfd_radar_leads),
       ("BPCabinBrightness", self._cabin_brightness),
       ("BPDisableLaneLineStatusColor", self._disable_lane_line_status_color),
       ("BPHideCameraView", self._hide_camera_view),
@@ -209,6 +212,18 @@ class BluePilotLayout(Widget):
       icon=bp_list_icon("blindspot"),
     )
 
+    # radard reads it at start
+    self._lane_nudge = toggle_item(
+      lambda: tr("Move Over for Trucks"),
+      self._vehicle_note("canfd_radar", lambda: tr("Above 45 mph, shift up to 40 cm toward the clear side of the lane " +
+                                                   "while passing a truck or other long vehicle in the next lane, like " +
+                                                  "BlueCruise; a car close to the line gets up to 20 cm. Needs Blendful. " +
+                                                   "Applies the next time the car starts.")),
+      initial_state=self._safe_get_bool(self._params, "BPLaneNudge"),
+      callback=lambda state: self._toggle_callback(state, "BPLaneNudge"),
+      icon=bp_list_icon("blindspot"),
+    )
+
     # Ford steering-angle curvature measurement (bad-yaw-sensor workaround). Init-time:
     # card reads it once at car init and mirrors it into the panda safety firmware: changed offroad only, and
     # applies at the next start. The text is the lateral library's
@@ -230,6 +245,21 @@ class BluePilotLayout(Widget):
       callback=lambda state: self._toggle_callback(state, "BPCarGps"),
       icon=bp_list_icon("gps"),
       enabled=lambda: car_gps_supported(ui_state.CP),
+    )
+
+    # Ford Radar Leads: the CAN FD front radar's own detections as lead tracks (opendbc radar_canfd.py). Read at car
+    # start, so changed offroad only
+    self._canfd_radar_leads = toggle_item(
+      lambda: tr("Ford Radar Leads"),
+      self._vehicle_note("canfd_radar", lambda: tr(
+        "Use the front radar's own detections as lead tracks instead of the camera's single object. openpilot still " +
+        "matches them to the driving model's lead, as on every radar car. CAN FD Fords. Where the radar's mounting " +
+        "isn't on record, the camera's object is used until a turn early in each drive confirms the radar's left and " +
+        "right. Off by default and still being road-tested. Applies the next time the car starts.")),
+      initial_state=self._safe_get_bool(self._params, "FordPrefCanFdRadarLeads"),
+      callback=lambda state: self._toggle_callback(state, "FordPrefCanFdRadarLeads"),
+      icon=bp_list_icon("radar"),
+      enabled=lambda: "canfd_radar" not in self._unsupported and ui_state.is_offroad(),
     )
 
     # At night the screen follows the dash dimmer (bp/lib/cabin_brightness.py)
@@ -1029,10 +1059,11 @@ class BluePilotLayout(Widget):
 
     lateral_section = [lateral_header] + lateral_items + [angle_header] + angle_items + [curv_header] + curv_items
 
-    vehicle_section = _section(tr("Vehicle"), tr("Pinion yaw sensor, car GPS, dash brightness, DC charge screen, 12V battery"),
+    vehicle_section = _section(tr("Vehicle"), tr("Pinion yaw sensor, car GPS, radar leads, dash brightness, DC charge screen, 12V battery"),
                                sp_icons + "icon_vehicle.png", [
       self._steer_angle_curvature,
       self._car_gps,
+      self._canfd_radar_leads,
       self._cabin_brightness,
       self._dc_charge_screen,
       self._vbatt_pause_charging,
@@ -1050,11 +1081,12 @@ class BluePilotLayout(Widget):
         self._reset_menu_btn,
       ]) +
       vehicle_section +
-      _section(tr("BlueCruise Emulation"), tr("Cluster display, blinker hold, one-tap lane changes"), bp_icon("cluster"), [
+      _section(tr("BlueCruise Emulation"), tr("Cluster display, blinker hold, one-tap lane changes, move over for trucks"), bp_icon("cluster"), [
         self._show_hands_free_ui,
         self._lane_change_cluster,
         self._blinker_hold,
         self._lane_change_on_tap,
+        self._lane_nudge,
       ]) +
       _section(tr("Audio"), tr("Engage and disengage sounds"), bp_icon("speaker"), [
         self._use_custom_sounds,
@@ -1244,6 +1276,7 @@ class BluePilotLayout(Widget):
                                                       ("power_flow", power_flow_supported(ui_state.CP)),
                                                       ("cluster", cluster_display_supported(ui_state.CP)),
                                                       ("blinker_hold", blinker_hold_supported(ui_state.CP)),
+                                                      ("canfd_radar", canfd_radar_supported(ui_state.CP)),
                                                       ("cabin_brightness", cabin_brightness_supported(ui_state.CP)),
                                                       ("dc_charge", dc_charge_supported(ui_state.CP))) if not supported}
 
@@ -1321,6 +1354,8 @@ class BluePilotLayout(Widget):
     # One-tap lane changes need the blinker held
     hold = fresh.get("BPLaneChangeBlinkerHold", self._safe_get_bool(ui_state.params, "BPLaneChangeBlinkerHold"))
     self._lane_change_on_tap.action_item.set_enabled(hold and "blinker_hold" not in self._unsupported)
+    # Move Over for Trucks moves Blendful's target in the lane, so it needs Blendful running (its note says so)
+    self._lane_nudge.action_item.set_enabled(self._blendful_locked and "canfd_radar" not in self._unsupported)
     # Conditional on BlinkerPauseLaneChange
     self._blinker_min_speed.action_item.set_enabled(pause_lc)
     # Driving View: the scene picker needs the minimal view, and the rendered world's parts need the Rendered scene

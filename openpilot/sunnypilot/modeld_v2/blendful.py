@@ -9,6 +9,9 @@ import numpy as np
 from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.common.realtime import DT_MDL
 from openpilot.sunnypilot.modeld_v2.constants import ModelConstants
+# BluePilot: the in-lane nudge's cap, the one constant its policy also uses (m)
+from openpilot.bluepilot.selfdrive.controls.radar.lane_nudge import NUDGE_MAX
+# End BluePilot
 
 LANE_WIDTH_DEFAULT = 3.6  # m
 LANE_WIDTH_CLIP = (2.8, 4.5)  # m
@@ -39,7 +42,8 @@ class Blendful:
     self.smooth = 0.0 # smooths the correction target below .53 lat accel
     self.curvature = 0.0
 
-  def update(self, model_output: dict[str, np.ndarray], v_ego: float, active: bool, model_curvature: float, enabled: bool = True) -> float:
+  def update(self, model_output: dict[str, np.ndarray], v_ego: float, active: bool, model_curvature: float, enabled: bool = True,
+             nudge: float = 0.0) -> float:  # BluePilot: nudge, left-positive m
     self.l_prob = self.r_prob = 0.0
     self.model_curvature = model_curvature
     if not enabled:
@@ -52,7 +56,7 @@ class Blendful:
       self.usual_offset.initialized = False
       self.lane_width.initialized = False
       self.going_around = False
-    target = 0.0 if fading else self._target(model_output, v_ego, model_curvature)
+    target = 0.0 if fading else self._target(model_output, v_ego, model_curvature, nudge)
     target = self.smooth = self.smooth + (target - self.smooth) * DT_MDL / (DT_MDL + np.interp(abs(model_curvature) * v_ego ** 2, [0.18, 0.53], [0.5, 0.0]))
     build = 0.5 / max(v_ego, 1.0) ** 2 * DT_MDL  # jerk over 1 second
     release = (0.5 if fading else 2.0) / max(v_ego, 1.0) ** 2 * DT_MDL  # lets go fast, but past zero it builds like any other pull
@@ -60,7 +64,7 @@ class Blendful:
     self.curvature = float(np.clip(target, max(k - release, -build) if k > 0 else k - build, min(k + release, build) if k < 0 else k + build))
     return self.curvature
 
-  def _target(self, model_output: dict[str, np.ndarray], v_ego: float, model_curvature: float) -> float:
+  def _target(self, model_output: dict[str, np.ndarray], v_ego: float, model_curvature: float, nudge: float = 0.0) -> float:
     lookahead = max(v_ego * LOOKAHEAD_TIME, MIN_LOOKAHEAD)
     lines = model_output['lane_lines'][0, :, :, 0]
     stds = model_output['lane_lines_stds'][0, :, :, 0]
@@ -108,7 +112,10 @@ class Blendful:
     # Fit curvature to place the plant in center: e ~ dk x^2 / 2
     plan_x = np.interp(x, model_output['plan'][0, :, 0], model_output['plan'][0, :, 1])
     plan_share = np.interp(abs(model_curvature) * lookahead ** 2 / 2, [0.5, 2.0], [0.3, 0.5]) # up to 50% plan y vs curvature parabola in sharp curves
-    error = np.clip(center - ((1 - plan_share) * model_curvature * x ** 2 / 2 + plan_share * plan_x), -1.0, 1.0)
+    # BluePilot: nudge moves only the fit target (y is right-positive); going-around logic keeps the real center
+    target_center = center - float(np.clip(nudge, -NUDGE_MAX, NUDGE_MAX))
+    # End BluePilot
+    error = np.clip(target_center - ((1 - plan_share) * model_curvature * x ** 2 / 2 + plan_share * plan_x), -1.0, 1.0)
     dk = 2.0 * np.sum(weight * error * x ** 2) / np.sum(weight * x ** 4)
 
     # A model planning to end up further from its usual spot in the lane than the plant is now is likely going around something

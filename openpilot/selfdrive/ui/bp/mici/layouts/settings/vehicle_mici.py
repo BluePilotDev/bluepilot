@@ -1,5 +1,6 @@
-"""BluePilot MICI: Vehicle settings panel — vehicle picker, pinion yaw sensor, car GPS, DC charge screen, 12V battery limit, Report Firmware
-Status (Fords only). The cluster's BlueCruise display is on the BlueCruise Emulation panel (bluecruise_mici.py)."""
+"""BluePilot MICI: Vehicle settings panel — vehicle picker, pinion yaw sensor, car GPS, Ford Radar Leads, DC charge
+screen, 12V battery limit, Report Firmware Status (Fords only). The cluster's BlueCruise display is on the BlueCruise
+Emulation panel (bluecruise_mici.py)."""
 
 import threading
 from collections.abc import Callable
@@ -8,7 +9,7 @@ from openpilot.bluepilot.system.car_gps_bp import car_gps_supported
 from openpilot.bluepilot.system.fw_status import report as fw_status_report
 from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
-from openpilot.selfdrive.ui.bp.lib.vehicle_support import cabin_brightness_supported, dc_charge_supported
+from openpilot.selfdrive.ui.bp.lib.vehicle_support import cabin_brightness_supported, canfd_radar_supported, dc_charge_supported
 from openpilot.selfdrive.ui.bp.mici.widgets.button_bp import BigButtonBP, BigMultiParamToggleBP, BigParamControlBP
 from openpilot.selfdrive.ui.bp.mici.widgets.floatbutton import BigParamFloatControl
 from openpilot.selfdrive.ui.bp.mici.widgets.vehicle_select_mici import (VEHICLE_ICON, VEHICLE_ICON_SIZE, VehicleMakeSelectMici,
@@ -66,6 +67,11 @@ class VehicleLayoutMici(NavScroller):
     # Read every few seconds by ubloxd/qcomgpsd, so it applies without a restart
     self.car_gps = BigParamControlBP("Use Car GPS", "BPCarGps")
     self.car_gps.set_enabled(lambda: car_gps_supported(ui_state.CP))
+    # Ford Radar Leads: the CAN FD front radar's own leads (opendbc radar_canfd.py). Read at car start: changed offroad
+    # only; grayed with a note on a car that can't use it (vehicle_support.py)
+    self.canfd_radar_leads = BigParamControlBP("Ford Radar Leads", "FordPrefCanFdRadarLeads")
+    self._radar_supported = True
+    self.canfd_radar_leads.set_enabled(lambda: self._radar_supported and ui_state.is_offroad())
     # At night the screen follows the dash dimmer (bp/lib/cabin_brightness.py)
     self.cabin_brightness = BigParamControlBP("Match Dash Brightness", "BPCabinBrightness")
     self.cabin_brightness.set_enabled(lambda: cabin_brightness_supported(ui_state.CP))
@@ -91,6 +97,7 @@ class VehicleLayoutMici(NavScroller):
       self.clear_vehicle_btn,
       self.steer_angle_curvature,
       self.car_gps,
+      self.canfd_radar_leads,
       self.cabin_brightness,
       self.dc_charge_screen,
       self.vbatt_pause_charging,
@@ -100,6 +107,7 @@ class VehicleLayoutMici(NavScroller):
     self._refresh_toggles = (
       ("FordPrefSteerAngleCurvature", self.steer_angle_curvature),
       ("BPCarGps", self.car_gps),
+      ("FordPrefCanFdRadarLeads", self.canfd_radar_leads),
       ("BPCabinBrightness", self.cabin_brightness),
     )
 
@@ -125,6 +133,11 @@ class VehicleLayoutMici(NavScroller):
       item.set_checked(ui_state.params.get_bool(key))
     self.dc_charge_screen._load_value()
     self.steer_angle_curvature.set_value("" if ui_state.is_offroad() else "Offroad only")
+    self._radar_supported = canfd_radar_supported(ui_state.CP)
+    if not self._radar_supported:
+      self.canfd_radar_leads.set_value(tr("not supported on this vehicle"))
+    else:
+      self.canfd_radar_leads.set_value("" if ui_state.is_offroad() else "Offroad only")
     self._refresh_vehicle()
 
   def _refresh_vehicle(self):
