@@ -52,8 +52,8 @@ class Sync(NamedTuple):
 SYNCS = {
   # upstream-sync.yml's PR from the sunnypilot master mirror, or its resolve merge
   "ford-op/bp-sunnypilot": Sync("sunnypilot-clean", "sunnypilot/ci-artifacts", ("sunnypilot-clean", "sync/resolve-*")),
-  # a PR from the bp-sunnypilot mirror, or bpx_sync.py's merge of it
-  "BluePilotDev/bluepilot": Sync("bp-sunnypilot", "ford-op/bp-sunnypilot", ("bp-sunnypilot", "bpx-sync/*")),
+  # a PR from the bp-sunnypilot mirror, or bpx_sync.py's resolve of it
+  "BluePilotDev/bluepilot": Sync("bp-sunnypilot", "ford-op/bp-sunnypilot", ("bp-sunnypilot", "sync/resolve-*", "bpx-sync/*")),
 }
 
 

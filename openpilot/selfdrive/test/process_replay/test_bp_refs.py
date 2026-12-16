@@ -108,6 +108,10 @@ class TestRefSources(unittest.TestCase):
     s = self.sources("BluePilotDev/bluepilot", "bpx-sync/bp-dev", "X", "D1")
     self.assertEqual((s.bluepilot, s.others), (Source("BluePilotDev/bluepilot", None), Source("ford-op/bp-sunnypilot", "T2")))
 
+  def test_bpx_sync_resolve_pr_reads_ford_op_at_the_merged_mirror_commit(self):
+    s = self.sources("BluePilotDev/bluepilot", "sync/resolve-bp-dev", "X", "D1")
+    self.assertEqual((s.bluepilot, s.others), (Source("BluePilotDev/bluepilot", None), Source("ford-op/bp-sunnypilot", "T2")))
+
   def test_mirror_branch_pr_reads_ford_op_at_its_head(self):
     self.assertEqual(self.sources("BluePilotDev/bluepilot", "bp-sunnypilot", "T2", "D1").others, Source("ford-op/bp-sunnypilot", "T2"))
 
