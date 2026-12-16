@@ -261,23 +261,15 @@ class BluePilotLayout(Widget):
     self._dc_charge_screen.action_item.set_enabled(lambda: "dc_charge" not in self._unsupported)
 
     # Turn Signal Views, a CAN FD Ford (not TRON): its trailer side view while the turn signal is held (opendbc trailer_light.py).
-    # Read at car start for the panda's bit
+    # Read at car start for the panda's bit: changed offroad only, and onroad the description says why first
     self._trailer_side_view = toggle_item(
       lambda: tr("Turn Signal Views"),
-      self._vehicle_note("trailer_light", lambda: tr("While you hold the turn signal in a forward gear, the vehicle shows its " +
-                                                     "own camera view for that side, as it does with a trailer light plugged " +
-                                                     "in. Ford calls this view Trailer Side View on some vehicles and Turn " +
-                                                     "Signal Views on others. Only turn this on if your vehicle shows it with " +
-                                                     "a real trailer or trailer light plugged in (from the factory or enabled " +
-                                                     "with FORScan): on other vehicles it may switch blind-spot " +
-                                                     "monitoring off. From the first signal until you stop, the vehicle acts as " +
-                                                     "if a light is plugged in, so blind-spot monitoring stays on and the " +
-                                                     "rear parking sensors pause. Applies the next time the vehicle starts. " +
-                                                     "Driven on an F-150 Lightning only.")),
+      self._vehicle_note("trailer_light", lambda: self._trailer_side_view_text() if ui_state.is_offroad() else
+                         f"<b>{tr(OFFROAD_ONLY_REASON)}</b><br><br>{self._trailer_side_view_text()}"),
       initial_state=self._safe_get_bool(self._params, "BPTrailerLightSideView"),
       callback=lambda state: self._toggle_callback(state, "BPTrailerLightSideView"),
       icon=bp_list_icon("turn"),
-      enabled=lambda: "trailer_light" not in self._unsupported,
+      enabled=lambda: "trailer_light" not in self._unsupported and ui_state.is_offroad(),
     )
 
     # Lane line status color toggle (issue #109: option to keep lane lines grey instead of green when engaged)
@@ -1118,6 +1110,19 @@ class BluePilotLayout(Widget):
       lateral_section
     )
     # End BluePilot
+
+  def _trailer_side_view_text(self) -> str:
+    """Turn Signal Views' description (opendbc trailer_light.py)."""
+    return tr("While you hold the turn signal in a forward gear, the vehicle shows its " +
+              "own camera view for that side, as it does with a trailer light plugged " +
+              "in. Ford calls this view Trailer Side View on some vehicles and Turn " +
+              "Signal Views on others. Only turn this on if your vehicle shows it with " +
+              "a real trailer or trailer light plugged in (from the factory or enabled " +
+              "with FORScan): on other vehicles it may switch blind-spot " +
+              "monitoring off. From the first signal until you stop, the vehicle acts as " +
+              "if a light is plugged in, so blind-spot monitoring stays on and the " +
+              "rear parking sensors pause. Applies the next time the vehicle starts. " +
+              "Driven on an F-150 Lightning and a 2021-23 F-150.")
 
   def _vehicle_note(self, kind: str, description: Callable[[], str]) -> Callable[[], str]:
     """Explain where the last fingerprinted vehicle cannot use a setting."""

@@ -3036,12 +3036,17 @@
           "widget": "toggle",
           "needs_onroad_cycle": true,
           "title": "[Vehicle] Turn Signal Views",
-          "description": "While you hold the turn signal in a forward gear, the vehicle shows its own camera view for that side, as it does with a trailer light plugged in. Ford calls this view Trailer Side View on some vehicles and Turn Signal Views on others. Only turn this on if your vehicle shows it with a real trailer or trailer light plugged in (from the factory or enabled with FORScan): on other vehicles it may switch blind-spot monitoring off. Works on the 2021-23 F-150, F-150 Lightning, 2022-24 Expedition, 2023-24 Escape and Kuga, 2021-24 Mustang Mach-E, 2024 Ranger and Mondeo; not yet on the 2024+ F-150, Super Duty or other newer Fords. From the first signal until you stop, the vehicle acts as if a light is plugged in, so blind-spot monitoring stays on and the rear parking sensors pause. Applies the next time the vehicle starts. Driven on an F-150 Lightning only.",
+          "description": "While you hold the turn signal in a forward gear, the vehicle shows its own camera view for that side, as it does with a trailer light plugged in. Ford calls this view Trailer Side View on some vehicles and Turn Signal Views on others. Only turn this on if your vehicle shows it with a real trailer or trailer light plugged in (from the factory or enabled with FORScan): on other vehicles it may switch blind-spot monitoring off. Works on the 2021-23 F-150, F-150 Lightning, 2022-24 Expedition, 2023-24 Escape and Kuga, 2021-24 Mustang Mach-E, 2024 Ranger and Mondeo; not yet on the 2024+ F-150, Super Duty or other newer Fords. From the first signal until you stop, the vehicle acts as if a light is plugged in, so blind-spot monitoring stays on and the rear parking sensors pause. Offroad only: it applies the next time the vehicle starts. Driven on an F-150 Lightning and a 2021-23 F-150.",
           "visibility": [
             {
               "type": "capability",
               "field": "brand",
               "equals": "ford"
+            }
+          ],
+          "enablement": [
+            {
+              "type": "offroad_only"
             }
           ]
         },

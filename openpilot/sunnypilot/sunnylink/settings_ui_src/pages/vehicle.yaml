@@ -436,9 +436,12 @@ sections:
       Works on the 2021-23 F-150, F-150 Lightning, 2022-24 Expedition, 2023-24 Escape and Kuga, 2021-24
       Mustang Mach-E, 2024 Ranger and Mondeo; not yet on the 2024+ F-150, Super Duty or other newer Fords. From the
       first signal until you stop, the vehicle acts as if a light is plugged in, so blind-spot monitoring stays on and
-      the rear parking sensors pause. Applies the next time the vehicle starts. Driven on an F-150 Lightning only.'
+      the rear parking sensors pause. Offroad only: it applies the next time the vehicle starts. Driven on an F-150
+      Lightning and a 2021-23 F-150.'
     visibility:
     - {type: capability, field: brand, equals: ford}
+    enablement:
+    - $ref: '#/macros/offroad'
   - key: vbatt_pause_charging
     widget: option
     title: '[Vehicle] 12V Battery Limit'
