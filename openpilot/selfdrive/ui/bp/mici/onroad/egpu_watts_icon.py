@@ -160,13 +160,15 @@ class EgpuWattsIcon(Widget):
     rl.draw_text_ex(self._font, text, rl.Vector2(pos.x + s, pos.y + s), size, 0, rl.Color(0, 0, 0, int(160 * alpha)))
     rl.draw_text_ex(self._font, text, pos, size, 0, rl.Color(color.r, color.g, color.b, int(255 * alpha)))
 
-  def _render(self, rect: rl.Rectangle) -> None:
+  def _mode(self) -> tuple[str | None, Badge | None]:
+    """What to draw (None for nothing), and JetLink's badge when it is JetLink's."""
     mode = badge_mode(ui_state.chestnut_state.value, bool(self._enabled))
-    link = self._link
-    if mode is None and link is not None:   # JetLink's: the same icon with LINK where the wattage goes
-      mode = jetlink_mode(link)
-    else:
-      link = None
+    if mode is None and self._link is not None:   # JetLink's: the same icon with LINK where the wattage goes
+      return jetlink_mode(self._link), self._link
+    return mode, None
+
+  def _render(self, rect: rl.Rectangle) -> None:
+    mode, link = self._mode()
     loading = mode == "loading"
     alpha = self._alpha_filter.update(1.0 if mode is not None else 0.0)
     if alpha < 1e-2:

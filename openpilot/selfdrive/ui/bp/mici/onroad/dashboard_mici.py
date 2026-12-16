@@ -86,7 +86,8 @@ TURN_DEADBAND_DEG = 0.5
 # information panel
 CAPTION_SIZE = 17
 VALUE_SIZE = 50
-EGPU_ICON_SCALE = 0.85
+EGPU_ICON_SCALE = 0.85        # with a caption (LOADING or a reason) under it
+EGPU_ICON_SCALE_BARE = 1.2    # without one, so the icon takes the caption's room
 PANEL_PAD = 14
 
 
@@ -160,14 +161,22 @@ class TargetWheelAngle:
 
 
 class _EgpuIconCell(EgpuWattsIcon):
-  """The eGPU icon centered in the information panel's cell, in the place of its road view corner."""
+  """The eGPU icon centered in the information panel's cell, in the place of its road view corner. One instance
+  draws the states with a caption under them, another (bigger) the states without."""
 
-  def __init__(self):
-    super().__init__(EGPU_ICON_SCALE)
+  def __init__(self, captioned: bool):
+    super().__init__(EGPU_ICON_SCALE if captioned else EGPU_ICON_SCALE_BARE)
+    self._captioned = captioned
 
   def _anchor(self, rect: rl.Rectangle) -> tuple[float, float]:
-    caption = (REASON_FONT_SIZE + REASON_GAP) * EGPU_ICON_SCALE   # room for LOADING or a reason under it
+    caption = (REASON_FONT_SIZE + REASON_GAP) * self._s if self._captioned else 0
     return rect.x + rect.width / 2, rect.y + (rect.height - self._icon_h - caption) / 2
+
+  def _render(self, rect: rl.Rectangle) -> None:
+    if (self._mode()[0] in ("loading", "failed")) != self._captioned:
+      self._alpha_filter.x = 0.0
+      return
+    super()._render(rect)
 
 
 class DashboardMici(Widget):
@@ -177,7 +186,7 @@ class DashboardMici(Widget):
     self._font_semi = gui_app.font(FontWeight.SEMI_BOLD)
     self._target_angle = TargetWheelAngle()
     self._driver_state = DriverStateRendererBP(DMIconStyle.COMMA_4)
-    self._egpu_icon = _EgpuIconCell()
+    self._egpu_icons = (_EgpuIconCell(True), _EgpuIconCell(False))
     self._turn_sign = 1.0
     self._wheel_size = 0
     self._wheel_txt: rl.Texture | None = None
@@ -271,8 +280,9 @@ class DashboardMici(Widget):
     half = inner.width / 2
     self._draw_driver(rl.Rectangle(inner.x, inner.y, half, row_h))
     gpu_cell = rl.Rectangle(inner.x + half, inner.y, half, row_h)
-    self._egpu_icon.render(gpu_cell)
-    if not self._egpu_icon.shown:
+    for icon in self._egpu_icons:
+      icon.render(gpu_cell)
+    if not any(icon.shown for icon in self._egpu_icons):
       self._draw_follow(gpu_cell)  # the stock cluster shows the gap too, so only when the GPU's place is free
     self._draw_lead_speed(rl.Rectangle(inner.x, inner.y + row_h, half, row_h))
     self._draw_lead_time(rl.Rectangle(inner.x + half, inner.y + row_h, half, row_h))
