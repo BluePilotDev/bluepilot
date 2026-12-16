@@ -305,7 +305,7 @@ class SceneModel:
   max_x: float = 150.0        # m of road drawn ahead
   edge_std: float = 0.0  # uncertainty in the road edges, for map blending
   path_max_x: float = 100.0   # m of path drawn ahead (the plan's length)
-  edge_stds: tuple[float, float] | None = None  # separate left and right uncertainties when available
+  has_both_edge_stds: bool = False  # only use lane support with a complete pair of reported edge uncertainties
 
 
 @dataclass
@@ -480,7 +480,7 @@ def has_road_edges(model: SceneModel) -> bool:
 
 def lane_support(model: SceneModel, probs: np.ndarray) -> float:
   """How strongly both sides of a continuous lane support drawing the road past uncertain edges."""
-  if model.edge_stds is None or not has_road_edges(model) or len(model.lane_lines) < 3:
+  if not model.has_both_edge_stds or not has_road_edges(model) or len(model.lane_lines) < 3:
     return 0.0
   left, right = model.lane_lines[1:3]
   confidence = min(probs[1], probs[2])
@@ -494,15 +494,11 @@ def lane_support(model: SceneModel, probs: np.ndarray) -> float:
   return min(1.0, float(confidence - LANE_REACH_FROM) / (LANE_REACH_FULL - LANE_REACH_FROM))
 
 
-def road_bounds(model: SceneModel, xs: np.ndarray, lane_weight: float = 0.0) -> Edges | None:
+def road_bounds(model: SceneModel, xs: np.ndarray) -> Edges | None:
   """Left and right edge of the drawn road at xs: the road edges, widened to hold every drawn lane line."""
   if not has_road_edges(model):
     return None
   left, right = line_y(model.road_edges[0], xs), line_y(model.road_edges[1], xs)
-  if lane_weight and model.edge_stds is not None:
-    # Pull each doubtful edge back to the lane margin. Other visible lines still hold their own pavement below.
-    left += lane_weight * (1.0 - edge_confidence(model.edge_stds[0])) * (line_y(model.lane_lines[1], xs) - 0.3 - left)
-    right += lane_weight * (1.0 - edge_confidence(model.edge_stds[1])) * (line_y(model.lane_lines[2], xs) + 0.3 - right)
   for i, ln in enumerate(model.lane_lines):
     if ln.shape[0] >= 2 and model.lane_line_probs[i] >= LANE_LINE_MIN_PROB:
       ys = line_y(ln, xs)
@@ -618,8 +614,7 @@ class SceneSmoother:
     probs[:min(n, len(model.lane_line_probs))] = np.asarray(model.lane_line_probs, dtype=np.float32)[:n]
     lines = [line_y(ln, xs) if ln.shape[0] >= 2 else None for ln in model.lane_lines]
     filtered_probs = probs if self._probs is None or self._probs.shape != probs.shape else self._probs
-    lane_weight = lane_support(model, probs)
-    bounds = road_bounds(model, xs, lane_weight)
+    bounds = road_bounds(model, xs)  # widened by this frame's lines, then filtered with the edges
     center = lane_center(lines, filtered_probs, model.path, xs, bounds)
     center_ref = float(center[REF_IDX])
 
@@ -656,9 +651,11 @@ class SceneSmoother:
     std = self._smooth_std(model.edge_std, dt)
     max_x = road_reach(std, model.max_x)
     # At a split, the far lane width can cross the cutoff repeatedly. Ease the reach between frames.
+    # Extend only the drawing distance. Keep the road width used by dashes, shoulders and posts.
+    lane_weight = lane_support(model, probs)
     prev = self._lane_weight
     self._lane_weight = lane_weight if prev is None else prev + dt / (PROB_TAU + dt) * (lane_weight - prev)
-    max_x += self._lane_weight * (model.max_x - max_x)
+    lane_reach = max_x + self._lane_weight * (model.max_x - max_x)
     if not map_enabled:
       self._map, self._map_on = None, 0.0
     drawn_center, edges = model_center, self._edges
@@ -670,6 +667,7 @@ class SceneSmoother:
       # past MAP_BLEND_FROM, your road follows the map as far as the model is unsure of it, shifted sideways to
       # meet the model's road where they were lined up
       map_y, map_x = map_road_y(self._map, xs)
+      lane_reach = min(lane_reach, map_x)  # never extend a mapped bend past its end, even during the fade
       near = (xs >= ALIGN_FROM) & (xs <= ALIGN_TO)
       map_y = map_y + float(np.mean((model_center - map_y)[near]))
       w = self._map_on * (1.0 - edge_confidence(std)) * np.clip((xs - MAP_BLEND_FROM) / MAP_BLEND_LEN, 0.0, 1.0)
@@ -678,6 +676,8 @@ class SceneSmoother:
       if edges is None and map_road is not None:   # no road edges from the model: the map's width
         half = np.full_like(xs, map_road.width / 2)
         edges = (-half, half)
+
+    max_x = max(max_x, lane_reach)
 
     def at(offset: np.ndarray) -> np.ndarray:
       return np.stack([xs, drawn_center + offset], axis=-1)
