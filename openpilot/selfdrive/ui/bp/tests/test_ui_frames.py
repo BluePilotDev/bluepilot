@@ -42,7 +42,7 @@ COMPANION_BLUETOOTH_STATES = {
 # the Companion page with this many phones paired, on each device (ui_frames_child.draw_companion_phones)
 COMPANION_PHONE_COUNTS = (1, 2, 3)
 STEERING_DATABASE_STATES = 12  # the comma 3X Steering Database card's states (ui_frames_child.steering_database_states())
-DC_CHARGE_STATES = 4  # the DC charge screen's states, on each device (ui_frames_child.draw_dc_charge_screen)
+DC_CHARGE_STATES = 5  # the DC charge screen's states, on each device (ui_frames_child.draw_dc_charge_screen)
 
 
 def run_family(family: str) -> tuple[int, str]:

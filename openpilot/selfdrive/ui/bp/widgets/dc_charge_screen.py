@@ -78,6 +78,8 @@ class Charge:
     if not math.isfinite(self.pollAgeS):
       self.pollAgeS = 0.0     # nothing read yet: the session is starting, not stale
     self.dcStatus = str(m.dcStatus)
+    self.obd = bool(m.obd)
+    self.cellMvMin, self.cellMvMax, self.coolantTemp = float(m.cellMvMin), float(m.cellMvMax), float(m.coolantTemp)
     self.limit = str(m.limit)
     self.history = list(zip(m.historyS, m.historyKw, [str(x) for x in m.historyLimit], strict=False))
 
@@ -92,6 +94,14 @@ class Charge:
     if not pins:
       return ""
     return "at the limit" if max(pins) >= PIN_LIMIT_C else f"{PIN_LIMIT_C - max(pins):.0f} C to limit"
+
+  def cells_text(self) -> str:
+    lo, hi = fin(self.cellMvMin), fin(self.cellMvMax)
+    return "" if lo is None or hi is None else f"{lo:.0f}-{hi:.0f} mV"
+
+  def spread_text(self) -> str:
+    lo, hi = fin(self.cellMvMin), fin(self.cellMvMax)
+    return "" if lo is None or hi is None else f"spread {hi - lo:.0f} mV"
 
   def eta_text(self) -> str:
     return "" if fin(self.etaMinutes) is None else f"{self.etaTargetPercent:.0f} % in ~{max(1, round(self.etaMinutes))} min"
@@ -193,24 +203,37 @@ def draw_tici(rect: rl.Rectangle, c: Charge) -> None:
   p.value(70, 625, fmt(c.socDisplayed, 1) + " %", f"{fmt(c.energyKwh, 1)} kWh", 104, usize=56)
   added = fin(c.energyAddedKwh)
   p.text(f"from {fmt(c.socStart, 1)} %" + (f"  +{added:.1f} kWh" if added else ""), 70, 740, 54, MUTED)
-  rows = [("Station max ", f"{fmt(c.stationMaxCurrent)} A / {fmt(c.stationMaxVoltage)} V"),
-          ("Truck max ", f"{fmt(c.truckMaxCurrent)} A / {fmt(c.powerLimitKw)} kW"),
-          ("Truck asks ", f"{fmt(c.currentRequested)} A  gets {fmt(abs(c.packCurrent) if fin(c.packCurrent) is not None else None)} A")]
-  if fin(c.chargerOutputPercent) is not None and c.chargerOutputPercent < 100:
+  if not c.obd:
+    p.text("Pins, station and truck limits:", 70, 830, 52, LABEL)
+    p.text("need the optional comma power", 70, 892, 52, MUTED)
+    rows = []
+  else:
+    rows = [("Station max ", f"{fmt(c.stationMaxCurrent)} A / {fmt(c.stationMaxVoltage)} V"),
+            ("Truck max ", f"{fmt(c.truckMaxCurrent)} A / {fmt(c.powerLimitKw)} kW"),
+            ("Truck asks ", f"{fmt(c.currentRequested)} A  gets {fmt(abs(c.packCurrent) if fin(c.packCurrent) is not None else None)} A")]
+  if c.obd and fin(c.chargerOutputPercent) is not None and c.chargerOutputPercent < 100:
     rows.append(("Charger output ", f"{fmt(c.chargerOutputPercent)} % (temperature)"))
   for i, (a, b) in enumerate(rows):
     w = p.text(a, 70, 830 + i * 62, 52, LABEL)
     p.text(b, 70 + w, 830 + i * 62, 52, WHITE, bold=True)
 
   gx0, gy0, gx1, gy1 = 990, 175, 2110, 720
-  p.text("kW since plug-in  -  red = truck max", gx0, 50, 52, LABEL)
+  p.text("kW since plug-in  -  red = truck max" if c.obd else "kW since plug-in", gx0, 50, 52, LABEL)
   p.power_graph(c, gx0, gy0, gx1, gy1, 8, 12, grid_size=44)
 
-  cells = [("Pins 1 / 3", f"{fmt(c.pinTemp1)} / {fmt(c.pinTemp3)}", "C", c.pins_text(), WHITE, 1.9),
-           ("Pack min/avg/max", f"{fmt(c.packTempMin)} / {fmt(c.packTempAvg)} / {fmt(c.packTempMax)}", "C",
-            f"max {fmt(c.packTempMaxSession)}" if fin(c.packTempMaxSession) is not None else "", WHITE, 2.8),
-           ("Inlet", fmt(c.coolantInletTemp), "C", "", WHITE, 1.0)]
-  if fin(c.heaterKw) is not None and c.heaterKw >= 0.3:
+  pack_sub = "  ".join(x for x in (f"max {fmt(c.packTempMaxSession)}" if fin(c.packTempMaxSession) is not None else "",
+                                   c.spread_text()) if x)
+  if c.obd:
+    cells = [("Pins 1 / 3", f"{fmt(c.pinTemp1)} / {fmt(c.pinTemp3)}", "C", c.pins_text(), WHITE, 1.9),
+             ("Pack min/avg/max", f"{fmt(c.packTempMin)} / {fmt(c.packTempAvg)} / {fmt(c.packTempMax)}", "C", pack_sub, WHITE, 2.8),
+             ("Inlet", fmt(c.coolantInletTemp), "C", "", WHITE, 1.0)]
+  else:
+    spread = None if fin(c.cellMvMin) is None or fin(c.cellMvMax) is None else c.cellMvMax - c.cellMvMin
+    cells = [("Modules min/max", f"{fmt(c.packTempMin)} / {fmt(c.packTempMax)}", "C",
+              f"max {fmt(c.packTempMaxSession)}" if fin(c.packTempMaxSession) is not None else "", WHITE, 2.0),
+             ("Cell spread", fmt(spread), "mV", c.cells_text(), WHITE, 1.8),
+             ("Coolant", fmt(c.coolantTemp), "C", "", WHITE, 1.2)]
+  if c.obd and fin(c.heaterKw) is not None and c.heaterKw >= 0.3:
     cells.append(("Heater", fmt(c.heaterKw, 1), "kW", "", AMBER, 1.0))
   total = sum(cell[5] for cell in cells)
   x = gx0
@@ -238,9 +261,11 @@ def draw_mici(rect: rl.Rectangle, c: Charge) -> None:
   p.power_graph(c, 296, 132, 520, 180, 3, 4)
 
   p.line(16, 200, 520, 200, 1, GRID)
-  pins = f"pins {fmt(c.pinTemp1)} / {fmt(c.pinTemp3)} C"
-  w = p.text(pins, 16, 208, 22, WHITE, bold=True)
-  p.text("  " + c.pins_text(), 16 + w, 210, 18, MUTED)
+  if c.obd:
+    w = p.text(f"pins {fmt(c.pinTemp1)} / {fmt(c.pinTemp3)} C", 16, 208, 22, WHITE, bold=True)
+    p.text("  " + c.pins_text(), 16 + w, 210, 18, MUTED)
+  else:
+    p.text(c.spread_text().replace("spread", "cell spread") or "cell spread -", 16, 208, 22, WHITE, bold=True)
   p.text(f"pack {fmt(c.packTempMin)}-{fmt(c.packTempMax)} C", 380, 208, 22, WHITE, bold=True)
 
 

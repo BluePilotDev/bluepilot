@@ -117,6 +117,30 @@ class EndRules:
     return None
 
 
+class CanEndRules:
+  """CAN mode, one step per poll: the truck turned off, the gear out of Park, the plug out (0x368) for 3 polls, not DC
+  charging (0x440) for 60 s, or MAX_S."""
+
+  def __init__(self, poll_s: float):
+    self.poll_s = poll_s
+    self.plug_out = self.idle = 0
+
+  def step(self, started: bool, gear: str | None, plug, status: str | None, elapsed_s: float) -> str | None:
+    if not started:
+      return "truck off"
+    if gear not in (None, "park"):
+      return f"gear {gear}"
+    self.plug_out = self.plug_out + 1 if plug == 0 else 0
+    self.idle = self.idle + 1 if status is not None and status != "CHARGING" else 0
+    if self.plug_out >= 3:
+      return "plug out"
+    if self.idle >= max(3, round(60 / max(1.0, self.poll_s))):
+      return f"DC status {status} for 60 s"
+    if elapsed_s > MAX_S:
+      return "max time"
+    return None
+
+
 # ---------- what limits the power ----------
 
 # The truck asks for (about) its 500 A at full power; the station limits when the truck asks for the station's max current,
@@ -171,9 +195,10 @@ class ChargeState:
     self.hist: list[tuple[float, float, str]] = []      # (s since start, kW into the pack, limit shown)
     self.soc_hist: deque[tuple[float, float]] = deque(maxlen=2000)
     self.limit, self._cand, self._n = "unknown", None, 0
+    self.obd = False     # the OBD-II port answered in this session (pins, station and truck limits)
 
   # min / max kept for these
-  MM = ("powerKw", "socDisplayed", "packTempMax", "coolantInletTemp", "heaterKw")
+  MM = ("powerKw", "socDisplayed", "packTempMax", "coolantInletTemp", "heaterKw", "cellMvMin", "cellMvMax")
 
   def update(self, row: dict, t: float) -> None:
     r = dict(row)

@@ -2043,7 +2043,8 @@ def draw_tici_settings(layout, draw, attempt, calls) -> None:
 
 def draw_dc_charge_screen(draw, attempt, snap=lambda name: None) -> None:
   """The F-150 Lightning DC charge screen in each state (DC_CHARGE_STATES), from the message bp_dc_charge sends: charging
-  with 8 min of power history, the pins at their limit with the heater on, waiting for data, and nothing read yet."""
+  with 8 min of power history, the pins at their limit with the heater on, waiting for data, nothing read yet, and the
+  CAN-only mode (no comma power)."""
   from openpilot.bluepilot.selfdrive.dc_charge.dc_charged import to_message
   from openpilot.bluepilot.selfdrive.dc_charge.session import ChargeState
   from openpilot.selfdrive.ui.bp.widgets.dc_charge_screen import Charge, DcChargeScreen
@@ -2059,8 +2060,20 @@ def draw_dc_charge_screen(draw, attempt, snap=lambda name: None) -> None:
                    i * 2.0)
     return state
 
-  cases = {"charging": (charging(), 480.0), "pins at the limit, heater on": (charging(80.0, 4.2), 480.0),
-           "waiting for data": (charging(), 520.0), "nothing read yet": (ChargeState(0.0), 3.0)}
+  def can_only() -> ChargeState:
+    state = ChargeState(0.0)
+    for i in range(240):
+      state.update({"dcStatus": "CHARGING", "packVoltage": 400.0 + i * 0.1, "packCurrent": -min(500.0, 40.0 + i * 4.0),
+                    "socDisplayed": 20.0 + i * 0.2, "energyKwh": 26.0 + i * 0.27, "packTempMin": 24, "packTempMax": 31,
+                    "cellMvMin": 3950.5, "cellMvMax": 3963.0, "coolantTemp": 22.5}, i * 2.0)
+    return state
+
+  obd_states = (charging(), charging(80.0, 4.2), charging())
+  for state in obd_states:
+    state.obd = True
+  cases = {"charging": (obd_states[0], 480.0), "pins at the limit, heater on": (obd_states[1], 480.0),
+           "waiting for data": (obd_states[2], 520.0), "nothing read yet": (ChargeState(0.0), 3.0),
+           "CAN only, no comma power": (can_only(), 480.0)}
   for name, (state, now) in cases.items():
     def run(state=state, now=now, name=name):
       screen = DcChargeScreen(lambda: None)

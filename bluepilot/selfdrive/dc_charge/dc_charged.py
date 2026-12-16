@@ -1,19 +1,25 @@
 """
-BluePilot: the DC charge session for the F-150 Lightning charge screen (process bp_dc_charge, while BPDcChargeScreen is
-on). The screen shows the power, the SOC, the charge-port pin temperatures and what limits the power. The pins, the
-station's limits and the truck's own requests are not on the bus the comma sees; the charge module answers them on the
-OBD-II port.
+BluePilot: the DC charge session for the F-150 Lightning charge screen (process bp_dc_charge, while BPDcChargeMode is
+not off). The screen shows the power, the SOC, the cell and pack temperatures and, with comma power, the charge-port pin
+temperatures, the station's limits and what limits the power. Those last ones are not on the bus the comma sees; the
+charge module answers them on the OBD-II port only (can_signals.py).
 
 WATCH (onroad; this process only listens). Every CHECK_S with the truck in Park, stopped and not engaged, it reads up to
 WINDOW_S of the `can` socket for 0x440, 0x368 and 0x449 (session.decode_watch_frame), and session.Trigger decides.
 
-SESSION. It writes a deadline to BPDcChargeSession (gate.py) and renews it at every poll. hardwared keeps the device
-offroad while the deadline holds, and pandad keeps the OBD-II port on: ELM327 with OBD multiplexing (panda bus 1 on the
-OBD-II port). The harness relay stays closed in that mode, so the car's own systems work as they do without a comma.
-Once card has stopped and pandaStates shows that mode, it reads the DIDs in dids.POLL every POLL_S through sendcan and
-can, with UDS service 0x22 only (read, never write), and sends dcChargeBP once a second. session.EndRules ends it (gear
-out of Park, plug out, ...). Then it removes the deadline and the device goes onroad again; the car is fingerprinted
-again, as at any start. The truck cannot drive while the connector is plugged in.
+CAN mode (BPDcChargeMode 1). The device stays onroad. The session reads the bus 0 values in can_signals.py and sends
+dcChargeBP once a second, until session.CanEndRules ends it (gear out of Park, plug out, not DC charging for 60 s, truck
+off).
+
+OBD mode (BPDcChargeMode 2, needs comma power). It writes a deadline to BPDcChargeSession (gate.py) and renews it while
+the session runs. hardwared keeps the device offroad while the deadline holds, and pandad keeps the OBD-II port on:
+ELM327 with OBD multiplexing (panda bus 1 on the OBD-II port). The harness relay stays closed in that mode, so the car's
+own systems work as they do without a comma. Once card has stopped and pandaStates shows that mode, it reads the DIDs in
+dids.POLL every POLL_S through sendcan and can, with UDS service 0x22 only (read, never write), adds the bus 0 values it
+sees meanwhile, and sends dcChargeBP once a second. session.EndRules ends it (gear out of Park, plug out, ...). Then it
+removes the deadline and the device goes onroad again; the car is fingerprinted again, as at any start. If the OBD-II
+port gives no answer at all in the first NO_OBD_POLLS polls (no comma power), the device goes onroad again and the rest
+of the charge runs in CAN mode. The truck cannot drive while the connector is plugged in.
 """
 import math
 import time
@@ -24,9 +30,10 @@ from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
 
 from openpilot.bluepilot.selfdrive.dc_charge import gate
+from openpilot.bluepilot.selfdrive.dc_charge.can_signals import CanValues
 from openpilot.bluepilot.selfdrive.dc_charge.dids import MODULES, POLL
 from openpilot.bluepilot.selfdrive.dc_charge.dids import decode as decode_signal
-from openpilot.bluepilot.selfdrive.dc_charge.session import ETA_SOC, ChargeState, EndRules, Trigger, decode_watch_frame, num
+from openpilot.bluepilot.selfdrive.dc_charge.session import ETA_SOC, CanEndRules, ChargeState, EndRules, Trigger, decode_watch_frame, num
 
 if TYPE_CHECKING:
   from opendbc.car.uds import CanClient
@@ -38,14 +45,16 @@ READY_S = 20.0         # SESSION: s to wait for the device offroad and the OBD-I
 RENEW_S = 10.0         # SESSION: renew the deadline this often (gate.SESSION_HOLD_S holds)
 OBD_BUS = 1            # panda bus 1: the OBD-II port with OBD multiplexing
 READ_TIMEOUT_S = 0.3
+NO_OBD_POLLS = 3       # OBD mode: no answer at all in this many first polls: no comma power, go on in CAN mode
+NO_OBD = "no answer on the OBD-II port"
 PENDING_TIMEOUT_S = 2.0
 
 
 class CanSockets:
   """can_send / can_recv for opendbc's CanClient, over pandad's sendcan and can sockets."""
 
-  def __init__(self, sendcan, logcan):
-    self.sendcan, self.logcan = sendcan, logcan
+  def __init__(self, sendcan, logcan, bus0: CanValues | None = None):
+    self.sendcan, self.logcan, self.bus0 = sendcan, logcan, bus0
 
   def can_send(self, addr: int, dat: bytes, bus: int) -> None:
     from opendbc.car.can_definitions import CanData
@@ -53,7 +62,11 @@ class CanSockets:
     self.sendcan.send(can_list_to_can_capnp([CanData(addr, dat, bus)], msgtype='sendcan'))
 
   def can_recv(self) -> list[tuple[int, bytes, int]]:
-    return [(c.address, bytes(c.dat), c.src) for e in messaging.drain_sock(self.logcan) for c in e.can]
+    frames = [(c.address, bytes(c.dat), c.src) for e in messaging.drain_sock(self.logcan) for c in e.can]
+    if self.bus0 is not None:        # the bus 0 values pass through here too
+      for f in frames:
+        self.bus0.feed(*f)
+    return frames
 
 
 def read_did(isotp, did: int) -> bytes:
@@ -108,12 +121,13 @@ def to_message(state: ChargeState | None, now: float):
     return msg
   r, mm = state.row, state.mm
   out.active = True
+  out.obd = state.obd
   out.elapsedS = now - state.t0
   out.pollAgeS = math.nan if state.t_poll is None else now - state.t_poll
   out.dcStatus = str(r.get("dcStatus") or "")
   for name in ("powerKw", "socDisplayed", "energyKwh", "packVoltage", "packCurrent", "currentRequested", "truckMaxCurrent",
                "powerLimitKw", "stationMaxCurrent", "stationMaxVoltage", "chargerOutputPercent", "pinTemp1", "pinTemp3",
-               "packTempMin", "packTempAvg", "packTempMax", "coolantInletTemp", "heaterKw"):
+               "packTempMin", "packTempAvg", "packTempMax", "coolantInletTemp", "heaterKw", "cellMvMin", "cellMvMax", "coolantTemp"):
     setattr(out, name, nan(r.get(name)))
   out.powerKwMax = nan((mm.get("powerKw") or [None, None])[1])
   out.powerKwAvg = nan(state.avg_kw())
@@ -156,20 +170,26 @@ def run_session(kind: str, params: Params, pm: messaging.PubMaster) -> str:
   # sendcan has one publisher at a time: card's while onroad, this one only while card is stopped
   sendcan, logcan = messaging.pub_sock('sendcan'), messaging.sub_sock('can', timeout=20)
   try:
-    sockets = CanSockets(sendcan, logcan)
+    bus0 = CanValues()
+    sockets = CanSockets(sendcan, logcan, bus0)
     clients = {tx: CanClient(sockets.can_send, sockets.can_recv, tx, rx, OBD_BUS) for tx, rx in MODULES.items()}
     state = ChargeState(t0)
     rules = EndRules(POLL_S, kind)
+    polls = 0
     while True:
       t_poll = time.monotonic()
       if t_poll - last_renew >= RENEW_S:
         last_renew = renew(params)
       row, failed = poll(clients)
+      polls += 1
+      state.obd = state.obd or len(row) > 0
+      if not state.obd and polls >= NO_OBD_POLLS:
+        return NO_OBD
       now = time.monotonic()
-      state.update(row, now)
+      state.update({**bus0.row(), **{k: v for k, v in row.items() if v is not None}}, now)
       why = rules.step(row, failed, now - t0)
-      if why is None and not params.get_bool(gate.SETTING):
-        why = "turned off in the settings"
+      if why is None and gate.mode(params) != gate.MODE_OBD:
+        why = "changed in the settings"
       if why is not None:
         return why
       while (left := POLL_S - (time.monotonic() - t_poll)) > 0:
@@ -177,6 +197,42 @@ def run_session(kind: str, params: Params, pm: messaging.PubMaster) -> str:
         time.sleep(min(1.0, left))
   finally:
     del sendcan, logcan
+
+
+def run_can_session(kind: str, params: Params, pm: messaging.PubMaster) -> str:
+  """CAN mode: the device stays onroad; bus 0 values only."""
+  t0 = time.monotonic()
+  sm = messaging.SubMaster(['carState', 'deviceState'])
+  logcan = messaging.sub_sock('can', timeout=100)
+  try:
+    bus0 = CanValues()
+    state = ChargeState(t0)
+    rules = CanEndRules(POLL_S)
+    plug = None
+    t_poll = 0.0
+    while True:
+      sm.update(0)
+      for e in messaging.drain_sock(logcan, wait_for_one=True):
+        for c in e.can:
+          dat = bytes(c.dat)
+          bus0.feed(c.address, dat, c.src)
+          if c.src == 0 and c.address == 0x368:
+            plug = (decode_watch_frame(c.address, dat) or (None, None))[1]
+      now = time.monotonic()
+      if now - t_poll >= POLL_S:
+        t_poll = now
+        row = bus0.row()
+        state.update(row, now)
+        gear = str(sm['carState'].gearShifter) if sm.seen['carState'] else None
+        why = rules.step(sm['deviceState'].started, gear, plug, row.get("dcStatus"), now - t0)
+        if why is None and gate.mode(params) == gate.MODE_OFF:
+          why = "turned off in the settings"
+        if why is not None:
+          return why
+        pm.send('dcChargeBP', to_message(state, now))
+      time.sleep(0.25)
+  finally:
+    del logcan
 
 
 def read_watch_window(logcan) -> tuple:
@@ -213,10 +269,19 @@ def main():
     if kind is None:
       time.sleep(CHECK_S)
       continue
-    cloudlog.event("bp_dc_charge session start", kind=kind)
+    mode = gate.mode(params)
+    cloudlog.event("bp_dc_charge session start", kind=kind, mode=mode)
     why = "error"
     try:
-      why = run_session(kind, params, pm)
+      if mode == gate.MODE_OBD:
+        try:
+          why = run_session(kind, params, pm)
+        finally:
+          params.remove(gate.SESSION)
+      if mode == gate.MODE_CAN or why == NO_OBD:
+        if why == NO_OBD:
+          cloudlog.event("bp_dc_charge no OBD-II answer: CAN mode for this charge")
+        why = run_can_session(kind, params, pm)
     except Exception as e:   # any error ends the session; the device must go onroad again
       why = f"error {type(e).__name__}: {e}"
       cloudlog.exception("bp_dc_charge session error")

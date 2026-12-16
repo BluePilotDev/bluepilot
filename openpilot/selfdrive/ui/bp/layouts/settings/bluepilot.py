@@ -118,7 +118,6 @@ class BluePilotLayout(Widget):
       ("BPLaneChangeOnTap", self._lane_change_on_tap),
       ("FordPrefSteerAngleCurvature", self._steer_angle_curvature),
       ("BPCarGps", self._car_gps),
-      ("BPDcChargeScreen", self._dc_charge_screen),
       ("BPDisableLaneLineStatusColor", self._disable_lane_line_status_color),
       ("BPHideCameraView", self._hide_camera_view),
       ("BPParkSensors", self._park_sensors),
@@ -230,17 +229,21 @@ class BluePilotLayout(Widget):
       enabled=lambda: car_gps_supported(ui_state.CP),
     )
 
-    # F-150 Lightning DC charge screen (bluepilot/selfdrive/dc_charge)
-    self._dc_charge_screen = toggle_item(
+    # F-150 Lightning DC charge screen (bluepilot/selfdrive/dc_charge): off, bus 0 only, or bus 0 and the OBD-II port
+    self._dc_charge_screen = multiple_button_item(
       lambda: tr("DC Charge Screen"),
-      self._vehicle_note("dc_charge", lambda: tr("While the truck DC fast-charges in Park, show the charge power, SOC, charge-port pin " +
-                                                  "temperatures and what limits the power. BluePilot goes offroad for the charge and " +
-                                                  "reads the truck's charge module through the OBD-II port. F-150 Lightning only.")),
-      initial_state=self._safe_get_bool(self._params, "BPDcChargeScreen"),
-      callback=lambda state: self._toggle_callback(state, "BPDcChargeScreen"),
+      self._vehicle_note("dc_charge", lambda: tr("While the truck DC fast-charges in Park, show the charge power, SOC, cell spread " +
+                                                  "and pack temperatures. CAN + OBD also shows the charge-port pin temperatures, " +
+                                                  "the station's limits and what limits the power; it needs the optional comma " +
+                                                  "power cable, and BluePilot goes offroad for the charge while it reads the " +
+                                                  "truck's charge module. F-150 Lightning only.")),
+      buttons=[lambda: tr("Off"), lambda: tr("CAN"), lambda: tr("CAN + OBD")],
+      button_width=225,
+      callback=self._set_dc_charge_mode,
+      selected_index=self._dc_charge_mode_index(self._params),
       icon=bp_list_icon("ev_battery"),
-      enabled=lambda: "dc_charge" not in self._unsupported,
     )
+    self._dc_charge_screen.action_item.set_enabled(lambda: "dc_charge" not in self._unsupported)
 
     # Lane line status color toggle (issue #109: option to keep lane lines grey instead of green when engaged)
     self._disable_lane_line_status_color = toggle_item(
@@ -1507,6 +1510,19 @@ class BluePilotLayout(Widget):
   def _set_overlay_size(self, button_index: int):
     """Handle overlay size button selection."""
     self._params.put("FordPrefRadarOverlaySize", button_index)
+
+  def _set_dc_charge_mode(self, button_index: int):
+    try:
+      self._params.put("BPDcChargeMode", int(button_index))
+    except UnknownKeyName:
+      pass
+
+  def _dc_charge_mode_index(self, params) -> int:
+    try:
+      mode = int(self._safe_get(params, "BPDcChargeMode", 0) or 0)
+    except (TypeError, ValueError):
+      return 0
+    return mode if mode in (0, 1, 2) else 0
 
   def _set_overlay_style(self, button_index: int):
     try:

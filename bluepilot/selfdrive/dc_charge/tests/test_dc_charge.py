@@ -4,8 +4,8 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from openpilot.bluepilot.selfdrive.dc_charge import dc_charged, dids, gate, session
-from openpilot.bluepilot.selfdrive.dc_charge.session import ChargeState, EndRules, Trigger, decode_watch_frame, limit_of
+from openpilot.bluepilot.selfdrive.dc_charge import can_signals, dc_charged, dids, gate, session
+from openpilot.bluepilot.selfdrive.dc_charge.session import CanEndRules, ChargeState, EndRules, Trigger, decode_watch_frame, limit_of
 
 
 def charging_row(**kw) -> dict:
@@ -182,6 +182,58 @@ class TestChargeState(unittest.TestCase):
     self.assertFalse(dc_charged.to_message(None, 0.0).dcChargeBP.active)
 
 
+class TestCanSignals(unittest.TestCase):
+  # a 0x444 frame from a 2022 Lightning (extended range): 24 / 26 C modules, cells 3954.5 / 3966 mV
+  CELLS = bytes.fromhex("a840423dca3df800")
+
+  def test_motorola_matches_the_module_voltage_signal(self):
+    self.assertEqual(can_signals.motorola(self.CELLS, 30, 13), 3954)     # LT_BattTrac_ModU_Min 30|13@0+, mV
+
+  def test_cells_frame(self):
+    cv = can_signals.CanValues()
+    cv.feed(0x444, self.CELLS, 0)
+    self.assertEqual(cv.row(), {"packTempMin": 24, "packTempMax": 26, "cellMvMin": 3954.5, "cellMvMax": 3966.0})
+
+  def test_signals_and_status(self):
+    cv = can_signals.CanValues()
+    volts = bytearray(8)
+    raw = 758                                  # 379.0 V at 0.5 V, BattTrac_U_Actl 17|10@0+: bits 17..16 then 31..24
+    volts[2] = raw >> 8
+    volts[3] = raw & 0xFF
+    cv.feed(0x07A, bytes(volts), 0)
+    cv.feed(0x440, bytes([0x80]), 0)
+    cv.feed(0x444, self.CELLS, 2)                # another bus: ignored
+    self.assertEqual(cv.row(), {"packVoltage": 379.0, "dcStatus": "CHARGING"})
+
+  def test_signed_current(self):
+    dat = bytearray(8)
+    raw = (1 << 14) - 4000                     # -400.0 A: 14 bits from bit 4 of byte 0 down through byte 1
+    dat[0] = (raw >> 9) & 0x1F
+    dat[1] = (raw >> 1) & 0xFF
+    dat[2] = (raw & 1) << 7
+    self.assertEqual(can_signals.motorola(bytes(dat), 4, 14, signed=True), -4000)
+
+  def test_can_end_rules(self):
+    r = CanEndRules(2)
+    self.assertEqual(r.step(False, "park", 1, "CHARGING", 0), "truck off")
+    self.assertEqual(CanEndRules(2).step(True, "drive", 1, "CHARGING", 0), "gear drive")
+    r = CanEndRules(2)
+    self.assertEqual([r.step(True, "park", 0, "CHARGING", i) for i in range(3)][-1], "plug out")
+    r = CanEndRules(2)
+    reasons = [r.step(True, "park", 1, "DISPLAY_0", i * 2) for i in range(30)]
+    self.assertEqual(reasons[-1], "DC status DISPLAY_0 for 60 s")
+    self.assertIsNone(CanEndRules(2).step(True, "park", None, None, 10))
+
+  def test_message_says_whether_obd_answered(self):
+    st = ChargeState(0.0)
+    st.update({"packVoltage": 400.0, "packCurrent": -300.0, "cellMvMin": 3950.0, "cellMvMax": 3963.0}, 2.0)
+    msg = dc_charged.to_message(st, 3.0).dcChargeBP
+    self.assertFalse(msg.obd)
+    self.assertEqual(msg.cellMvMax, 3963.0)
+    st.obd = True
+    self.assertTrue(dc_charged.to_message(st, 3.0).dcChargeBP.obd)
+
+
 class FakeIsoTp:
   def __init__(self, replies):
     self.replies, self.sent = list(replies), []
@@ -227,10 +279,11 @@ class TestGate(unittest.TestCase):
 
   def test_should_run_follows_the_setting(self):
     params = mock.Mock()
-    params.get_bool.return_value = False
-    self.assertFalse(gate.should_run(True, params, None))
-    params.get_bool.return_value = True
-    self.assertTrue(gate.should_run(False, params, None))
+    for value, mode, runs in ((0, gate.MODE_OFF, False), (1, gate.MODE_CAN, True), (2, gate.MODE_OBD, True),
+                              (7, gate.MODE_OFF, False), (None, gate.MODE_OFF, False)):
+      params.get.return_value = value
+      self.assertEqual(gate.mode(params), mode)
+      self.assertEqual(gate.should_run(False, params, None), runs)
 
   def test_boot_clock(self):
     self.assertAlmostEqual(gate.boot_time(), time.clock_gettime(getattr(time, "CLOCK_BOOTTIME", time.CLOCK_MONOTONIC)), delta=1.0)

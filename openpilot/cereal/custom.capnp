@@ -807,8 +807,9 @@ struct CustomReserved17 @0xa30662f84033036c {
 }
 
 # BluePilot: a DC fast-charge session on an F-150 Lightning, for the charge screen (claims the CustomReserved18 slot).
-# bluepilot/selfdrive/dc_charge/dc_charged.py sends it once a second while a session runs, with the values of its last
-# poll of the charge module over the OBD-II port. NaN: not read (yet). Temperatures C, power kW, energy kWh.
+# bluepilot/selfdrive/dc_charge/dc_charged.py sends it once a second while a session runs: bus 0 values, and with comma
+# power the values of its last poll of the charge module over the OBD-II port. NaN: not read (yet). Temperatures C, power
+# kW, energy kWh.
 struct DcChargeBP @0xc86a3d38d13eb3ef {
   active @0 :Bool;                 # a session runs: the device is offroad and polls the charge module
   elapsedS @1 :Float32;            # s since the session started
@@ -843,6 +844,10 @@ struct DcChargeBP @0xc86a3d38d13eb3ef {
   historyS @30 :List(Float32);     # the power since plug-in: s since the start
   historyKw @31 :List(Float32);
   historyLimit @32 :List(Limit);
+  obd @33 :Bool;                   # the OBD-II port answered (comma power): pins, station and truck limits, heater
+  cellMvMin @34 :Float32;          # lowest and highest cell, mV (0x444 on bus 0)
+  cellMvMax @35 :Float32;
+  coolantTemp @36 :Float32;        # battery coolant (bus 0)
 
   enum Limit {
     unknown @0;    # no current yet, or no request read

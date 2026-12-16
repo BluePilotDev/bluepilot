@@ -9,7 +9,7 @@ from openpilot.bluepilot.selfdrive.dc_charge.gate import dc_charge_supported
 from openpilot.bluepilot.system.fw_status import report as fw_status_report
 from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
-from openpilot.selfdrive.ui.bp.mici.widgets.button_bp import BigButtonBP, BigParamControlBP
+from openpilot.selfdrive.ui.bp.mici.widgets.button_bp import BigButtonBP, BigMultiParamToggleBP, BigParamControlBP
 from openpilot.selfdrive.ui.bp.mici.widgets.floatbutton import BigParamFloatControl
 from openpilot.selfdrive.ui.bp.mici.widgets.vehicle_select_mici import (VEHICLE_ICON, VEHICLE_ICON_SIZE, VehicleMakeSelectMici,
                                                                          load_car_platforms, vehicle_status_text)
@@ -66,9 +66,9 @@ class VehicleLayoutMici(NavScroller):
     # Read every few seconds by ubloxd/qcomgpsd, so it applies without a restart
     self.car_gps = BigParamControlBP("Use Car GPS", "BPCarGps")
     self.car_gps.set_enabled(lambda: car_gps_supported(ui_state.CP))
-    # F-150 Lightning only: while it DC charges in Park, BluePilot goes offroad and reads the charge module over the OBD-II
-    # port for the charge screen (bluepilot/selfdrive/dc_charge)
-    self.dc_charge_screen = BigParamControlBP("DC Charge Screen", "BPDcChargeScreen")
+    # F-150 Lightning only: the charge screen while it DC charges in Park (bluepilot/selfdrive/dc_charge). "can + obd" also
+    # reads the charge module over the OBD-II port (optional comma power), with BluePilot offroad for the charge
+    self.dc_charge_screen = BigMultiParamToggleBP("DC Charge Screen", "BPDcChargeMode", ["off", "can", "can + obd"])
     self.dc_charge_screen.set_enabled(lambda: dc_charge_supported(ui_state.CP))
     self.vbatt_pause_charging = BigParamFloatControl("12V Battery Limit", "vbatt_pause_charging", min=11.0, max=14.0, step=0.1)
 
@@ -96,7 +96,6 @@ class VehicleLayoutMici(NavScroller):
     self._refresh_toggles = (
       ("FordPrefSteerAngleCurvature", self.steer_angle_curvature),
       ("BPCarGps", self.car_gps),
-      ("BPDcChargeScreen", self.dc_charge_screen),
     )
 
     ui_state.add_offroad_transition_callback(self._update_toggles)
@@ -119,6 +118,7 @@ class VehicleLayoutMici(NavScroller):
     ui_state.update_params()
     for key, item in self._refresh_toggles:
       item.set_checked(ui_state.params.get_bool(key))
+    self.dc_charge_screen._load_value()
     self.steer_angle_curvature.set_value("" if ui_state.is_offroad() else "Offroad only")
     self._refresh_vehicle()
 
