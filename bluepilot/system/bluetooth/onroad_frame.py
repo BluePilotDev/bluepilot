@@ -33,6 +33,10 @@ STOP_SPEED = 1.  # m/s, a planned speed that counts as stopping (the comma four'
 MODEL_LEAD_PROB = .5
 NAV_STALE_SECONDS = 3.  # the comma four's navigation panel: navInstruction alive
 EGPU_SECONDS = 1.  # the external GPU badge is decided once a second, as the comma's own (egpu_badge.SLOW_PERIOD_S)
+# The comma's onroad view shows the wide road camera below WIDE_CAM_MAX_SPEED and the road camera again above
+# ROAD_CAM_MIN_SPEED (selfdrive/ui/onroad and mici/onroad augmented_road_view.py).
+WIDE_CAM_MAX_SPEED = 5.  # m/s (11 mph)
+ROAD_CAM_MIN_SPEED = 10.  # m/s (22 mph)
 
 
 def _num(value, places=3):
@@ -48,13 +52,26 @@ def _xyz(line):
   return {"x": _nums(line.x), "y": _nums(line.y), "z": _nums(line.z)}
 
 
-def road_camera(device_type, sensor):
-  """The road camera's focal length as fractions of its frame's width and height."""
+def road_camera(device_type, sensor, wide=False):
+  """The road camera's focal length, or the wide road camera's, as fractions of its frame's width and height."""
   from openpilot.common.transformations.camera import DEVICE_CAMERAS
 
   config = DEVICE_CAMERAS.get((device_type, sensor)) or DEVICE_CAMERAS[("tici", "ox03c10")]
-  road = config.narrow_road
+  road = config.wide_road if wide else config.narrow_road
   return {"fx": _num(road.focal_length / road.width, 5), "fy": _num(road.focal_length / road.height, 5)}
+
+
+def wide_road(wide, speed, longitudinal):
+  """Whether the comma's onroad view shows the wide road camera, given whether it does now (_switch_stream_if_needed
+  in selfdrive/ui/onroad and mici/onroad augmented_road_view.py): only with openpilot's longitudinal, wide below
+  WIDE_CAM_MAX_SPEED, the road camera above ROAD_CAM_MIN_SPEED, and between the two whichever it is."""
+  if not longitudinal:
+    return False
+  if speed < WIDE_CAM_MAX_SPEED:
+    return True
+  if speed > ROAD_CAM_MIN_SPEED:
+    return False
+  return wide
 
 
 def _status(selfdrive):
@@ -469,8 +486,9 @@ class Held:
     return self._alert if self._now < self._alert_until else None
 
 
-def message(msgs, trip, rtp=None, settings=None, held=None):
-  """The whole message for one model frame, or None."""
+def message(msgs, trip, rtp=None, settings=None, held=None, video=None):
+  """The whole message for one model frame, or None. video: the camera of the video frame at rtp, "road" or "wide",
+  where the video can be either; the message then carries the wide camera's focal length and its calibration too."""
   frame = build_frame(msgs, settings, held)
   if frame is None:
     return None
@@ -479,10 +497,18 @@ def message(msgs, trip, rtp=None, settings=None, held=None):
   height = calibration.height[0] if calibration is not None and len(calibration.height) else FALLBACK_HEIGHT_M
   device = msgs.get("deviceState")
   sensor = msgs.get("narrowRoadCameraState")
-  camera = road_camera(str(device.deviceType) if device is not None else "tici",
-                       str(sensor.sensor) if sensor is not None else "ox03c10")
-  return {"v": 1, "rtp": rtp, "camera": camera, "calibration": {"rpy": rpy, "heightM": _num(height)},
-          "trip": trip.as_dict(), "frame": frame}
+  device_type = str(device.deviceType) if device is not None else "tici"
+  sensor_name = str(sensor.sensor) if sensor is not None else "ox03c10"
+  result = {"v": 1, "rtp": rtp, "camera": road_camera(device_type, sensor_name),
+            "calibration": {"rpy": rpy, "heightM": _num(height)}, "trip": trip.as_dict(), "frame": frame}
+  if video is not None:
+    # Added for the wide road camera; older apps never ask for it. "camera" and "rpy" stay the road camera's. The wide
+    # camera's rotation from it is the comma's view_from_wide_calib: view · wide_from_device · device_from_calib.
+    wide = calibration.wideFromDeviceEuler if calibration is not None else []
+    result["video"] = video
+    result["wideCamera"] = road_camera(device_type, sensor_name, wide=True)
+    result["calibration"]["wideFromDevice"] = _nums(wide) if len(wide) == 3 else [0., 0., 0.]
+  return result
 
 
 def link_state(ping_ns, now_ns):
@@ -594,8 +620,13 @@ class OnroadSource:
       self.held.egpu_icon = egpu_share.read_icon()
     return fresh_model
 
-  def message(self, rtp=None):
-    result = message(self.latest, self.trip, rtp, self.settings, self.held)
+  def wide_road(self, wide):
+    """Whether the comma's onroad view would show the wide road camera now (wide_road), given whether it does."""
+    car = self.latest.get("carState")
+    return car is not None and wide_road(wide, car.vEgo, bool(self.settings.get("longitudinal")))
+
+  def message(self, rtp=None, video=None):
+    result = message(self.latest, self.trip, rtp, self.settings, self.held, video)
     # Piggyback on one model frame per second at most. A stopped deviceState publisher must expire on the phone.
     if result is not None and self._device_at is not None:
       now = time.monotonic()

@@ -334,6 +334,37 @@ class TestOnroadFrame(unittest.TestCase):
     bare = message({k: v for k, v in drive().items() if k != "extrinsicsCalibration"}, trip)
     self.assertEqual(bare["calibration"], {"rpy": [0., 0., 0.], "heightM": 1.22})
 
+  def test_message_names_its_video_frames_camera_and_carries_the_wide_one(self):
+    msgs = with_change(drive(), "extrinsicsCalibration", lambda calib: setattr(calib, "wideFromDeviceEuler", [.001, -.0125, .02]))
+    msg = message(msgs, Trip(), rtp=9, video="wide")
+    self.assertEqual(set(msg), {"v", "rtp", "camera", "calibration", "trip", "frame", "video", "wideCamera"})
+    self.assertEqual((msg["rtp"], msg["video"]), (9, "wide"))
+    # "camera" and "rpy" stay the road camera's, as older apps read them; the wide camera rotates from it.
+    self.assertEqual(msg["camera"], {"fx": 1.37344, "fy": 2.19205})
+    self.assertEqual(msg["wideCamera"], {"fx": .29409, "fy": .46937})
+    self.assertEqual(msg["calibration"], {"rpy": [0., .02, -.01], "heightM": 1.25, "wideFromDevice": [.001, -.013, .02]})
+    self.assertEqual(onroad_frame.road_camera("mici", "os04c10", wide=True), {"fx": .31641, "fy": .55954})
+    self.assertEqual(message(drive(), Trip(), video="road")["calibration"]["wideFromDevice"], [0., 0., 0.])
+
+  def test_wide_road_camera_by_the_comma_views_speed_rule(self):
+    wide_road = onroad_frame.wide_road
+    for speed in (0., 4.99, 5., 7.5, 10., 10.01, 30.):
+      self.assertFalse(wide_road(True, speed, False))  # only with openpilot's longitudinal
+    self.assertTrue(wide_road(False, 4.99, True))
+    self.assertFalse(wide_road(True, 10.01, True))
+    for speed in (5., 7.5, 10.):  # between the two, whichever it is
+      self.assertTrue(wide_road(True, speed, True))
+      self.assertFalse(wide_road(False, speed, True))
+    source = onroad_frame.OnroadSource()
+    self.assertFalse(source.wide_road(True))  # no car yet
+    source.latest = drive()
+    source.settings = {**onroad_frame.DEFAULT_SETTINGS, "longitudinal": True}
+    self.assertFalse(source.wide_road(True))  # 29 m/s
+    source.latest = with_change(source.latest, "carState", lambda car: setattr(car, "vEgo", 3.))
+    self.assertTrue(source.wide_road(False))
+    source.settings = dict(onroad_frame.DEFAULT_SETTINGS)
+    self.assertFalse(source.wide_road(True))
+
   def test_trip_integrates_speed_and_skips_gaps(self):
     trip = Trip()
     trip.update(0, 20., True)
@@ -361,12 +392,23 @@ class FakeChannel:
 class FakeSource:
   def __init__(self):
     self.camera_time = None
+    self.wide = False
 
   def poll(self):
     return self.camera_time
 
-  def message(self, rtp):
-    return {"v": 1, "rtp": rtp}
+  def message(self, rtp, video=None):
+    return {"v": 1, "rtp": rtp} if video is None else {"v": 1, "rtp": rtp, "video": video}
+
+  def wide_road(self, wide):
+    return self.wide
+
+
+def video(first=None, start=0, cameras=False):
+  """The video's clock as the stream has it: its first frame's camera time (None before it), and its RTP start."""
+  frames = camera.VideoFrames(start, 90_000, cameras)
+  frames.first = first
+  return frames
 
 
 class TestOnroadSender(unittest.TestCase):
@@ -374,19 +416,19 @@ class TestOnroadSender(unittest.TestCase):
     channel, source = FakeChannel(), FakeSource()
     sender = camera.OnroadSender(channel, source)
     with patch.object(camera.time, "monotonic", return_value=42.):
-      sender.tick(None, 0, 90_000)
+      sender.tick(video())
       self.assertFalse(sender.fresh(42.))
       source.camera_time = 1
-      sender.tick(None, 0, 90_000)
+      sender.tick(video())
       self.assertTrue(sender.fresh(42.99))
       self.assertFalse(sender.fresh(43.))
       channel.accept = False
-      sender.tick(None, 0, 90_000)
+      sender.tick(video())
       self.assertFalse(sender.fresh(42.))
       channel.accept = True
-      sender.tick(None, 0, 90_000)
+      sender.tick(video())
       channel.open = False
-      sender.tick(None, 0, 90_000)
+      sender.tick(video())
       self.assertFalse(sender.fresh(42.))
 
   def test_sidebar_status_only_reports_states_and_expires_pings(self):
@@ -431,30 +473,73 @@ class TestOnroadSender(unittest.TestCase):
   def test_sends_each_new_model_frame_with_its_video_frames_rtp_time(self):
     channel, source = FakeChannel(), FakeSource()
     sender = camera.OnroadSender(channel, source)
-    sender.tick(None, 7, 90_000)
+    sender.tick(video(start=7))
     self.assertEqual(channel.sent, [])
     source.camera_time = 2_000_000_000
-    sender.tick(None, 7, 90_000)
-    sender.tick(1_000_000_000, 0xFFFFFFFF, 90_000)
+    sender.tick(video(start=7))
+    sender.tick(video(1_000_000_000, 0xFFFFFFFF))
     self.assertEqual(channel.sent, [{"v": 1, "rtp": None}, {"v": 1, "rtp": 89_999}])
     channel.open = False
-    sender.tick(1_000_000_000, 7, 90_000)
+    sender.tick(video(1_000_000_000, 7))
     self.assertEqual(len(channel.sent), 2)
+
+  def test_with_cameras_a_message_waits_for_its_video_frame_and_names_its_camera(self):
+    channel, source = FakeChannel(), FakeSource()
+    sender = camera.OnroadSender(channel, source)
+    frames = video(cameras=True)
+    second = 1_000_000_000
+    with patch.object(camera.time, "monotonic", return_value=50.) as now:
+      source.camera_time = 2 * second
+      sender.tick(frames)
+      self.assertEqual(channel.sent, [])  # the model is ahead of the video
+      wide = frames.send(2 * second + 300_000, "wide")  # the wide camera's frame of that moment
+      sender.tick(frames)
+      self.assertEqual(channel.sent, [{"v": 1, "rtp": wide, "video": "wide"}])
+      self.assertEqual(wide & 1, 1)
+      # A model frame whose video frame never goes out waits HOLD_SECONDS at most, then goes on the video's clock.
+      source.camera_time = 2 * second + 50_000_000
+      sender.tick(frames)
+      now.return_value = 50. + camera.HOLD_SECONDS
+      sender.tick(frames)
+      self.assertEqual(channel.sent[-1], {"v": 1, "rtp": frames.rtp(source.camera_time, "wide"), "video": "wide"})
+      # The video gone on past a moment without a frame of it: no waiting.
+      road = frames.send(2 * second + 150_000_000, "road")
+      source.camera_time = 2 * second + 100_000_000
+      sender.tick(frames)
+      self.assertEqual(channel.sent[-1], {"v": 1, "rtp": frames.rtp(source.camera_time, "road"), "video": "road"})
+      source.camera_time = 2 * second + 150_000_000
+      sender.tick(frames)
+      self.assertEqual(channel.sent[-1], {"v": 1, "rtp": road, "video": "road"})
+      self.assertEqual(len(channel.sent), 4)
+
+  def test_the_wide_camera_is_chosen_from_the_data_and_never_without_it(self):
+    channel, source = FakeChannel(), FakeSource()
+    sender = camera.OnroadSender(channel)
+    self.assertFalse(sender.wide_road(True))  # no data yet
+    sender.source = source
+    source.wide = True
+    self.assertTrue(sender.wide_road(False))
+    source.wide_road = Mock(side_effect=AttributeError("carState"))
+    with patch("sys.stderr"):
+      self.assertFalse(sender.wide_road(True))
+    self.assertTrue(sender.stopped)
+    source.wide_road = lambda wide: True
+    self.assertFalse(sender.wide_road(True))  # stopped: the phone could no longer tell the cameras apart
 
   def test_backs_off_while_the_phone_is_not_keeping_up(self):
     channel, source = FakeChannel(accept=False), FakeSource()
     source.camera_time = 1
     sender = camera.OnroadSender(channel, source)
     for _ in range(10):
-      sender.tick(0, 0, 90_000)
+      sender.tick(video(0))
     self.assertEqual(len(channel.sent), camera.MAX_OVERLAY_QUEUED)
     with patch.object(source, "poll", side_effect=AssertionError("backoff")) as poll:
-      sender.tick(0, 0, 90_000)
+      sender.tick(video(0))
       poll.assert_not_called()
     channel.accept = True
     with patch.object(camera.time, "monotonic", return_value=camera.time.monotonic() + camera.OVERLAY_RETRY_SECONDS):
-      sender.tick(0, 0, 90_000)
-      sender.tick(0, 0, 90_000)
+      sender.tick(video(0))
+      sender.tick(video(0))
     self.assertEqual((len(channel.sent), sender.queued), (camera.MAX_OVERLAY_QUEUED + 2, 0))
 
   def test_a_data_fault_stops_the_data_and_never_raises(self):
@@ -463,10 +548,10 @@ class TestOnroadSender(unittest.TestCase):
     channel.send = Mock(side_effect=RuntimeError("DataChannel is closed"))
     sender = camera.OnroadSender(channel, source)
     with patch("sys.stderr"):
-      sender.tick(0, 0, 90_000)
+      sender.tick(video(0))
     self.assertTrue(sender.stopped)
     source.poll = lambda: self.fail("polled after stopping")
-    sender.tick(0, 0, 90_000)
+    sender.tick(video(0))
 
   def test_source_subscribes_only_to_queues_that_exist_and_reads_new_model_frames(self):
     msgs = drive()
