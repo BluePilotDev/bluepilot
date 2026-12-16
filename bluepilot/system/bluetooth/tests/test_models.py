@@ -1,6 +1,7 @@
 import unittest
 from unittest.mock import patch
 
+from openpilot.sunnypilot.models.model_name import DEFAULT_MODEL
 from openpilot.sunnypilot.models.helpers import ACTIVE_BUNDLE_KEYS, REQUIRED_JSON_VERSION
 
 from bluepilot.system.bluetooth.models import DOWNLOAD_REF, ModelCatalog
@@ -42,7 +43,7 @@ class TestModelCatalog(unittest.TestCase):
       first = self.catalog.page("qcom", 0)
       second = self.catalog.page("qcom", first["nextOffset"])
     self.assertEqual([model["name"] for model in [*first["items"], *second["items"]]],
-                     ["Crumbly Cheddar", "Small-B", "Small-A"])
+                     [DEFAULT_MODEL, "Small-B", "Small-A"])
     self.assertEqual(first["items"][1]["group"], "Road models")
     self.assertTrue(first["items"][1]["favorite"])
     self.assertIsNone(second["nextOffset"])
