@@ -244,9 +244,9 @@ class CompanionPanel(Widget):
 
   def _qr_card(self) -> tuple[str, str, QRCode] | None:
     if self._pair_qr is not None:
-      return tr("Pair your phone"), tr("Scan in the BluePilot Companion app"), self._pair_qr
+      return tr("Pair your phone"), tr("Scan in the Companion app"), self._pair_qr
     if self._sign_in_qr is not None:
-      return tr("Sign in to Tailscale"), tr("Scan on a phone with Tailscale"), self._sign_in_qr
+      return tr("Sign in to Tailscale"), tr("Scan with your phone"), self._sign_in_qr
     if self._store_qr is not None and not self._phones:
       return tr("Get the app"), tr("Scan with your camera"), self._store_qr
     return None
@@ -286,8 +286,7 @@ class CompanionPanel(Widget):
     rl.draw_circle(int(x + 12), int(foot.y + 32), 11, TONES[remote.tone])
     gui_label(rl.Rectangle(x + 40, foot.y, width - 40, 56), tr("Remote access"), font_size=44, font_weight=FontWeight.MEDIUM,
               elide_right=True)
-    connected = remote.state == status.tailnet.CONNECTED and remote.address
-    detail = tr("{} at {}").format(remote.headline, remote.address) if connected else remote.headline
+    detail = remote.address if remote.state == status.tailnet.CONNECTED and remote.address else remote.headline
     gui_label(rl.Rectangle(x + 40, foot.y + 56, width - 40, 48), detail, font_size=38, color=BPColors.TEXT_SECONDARY, elide_right=True)
 
   def _toggle(self, enabled: bool) -> None:
