@@ -101,7 +101,7 @@ class TestUiFrames(unittest.TestCase):
   def test_tici_onroad(self):
     # onroad_cases: 42 3X-only + 23 shared (with the path-angle badge, on and steering) + 11 theme packs; vision overlay
     # motion, main layout, controls debug panel
-    self._check("tici", "onroad/", 42 + 23 + 11 + 3)
+    self._check("tici", "onroad/", 44 + 23 + 11 + 3)
 
   def test_tici_settings(self):
     # One per settings panel, radar overlay size, Lanefull locked, Big Model states, the Jetson stats states, the Software
@@ -120,7 +120,7 @@ class TestUiFrames(unittest.TestCase):
   def test_mici_onroad(self):
     # onroad_cases: 29 comma four-only (8 of them the Dashboard theme) + 23 shared (with the path-angle badge, on and
     # steering) + 11 theme packs; main layout
-    self._check("mici", "onroad/", 29 + 23 + 11 + 1)
+    self._check("mici", "onroad/", 31 + 23 + 11 + 1)
 
   def test_mici_settings(self):
     # the Lateral page's three sunnypilot lane change rows add a press each; the Ford lateral adds four: presses on

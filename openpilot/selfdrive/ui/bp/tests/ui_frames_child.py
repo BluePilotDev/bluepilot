@@ -458,6 +458,7 @@ def main() -> None:
       return blendful_polygon(*a, **k)
     blendful.draw_polygon = lane_center_polygon  # ty: ignore[invalid-assignment]  # counts the calls
     # the eGPU icon's _render runs every frame and draws nothing while it is faded out
+    from openpilot.bluepilot import jetlink_adapter
     from openpilot.selfdrive.ui.bp.mici.onroad.egpu_watts_icon import EgpuWattsIcon
     egpu_render = EgpuWattsIcon._render
 
@@ -573,6 +574,12 @@ def main() -> None:
         msgs = build_messages(opts)
         feed(msgs)
         ui_state.update_params()
+        real_link = (jetlink_adapter.status, jetlink_adapter.usb_speed, jetlink_adapter.link_on)
+        if opts.get("jetlink"):  # a JetLink host on the port, in this phase (no chestnut)
+          phase = opts["jetlink"]
+          jetlink_adapter.status = lambda *a: jetlink_status(phase, **({"active_model": None} if phase == "failed" else {}))
+          jetlink_adapter.usb_speed = lambda: "high-speed" if phase == "failed" else "super-speed"  # ty: ignore[invalid-assignment]  # a synthetic link
+          jetlink_adapter.link_on = lambda: True  # ty: ignore[invalid-assignment]  # the setting on
         view = view_cls()
         view.show_event()
         probed: list = []
@@ -598,6 +605,7 @@ def main() -> None:
             save_png(PNG_DIR, name)
         draw(view, FRAMES, before_frame, last_frame)
         view.hide_event()
+        jetlink_adapter.status, jetlink_adapter.usb_speed, jetlink_adapter.link_on = real_link
         for r, g, b in probed:
           calls[f"right edge rgb {r},{g},{b}"] += 1
           if not (r > 30 and r > g + 20 and r > b + 20):
