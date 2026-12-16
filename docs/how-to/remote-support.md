@@ -82,3 +82,6 @@ or you are not one of its owners.
 - `session_guard.sh` runs `tailscaled` as root in the `bp-remote-support` systemd unit with `RuntimeMaxSec` at the
   session's end, and stops it within a second if `bp_remote_support` dies, even from `SIGKILL`.
 - `BPRemoteSupport` is cleared at every manager start and onroad transition, so a restart or a drive ends the session.
+- Companion remote access (`bluepilot/system/companion_tailnet`) runs a second, persistent node in userspace mode
+  as the openpilot user. It shares nothing with this one but, read-only, the binaries in
+  `/data/bluepilot/remote_support/`, so keep `fetch_tailscale` writing a complete copy in one step (`os.replace`).

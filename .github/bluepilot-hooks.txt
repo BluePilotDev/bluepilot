@@ -85,7 +85,7 @@ openpilot/system/hardware/hardwared.py                                          
 openpilot/system/loggerd/deleter.py                                                    # apply Companion recording priority and coordinate recording mutations
 openpilot/system/manager/manager.py                                                    # crash reporting; Companion process restart and stop
 openpilot/system/manager/process.py                                                    # crash reporting
-openpilot/system/manager/process_config.py                                             # BluePilot soundd, Companion Bluetooth, drive place names and parked cameras/level, map-ahead publisher, VIN rules downloader; DC charge screen (bp_dc_charge)
+openpilot/system/manager/process_config.py                                             # BluePilot soundd, Companion Bluetooth, drive place names and parked cameras/level, map-ahead publisher, VIN rules downloader; DC charge screen (bp_dc_charge); Companion remote access (bp_companion_tailnet)
 openpilot/system/qcomgpsd/qcomgpsd.py                                                  # all GNSS constellations, diag-port fault recovery, car GPS fallback
 openpilot/system/tombstoned.py                                                         # crash reporting
 openpilot/system/ubloxd/ubloxd.py                                                      # car GPS fallback
@@ -96,7 +96,7 @@ openpilot/system/ui/spinner.py                                                  
 openpilot/system/ui/sunnypilot/widgets/screen_saver.py                                 # screensaver text is BluePilot (#255)
 panda                                                                                  # points at BluePilotDev/bluepilot-panda bp-panda: sunnypilot's panda plus the 16-byte F-150's CAN-only ignition
 pyproject.toml                                                                         # lint and spelling skip bluepilot/vendor
-scripts/lint/lint.sh                                                                   # ruff also lints bluepilot/ (#306)
+scripts/lint/lint.sh                                                                   # ruff also lints bluepilot/ (#306); sunnylink settings_ui.json checked at 256 KB, not 120
 tools/release/build_release.sh                                                         # JetLink on the release build's PYTHONPATH
 tools/release/check-submodules.sh                                                      # JetLink's pin must be a tagged release
 tools/release/release_files.py                                                         # ships only JetLink's device code

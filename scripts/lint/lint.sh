@@ -49,7 +49,16 @@ function run_tests() {
   run "check_shell" python3 "$DIR/check_shell.py" "${SHELL_FILES[@]}"
   run "check_dependencies" python3 "$DIR/check_dependencies.py"
   run "check_indentation" "$DIR/check_indentation.py" "${PYTHON_FILES[@]}"
-  run "check_added_large_files" "$DIR/check_added_large_files.py" --maxkb=120 "${ALL_FILES[@]}"
+  # BluePilot: sunnylink's settings_ui.json is compiled from settings_ui_src/*.yaml and grows with every setting, and
+  # BluePilot's Ford settings take it past 120 KB; it gets its own check at 256 KB, every other file stays under 120
+  SETTINGS_UI_JSON="openpilot/sunnypilot/sunnylink/settings_ui.json"
+  SIZE_CHECKED=()
+  for f in "${ALL_FILES[@]}"; do
+    [[ "$f" == "$SETTINGS_UI_JSON" ]] || SIZE_CHECKED+=("$f")
+  done
+  run "check_added_large_files" "$DIR/check_added_large_files.py" --maxkb=120 "${SIZE_CHECKED[@]}"
+  run "check_added_large_files" "$DIR/check_added_large_files.py" --maxkb=256 "$SETTINGS_UI_JSON"
+  # End BluePilot
   run "check_shebang_scripts_are_executable" "$DIR/check_shebang_scripts_are_executable.py" "${ALL_FILES[@]}"
   run "check_shebang_format" "$DIR/check_shebang_format.sh" "${ALL_FILES[@]}"
   run "check_nomerge_comments" "$DIR/check_nomerge_comments.sh" "${ALL_FILES[@]}"

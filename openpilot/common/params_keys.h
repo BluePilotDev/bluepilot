@@ -453,4 +453,12 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"BPRemoteSupport", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, BOOL}},
     {"Offroad_BPRemoteSupport", {CLEAR_ON_MANAGER_START, JSON}},
     // End BluePilot
+
+    // BluePilot: Companion remote access, the comma's own node on the owner's tailnet while parked
+    // (bluepilot/system/companion_tailnet). SignOut asks it to log out and forget its state at the next park.
+    {"BPCompanionTailnet", {PERSISTENT, BOOL, "0"}},
+    {"BPCompanionTailnetSignOut", {PERSISTENT, BOOL, "0"}},
+    // BluePilot: a phone on the tailnet may change settings, not only read them. Set on the comma's Companion page only.
+    {"BPCompanionRemoteSettings", {PERSISTENT, BOOL, "0"}},
+    // End BluePilot
 };
