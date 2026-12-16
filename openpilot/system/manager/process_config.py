@@ -196,7 +196,7 @@ if is_bluepilot():
     PythonProcess("bp_route_places", "bluepilot.backend.route_places", _bp_route_places_enabled),
   ]
 
-  # BluePilot: run Bluetooth while parked, with an explicit read-only live preview gate.
+  # BluePilot: paired phones can reconnect onroad. The live profile enforces the separate preview permissions.
   from openpilot.bluepilot.system.bluetooth import setup as bluetooth_setup
   procs += [PythonProcess("bp_bluetooth", bluetooth_setup.__name__, bluetooth_setup.should_run, enabled=COMMA_HARDWARE)]
   # End BluePilot

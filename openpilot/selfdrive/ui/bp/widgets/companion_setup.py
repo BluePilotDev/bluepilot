@@ -46,6 +46,7 @@ SHORT_STATUS = {
   "Could not start Bluetooth service": "Radio won't start",
   "Bluetooth radio did not come up": "Radio not starting",
   "Could not start Companion Bluetooth pairing": "Companion failed",
+  "Off while the car is on. Pair a phone with the car off.": "Off while car is on",
 }
 
 
@@ -97,7 +98,7 @@ def start_pairing() -> pairing.Grant | None:
     try:
       return pairing.open_window()
     except OSError:
-      show_notice(tr("Unable to open Bluetooth pairing. Try again while parked."))
+      show_notice(tr("Unable to open Bluetooth pairing. Try again with the car off."))
   elif phones_full():
     show_notice(tr("{} phones are paired. Forget one to pair another.").format(bond.MAX_PHONES))
   return None
@@ -156,12 +157,16 @@ class CompanionSetup(NavScroller):
     if pair_value != self._pair_phone.value:
       self._pair_phone.set_value(pair_value)
     can_forget = can_forget_phone()
+    # A greyed-out Forget says why: the comma forgets a phone only with the car off
+    forget_value = tr("Forget") if can_forget else tr("Car off to forget")
     for place, row in enumerate(self._phone_rows):
       phone = self._phones[place] if place < len(self._phones) else None
       row.set_visible(phone is not None)
       if phone is None:
         continue
       row.set_enabled(can_forget)
+      if forget_value != row.value:
+        row.set_value(forget_value)
       if (label := phone_label(phone, place)) != row.text:
         row.set_text(label)
     self._bluetooth.set_checked(setup.enabled())
@@ -169,7 +174,7 @@ class CompanionSetup(NavScroller):
     self._bluetooth.set_enabled(can_toggle_bluetooth())
     parked = ui_state.is_offroad()
     self._live.set_checked(setup.live_preview_enabled())
-    self._live.set_value(tr("Read-only, change while parked"))
+    self._live.set_value(tr("Live data and driving settings"))
     self._live.set_enabled(parked and setup.enabled())
     self._camera.set_checked(setup.camera_preview_enabled())
     self._camera.set_value(tr("Needs live view") if not setup.live_preview_enabled() else tr("Over Wi-Fi"))

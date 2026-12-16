@@ -4,7 +4,32 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
+from openpilot.common.params import UnknownKeyName
+
 from bluepilot.system.bluetooth import device_actions, log_sources
+from bluepilot.system.hardware import companion_power
+from bluepilot.system.manager import companion_restart
+
+
+class FakeParams:
+  """Params with a dict behind it, for the actions that keep state."""
+  def __init__(self, values=None):
+    self.values = {"IsOffroad": True, **(values or {})}
+
+  def get(self, key):
+    return self.values.get(key)
+
+  def get_bool(self, key):
+    return bool(self.values.get(key))
+
+  def put(self, key, value):
+    self.values[key] = value
+
+  def put_bool(self, key, value):
+    self.values[key] = value
+
+  def remove(self, key):
+    self.values.pop(key, None)
 
 
 class TestDeviceActions(unittest.TestCase):
@@ -89,10 +114,50 @@ class TestDeviceActions(unittest.TestCase):
     self.params.put.assert_called_once_with(device_actions.RESTART_REQUEST, "pandad")
 
   def test_without_the_manager_hook_process_restarts_are_unavailable(self):
-    self.params.get.side_effect = KeyError("unknown param")
+    self.params.get.side_effect = UnknownKeyName("unknown param")
     self.assertEqual(self.actions.arm(self.number("restart_ui")), {"action": "restart_ui", "error": device_actions.UI_REASON})
     self.actions.processes = lambda: ["ui"]
     self.assertEqual(self.actions.arm(device_actions.PROCESS_ACTION | 1 << 8)["error"], device_actions.PROCESS_REASON)
+
+  def run_action(self, actions, action, process=None):
+    number = self.number(action) | ((actions.processes().index(process) + 1) << 8 if process else 0)
+    armed = actions.arm(number)
+    return armed if "error" in armed else actions.confirm(armed["token"])
+
+  def test_power_save_is_held_off_until_let_go(self):
+    params = FakeParams()
+    actions = device_actions.Actions(params, self.authorized)
+    self.assertEqual(device_actions.availability(params)["power_save_on"], "Power save is already automatic.")
+    self.assertTrue(self.run_action(actions, "power_save_off")["done"])
+    self.assertTrue(companion_power.held(params))
+    self.assertIn("error", self.run_action(actions, "power_save_off"))
+    self.assertTrue(self.run_action(actions, "power_save_on")["done"])
+    self.assertFalse(companion_power.held(params))
+
+  def test_stopping_and_starting_a_process(self):
+    params = FakeParams()
+    actions = device_actions.Actions(params, self.authorized, lambda: ["hardwared", "pandad", "ui"])
+    for protected in ("hardwared", "pandad"):
+      self.assertIn("keeps the comma reachable", self.run_action(actions, "stop_process", protected)["error"])
+    self.assertTrue(self.run_action(actions, "stop_process", "ui")["done"])
+    self.assertEqual(companion_restart.stopped(params), ["ui"])
+    self.assertEqual(self.run_action(actions, "stop_process", "ui")["error"], "ui is already stopped.")
+    self.assertEqual(self.run_action(actions, "restart_process", "ui")["error"], "ui is stopped. Start it instead.")
+    self.assertTrue(self.run_action(actions, "start_process", "ui")["done"])
+    self.assertEqual(companion_restart.stopped(params), [])
+    self.assertNotIn(companion_restart.STOPPED, params.values)
+
+  def test_starting_a_process_that_exited_restarts_it(self):
+    params = FakeParams()
+    actions = device_actions.Actions(params, self.authorized, lambda: ["ui"])
+    self.assertTrue(self.run_action(actions, "start_process", "ui")["done"])
+    self.assertEqual(params.values[device_actions.RESTART_REQUEST], "ui")
+
+  def test_without_the_new_keys_power_and_stop_are_unavailable(self):
+    self.params.get.side_effect = UnknownKeyName("unknown param")
+    reasons = device_actions.availability(self.params)
+    self.assertEqual((reasons["power_save_off"], reasons["power_save_on"]), (device_actions.POWER_REASON, device_actions.POWER_REASON))
+    self.assertEqual((reasons["stop_process"], reasons["start_process"]), (device_actions.STOP_REASON, device_actions.STOP_REASON))
 
   def test_clearing_crash_logs_removes_only_regular_files(self):
     self.assertIn("error", self.actions.arm(self.number("clear_crashes")))
@@ -105,6 +170,14 @@ class TestDeviceActions(unittest.TestCase):
     self.assertEqual(self.actions.confirm(armed["token"])["detail"], "Removed 1 crash log.")
     self.assertTrue(outside.exists())
     self.assertEqual(sorted(path.name for path in self.crashes.iterdir()), ["keep", "link.log"])
+
+  def test_resetting_calibration_clears_what_the_device_screen_clears(self):
+    armed = self.actions.arm(self.number("reset_calibration"))
+    self.params.remove.assert_not_called()
+    self.assertTrue(self.actions.confirm(armed["token"])["done"])
+    self.assertEqual([call.args[0] for call in self.params.remove.call_args_list],
+                     ["CalibrationParams", "LiveTorqueParameters", "LiveParametersV2", "LiveDelay"])
+    self.params.put_bool.assert_called_once_with("OnroadCycleRequested", True)
 
   def test_a_revoked_session_cannot_arm_or_confirm(self):
     armed = self.actions.arm(self.number("reboot"))

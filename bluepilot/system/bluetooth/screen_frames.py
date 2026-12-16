@@ -62,8 +62,6 @@ class Requested:
     self._path = path or REQUEST
     self._root_uid = root_uid
     self._next = 0.
-    self._modified = None
-    self._asked = (0, False)
     self._owner = None
     self.active = False
     self.dark = False
@@ -72,26 +70,19 @@ class Requested:
     if now < self._next:
       return self.active
     self._next = now + POLL_INTERVAL
+    # Read every time: two writes inside one kernel clock tick leave the same modified time, so it can't say "unchanged".
     try:
-      stat = os.stat(self._path, follow_symlinks=False)
+      fd = os.open(self._path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
     except OSError:
       self.active = self.dark = False
-      self._modified = None
       return False
-    if (stat.st_ino, stat.st_mtime_ns) != self._modified:
-      self._modified = (stat.st_ino, stat.st_mtime_ns)
-      self._owner = stat.st_uid
-      try:
-        fd = os.open(self._path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
-        try:
-          content = os.read(fd, ASKED.size)
-        finally:
-          os.close(fd)
-        stamp, dark = ASKED.unpack(content)
-        self._asked = stamp, bool(dark)
-      except (OSError, struct.error):
-        self._asked = (0, False)
-    stamp, dark = self._asked
+    try:
+      self._owner = os.fstat(fd).st_uid
+      stamp, dark = ASKED.unpack(os.read(fd, ASKED.size))
+    except (OSError, struct.error):
+      stamp, dark = 0, False
+    finally:
+      os.close(fd)
     self.active = 0 <= time.monotonic_ns() - stamp < ACTIVE_SECONDS * 1e9
     self.dark = self.active and dark and self._owner == self._root_uid
     return self.active
