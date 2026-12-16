@@ -405,6 +405,16 @@ sections:
     - type: param
       key: Blendful
       equals: true
+  # BluePilot: the comma 3X panel under the wheel, and BP view's (selfdrive/ui/bp/onroad/lane_shift_bp.py)
+  - key: BPShowLaneShift
+    widget: toggle
+    title: '[BlueCruise Emulation] Show Move Over on Screen'
+    description: While Move Over for Trucks moves the car in its lane, show which way and how far under the steering
+      wheel, with the truck or car it is moving away from. Needs Move Over for Trucks.
+    enablement:
+    - type: param
+      key: BPLaneNudge
+      equals: true
   # --- Vehicle ---
   # BluePilot: the device's Use Car GPS setting (bluepilot/system/car_gps_bp.py)
   - key: BPCarGps

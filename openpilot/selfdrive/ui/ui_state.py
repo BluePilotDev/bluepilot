@@ -93,7 +93,7 @@ class UIState(UIStateSP):
         "testJoystick",
         "rawAudioData",
       ] + self.sm_services_ext
-      + (["carStateBP"] if is_bluepilot() else [])  # BluePilot: hybrid battery and drive data
+      + (["carStateBP", "laneNudgeBP"] if is_bluepilot() else [])  # BluePilot: hybrid battery and drive data; Move Over for Trucks
     )
 
     self.prime_state = PrimeState()

@@ -15,7 +15,7 @@ from bluepilot.system.bluetooth.camera import queue_path
 SERVICES = ("modelV2", "carState", "selfdriveState", "radarState", "controlsState", "extrinsicsCalibration",
             "narrowRoadCameraState", "deviceState", "driverStateV2", "driverMonitoringState", "longitudinalPlan",
             "carOutput", "controllerStateBP", "carStateBP", "longitudinalPlanSP", "liveMapDataSP", "carControl",
-            "selfdriveStateSP", "onroadEvents", "pandaStates")
+            "selfdriveStateSP", "onroadEvents", "pandaStates", "laneNudgeBP")
 POLL_SECONDS = .05
 FALLBACK_HEIGHT_M = 1.22
 SETTINGS_SECONDS = 5.
@@ -25,7 +25,11 @@ E2E_ALERT_SECONDS = 3.  # the comma shows a green-light or lead-departing alert 
 SPEED_LIMIT_MODES = ("off", "information", "warning", "assist")  # sunnypilot speed_limit/common.py Mode
 DEV_UI = ("off", "bottom", "right", "both")  # developer_ui DeveloperUiState
 DEFAULT_SETTINGS = {"speedLimitMode": "information", "standstillTimer": False, "parkSensors": False, "devUi": "off",
-                    "wheelHand": False}
+                    "wheelHand": False, "moveOver": False, "laneShift": True}
+# Move Over for Trucks (bluepilot/selfdrive/controls/radar/lane_nudge.py): laneNudgeBP's state and gate, by number
+LANE_SHIFT_STATES = ("idle", "nudge", "hold", "blocked")
+LANE_SHIFT_GATES = ("ok", "speed", "lat", "laneChange", "blinker", "driver", "lines", "curve", "noModel", "radar")
+NO_GAP_M = 99.  # laneNudgeBP's gap when no vehicle is near on that side
 
 
 def _num(value, places=3):
@@ -145,6 +149,25 @@ def _leads(radar):
            "radar": bool(lead.radar)} for lead in leads]
 
 
+def _lane_shift(nudge):
+  """Move Over for Trucks' move in the lane while it runs (laneNudgeBP, enabled: Move Over for Trucks and Blendful on);
+  None when it doesn't. Offsets are left-positive meters; side is where the vehicle is, the car moves the other way."""
+  if nudge is None or not nudge.enabled:
+    return None
+
+  def name(names, value):
+    return names[value] if 0 <= value < len(names) else str(value)
+
+  def gap(value):
+    return _num(value, 2) if value < NO_GAP_M else None
+
+  return {"offsetM": _num(nudge.offset), "targetM": _num(nudge.target),
+          "side": {1: "left", 2: "right"}.get(int(nudge.threatSide)),
+          "state": name(LANE_SHIFT_STATES, int(nudge.state)), "gate": name(LANE_SHIFT_GATES, int(nudge.gate)),
+          "largeLeft": bool(nudge.largeLeft), "largeRight": bool(nudge.largeRight),
+          "gapLeftM": gap(nudge.gapLeft), "gapRightM": gap(nudge.gapRight), "roomM": _num(nudge.room, 2)}
+
+
 def read_settings(params):
   """The comma's onroad display settings, from its params; each falls back to its default when it can't be read."""
   settings = dict(DEFAULT_SETTINGS)
@@ -155,6 +178,8 @@ def read_settings(params):
     "parkSensors": lambda: bool(params.get_bool("BPParkSensors")),
     "devUi": lambda: DEV_UI[int(params.get("DevUIInfo", return_default=True) or 0)],
     "wheelHand": lambda: bool(params.get_bool("BPShowWheelHand")),  # the hand on the wheel while the driver steers
+    "moveOver": lambda: bool(params.get_bool("BPLaneNudge")),  # Move Over for Trucks
+    "laneShift": lambda: bool(params.get("BPShowLaneShift", return_default=True)),  # its move shown on the screen
   }
   for key, read in readers.items():
     try:
@@ -305,6 +330,7 @@ def build_frame(msgs, settings=None, held=None):
     "standstill": {"seconds": _num(held.standstill_seconds if held is not None else 0., 1)} if car.standstill else None,
     "reverse": str(car.gearShifter) == "reverse",
     "parkAid": _park_aid(car_bp),
+    "laneShift": _lane_shift(msgs.get("laneNudgeBP")),
     "dev": _dev(car, controls, msgs.get("carControl")),
     "settings": dict(settings) if settings is not None else dict(DEFAULT_SETTINGS),
   }

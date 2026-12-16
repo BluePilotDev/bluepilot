@@ -420,6 +420,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"BpShowLateralControl", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"BPLaneChangeBlinkerHold", {PERSISTENT | BACKUP, BOOL, "0"}},  // BluePilot: TRON holds the blinker through openpilot's lane change; off by default
     {"BPLaneNudge", {PERSISTENT | BACKUP, BOOL, "0"}},  // BluePilot: move over for trucks (read when radard starts; needs Blendful)
+    {"BPShowLaneShift", {PERSISTENT | BACKUP, BOOL, "1"}},  // BluePilot: show Move Over for Trucks' shift onroad (laneNudgeBP)
     {"BPLaneChangeOnTap", {PERSISTENT | BACKUP, BOOL, "0"}},  // BluePilot: with the hold, a tap changes lanes once the blind spot clears
     {"BPDisableLaneLineStatusColor", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"BPUIDebugLog", {PERSISTENT, BOOL, "0"}},

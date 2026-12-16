@@ -99,10 +99,9 @@ class TestUiFrames(unittest.TestCase):
 
   # theme pack cases: one per folder in openpilot/selfdrive/assets/bp_themes (11), plus any user packs in /data/bp_themes
   def test_tici_onroad(self):
-    # onroad_cases: 42 3X-only + 28 shared (with the path-angle badge, on and steering, and the wheel hand's 5) + 11 theme
-    # packs; vision overlay
-    # motion, main layout, controls debug panel
-    self._check("tici", "onroad/", 42 + 28 + 11 + 3)
+    # onroad_cases: 42 3X-only + 10 Move Over for Trucks + 28 shared (with the path-angle badge, on and steering, and the
+    # wheel hand's 5) + 11 theme packs; vision overlay motion, main layout, controls debug panel
+    self._check("tici", "onroad/", 42 + 10 + 28 + 11 + 3)
 
   def test_tici_settings(self):
     # One per settings panel, radar overlay size, Lanefull locked, Big Model states, the Jetson stats states, the Software

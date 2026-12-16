@@ -3007,6 +3007,19 @@
           ]
         },
         {
+          "key": "BPShowLaneShift",
+          "widget": "toggle",
+          "title": "[BlueCruise Emulation] Show Move Over on Screen",
+          "description": "While Move Over for Trucks moves the car in its lane, show which way and how far under the steering wheel, with the truck or car it is moving away from. Needs Move Over for Trucks.",
+          "enablement": [
+            {
+              "type": "param",
+              "key": "BPLaneNudge",
+              "equals": true
+            }
+          ]
+        },
+        {
           "key": "BPCarGps",
           "widget": "toggle",
           "title": "[Vehicle] Use Car GPS",

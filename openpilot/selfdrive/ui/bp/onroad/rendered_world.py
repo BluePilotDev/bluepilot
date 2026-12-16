@@ -21,6 +21,7 @@ import raylib_nb as rl
 from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.ui.bp.onroad.scenic_sky import Palette
 from openpilot.selfdrive.ui.bp.onroad.lane_change_bp import LaneChangeOverlay, draw_ribbons
+from openpilot.selfdrive.ui.bp.onroad.lane_shift_bp import LaneShiftIndicator
 from openpilot.selfdrive.ui.bp.onroad.lead_tag_bp import LeadBox
 from openpilot.selfdrive.ui.bp.lib.gradients import vertical_gradient
 from openpilot.system.ui.lib.polygon import draw_polygon, Gradient
@@ -915,9 +916,10 @@ class RenderedWorld:
 
   def draw(self, rect: rl.Rectangle, model: SceneModel, leads: list[SceneLead], opts: SceneOptions,
            paint_path: PathPainter | None = None, path_half_w: float = PATH_HALF_W,
-           lane_change: LaneChangeOverlay | None = None) -> None:
+           lane_change: LaneChangeOverlay | None = None, lane_shift: LaneShiftIndicator | None = None) -> None:
     """paint_path draws the path polygon (screen points, left edge near to far, then right edge far to near), so
-    the path can look as it does in the camera view; without it the path is a plain translucent ribbon."""
+    the path can look as it does in the camera view; without it the path is a plain translucent ribbon. lane_shift:
+    Move Over for Trucks' ribbon, drawn over the path."""
     cam = self.camera(rect)
     pal = self.palette if opts.scenery else RENDERED
     self._draw_sky_and_ground(cam, pal)
@@ -958,6 +960,8 @@ class RenderedWorld:
     self._draw_lane_lines(rect, cam, model, xs, max_x, opts.dashed_lines, pal)
     if lane_change_shapes:  # the curve over the path and the line it crosses
       draw_ribbons(rect, [s for s in lane_change_shapes if s.over_path], lambda points: cam.project(points[:, 0], points[:, 1]))
+    if lane_shift is not None:
+      lane_shift.draw_ribbons(rect, model.path, path_half_w, lambda points: cam.project(points[:, 0], points[:, 1]), NEAR_X, lead_d)
     trees = scene_trees(self._phase, lambda x: edge_bounds(model, x), max_x) if opts.scenery and bounds is not None else []
     if axes:
       trees = [tree for tree in trees if not any(a.covers(tree.x, tree.y, tree.crown_r + SIDE_ROAD_CLEAR) for a in axes)]

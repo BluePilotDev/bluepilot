@@ -52,6 +52,7 @@ MINIMAL_VIEW_NEUTRAL_LANE_COLOR = rl.Color(185, 205, 225, 255)
 # BluePilot: Rad Racer road constants + drawing methods moved to rad_racer_road.py so the
 # comma four (MICI) renderer can share them; values unchanged.
 from openpilot.selfdrive.ui.bp.onroad.lane_change_bp import LaneChangeOverlay, Ribbon, draw_ribbons
+from openpilot.selfdrive.ui.bp.onroad.lane_shift_bp import LaneShiftIndicator
 from openpilot.selfdrive.ui.bp.onroad.rad_racer_road import (
   RadRacerRoadMixin, RAD_RACER_ROAD_EDGE_WIDTH, RAD_RACER_DASH_LEN_M, RAD_RACER_GAP_LEN_M,
 )
@@ -121,6 +122,7 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
     self._read_scene_params()
     self._lane_change = LaneChangeOverlay()
     self._lane_change_anim = self._bp_params.get_bool("BPLaneChangeAnimation")
+    self._lane_shift = LaneShiftIndicator(self._bp_params)  # Move Over for Trucks' ribbon (BPShowLaneShift)
 
     # BluePilot: Lead position smoothing filters to reduce radar jitter
     dt = 1 / gui_app.target_fps
@@ -280,6 +282,8 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
       self._dash_phase = (self._dash_phase + max(0.0, v_ego) / gui_app.target_fps) % period
 
     lane_change = self._update_lane_change(sm, model_updated)
+    self._lane_shift.update(sm, ui_state._started_frame)
+    lane_shift = self._lane_shift if self._lane_shift.visible and not self._rad_racer else None
     if rendered_world:
       # BluePilot: the rendered world draws the road, lines, path and leads itself
       v_ego = sm['carState'].vEgo if sm.valid['carState'] else 0.0
@@ -290,7 +294,7 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
         self._rendered_world.palette = self._sky.palette(self._scene_sky)
       self._update_map_roads(v_ego, yaw_rate)
       self._rendered_world.draw(self._rect, self._scene_model, self._scene_leads(radar_state), self._scene_opts,
-                                self._paint_scene_path, self._path_half_w, lane_change=lane_change)
+                                self._paint_scene_path, self._path_half_w, lane_change=lane_change, lane_shift=lane_shift)
       # why no map roads show: the HUD draws it in the road name's place (HudRendererBP)
       self.map_status = self._map_roads.status if self._scene_opts.map_roads else None
     else:
@@ -303,6 +307,8 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
       self._draw_path()
       if lane_change_shapes:  # the curve over the path
         self._draw_lane_change([s for s in lane_change_shapes if s.over_path])
+      if lane_shift is not None:
+        self._draw_lane_shift(lane_shift, lead_one)
       self.blendful.draw(self._rect)  # sunnypilot's lane-center line, as upstream's _render draws it
 
     # BluePilot: In Rad Racer theme, leads are drawn as sprites by RadRacerTheme
@@ -434,6 +440,15 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
 
   def _draw_lane_change(self, shapes: list[Ribbon]) -> None:
     draw_ribbons(self._rect, shapes, self._project_lane_change)
+
+  def _draw_lane_shift(self, lane_shift: LaneShiftIndicator, lead_one) -> None:
+    """Move Over for Trucks' ribbon over the camera view's path, at the path's height (as _map_line_to_polygon)."""
+    path = self._path.raw_points.copy()
+    if path.shape[0] < 2:
+      return
+    path[:, 2] += self._path_offset_z
+    lead_d = float(lead_one.dRel) if lead_one is not None and lead_one.status else None
+    lane_shift.draw_ribbons(self._rect, path, self._path_half_width, self._project_lane_change, lead_d=lead_d)
 
   def _update_lead_radar_status(self, radar_state):
     """Track whether each lead is radar-sourced for coloring."""

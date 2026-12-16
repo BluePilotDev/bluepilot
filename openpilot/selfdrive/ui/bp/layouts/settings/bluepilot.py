@@ -118,6 +118,7 @@ class BluePilotLayout(Widget):
       ("BPLaneChangeBlinkerHold", self._blinker_hold),
       ("BPLaneChangeOnTap", self._lane_change_on_tap),
       ("BPLaneNudge", self._lane_nudge),
+      ("BPShowLaneShift", self._show_lane_shift),
       ("FordPrefSteerAngleCurvature", self._steer_angle_curvature),
       ("BPCarGps", self._car_gps),
       ("FordPrefCanFdRadarLeads", self._canfd_radar_leads),
@@ -222,6 +223,17 @@ class BluePilotLayout(Widget):
       initial_state=self._safe_get_bool(self._params, "BPLaneNudge"),
       callback=lambda state: self._toggle_callback(state, "BPLaneNudge"),
       icon=bp_list_icon("blindspot"),
+    )
+
+    # The panel under the wheel while Move Over for Trucks moves the car (onroad/lane_shift_bp.py); BP view follows it
+    self._show_lane_shift = toggle_item(
+      lambda: tr("Show Move Over on Screen"),
+      self._vehicle_note("canfd_radar", lambda: tr("While Move Over for Trucks moves the car in its lane, show which way " +
+                                                   "and how far under the steering wheel, with the truck or car it is " +
+                                                   "moving away from. Needs Move Over for Trucks.")),
+      initial_state=self._safe_get_bool(self._params, "BPShowLaneShift"),
+      callback=lambda state: self._toggle_callback(state, "BPShowLaneShift"),
+      icon=bp_list_icon("lane_offset"),
     )
 
     # Ford steering-angle curvature measurement (bad-yaw-sensor workaround). Init-time:
@@ -1087,6 +1099,7 @@ class BluePilotLayout(Widget):
         self._blinker_hold,
         self._lane_change_on_tap,
         self._lane_nudge,
+        self._show_lane_shift,
       ]) +
       _section(tr("Audio"), tr("Engage and disengage sounds"), bp_icon("speaker"), [
         self._use_custom_sounds,
@@ -1356,6 +1369,9 @@ class BluePilotLayout(Widget):
     self._lane_change_on_tap.action_item.set_enabled(hold and "blinker_hold" not in self._unsupported)
     # Move Over for Trucks moves Blendful's target in the lane, so it needs Blendful running (its note says so)
     self._lane_nudge.action_item.set_enabled(self._blendful_locked and "canfd_radar" not in self._unsupported)
+    # Showing its move on the screen needs Move Over for Trucks on (its note says so)
+    nudge = fresh.get("BPLaneNudge", self._safe_get_bool(ui_state.params, "BPLaneNudge"))
+    self._show_lane_shift.action_item.set_enabled(nudge and "canfd_radar" not in self._unsupported)
     # Conditional on BlinkerPauseLaneChange
     self._blinker_min_speed.action_item.set_enabled(pause_lc)
     # Driving View: the scene picker needs the minimal view, and the rendered world's parts need the Rendered scene
