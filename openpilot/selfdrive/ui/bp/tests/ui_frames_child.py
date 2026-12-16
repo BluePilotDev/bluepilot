@@ -193,6 +193,7 @@ def build_messages(opts: dict) -> dict:
     cs.gearShifter = car.CarState.GearShifter.reverse
   cs.rightBlindspot = bool(opts.get("blind_spot") or opts.get("right_blind_spot"))
   cs.brakePressed = bool(opts.get("brakes"))
+  cs.steeringPressed = bool(opts.get("steering_pressed"))
 
   cc = msg("carControl")
   cc.latActive = engaged or bool(opts.get("mads"))

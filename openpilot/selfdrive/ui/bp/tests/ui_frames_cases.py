@@ -162,6 +162,16 @@ def onroad_cases(family: str, theme_packs: list[str]) -> list[tuple[str, dict, d
     ("wheel comma four, still", {"BPSteeringWheelIconStyle": 0, "BPAnimateSteeringWheel": False}, {}, model + hud),
     ("wheel comma 3X, animated", {"BPSteeringWheelIconStyle": 1, "BPAnimateSteeringWheel": True}, {}, model + hud),
     ("wheel comma 3X, still", {"BPSteeringWheelIconStyle": 1, "BPAnimateSteeringWheel": False}, {}, model + hud),
+    # the hand on the wheel while the driver steers (BPShowWheelHand): on each wheel style, in the brake color, none on a
+    # theme pack wheel without its own hand, and none with the setting off
+    ("hand while steering", {"BPShowWheelHand": True}, {"steering_pressed": True}, model + hud),
+    ("hand while steering, other wheel style", {"BPShowWheelHand": True, "BPSteeringWheelIconStyle": 0 if family == "tici" else 1},
+     {"steering_pressed": True}, model + hud),
+    ("hand while steering, braking", {"BPShowWheelHand": True, "ShowBrakeStatus": True}, {"steering_pressed": True, "brakes": True},
+     model + hud),
+    ("hand while steering, theme pack wheel", {"BPShowWheelHand": True, "BPThemePack": "christmas_week"},
+     {"steering_pressed": True}, model + hud),
+    ("hand off, steering", {"BPShowWheelHand": False}, {"steering_pressed": True}, model + hud),
     ("lateral mode letter", {"BpShowLateralControl": True}, {}, model + hud),
     ("lateral mode, path angle on", {"BpShowLateralControl": True}, {"path_angle": 0.0}, model + hud),
     ("lateral mode, path angle steering", {"BpShowLateralControl": True}, {"path_angle": 0.05}, model + hud),
