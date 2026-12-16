@@ -222,7 +222,6 @@ class BluePilotLayout(Widget):
       initial_state=self._safe_get_bool(self._params, "BPLaneNudge"),
       callback=lambda state: self._toggle_callback(state, "BPLaneNudge"),
       icon=bp_list_icon("blindspot"),
-      enabled=lambda: "canfd_radar" not in self._unsupported,
     )
 
     # Ford steering-angle curvature measurement (bad-yaw-sensor workaround). Init-time:
@@ -1355,6 +1354,8 @@ class BluePilotLayout(Widget):
     # One-tap lane changes need the blinker held
     hold = fresh.get("BPLaneChangeBlinkerHold", self._safe_get_bool(ui_state.params, "BPLaneChangeBlinkerHold"))
     self._lane_change_on_tap.action_item.set_enabled(hold and "blinker_hold" not in self._unsupported)
+    # Move Over for Trucks moves Blendful's target in the lane, so it needs Blendful running (its note says so)
+    self._lane_nudge.action_item.set_enabled(self._blendful_locked and "canfd_radar" not in self._unsupported)
     # Conditional on BlinkerPauseLaneChange
     self._blinker_min_speed.action_item.set_enabled(pause_lc)
     # Driving View: the scene picker needs the minimal view, and the rendered world's parts need the Rendered scene

@@ -1,16 +1,24 @@
 """radard with the in-lane nudge (CAN-FD Fords, BPLaneNudge on). RadarD gets radarTracks as stock; raw tracks feed only the nudge.
-The radar is read through opendbc's RadarFrontEnd (mrr_tracker.py), which needs the car's speed, yaw rate and Reverse."""
+The radar is read through opendbc's RadarFrontEnd (mrr_tracker.py), which needs the car's speed, yaw rate and Reverse.
+
+radarState stays as stock radard makes it, so the setting changes nothing on the longitudinal side:
+  - it is valid on stock radard's services alone (STOCK_SERVICES): the ones only the nudge reads (NUDGE_SERVICES) are
+    left out of its checks, so a late carControl or modelDataV2SP can't mark it invalid and raise commIssue;
+  - it is published as soon as the model frame comes in, before the radar's CAN frames are read and tracked;
+  - the process keeps the core and priority radard.main gives it.
+"""
 from openpilot.cereal import messaging
 from opendbc.car.ford.fordcan import CanBus
 from opendbc.car.ford.values import FordFlags
 from openpilot.common.params import Params
-from openpilot.common.realtime import config_realtime_process
 from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.pandad import can_capnp_to_list
 from openpilot.bluepilot.selfdrive.controls.radar.mrr_tracker import MrrTracker
 from openpilot.bluepilot.selfdrive.controls.radar.lane_nudge import LaneNudge, inputs_from_msgs
 
 PARAM = "BPLaneNudge"
+STOCK_SERVICES = ['modelV2', 'carState', 'radarTracks']  # radard.main's, which radarState's validity rests on
+NUDGE_SERVICES = ['carControl', 'modelDataV2SP']  # read by the nudge only
 
 
 def lane_nudge_enabled(CP) -> bool:
@@ -20,14 +28,21 @@ def lane_nudge_enabled(CP) -> bool:
   return Params().get_bool(PARAM)
 
 
+def submaster() -> messaging.SubMaster:
+  """radard's SubMaster with the nudge's services added, kept out of all_checks(): RadarD.update takes radarState's
+  validity from all_checks(), as on stock radard."""
+  return messaging.SubMaster(STOCK_SERVICES + NUDGE_SERVICES, poll='modelV2', ignore_alive=NUDGE_SERVICES,
+                             ignore_avg_freq=NUDGE_SERVICES, ignore_valid=NUDGE_SERVICES)
+
+
 def main(CP, CP_SP) -> None:
+  """Called from radard.main, after its config_realtime_process: the same core and priority as stock radard."""
   import openpilot.selfdrive.controls.radard as radard
-  config_realtime_process([0, 1, 2, 3], 5)
 
   bus = CanBus(CP).radar
   tracker = MrrTracker(bus, CP.carFingerprint)
   can_sock = messaging.sub_sock('can', conflate=False)
-  sm = messaging.SubMaster(['modelV2', 'carState', 'radarTracks', 'carControl', 'modelDataV2SP'], poll='modelV2')
+  sm = submaster()
   pm = messaging.PubMaster(['radarState', 'laneNudgeBP'])
   params = Params()
   nudge = LaneNudge()
@@ -39,13 +54,15 @@ def main(CP, CP_SP) -> None:
 
   while True:
     sm.update()
+    # the leads first, as stock radard sends them; the nudge's work after
+    RD.update(sm, sm['radarTracks'])
+    RD.publish(pm)
+
     cs = sm['carState']
     reverse = str(cs.gearShifter) == 'reverse'
     for nanos, frames in can_capnp_to_list(messaging.drain_sock_raw(can_sock)):
       tracker.update([(nanos, [f for f in frames if f[2] == bus])], cs.vEgo, cs.yawRate, reverse)
     tracker.cycle()  # a radar that went silent: no tracks, and the radar gate
-    RD.update(sm, sm['radarTracks'])
-    RD.publish(pm)
 
     if frame % 20 == 0:
       nudge_enabled = params.get_bool(PARAM) and params.get_bool("Blendful")
