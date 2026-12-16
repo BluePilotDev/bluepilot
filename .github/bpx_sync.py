@@ -14,8 +14,8 @@ A real conflict waits for a maintainer, who pushes a resolve to sync/resolve-<ta
 The job never rebuilds or merges a branch that carries someone's commits, and merges a resolve only when its tree is exactly
 the merge it computes in that run. A PR the job may merge merges on green unless the review says "Do not merge" (or the
 review is missing and files overlap); a failed required check holds it too.
-usage: bpx_sync.py sync | request | review-prompt <prompt file> <incomplete.json> | post <review file> | merge   (env: see bpx-sync.yml)
-`request` serves both a review request comment and a resolve PR being opened (step 2 only)."""
+usage: bpx_sync.py target | sync | request | review-prompt <prompt file> <incomplete.json> | post <review file> | merge   (env: see bpx-sync.yml)
+`request` serves both a review request comment and a resolve PR being opened (step 2 only); `target` only checks the target."""
 import json
 import os
 import re
@@ -45,6 +45,7 @@ ODBC_REQUIRED = ("bluepilot-hooks", "safety", "bluepilot-safety", "./test.sh (Li
 REPLAY = " A process replay difference gets the `replay-accepted` label once it is traced and written in the PR (the job never adds it)."
 SHA = re.compile(r"[0-9a-f]{40}")
 BRANCH = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,100}")  # a target: the inputs come from a run by hand or a dispatch
+TEST_PREFIX = "bpx-test/"  # throwaway targets for trying the job
 BOT_LOGIN = "bluepilot-sync[bot]"
 BOT_EMAIL = "348581487+bluepilot-sync[bot]@users.noreply.github.com"
 BOT = ["-c", f"user.name={BOT_LOGIN}", "-c", f"user.email={BOT_EMAIL}"]
@@ -1072,6 +1073,18 @@ def merge(target: str) -> int:
   return 0
 
 
+def target_of(environ) -> str:
+  """The branch to sync into. A run by hand (a writer) names any branch; a dispatch only the default branch or a bpx-test/
+  branch; neither: the default branch."""
+  default, target = environ["DEFAULT_BRANCH"], environ.get("INPUT_TARGET", "")
+  if not target and environ.get("PAYLOAD_TARGET"):
+    target = environ["PAYLOAD_TARGET"]
+    require(target == default or target.startswith(TEST_PREFIX), f"a dispatch syncs into {default} or a {TEST_PREFIX} branch, not {target!r}")
+  target = target or default
+  require(bool(BRANCH.fullmatch(target)) and target != MIRROR, f"the target {target!r} isn't a branch to sync into")
+  return target
+
+
 def main(argv: list[str]) -> int:
   if argv[1] == "review-prompt":
     r = json.loads(os.environ["REVIEW"])
@@ -1084,8 +1097,10 @@ def main(argv: list[str]) -> int:
     return 0
   if argv[1] == "post":
     return post(argv[2])
-  target = os.environ["TARGET"]
-  require(bool(BRANCH.fullmatch(target)) and target != MIRROR, f"the target {target!r} isn't a branch to sync into")
+  target = target_of(os.environ)
+  if argv[1] == "target":  # the check that runs before any App token
+    print(f"target: {target}")
+    return 0
   return {"sync": sync, "request": request, "merge": merge}[argv[1]](target)
 
 

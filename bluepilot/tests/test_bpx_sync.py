@@ -1237,10 +1237,29 @@ class TestOutput(unittest.TestCase):
 
 
 class TestTarget(unittest.TestCase):
+  def target(self, inputs="", payload=""):
+    return bpx.target_of({"INPUT_TARGET": inputs, "PAYLOAD_TARGET": payload, "DEFAULT_BRANCH": "bp-dev"})
+
+  def test_a_run_by_hand_names_any_plain_branch(self):
+    self.assertEqual(self.target(inputs="bp-7.1"), "bp-7.1")
+    self.assertEqual(self.target(inputs="bpx-test/x", payload="bp-7.1"), "bpx-test/x")
+
+  def test_a_dispatch_only_the_default_branch_or_a_bpx_test_branch(self):
+    self.assertEqual(self.target(payload="bp-dev"), "bp-dev")
+    self.assertEqual(self.target(payload="bpx-test/x"), "bpx-test/x")
+    for payload in ("bp-7.1", "main", "bpx-testx", "sync/resolve-bp-dev"):
+      with self.subTest(payload=payload), self.assertRaises(SystemExit):
+        self.target(payload=payload)
+
+  def test_nothing_named_is_the_default_branch(self):
+    self.assertEqual(self.target(), "bp-dev")
+
   def test_only_a_plain_branch_name_other_than_the_mirror(self):
-    for target in ("bp-sunnypilot", "x:refs/heads/main", "-f", "a b", ""):
-      with self.subTest(target=target), mock.patch.dict(os.environ, {"TARGET": target}), self.assertRaises(SystemExit):
-        bpx.main(["bpx_sync.py", "sync"])
+    for target in ("bp-sunnypilot", "x:refs/heads/main", "-f", "a b"):
+      with self.subTest(target=target), self.assertRaises(SystemExit):
+        self.target(inputs=target)
+    with mock.patch.dict(os.environ, {"INPUT_TARGET": "", "PAYLOAD_TARGET": "bp-7.1", "DEFAULT_BRANCH": "bp-dev"}), self.assertRaises(SystemExit):
+      bpx.main(["bpx_sync.py", "target"])
 
 
 class TestWorkflowWiring(unittest.TestCase):
@@ -1278,7 +1297,31 @@ class TestWorkflowWiring(unittest.TestCase):
     self.assertLess(build, model)
     self.assertNotIn("CLAUDE_CODE_OAUTH_TOKEN", json.dumps(steps[build]))
 
-  def test_comment_and_opened_events_run_the_default_branchs_copy_and_never_check_out_the_pr(self):
+  def test_the_target_comes_from_the_three_sources_target_of_checks(self):
+    self.assertEqual({k: self.wf["env"][k] for k in ("INPUT_TARGET", "PAYLOAD_TARGET", "DEFAULT_BRANCH")},
+                     {"INPUT_TARGET": "${{ inputs.target }}", "PAYLOAD_TARGET": "${{ github.event.client_payload.target }}",
+                      "DEFAULT_BRANCH": "${{ github.event.repository.default_branch }}"})
+    self.assertNotIn("TARGET", self.wf["env"])
+
+  def test_the_target_is_checked_before_any_app_token(self):
+    steps = self.jobs["sync"]["steps"]
+    check = next(i for i, s in enumerate(steps) if s.get("run", "") == "python3 .github/bpx_sync.py target")
+    first_token = next(i for i, s in enumerate(steps) if "create-github-app-token" in s.get("uses", ""))
+    self.assertLess(check, first_token)
+    self.assertNotIn("secrets", json.dumps(steps[:check + 1]))
+
+  def test_the_job_gates(self):
+    gate = " ".join(self.jobs["sync"]["if"].split())
+    for part in ("github.repository == 'BluePilotDev/bluepilot'",
+                 "github.event_name == 'repository_dispatch' || github.event_name == 'workflow_dispatch'",
+                 "github.event_name == 'issue_comment' && github.event.issue.pull_request && contains(github.event.comment.body, '@bluepilot-sync review')",
+                 "github.event_name == 'pull_request_target' && github.event.pull_request.head.repo.full_name == github.repository && "
+                 + "github.event.pull_request.base.ref == github.event.repository.default_branch && "
+                 + "github.event.pull_request.head.ref == format('sync/resolve-{0}', github.event.repository.default_branch)"):
+      with self.subTest(part=part):
+        self.assertIn(part, gate)
+
+  def test_comment_and_opened_events_never_check_out_the_pr(self):
     on = self.wf[True]  # yaml reads the bare key `on` as True
     self.assertEqual((on["issue_comment"], on["pull_request_target"]), ({"types": ["created"]}, {"types": ["opened"]}))
     for job in self.jobs.values():

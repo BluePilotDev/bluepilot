@@ -14,7 +14,8 @@
 # The review model gets no tools: bpx_sync.py hands it every diff it reads.
 # A comment `@bluepilot-sync review` on a step 2 sync or resolve PR, from someone with write access, posts a fresh review of the
 # PR as it stands, and a hand resolve PR here gets one review when it is opened. Neither ever merges, and neither checks out or
-# runs the PR's code: both run the default branch's .github only. Step 1's PRs are in ford-op/opendbc, which sends this
+# runs the PR's code: a comment runs the default branch's copy of this file, an opened PR its base branch's copy, which the
+# gate below limits to the default branch; both check out that branch's .github only. Step 1's PRs are in ford-op/opendbc, which sends this
 # workflow no events: a rerun of bpx sync reviews them again. Three jobs, so the review (a model reading upstream diffs) never
 # shares a runner with the App's write tokens:
 #   sync   - App tokens: step 1, then step 2: the branches and the PRs; or the checks on a review request. Never runs the model.
@@ -31,7 +32,7 @@ on:
         description: branch to sync into (empty = the default branch)
   issue_comment:  # runs the default branch's copy of this file
     types: [created]
-  pull_request_target:  # the default branch's copy too; the checkout below is the default branch, never the PR
+  pull_request_target:  # the base branch's copy (the gate allows only the default branch); the checkout is that branch, never the PR
     types: [opened]
 
 permissions: {}
@@ -44,8 +45,11 @@ concurrency:
     github.event_name == 'pull_request_target' && format('pr-{0}', github.event.pull_request.number) || 'sync' }}
 
 env:
-  # follows the default branch, so the cutover to bp-dev needs no edit here (#227); the run step 1 starts carries its target
-  TARGET: ${{ inputs.target || github.event.client_payload.target || github.event.repository.default_branch }}
+  # bpx_sync.py target_of() picks the branch to sync into: a run by hand names any branch; a dispatch (public-sync, or this job
+  # after step 1) only the default branch or a bpx-test/ branch; else the default branch, so a cutover needs no edit here (#227)
+  INPUT_TARGET: ${{ inputs.target }}
+  PAYLOAD_TARGET: ${{ github.event.client_payload.target }}
+  DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
   GIT_LFS_SKIP_SMUDGE: 1
   # no submodules are checked out: a fetch that recursed into a moved gitlink would fail
   GIT_CONFIG_COUNT: 1
@@ -58,7 +62,9 @@ jobs:
     if: >-
       github.repository == 'BluePilotDev/bluepilot' && (github.event_name == 'repository_dispatch' || github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'issue_comment' && github.event.issue.pull_request && contains(github.event.comment.body, '@bluepilot-sync review')) ||
-      (github.event_name == 'pull_request_target' && github.event.pull_request.head.ref == format('sync/resolve-{0}', github.event.repository.default_branch)))
+      (github.event_name == 'pull_request_target' && github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.base.ref == github.event.repository.default_branch &&
+      github.event.pull_request.head.ref == format('sync/resolve-{0}', github.event.repository.default_branch)))
     runs-on: ubuntu-24.04
     environment: bpx-sync  # the App key and the review token; the environment is limited to the default branch
     timeout-minutes: 30
@@ -72,6 +78,17 @@ jobs:
       resolve_head: ${{ steps.run.outputs.resolve_head }}
       review: ${{ steps.run.outputs.review }}
     steps:
+    # history and trees only (merge-tree fetches the few file contents it needs), no LFS, and the working tree is just
+    # .github: a run with nothing to do stays cheap. Pushes use the App token's URL.
+    - uses: actions/checkout@v7
+      with:
+        fetch-depth: 0
+        filter: blob:none
+        sparse-checkout: .github
+        persist-credentials: false
+    # a target a dispatch may not name fails the run before any App token exists
+    - name: Check the target
+      run: python3 .github/bpx_sync.py target
     # GITHUB_TOKEN can't be used: pushes and PRs made with it don't start CI. One App token per org.
     - uses: actions/create-github-app-token@v2
       id: bp
@@ -87,14 +104,6 @@ jobs:
         private-key: ${{ secrets.SYNC_APP_PRIVATE_KEY }}
         owner: ford-op
         repositories: opendbc
-    # history and trees only (merge-tree fetches the few file contents it needs), no LFS, and the working tree is just
-    # .github: a run with nothing to do stays cheap. Pushes use the App token's URL.
-    - uses: actions/checkout@v7
-      with:
-        fetch-depth: 0
-        filter: blob:none
-        sparse-checkout: .github
-        persist-credentials: false
     - name: Sync
       id: run
       env:
