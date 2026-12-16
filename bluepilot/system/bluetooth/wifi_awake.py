@@ -1,9 +1,10 @@
-"""Keep WLAN awake throughout a drive and for parked Companion cameras.
+"""Keep WLAN awake through a drive while a Companion phone is paired, and for parked Companion cameras.
 
 NetworkManager reapplies Wi-Fi power save on association. hardwared's noncritical hardware poll owns the
-policy independently of Bluetooth, pairing and preview permissions. It reasserts the setting without cycling
-the interface, and is the only process that restores power save. The Companion worker signals a camera hold
-in memory, separate from the BP view display marker. The hold expires even if the worker dies.
+policy: onroad only with Companion Bluetooth on and a phone paired (the drives a phone can follow), and parked
+only while a camera hold is fresh. It reasserts the setting without cycling the interface, and is the only
+process that restores power save. The Companion worker signals a camera hold in memory, separate from the BP
+view display marker. The hold expires even if the worker dies.
 """
 import os
 from pathlib import Path
@@ -59,7 +60,8 @@ def _active(holder) -> bool:
 
 
 class WifiPower:
-  """Called on the noncritical hardware thread. No Bluetooth or camera session is needed onroad."""
+  """Called on the noncritical hardware thread. Onroad needs no Bluetooth or camera session, only a paired phone
+  (poll_wifi_power decides that)."""
 
   def __init__(self, send=wpa_command, clock=time.monotonic, note=None):
     self._send = send
@@ -149,11 +151,22 @@ def hold_for_camera(active) -> None:
     _camera_holds.hold(active)
 
 
-def poll_wifi_power(power: WifiPower) -> None:
-  # IsOffroad is published by manager, even when Companion is disabled or no phone has ever paired.
+def companion_paired() -> bool:
+  """Companion Bluetooth is on and at least one phone is paired: the only drives a phone can follow. Reads no
+  credential, so hardwared needs no permission for it."""
+  from bluepilot.system.bluetooth import bond, setup
+  try:
+    return setup.enabled() and bond.paired()
+  except OSError:
+    return False
+
+
+def poll_wifi_power(power: WifiPower, paired=companion_paired) -> None:
+  # IsOffroad is published by manager, even when Companion is disabled or no phone has ever paired. Without a paired
+  # phone a drive leaves power save as NetworkManager set it.
   try:
     phase = OFFROAD.read_bytes().strip()
   except OSError:
     return
   if phase in (b"0", b"1"):
-    power.update(phase == b"0", bp_view_streaming(CAMERA_HOLD))
+    power.update(phase == b"0" and paired(), bp_view_streaming(CAMERA_HOLD))

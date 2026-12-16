@@ -49,24 +49,44 @@ class TestWifiAwake(unittest.TestCase):
     self.power.update(False, False)
     self.assertEqual(self.sent, ["SET ps 0", "SET ps 0", "SET ps 1", "SET ps 1"])
 
-  def test_hardware_poll_uses_manager_phase_even_when_bluetooth_is_off(self):
+  def test_hardware_poll_uses_manager_phase_with_a_paired_phone(self):
     with tempfile.TemporaryDirectory() as directory, patch.object(wifi_awake, "OFFROAD", Path(directory) / "IsOffroad"), \
          patch.object(wifi_awake, "CAMERA_HOLD", directory + "/hold"):
       phase = wifi_awake.OFFROAD
       phase.write_text("0")
-      poll_wifi_power(self.power)
+      poll_wifi_power(self.power, paired=lambda: True)
       phase.unlink()
-      poll_wifi_power(self.power)
+      poll_wifi_power(self.power, paired=lambda: True)
       phase.write_bytes(b"\xff")
-      poll_wifi_power(self.power)
+      poll_wifi_power(self.power, paired=lambda: True)
       beat = wifi_awake.StreamingBeat(wifi_awake.CAMERA_HOLD)
       beat.beat()
       phase.write_text("1")
-      poll_wifi_power(self.power)
+      poll_wifi_power(self.power, paired=lambda: True)
       self.assertEqual(self.sent, ["SET ps 0"])
       beat.end()
-      poll_wifi_power(self.power)
+      poll_wifi_power(self.power, paired=lambda: True)
       self.assertEqual(self.sent, ["SET ps 0", "SET ps 1"])
+
+  def test_a_drive_without_a_paired_phone_leaves_power_save_alone(self):
+    with tempfile.TemporaryDirectory() as directory, patch.object(wifi_awake, "OFFROAD", Path(directory) / "IsOffroad"), \
+         patch.object(wifi_awake, "CAMERA_HOLD", directory + "/hold"):
+      wifi_awake.OFFROAD.write_text("0")
+      poll_wifi_power(self.power, paired=lambda: False)
+      self.assertEqual(self.sent, [])
+      poll_wifi_power(self.power, paired=lambda: True)  # a phone pairs, or Companion Bluetooth comes on, mid-drive
+      self.assertEqual(self.sent, ["SET ps 0"])
+      poll_wifi_power(self.power, paired=lambda: False)  # and the last phone is forgotten: power save goes back on
+      self.assertEqual(self.sent, ["SET ps 0", "SET ps 1"])
+
+  def test_companion_paired_needs_bluetooth_on_and_a_phone(self):
+    from bluepilot.system.bluetooth import bond, setup
+    for enabled, phone, expected in ((False, False, False), (False, True, False), (True, False, False), (True, True, True)):
+      with self.subTest(enabled=enabled, phone=phone), patch.object(setup, "enabled", return_value=enabled), \
+           patch.object(bond, "paired", return_value=phone):
+        self.assertEqual(wifi_awake.companion_paired(), expected)
+    with patch.object(setup, "enabled", side_effect=OSError), patch.object(bond, "paired", return_value=True):
+      self.assertFalse(wifi_awake.companion_paired())
 
   def test_a_grant_turns_power_save_off_until_it_ends(self):
     open_ = [True]
