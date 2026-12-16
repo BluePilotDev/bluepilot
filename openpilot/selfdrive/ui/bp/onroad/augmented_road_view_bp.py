@@ -8,7 +8,7 @@ from openpilot.selfdrive.ui.onroad.augmented_road_view import AugmentedRoadView
 from openpilot.selfdrive.ui.bp.onroad.cameraview_bp import CameraViewBP
 from openpilot.selfdrive.ui.bp.onroad.blindspot_renderer import BlindspotRendererMixin
 from openpilot.selfdrive.ui.bp.onroad.hud_renderer_bp import HudRendererBP
-from openpilot.selfdrive.ui.bp.onroad.status_icons_bp import BatteryTempIconTiciBP
+from openpilot.selfdrive.ui.bp.onroad.status_icons_bp import BatteryTempIconTiciBP, EgpuWattsIconTiciBP
 from openpilot.selfdrive.ui.bp.onroad.alert_renderer_bp import AlertRendererBP
 from openpilot.selfdrive.ui.onroad.alert_renderer import get_alert
 from openpilot.selfdrive.ui.bp.onroad.model_renderer_bp import ModelRendererBP
@@ -120,7 +120,8 @@ class AugmentedRoadViewBP(CameraViewBP, AugmentedRoadView, BlindspotRendererMixi
     self._gauge_panel: rl.Rectangle | None = None
 
     # BluePilot: external GPU badge (chestnut, JetLink), lower right (BPEgpuBadge)
-    self._egpu_badge = EgpuBadgeBP(EGPU_BADGE_SCALE)
+    self._egpu_badge = EgpuBadgeBP(EGPU_BADGE_SCALE, jetlink_only=True)
+    self._egpu_icon = EgpuWattsIconTiciBP()
 
     # BluePilot: BP view on the Companion phone (bpview_streaming.py), checked every ON_PHONE_CHECK_FRAMES
     self._on_phone = False
@@ -264,7 +265,8 @@ class AugmentedRoadViewBP(CameraViewBP, AugmentedRoadView, BlindspotRendererMixi
         torque_rect = rl.Rectangle(ui_rect.x, ui_rect.y, ui_rect.width, ui_rect.height - get_bottom_dev_ui_offset())
       self._torque_bar.render(torque_rect, gauge_height_offset=gauge_height_offset)
 
-    # BluePilot: the external GPU badge and the battery temperature, under alerts
+    # BluePilot: the eGPU icon (JetLink's badge) and the battery temperature, under alerts
+    self._egpu_icon.render(ui_rect)
     self._render_egpu_badge(ui_rect)
     self._battery_temp_icon.place(self._content_rect, self._gauge_panel, self._get_dm_center_y(self._content_rect))
     self._battery_temp_icon.render(ui_rect)
@@ -335,7 +337,8 @@ class AugmentedRoadViewBP(CameraViewBP, AugmentedRoadView, BlindspotRendererMixi
     # Driver monitor floats bottom-left of the road view, just above the gauge cluster
     self.driver_state_renderer.render(self._rad_racer_theme.driver_monitor_rect(content_rect))
 
-    # BluePilot: the external GPU badge, under alerts, above the gauge cluster like the driver monitor
+    # BluePilot: the eGPU icon (JetLink's badge), under alerts; the badge sits above the gauge cluster like the driver monitor
+    self._egpu_icon.render(content_rect)
     self._render_egpu_badge(self._rad_racer_theme.driver_monitor_rect(content_rect))
 
     # Alerts always on top
@@ -382,7 +385,7 @@ class AugmentedRoadViewBP(CameraViewBP, AugmentedRoadView, BlindspotRendererMixi
       self._draw_border(rect)
 
   def _render_egpu_badge(self, rect: rl.Rectangle) -> None:
-    """The external GPU badge in the bottom-right corner, clear of the developer UI's right column and bottom bar,
+    """JetLink's badge in the bottom-right corner, clear of the developer UI's right column and bottom bar,
     and left of the driver monitor where a right-hand-drive car puts it there."""
     if self._egpu_badge.update() is None:
       return

@@ -201,6 +201,7 @@ class BadgeReader:
     self._sm = None
     self._telemetry = ChestnutTelemetry()
     self.badge: Badge | None = None
+    self.jetlink = False  # the badge on show is JetLink's
 
   def _refresh_slow(self, state: str) -> None:
     now = self._clock()
@@ -237,6 +238,7 @@ class BadgeReader:
     self._refresh_slow(state)
     chestnut = state != 'disconnected' or self._faults.not_detected
     badge = None
+    self.jetlink = False
     if self.mode != BadgeMode.off:
       if chestnut:
         badge = chestnut_badge(state, self._read_telemetry(), self._faults, self.bar)
@@ -244,5 +246,6 @@ class BadgeReader:
         self._sm, self._telemetry = None, ChestnutTelemetry()
         if self._link_on:
           badge = jetlink_badge(self._jetlink.get(), self._jetlink.speed())
+          self.jetlink = badge is not None
     self.badge = badge if visible(badge, self.mode) else None
     return self.badge

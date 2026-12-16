@@ -148,6 +148,7 @@ class TestBadgeReader(unittest.TestCase):
 
   def test_chestnut_badge_and_params_on_a_timer(self):
     self.assertEqual(self.reader.update(), Badge(Level.GOOD, "142W", "71°"))
+    self.assertFalse(self.reader.jetlink)
     reads = self.params.reads
     for _ in range(30):
       self.reader.update()
@@ -179,6 +180,7 @@ class TestBadgeReader(unittest.TestCase):
          mock.patch.object(egpu_badge.jetlink_adapter, 'status', return_value=Status('reconnecting')), \
          mock.patch.object(egpu_badge.jetlink_adapter, 'usb_speed', return_value='super-speed'):
       self.assertEqual(self.reader.update(), Badge(Level.FAULT, "LINK", "RECONNECT"))
+      self.assertTrue(self.reader.jetlink)
     with mock.patch.object(egpu_badge.ui_state, 'chestnut_state', mock.Mock(value='disconnected'), create=True), \
          mock.patch.object(egpu_badge.jetlink_adapter, 'link_on', return_value=False):
       self.now[0] += egpu_badge.SLOW_PERIOD_S

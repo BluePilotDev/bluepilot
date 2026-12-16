@@ -252,6 +252,10 @@ def build_messages(opts: dict) -> dict:
   if opts.get("gas_override"):
     events[0].name = log.OnroadEvent.EventName.gasPressedOverride
 
+  if opts.get("chestnut_state"):  # a chestnut's telemetry, for a state ui_state is made to hold (run() below)
+    nut = msg("chestnutState")
+    nut.powerDrawW, nut.gpuUsagePercent, nut.tempC = 142, 64, 71
+
   bp = msg("controllerStateBP")
   bp.activeLateralMode = "angle"
   if opts.get("path_angle") is not None:  # BluePilot's controller, path angle on, adding this much (rad)
@@ -354,7 +358,7 @@ def main() -> None:
       print("NOWINDOW raylib has no window after init")
       sys.exit(NO_WINDOW)
 
-    from openpilot.selfdrive.ui.ui_state import ui_state
+    from openpilot.selfdrive.ui.ui_state import ui_state, ChestnutState
     from openpilot.selfdrive.ui.bp.lib import theme_pack
 
     def wrap(modname: str, clsname: str | None, meth: str) -> None:
@@ -453,6 +457,15 @@ def main() -> None:
       calls["lane-center line polygon"] += 1
       return blendful_polygon(*a, **k)
     blendful.draw_polygon = lane_center_polygon  # ty: ignore[invalid-assignment]  # counts the calls
+    # the eGPU icon's _render runs every frame and draws nothing while it is faded out
+    from openpilot.selfdrive.ui.bp.mici.onroad.egpu_watts_icon import EgpuWattsIcon
+    egpu_render = EgpuWattsIcon._render
+
+    def egpu_icon(self, rect):
+      egpu_render(self, rect)
+      if self._alpha_filter.x >= 1e-2:
+        calls["egpu icon drawn"] += 1
+    EgpuWattsIcon._render = egpu_icon  # counts the calls
     if FAMILY == "mici":  # textures the model-source (chestnut) icon really draws; the method returns early when there's none
       from openpilot.selfdrive.ui.mici.onroad.hud_renderer import HudRenderer
       draw_model_source = HudRenderer._draw_model_source
@@ -553,6 +566,10 @@ def main() -> None:
           feed(build_messages({**opts, "started": False}))
           ui_state.update()
         had_chestnut[0] = bool(opts.get("chestnut"))
+        if opts.get("chestnut_state"):  # ui_state works the state out from a model and files that a synthetic case lacks
+          ui_state._update_chestnut_state = lambda: setattr(ui_state, "chestnut_state", ChestnutState[opts["chestnut_state"]])
+        else:
+          ui_state.__dict__.pop("_update_chestnut_state", None)
         msgs = build_messages(opts)
         feed(msgs)
         ui_state.update_params()
