@@ -99,9 +99,10 @@ class TestUiFrames(unittest.TestCase):
 
   # theme pack cases: one per folder in openpilot/selfdrive/assets/bp_themes (11), plus any user packs in /data/bp_themes
   def test_tici_onroad(self):
-    # onroad_cases: 42 3X-only + 23 shared (with the path-angle badge, on and steering) + 11 theme packs; vision overlay
+    # onroad_cases: 42 3X-only + 28 shared (with the path-angle badge, on and steering, and the wheel hand's 5) + 11 theme
+    # packs; vision overlay
     # motion, main layout, controls debug panel; and the eGPU icon style's 10 cases beside the badge's (#697)
-    self._check("tici", "onroad/", 42 + 23 + 11 + 3 + 10)
+    self._check("tici", "onroad/", 42 + 28 + 11 + 3 + 10)
 
   def test_tici_settings(self):
     # One per settings panel, radar overlay size, Lanefull locked, Big Model states, the Jetson stats states, the Software
@@ -118,10 +119,10 @@ class TestUiFrames(unittest.TestCase):
     self._check("tici", "settings/big model log, ", 2)
 
   def test_mici_onroad(self):
-    # onroad_cases: 29 comma four-only (8 of them the Dashboard theme) + 23 shared (with the path-angle badge, on and
-    # steering) + 11 theme packs; main layout; and the eGPU icon style's 10 cases beside the badge's, and 6 more on the
-    # Dashboard theme (#697)
-    self._check("mici", "onroad/", 29 + 23 + 11 + 1 + 10 + 6)
+    # onroad_cases: 29 comma four-only (8 of them the Dashboard theme) + 28 shared (with the path-angle badge, on and
+    # steering, and the wheel hand's 5) + 11 theme packs; main layout; and the eGPU icon style's 10 cases beside the
+    # badge's, and 6 more on the Dashboard theme (#697)
+    self._check("mici", "onroad/", 29 + 28 + 11 + 1 + 10 + 6)
 
   def test_mici_settings(self):
     # the Lateral page's three sunnypilot lane change rows add a press each; the Ford lateral adds four: presses on
@@ -141,8 +142,8 @@ class TestUiFrames(unittest.TestCase):
     # the Remote Support entry adds 7 (its press, the page, presses on its four buttons and the start slider), and its
     # page in each state
     # the DC Charge Screen toggle and Match Dash Brightness on the Vehicle page add their presses: 2
-    # External GPU Badge Style on Visuals adds a press (#697)
-    self._check("mici", "settings/", 102 + 3 + 4 + JETSON_STATS_STATES + 1 + 7 + 2 + 4 + 4 + UPDATER_STATES +
+    # the Show Hand While You Steer toggle on Visuals adds a press, and External GPU Badge Style another (#697)
+    self._check("mici", "settings/", 102 + 1 + 3 + 4 + JETSON_STATS_STATES + 1 + 7 + 2 + 4 + 4 + UPDATER_STATES +
                 COMMA_UTILITY_STATES + UTILITIES_KEY_STATES + 1 + MICI_REPAIR_STATES + MICI_RESET_PHASES +
                 MICI_SUBMODULE_STATES + 7 + MICI_REMOTE_SUPPORT_STATES + 2 + 5 + 1)
 
