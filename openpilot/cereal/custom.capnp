@@ -593,6 +593,8 @@ struct OnroadEventBP @0x9ccdc8676701b412 {
   enum EventName {
     bigModelAvailable @0;  # JetLink: the big model is ready while engaged; re-engage to switch to it
     bigModelLinkLost @1;   # JetLink: the big model's link fell while engaged; the small model drives on
+    stopHoldDoorOpen @2;   # Ford, openpilot longitudinal: a door opened at rest; the stop hold is kept (stop_hold_bp.py)
+    stopHoldSeatbeltUnlatched @3;  # Ford, openpilot longitudinal: the driver's belt off at rest; the stop hold is kept
   }
 }
 # End BluePilot

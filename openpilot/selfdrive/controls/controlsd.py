@@ -61,6 +61,14 @@ class Controls(ControlsExt):
     self.calibrated_pose: Pose | None = None
 
     self.LoC = LongControl(self.CP, self.CP_SP)
+    # BluePilot: on a Ford under openpilot longitudinal, a door open or belt off at rest keeps the stop hold
+    # (bluepilot/selfdrive/controls/stop_hold_bp.py)
+    self.stop_hold_bp = None
+    from openpilot.common.bluepilot import is_bluepilot
+    if is_bluepilot() and self.CP.brand == "ford" and self.CP.openpilotLongitudinalControl:
+      from openpilot.bluepilot.selfdrive.controls.stop_hold_bp import StopHoldBP
+      self.stop_hold_bp = StopHoldBP(self.CP)
+    # End BluePilot
     self.VM = VehicleModel(self.CP)
     self.LaC: LatControl
     if self.CP.steerControlType == car.CarParams.SteerControlType.angle:
@@ -123,6 +131,10 @@ class Controls(ControlsExt):
                    (not standstill or self.CP.steerAtStandstill)
     CC.longActive = CC.enabled and not any(e.overrideLongitudinal for e in self.sm['onroadEvents']) and \
                     (self.CP.openpilotLongitudinalControl or not self.CP_SP.pcmCruiseSpeed)
+    # BluePilot: pause steering and hold the stop during a door or belt warning at rest.
+    if self.stop_hold_bp is not None:
+      long_plan = self.stop_hold_bp.update(CC, CS, long_plan)
+    # End BluePilot
 
     actuators = CC.actuators
     actuators.longControlState = self.LoC.long_control_state
@@ -187,6 +199,10 @@ class Controls(ControlsExt):
     CC.cruiseControl.override = CC.enabled and not CC.longActive and (self.CP.openpilotLongitudinalControl or not self.CP_SP.pcmCruiseSpeed)
     CC.cruiseControl.cancel = CS.cruiseState.enabled and (not CC.enabled or not self.CP.pcmCruise)
     CC.cruiseControl.resume = CC.enabled and CS.cruiseState.standstill and not self.sm['longitudinalPlan'].shouldStop
+    # BluePilot: the original planner message can request resume during a local hold.
+    if self.stop_hold_bp is not None and self.stop_hold_bp.block_resume:
+      CC.cruiseControl.resume = False
+    # End BluePilot
 
     hudControl = CC.hudControl
     hudControl.setSpeed = float(CS.vCruiseCluster * CV.KPH_TO_MS)

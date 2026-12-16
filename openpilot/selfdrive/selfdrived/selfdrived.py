@@ -157,6 +157,13 @@ class SelfdriveD:
       from openpilot.bluepilot.selfdrive.selfdrived.steer_limit_bp import SteerLimitBP
       self.steer_limit_bp = SteerLimitBP()
     # End BluePilot
+    # BluePilot: on a Ford under openpilot longitudinal, a door open or belt off at rest keeps the stop hold, as Ford's
+    # own cruise does, instead of a 3 s soft disable (bluepilot/selfdrive/controls/stop_hold_bp.py)
+    self.stop_hold_bp = None
+    if is_bluepilot() and self.CP.brand == 'ford' and self.CP.openpilotLongitudinalControl:
+      from openpilot.bluepilot.selfdrive.controls.stop_hold_bp import StopHoldBP
+      self.stop_hold_bp = StopHoldBP(self.CP)
+    # End BluePilot
     self.last_steering_pressed_frame = 0
     self.distance_traveled = 0
     self.last_functional_fan_frame = 0
@@ -323,6 +330,10 @@ class SelfdriveD:
     if CS.canValid:
       car_events = self.car_events.update(CS, self.CS_prev, self.sm['carControl']).to_msg()
       self.events.add_from_msg(car_events)
+      # BluePilot: at rest, the door and belt soft disables become BluePilot's stop-hold alerts (Ford, openpilot long)
+      if self.stop_hold_bp is not None:
+        self.stop_hold_bp.keep_engaged(self.enabled, CS, self.events, self.events_bp)
+      # End BluePilot
 
       car_events_sp = self.car_events_sp.update(CS, self.events).to_msg()
       self.events_sp.add_from_msg(car_events_sp)
