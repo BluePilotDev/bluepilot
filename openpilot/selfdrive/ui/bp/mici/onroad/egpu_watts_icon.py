@@ -36,6 +36,7 @@ FAILED_H = round(ICON_W * 40 / 68)           # icons_mici/chestnut_orange.png is
 FAILED_OPACITY = 0.95
 REASON_FONT_SIZE = 20
 REASON_COLOR = rl.Color(255, 176, 60, 255)
+LOADING_COLOR = rl.Color(235, 235, 235, 255)
 REASON_GAP = 2
 # Screen-body area of the logo (where "GPU" sits), as fractions of the icon.
 BODY_CENTER_Y = 0.33
@@ -150,6 +151,15 @@ class EgpuWattsIcon(Widget):
   def watts_text(self) -> str:
     return f"{round(self._watts)}W" if self._watts is not None else "--W"
 
+  def _draw_caption(self, text: str, color: rl.Color, center_x: float, top: float, alpha: float, right: float) -> None:
+    """A word under the icon (why it failed, or that it is loading), with a shadow, kept left of `right`."""
+    s = self._s
+    size = round(REASON_FONT_SIZE * s)
+    width = measure_text_cached(self._font, text, size).x
+    pos = rl.Vector2(min(center_x - width / 2, right - width), top + REASON_GAP * s)
+    rl.draw_text_ex(self._font, text, rl.Vector2(pos.x + s, pos.y + s), size, 0, rl.Color(0, 0, 0, int(160 * alpha)))
+    rl.draw_text_ex(self._font, text, pos, size, 0, rl.Color(color.r, color.g, color.b, int(255 * alpha)))
+
   def _render(self, rect: rl.Rectangle) -> None:
     mode = badge_mode(ui_state.chestnut_state.value, bool(self._enabled))
     link = self._link
@@ -169,18 +179,14 @@ class EgpuWattsIcon(Widget):
     if mode == "failed":
       rl.draw_texture_ex(self._link_failed_texture if link is not None else self._failed_texture, rl.Vector2(x, y), 0.0, 1.0,
                          rl.Color(255, 255, 255, int(255 * FAILED_OPACITY * alpha)))
-      reason_size = round(REASON_FONT_SIZE * s)
-      reason = link.label if link is not None else self._reason
-      size = measure_text_cached(self._font, reason, reason_size)
-      pos = rl.Vector2(column_center_x - size.x / 2, y + self._failed_h + REASON_GAP * s)
-      rl.draw_text_ex(self._font, reason, rl.Vector2(pos.x + s, pos.y + s), reason_size, 0, rl.Color(0, 0, 0, int(160 * alpha)))
-      rl.draw_text_ex(self._font, reason, pos, reason_size, 0, rl.Color(REASON_COLOR.r, REASON_COLOR.g, REASON_COLOR.b, int(255 * alpha)))
+      self._draw_caption(link.label if link is not None else self._reason, REASON_COLOR, column_center_x, y + self._failed_h, alpha, rect.x + rect.width)
       return
 
     if loading:
       pulse = PULSE_MIN + (1.0 - PULSE_MIN) * (0.5 - 0.5 * math.cos(rl.get_time() * PULSE_RATE))
       rl.draw_texture_ex(self._link_loading_texture if link is not None else self._loading_texture, rl.Vector2(x, y), 0.0, 1.0,
                          rl.Color(255, 255, 255, int(255 * ICON_OPACITY * pulse * alpha)))
+      self._draw_caption(link.label if link is not None else "LOADING", LOADING_COLOR, column_center_x, y + self._icon_h, alpha, rect.x + rect.width)
       return
 
     # temperature placement first: the backdrop has to cover it
