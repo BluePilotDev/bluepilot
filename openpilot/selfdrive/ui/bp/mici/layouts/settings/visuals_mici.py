@@ -74,7 +74,7 @@ class VisualsLayoutMici(NavScroller):
     self.show_brake_status = BigParamControlBP("Show Brake Status", "ShowBrakeStatus")
     self.show_battery_temp = BigParamControlBP("Show Battery Temp", "BPShowBatteryTemp")
     self.animate_steering_wheel = BigParamControlBP("Animate Steering Wheel", "BPAnimateSteeringWheel")
-    self.show_wheel_hand = BigParamControlBP("Show Hand On Wheel", "BPShowWheelHand")
+    self.show_wheel_hand = BigParamControlBP("Show Hand While You Steer", "BPShowWheelHand")
     ensure_steering_wheel_icon_style_initialized(Params(), SteeringWheelIconStyle.COMMA_4)
     self.wheel_icon_style = BigMultiParamToggleBP(
       "Wheel Icon Style", "BPSteeringWheelIconStyle", ["Comma 4", "Comma 3x"],

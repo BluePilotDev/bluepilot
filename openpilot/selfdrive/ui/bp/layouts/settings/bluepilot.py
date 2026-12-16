@@ -432,8 +432,8 @@ class BluePilotLayout(Widget):
     )
 
     self._show_wheel_hand = toggle_item(
-      lambda: tr("Show Hand On Wheel"),
-      lambda: tr("Draw a hand on the steering wheel icon while you hold the wheel."),
+      lambda: tr("Show Hand While You Steer"),
+      lambda: tr("Draw a hand on the steering wheel icon while you turn the wheel yourself. Hands only resting on the wheel don't show it."),
       initial_state=self._safe_get_bool(self._params, "BPShowWheelHand"),
       callback=lambda state: self._toggle_callback(state, "BPShowWheelHand"),
       icon=bp_list_icon("animate_wheel")
