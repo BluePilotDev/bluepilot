@@ -726,7 +726,8 @@ def main() -> None:
       draw_tici_settings(layout, draw, attempt, calls)
       draw_big_model_panel(layout, draw, attempt)
       draw_big_model_log(layout, draw, attempt)
-      draw_big_model_shortcut(layout, draw, attempt)
+      draw_settings_shortcut(layout, draw, attempt, "_big_model_btn", "BIG_MODEL", "settings/big model, shortcut")
+      draw_settings_shortcut(layout, draw, attempt, "_companion_btn", "COMPANION", "settings/companion shortcut")
       draw_steering_database(layout, draw, attempt)
     else:
       draw_mici_settings(layout, draw, attempt)
@@ -2192,27 +2193,28 @@ def big_model_panel_states() -> dict:
   }
 
 
-def draw_big_model_shortcut(layout, draw, attempt) -> None:
+def draw_settings_shortcut(layout, draw, attempt, button: str, panel_name: str, case: str) -> None:
+  """A BP sidebar shortcut (`button`, a SidebarBP attribute) opens its settings panel with the panel's row in view."""
   from openpilot.selfdrive.ui.layouts.main import MainState, PanelType
   from openpilot.system.ui.lib.application import MousePos
 
   def tap_shortcut():
     settings = layout._layouts[MainState.SETTINGS]
-    big_model = PanelType["BIG_MODEL"]
+    panel = PanelType[panel_name]
     layout._set_mode_for_state()
-    layout._sidebar._big_model_btn._handle_mouse_release(MousePos(0, 0))
+    getattr(layout._sidebar, button)._handle_mouse_release(MousePos(0, 0))
     draw(layout, 1)
 
-    assert layout._current_mode == MainState.SETTINGS and settings._current_panel == big_model, "shortcut did not open Big Model"
+    assert layout._current_mode == MainState.SETTINGS and settings._current_panel == panel, f"shortcut did not open {panel_name}"
     nav = settings._sidebar_scroller
-    row = settings._panels[big_model].button_rect
+    row = settings._panels[panel].button_rect
     assert nav.rect.y <= row.y and row.y + row.height <= nav.rect.y + nav.rect.height, "selected row is clipped"
 
     nav.scroll_panel.set_offset(0)
     draw(layout, 1)
     assert nav.scroll_panel.offset == 0, "the menu jumped back after scrolling away"
 
-  attempt("settings/big model, shortcut reveals selected row", tap_shortcut)
+  attempt(f"{case} reveals selected row", tap_shortcut)
 
 
 def big_model_panel_view(inputs):

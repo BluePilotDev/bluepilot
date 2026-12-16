@@ -55,7 +55,7 @@ class BluePilotLayoutMici(NavScroller):
       tr("pref. wifi net"), "", bp_icon("preferred_wifi"), icon_size=80,
     )
     self.preferred_network_btn.set_click_callback(self._select_preferred_network)
-    companion = BigButtonBP(tr("companion"), "", bp_icon("qr"), icon_size=80)
+    companion = BigButtonBP(tr("companion"), "", bp_icon("companion"), icon_size=80)
     companion.set_click_callback(open_companion_setup)
     # a developer logs in to help, for a while (bluepilot/system/remote_support); its value is the session in a few words
     self.remote_support_btn = BigButtonBP(tr("remote support"), "", bp_icon("connect_backend"), icon_size=80)
