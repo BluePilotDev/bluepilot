@@ -85,7 +85,8 @@ class TestOnroadFrame(unittest.TestCase):
     frame = build_frame(drive())
     self.assertEqual(set(frame), {"frameId", "path", "pathAccel", "lanes", "edges", "leads", "car", "assist", "driver", "hybrid",
                                   "speedLimitMps", "alert", "laneChange", "roadName", "laneChangeState", "speedLimit",
-                                  "smartCruise", "e2eAlert", "standstill", "reverse", "parkAid", "dev", "settings"})
+                                  "smartCruise", "e2eAlert", "standstill", "reverse", "parkAid", "dev", "settings",
+                                  "longitudinal", "batteryThermal", "navigation", "egpu"})
     self.assertEqual(frame["frameId"], 1234)
     self.assertEqual(frame["path"]["x"], [0., 10.5, 20.123])
     # Lines stay camera-relative (z down from the camera); the phone lowers them by the calibration height.
@@ -132,7 +133,8 @@ class TestOnroadFrame(unittest.TestCase):
     self.assertIsNone(alert(alertSize="mid", alertText1="", alertText2="")["alert"])
     self.assertIsNone(alert(alertSize="none", alertText1="Hidden")["alert"])
     frame = alert(alertSize="full", alertText1="TAKE CONTROL IMMEDIATELY", alertText2="Stock AEB", alertStatus="critical")
-    self.assertEqual(frame["alert"], {"title": "TAKE CONTROL IMMEDIATELY", "detail": "Stock AEB", "status": "critical", "size": "full"})
+    self.assertEqual(frame["alert"], {"title": "TAKE CONTROL IMMEDIATELY", "detail": "Stock AEB", "status": "critical", "size": "full",
+                                      "event": None, "steerRequired": False})
     self.assertEqual(frame["assist"]["status"], "critical")
     frame = alert(alertSize="small", alertText1="Pay Attention", alertStatus="userPrompt")
     self.assertEqual((frame["alert"]["status"], frame["assist"]["status"]), ("prompt", "warning"))
@@ -304,13 +306,15 @@ class TestOnroadFrame(unittest.TestCase):
       def get_bool(self, key):
         return self.get(key)
 
+    unread = {"longitudinal": False, "batteryTemp": False, "navigation": False}  # keys this fake lacks keep their defaults
     self.assertEqual(read_settings(Params({"SpeedLimitMode": 2, "StandstillTimer": True, "BPParkSensors": True, "DevUIInfo": 3,
                                            "BPShowWheelHand": True})),
-                     {"speedLimitMode": "warning", "standstillTimer": True, "parkSensors": True, "devUi": "both", "wheelHand": True})
+                     {"speedLimitMode": "warning", "standstillTimer": True, "parkSensors": True, "devUi": "both", "wheelHand": True,
+                      **unread})
     broken = read_settings(Params({"SpeedLimitMode": 9, "StandstillTimer": KeyError("x"), "BPParkSensors": False, "DevUIInfo": None,
                                    "BPShowWheelHand": KeyError("x")}))
     self.assertEqual(broken, {"speedLimitMode": "information", "standstillTimer": False, "parkSensors": False, "devUi": "off",
-                              "wheelHand": False})
+                              "wheelHand": False, **unread})
     settings = {**onroad_frame.DEFAULT_SETTINGS, "speedLimitMode": "off"}
     self.assertEqual(build_frame(drive(), settings)["settings"]["speedLimitMode"], "off")
     self.assertEqual(message(drive(), Trip(), settings=settings)["frame"]["settings"], settings)
@@ -510,10 +514,133 @@ class TestOnroadSender(unittest.TestCase):
       source._next_poll = 0.
       source.poll()  # settings are read again only after SETTINGS_SECONDS
     self.assertEqual(Params.reads, reads)
+    # this fake's CarParamsPersistent (0) is not a CarParams, so openpilot longitudinal reads as off
     self.assertEqual(source.settings, {"metric": True, "speedLimitMode": "off", "standstillTimer": True, "parkSensors": True, "devUi": "off",
-                                       "wheelHand": True})
+                                       "longitudinal": False, "batteryTemp": True, "navigation": True, "wheelHand": True})
     self.assertEqual(source.held.e2e_alert, "leadDepart")
     self.assertEqual(source.held.standstill_seconds, 0.)
+
+
+def long_on(msgs, **settings):
+  return build_frame(msgs, {**onroad_frame.DEFAULT_SETTINGS, "longitudinal": True, **settings})
+
+
+class TestCommaFourParts(unittest.TestCase):
+  """What BP view needs for the comma four's looks: the following-distance column, the stop bar, lead bars, alert
+  events, the wheel's critical state, the battery's temperature, the route and the external GPU badge."""
+
+  def test_alert_event_and_steer_required(self):
+    msgs = with_change(drive(), "selfdriveState", lambda s: (setattr(s, "alertSize", "small"), setattr(s, "alertText1", "Steer"),
+                                                             setattr(s, "alertType", "preLaneChangeLeft/warning"),
+                                                             setattr(s, "alertHudVisual", "steerRequired")))
+    alert = build_frame(msgs)["alert"]
+    self.assertEqual((alert["event"], alert["steerRequired"]), ("preLaneChangeLeft", True))
+
+  def test_longitudinal_parts_only_with_openpilot_longitudinal(self):
+    msgs = drive()
+    self.assertIsNone(build_frame(msgs)["longitudinal"])
+    self.assertIsNone(build_frame(msgs, onroad_frame.DEFAULT_SETTINGS)["longitudinal"])
+    parts = long_on(msgs)["longitudinal"]
+    self.assertEqual((parts["hasLead"], parts["gasOverride"], parts["accelTargetMps2"], parts["stopM"]), (False, False, None, None))
+    self.assertEqual(parts["modelLeads"], [])  # the drive's plan is e2e; the model saw no lead
+
+  def test_lead_gas_override_and_acceleration_target(self):
+    msgs = with_change(drive(), "longitudinalPlan", lambda p: setattr(p, "hasLead", True))
+    events = messaging.new_message("onroadEvents", 1)
+    events.onroadEvents[0].name = "gasPressedOverride"
+    control = messaging.new_message("carControl")
+    control.carControl.longActive = True
+    control.carControl.actuators.accel = -1.234
+    msgs = {**msgs, "onroadEvents": events.as_reader().onroadEvents, "carControl": control.as_reader().carControl}
+    parts = long_on(msgs)["longitudinal"]
+    self.assertEqual((parts["hasLead"], parts["gasOverride"], parts["accelTargetMps2"]), (True, True, -1.23))
+
+  def test_stop_bar_where_the_plan_slows_below_one_meter_a_second(self):
+    def plan(velocities):
+      def change(m):
+        m.position.x = [0., 10., 20., 30.]
+        m.velocity.x = velocities
+      return long_on(with_change(drive(), "modelV2", change))["longitudinal"]["stopM"]
+
+    self.assertIsNone(plan([10., 8., 5., 3.]))
+    # 1 m/s is 4/5 of the way from 5 to 0; sent to a tenth of a meter
+    self.assertEqual(plan([10., 5., 0., 0.]), round(18. + onroad_frame.RADAR_TO_CAMERA, 1))
+    self.assertEqual(plan([0., 0., 0., 0.]), round(onroad_frame.RADAR_TO_CAMERA, 1))
+    self.assertIsNone(plan([10., 5.]))  # a plan whose lengths differ is not read
+
+  def test_model_leads_on_an_end_to_end_plan_only(self):
+    def change(m):
+      leads = m.init("leadsV3", 2)
+      leads[0].prob, leads[0].x, leads[0].y = .9, [31.52], [-.4]
+      leads[1].prob, leads[1].x, leads[1].y = .3, [60.], [0.]
+    msgs = with_change(drive(), "modelV2", change)
+    self.assertEqual(long_on(msgs)["longitudinal"]["modelLeads"], [{"distanceM": 30., "offsetM": -.4}])
+    radar = with_change(msgs, "longitudinalPlan", lambda p: setattr(p, "longitudinalPlanSource", "lead0"))
+    self.assertIsNone(long_on(radar)["longitudinal"]["modelLeads"])
+
+  def test_battery_temperature_where_the_car_reports_it(self):
+    msgs = drive()
+    self.assertIsNone(build_frame(msgs)["batteryThermal"])
+    warm = with_change(msgs, "carStateBP", lambda c: (setattr(c.hybridBattery, "thermalDataAvailable", True),
+                                                      setattr(c.hybridBattery, "packTempC", 21.04),
+                                                      setattr(c.hybridBattery, "coolantTempC", 27.5)))
+    self.assertEqual(build_frame(warm)["batteryThermal"], {"packC": 21., "coolantC": 27.5})
+
+  def test_route_and_gpu_badge_come_from_what_the_source_holds(self):
+    instruction = messaging.new_message("navInstruction")
+    nav = instruction.navInstruction
+    nav.maneuverModifier, nav.maneuverType, nav.maneuverDistance = "slight left", "turn", 412.6
+    nav.timeRemaining, nav.distanceRemaining = 754., -3.
+    held = Held()
+    self.assertIsNone(build_frame(drive(), held=held)["navigation"])
+    held.navigation = instruction.as_reader().navInstruction
+    held.egpu = {"level": "good", "text": "61W", "label": "", "fill": .4, "outline": False}
+    frame = build_frame(drive(), held=held)
+    self.assertEqual(frame["navigation"], {"modifier": "slight left", "type": "turn", "distanceM": 413., "secondsLeft": 754.,
+                                           "metersLeft": 0.})
+    self.assertEqual(frame["egpu"], held.egpu)
+
+  def test_openpilot_longitudinal_as_the_comma_ui_decides_it(self):
+    from opendbc.car.structs import car
+
+    class Params:
+      def __init__(self, cp, alpha=False):
+        self.cp, self.alpha = cp, alpha
+
+      def get(self, key):
+        return self.cp
+
+      def get_bool(self, key):
+        return self.alpha
+
+    def cp(**fields):
+      msg = car.CarParams.new_message(**fields)
+      return msg.to_bytes()
+
+    self.assertFalse(onroad_frame.openpilot_longitudinal(Params(None)))
+    self.assertTrue(onroad_frame.openpilot_longitudinal(Params(cp(openpilotLongitudinalControl=True))))
+    self.assertFalse(onroad_frame.openpilot_longitudinal(Params(cp(openpilotLongitudinalControl=False))))
+    self.assertTrue(onroad_frame.openpilot_longitudinal(Params(cp(alphaLongitudinalAvailable=True), alpha=True)))
+    self.assertFalse(onroad_frame.openpilot_longitudinal(Params(cp(alphaLongitudinalAvailable=True, openpilotLongitudinalControl=True))))
+
+  def test_source_shows_the_route_only_while_it_keeps_coming_and_reads_the_badge(self):
+    instruction = messaging.new_message("navInstruction")
+    replies = {"navInstruction": [instruction.as_reader(), None]}
+    with (patch.object(messaging, "sub_sock", side_effect=lambda service, conflate: service),
+          patch.object(messaging, "recv_one_or_none", side_effect=lambda sock: replies.get(sock, [None]).pop(0) if replies.get(sock) else None),
+          patch.object(onroad_frame.os.path, "exists", side_effect=lambda path: path == camera.queue_path("navInstruction")),
+          patch.object(onroad_frame.egpu_share, "read", return_value={"level": "warn"}) as badge,
+          patch.object(onroad_frame.time, "monotonic", side_effect=[100., 100.5, 104.])):
+      source = onroad_frame.OnroadSource()
+      source._settings_at = 1e9  # settings already read
+      source.settings = {**onroad_frame.DEFAULT_SETTINGS, "navigation": True}
+      source.poll()
+      self.assertIsNotNone(source.held.navigation)
+      self.assertEqual(source.held.egpu, {"level": "warn"})
+      source.poll()  # the next poll comes too soon
+      source.poll()  # four seconds without a navInstruction: no route
+      self.assertIsNone(source.held.navigation)
+    self.assertEqual(badge.call_count, 2)  # once a second
 
 
 if __name__ == "__main__":

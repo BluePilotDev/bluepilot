@@ -60,9 +60,12 @@ class TestLiveTelemetry(unittest.TestCase):
           code = "live_disabled" if op in (1, live.SCREEN_START) else "camera_disabled"
           self.assertEqual(json.loads(self.decode(seq, basic.command(self.request(seq, op))))["code"], code)
         streams.assert_not_called()
+      with patch.object(live.phone_bookmark, "request") as bookmark:
+        self.assertEqual(json.loads(self.decode(7, basic.command(self.request(7, live.BOOKMARK))))["code"], "live_disabled")
+        bookmark.assert_not_called()
       for op in (live.SETTINGS_LIST, live.SETTINGS_PAGE, *live.SETTINGS_WRITES):
         with self.assertRaises(PermissionError):
-          basic.command(self.request(7, op, data=bytes(4) if op in live.SETTINGS_WRITES else b""))
+          basic.command(self.request(8, op, data=bytes(4) if op in live.SETTINGS_WRITES else b""))
       preview.write_text("1")
       with self.assertRaises(PermissionError):
         live.reconnect(self.identity, self.challenge, self.proof(session.RECONNECT_REQUEST))
@@ -335,6 +338,27 @@ class TestLiveTelemetry(unittest.TestCase):
       joiner.request.assert_called_with("camera", connection._camera_authorized)
       with self.assertRaises(PermissionError):
         connection.command(self.request(4, live.PHONE_HOTSPOT_JOIN, 1))
+
+  def test_bookmark_asks_the_comma_ui_once_per_press(self):
+    with (patch.object(pairing, "onroad", return_value=True),
+          patch.object(bond, "phones", return_value=(self.identity,)),
+          patch.object(live.link_log, "note"),
+          patch.object(live.setup, "live_preview_enabled", return_value=True),
+          patch.object(live.phone_bookmark, "request", return_value=True) as request,
+          patch.object(live.time, "monotonic", side_effect=lambda: clock[0])):
+      clock = [100.]
+      connection, _ = live.reconnect(self.identity, self.challenge, self.proof())
+
+      def reply(sequence, at):
+        clock[0] = at
+        return json.loads(self.decode(sequence, connection.command(self.request(sequence, live.BOOKMARK))))
+
+      self.assertEqual(reply(1, 100.), {"ok": True})
+      self.assertEqual(reply(2, 100.5)["code"], "too_soon")
+      self.assertEqual(reply(3, 103.), {"ok": True})
+      self.assertEqual(request.call_count, 2)
+      with self.assertRaises(PermissionError):
+        connection.command(self.request(4, live.BOOKMARK, 1))  # takes no argument
 
   def test_camera_preview_requires_local_opt_in_separately_from_the_live_link(self):
     with (patch.object(pairing, "onroad", return_value=True),
