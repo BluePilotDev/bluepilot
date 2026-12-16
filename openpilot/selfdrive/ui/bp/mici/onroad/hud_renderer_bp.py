@@ -216,7 +216,7 @@ class MiciHudRendererBP(HudRendererSP):
     dest_rect = rl.Rectangle(pos_x, pos_y, wheel_txt.width, wheel_txt.height)
     origin = rl.Vector2(wheel_txt.width / 2, wheel_txt.height / 2)
 
-    # BluePilot: red = friction brakes / driver pedal, orange = regen only
+    # BluePilot: red friction or pedal, orange regen
     r, g, b = brake_color(self._brake_kind)
     color = rl.Color(r, g, b, int(self._wheel_alpha_filter.x))
     rl.draw_texture_pro(wheel_txt, src_rect, dest_rect, origin, rotation, color)

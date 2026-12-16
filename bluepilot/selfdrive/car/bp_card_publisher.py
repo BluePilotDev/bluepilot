@@ -183,11 +183,11 @@ def publish_controller_state_bp(CI, pm):
   pm.send('controllerStateBP', cs_bp_send)
 
 
-_PROPULSION_INACTIVE_GAS = -4.9  # at or below this the gas request means "propulsion off", not regen
+_PROPULSION_INACTIVE_GAS = -4.9  # at or below: propulsion off, not regen
 
 
 def longitudinal_indicator(brake_actuate: bool, gas: float) -> tuple[bool, float]:
-  """(friction brake requested, regen decel m/s^2) from what the controller sent in ACCDATA."""
+  """(friction requested, regen decel in m/s^2) from what the controller sent."""
   if brake_actuate:
     return True, 0.0
   if _PROPULSION_INACTIVE_GAS < gas < 0.0:
@@ -196,8 +196,7 @@ def longitudinal_indicator(brake_actuate: bool, gas: float) -> tuple[bool, float
 
 
 def publish_car_state_bp(CI, pm, can_valid):
-  """Publish carStateBP (hybrid gauges, brake lights, regen/friction indicator) from the BluePilot car state;
-  nothing before its first update."""
+  """Publish carStateBP (hybrid gauges, brake lights) from the BluePilot car state; nothing before its first update."""
   bp = getattr(CI.CS, "bp", None)
   if bp is not None:
     # This cereal has CarStateBP.illumination, so the car code may add it from its next update on (opendbc holds it back
