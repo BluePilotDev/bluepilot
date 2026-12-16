@@ -1,3 +1,4 @@
+import math
 from enum import IntEnum
 import raylib_nb as rl
 from openpilot.cereal import log
@@ -7,6 +8,7 @@ from openpilot.selfdrive.ui.onroad.augmented_road_view import AugmentedRoadView
 from openpilot.selfdrive.ui.bp.onroad.cameraview_bp import CameraViewBP
 from openpilot.selfdrive.ui.bp.onroad.blindspot_renderer import BlindspotRendererMixin
 from openpilot.selfdrive.ui.bp.onroad.hud_renderer_bp import HudRendererBP
+from openpilot.selfdrive.ui.bp.onroad.status_icons_bp import BatteryTempIconTiciBP
 from openpilot.selfdrive.ui.bp.onroad.alert_renderer_bp import AlertRendererBP
 from openpilot.selfdrive.ui.onroad.alert_renderer import get_alert
 from openpilot.selfdrive.ui.bp.onroad.model_renderer_bp import ModelRendererBP
@@ -99,6 +101,8 @@ class AugmentedRoadViewBP(CameraViewBP, AugmentedRoadView, BlindspotRendererMixi
     # BluePilot: Rad Racer 8-bit theme (drawing host; selection lives in theme_scene)
     self._rad_racer_theme = RadRacerTheme()
     self._park_sensors = ParkSensorsOverlay(self._bp_params)
+    self._battery_temp_icon = BatteryTempIconTiciBP()
+    self._gauge_panel: rl.Rectangle | None = None
 
     # BluePilot: external GPU badge (chestnut, JetLink), lower right (BPEgpuBadge)
     self._egpu_badge = EgpuBadgeBP(EGPU_BADGE_SCALE)
@@ -230,8 +234,10 @@ class AugmentedRoadViewBP(CameraViewBP, AugmentedRoadView, BlindspotRendererMixi
         torque_rect = rl.Rectangle(ui_rect.x, ui_rect.y, ui_rect.width, ui_rect.height - get_bottom_dev_ui_offset())
       self._torque_bar.render(torque_rect, gauge_height_offset=gauge_height_offset)
 
-    # BluePilot: the external GPU badge, under alerts
+    # BluePilot: the external GPU badge and the battery temperature, under alerts
     self._render_egpu_badge(ui_rect)
+    self._battery_temp_icon.place(self._content_rect, self._gauge_panel, self._get_dm_center_y(self._content_rect))
+    self._battery_temp_icon.render(ui_rect)
     # BluePilot: park sensor zones while the sensors are on and something is near, under alerts (in Reverse, over
     # them: the full-screen Reverse Gear alert would cover them)
     self._park_sensors.update(ui_state.sm, ui_state._started_frame)
@@ -349,6 +355,7 @@ class AugmentedRoadViewBP(CameraViewBP, AugmentedRoadView, BlindspotRendererMixi
             content_rect to top of gauge area (0 if nothing visible). hybrid_active is True
             when at least one hybrid gauge was rendered (strip was used for torque).
     """
+    self._gauge_panel: rl.Rectangle | None = None  # bottom gauge extent, for the battery temp icon
     # Arched style + powerflow on: use arched layout. Powerflow off → flat battery only.
     if getattr(self, "_hybrid_gauge_style", GaugeStyle.flat) == GaugeStyle.arched:
       self._power_flow_gauge_arched._update_state()
@@ -522,6 +529,11 @@ class AugmentedRoadViewBP(CameraViewBP, AugmentedRoadView, BlindspotRendererMixi
     pf_visible = self._power_flow_gauge_arched._should_render()
     hybrid_active = battery_visible or pf_visible
 
+    if battery_visible:  # the arch has no panel rect: give the battery temp icon its left end
+      geo = self._power_flow_gauge_arched.get_arch_geometry(content_rect)
+      arch_left = geo["cx"] + geo["outer_radius"] * math.cos(math.radians(BATTERY_START_ANGLE))
+      self._gauge_panel = rl.Rectangle(arch_left, self._get_dm_center_y(content_rect), 0, 0)
+
     strip_drawn_by_view = False
     if battery_visible and pf_visible and ui_state.torque_bar and self._power_flow_gauge_arched._torque_bar is not None:
       geo = self._power_flow_gauge_arched.get_arch_geometry(content_rect)
@@ -553,6 +565,7 @@ class AugmentedRoadViewBP(CameraViewBP, AugmentedRoadView, BlindspotRendererMixi
 
   def _draw_shared_background(self, rect: rl.Rectangle):
     """Draw shared background container (glow + fill). Border drawn separately."""
+    self._gauge_panel = rect
     glow_exp = SHARED_BG_GLOW_EXPANSION
     glow_rect = rl.Rectangle(
       rect.x - glow_exp, rect.y - glow_exp,
