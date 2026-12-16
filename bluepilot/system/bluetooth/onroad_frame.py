@@ -24,7 +24,8 @@ E2E_ALERT_SECONDS = 3.  # the comma shows a green-light or lead-departing alert 
 # The comma's own onroad settings, so the phone shows what the comma's screen shows. Param, then the names of its values.
 SPEED_LIMIT_MODES = ("off", "information", "warning", "assist")  # sunnypilot speed_limit/common.py Mode
 DEV_UI = ("off", "bottom", "right", "both")  # developer_ui DeveloperUiState
-DEFAULT_SETTINGS = {"speedLimitMode": "information", "standstillTimer": False, "parkSensors": False, "devUi": "off"}
+DEFAULT_SETTINGS = {"speedLimitMode": "information", "standstillTimer": False, "parkSensors": False, "devUi": "off",
+                    "wheelHand": False}
 
 
 def _num(value, places=3):
@@ -153,6 +154,7 @@ def read_settings(params):
     "standstillTimer": lambda: bool(params.get_bool("StandstillTimer")),
     "parkSensors": lambda: bool(params.get_bool("BPParkSensors")),
     "devUi": lambda: DEV_UI[int(params.get("DevUIInfo", return_default=True) or 0)],
+    "wheelHand": lambda: bool(params.get_bool("BPShowWheelHand")),  # the hand on the wheel while the driver steers
   }
   for key, read in readers.items():
     try:
