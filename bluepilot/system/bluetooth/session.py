@@ -64,6 +64,8 @@ PHONE_HOTSPOT, PHONE_HOTSPOT_SAVE, PHONE_HOTSPOT_MORE = 107, 108, 109
 # while the comma's screen asks the driver, or {"error", "code"}. WIFI_RESULT reads a change by its token, WIFI_CANCEL
 # withdraws one still waiting. Changes are refused on a session over Wi-Fi.
 WIFI, WIFI_CHANGE, WIFI_MORE, WIFI_RESULT, WIFI_CANCEL = 110, 111, 112, 113, 114
+# Parked, on the selected route only. Seek counts frames in the list of playable minutes.
+REPLAY_START, REPLAY_SEEK, REPLAY_CONTROL = 115, 116, 117
 PARKED_CAMERAS = ("road", "wide", "driver")
 MAX_PAYLOAD = 496
 DOCUMENT_LIMIT = 65_535
@@ -529,6 +531,8 @@ class Session:
     camera_tracks = CAMERAS if supports_clips and full_resolution_available() else ["lq"] if supports_clips else []
     result = self._start_document({
       "route": name,
+      **({"bpViewClips": [n for n, (p, cameras) in clips.items() if "lq" in cameras and full_log(p)]}
+         if self._trusted is not None else {}),
       "clips": [{"number": number, "cameras": cameras, **(
         {"drivingOverlay": True} if supports_clips and "lq" in cameras and full_log(path) else {}
       )} for number, (path, cameras) in clips.items()],
@@ -893,7 +897,19 @@ class Session:
     # The paired phone may already download every recording parked, cabin video included; watching needs no more.
     return self._media_authorized()
 
-  def _start_parked_camera(self, name):
+  def _start_replay(self, first):
+    from bluepilot.backend.companion import full_log
+    from bluepilot.system.bluetooth.route_replay import RouteReplay
+
+    if not self._media_authorized() or not self._active_route or first not in self._active_clips:
+      raise PermissionError("Open the recording while paired and parked")
+    clips = {n: p for n, (p, cameras) in self._resolve_active_clips(self._active_clips).items()
+             if "lq" in cameras and full_log(p)}
+    if first not in clips:
+      raise ValueError("This clip needs road video and a full log")
+    return {**self._start_parked_camera("replay", RouteReplay(clips, first)), "route": self._active_route, "clips": list(clips)}
+
+  def _start_parked_camera(self, name, replay=None):
     from bluepilot.backend.network.utils import get_wifi_ip
     from bluepilot.system.bluetooth import parked_cameras
     from bluepilot.system.bluetooth.camera import OFFER_SECONDS, CameraGrant
@@ -913,7 +929,7 @@ class Session:
       address = get_wifi_ip()
       if not address or not ip_address(address).is_private:
         return {"error": "The comma has no shared Wi-Fi connection.", "code": "wifi_unavailable"}
-    if not parked_cameras.request():
+    if replay is None and not parked_cameras.request():
       limit = parked_cameras.MAX_SECONDS // 60
       return {"error": f"The cameras stop after {limit} minutes parked. Start them again in a few seconds.",
               "code": "camera_time_limit"}
@@ -927,7 +943,10 @@ class Session:
       asked[0] = now
       return parked_cameras.request()
 
-    grant = CameraGrant(self._cameras_authorized, topic=parked_cameras.TOPICS[name], first_frame_seconds=20, tick=keep_running)
+    if replay is not None:
+      grant = CameraGrant(self._cameras_authorized, replay=replay)
+    else:
+      grant = CameraGrant(self._cameras_authorized, topic=parked_cameras.TOPICS[name], first_frame_seconds=20, tick=keep_running)
     try:
       server = MediaServer((address, 0), self._cameras_authorized, OFFER_SECONDS, camera=grant)
     except (OSError, RuntimeError):
@@ -943,7 +962,7 @@ class Session:
       server = self._parked_cameras.pop(camera, None)
       if server is not None:
         server.close()
-    if release and not self._parked_cameras:
+    if release and not any(camera in self._parked_cameras for camera in PARKED_CAMERAS):
       parked_cameras.stop()
 
   def _download(self, number, bounds=None, overlay_units=None):
@@ -1289,6 +1308,17 @@ class Session:
       if self._repairs is None:
         self._repairs = repairs.Repairs(self._params, self._media_authorized)
       result = self._repairs.command(operation, argument, self._start_document)
+    elif operation == REPLAY_START:
+      result = self._start_document(self._start_replay(argument))
+    elif operation in (REPLAY_SEEK, REPLAY_CONTROL) and self._media_authorized():
+      if operation == REPLAY_CONTROL and argument == 0:
+        self._stop_parked_cameras("replay", release=False)
+      else:
+        server = self._parked_cameras.get("replay")
+        if server is None or server.camera.expired:
+          raise ValueError("No recording is playing")
+        server.camera.replay.control(operation == REPLAY_SEEK, argument)
+      result = b""
     elif operation == CAMERA_START and argument < len(PARKED_CAMERAS):
       result = self._start_document(self._start_parked_camera(PARKED_CAMERAS[argument]))
     elif operation == CAMERA_STOP and (argument < len(PARKED_CAMERAS) or argument == 255):

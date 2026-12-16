@@ -235,7 +235,8 @@ def wants_high_res(offer, topic):
   return topic == ROAD_TOPIC and HD_ATTRIBUTE in offer.splitlines() and "m=application " in offer
 
 
-async def stream_road(offer, payload, profile, address, authorized, answer, topic=ROAD_TOPIC, first_frame_seconds=12, tick=None):
+async def stream_road(offer, payload, profile, address, authorized, answer, topic=ROAD_TOPIC, first_frame_seconds=12, tick=None,
+                      replay=None):
   from libdatachannel import (Configuration, Description, FrameInfo, H264RtpPacketizer, NalUnit, PeerConnection,
                              RtcpNackResponder, RtcpSrReporter, RtpPacketizationConfig)
 
@@ -255,7 +256,7 @@ async def stream_road(offer, payload, profile, address, authorized, answer, topi
   def on_data_channel(channel):
     # BP view's onroad data goes on the road stream's first "overlay" channel; any other channel is left unused.
     if topic == ROAD_TOPIC and not overlay and channel.label() == OVERLAY_LABEL:
-      overlay.append(OnroadSender(channel))
+      overlay.append(channel if replay is not None else OnroadSender(channel))
 
   peer.on_data_channel(on_data_channel)
   started = time.monotonic()
@@ -298,6 +299,20 @@ async def stream_road(offer, payload, profile, address, authorized, answer, topi
     else:
       ending = "no answer in 5s"
       raise TimeoutError("Could not negotiate the camera connection")
+
+    if replay is not None:
+      # A recording never reads the live queues or marks the comma's own screen as streaming.
+      def ready():
+        return track.is_open() and bool(overlay) and overlay[0].is_open()
+
+      def send(data, timestamp):
+        nonlocal sent
+        track.send_frame(data, FrameInfo(timestamp))
+        sent += 1
+
+      ending = "parked playback ended"
+      await replay.stream(ready, authorized, lambda: overlay[0], send, rtp.start_timestamp, clock)
+      return
 
     source = None
     first_timestamp = None
@@ -349,7 +364,8 @@ async def stream_road(offer, payload, profile, address, authorized, answer, topi
 
 
 class CameraGrant:
-  def __init__(self, authorized, offer_seconds=OFFER_SECONDS, topic=ROAD_TOPIC, first_frame_seconds=12, tick=None):
+  def __init__(self, authorized, offer_seconds=OFFER_SECONDS, topic=ROAD_TOPIC, first_frame_seconds=12, tick=None, replay=None):
+    self.replay = replay
     self.topic = topic
     self._first_frame_seconds = first_frame_seconds
     self._tick = tick
@@ -399,7 +415,7 @@ class CameraGrant:
       try:
         asyncio.run(stream_road(offer, payload, profile, address,
                                 lambda: not self._closed.is_set() and self._authorized(), answer,
-                                self.topic, self._first_frame_seconds, self._tick))
+                                self.topic, self._first_frame_seconds, self._tick, self.replay))
       except (OSError, RuntimeError, TypeError, ValueError, ImportError) as exc:
         if not answer.done():
           answer.set_exception(exc)

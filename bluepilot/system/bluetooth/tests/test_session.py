@@ -1039,6 +1039,34 @@ class TestBluetoothSession(unittest.TestCase):
     self.assertTrue(session.EXTENDED_CAPABILITIES & session.PARKED_CAMERAS_CAPABILITY)
     self.assertTrue(session.EXTENDED_CAPABILITIES & session.LIVE_CAMERAS_CAPABILITY)
 
+  def test_replay_is_bound_to_a_parked_route_and_never_requests_a_live_camera(self):
+    with self.assertRaises(PermissionError):
+      self.connection._start_replay(2)
+    self.connection._active_route = "recording"
+    tracks = self.recording_sources(self.connection, {2: ["lq"], 4: ["lq"], 5: ["driver"]})
+    (tracks[2][0] / "rlog.zst").write_bytes(b"test")
+    with (patch.object(self.connection, "_media_authorized", return_value=True) as allowed,
+          patch("bluepilot.backend.network.utils.get_wifi_ip", return_value="192.168.1.21"),
+          patch("bluepilot.system.bluetooth.parked_cameras.request") as request,
+          patch("bluepilot.system.bluetooth.media.MediaServer") as media):
+      media.return_value.origin = "http://192.168.1.21:22000"
+      with self.assertRaises(ValueError):
+        self.connection._start_replay(4)
+      seq, reply = self.document(1, session.REPLAY_START, 2)
+      self.assertEqual((reply["route"], reply["clips"]), ("recording", [2]))
+      grant = media.call_args.kwargs["camera"]
+      media.return_value.camera = grant
+      request.assert_not_called()
+      assert isinstance(self.params, Mock)
+      self.assertNotIn("put_bool", [call[0] for call in self.params.mock_calls])
+      self.connection.command(self.request(seq, session.REPLAY_SEEK, 300))
+      self.assertEqual(grant.replay.commands.get_nowait(), (True, 300))
+      allowed.return_value = False
+      self.assertFalse(grant._authorized())
+      self.connection.close()
+      media.return_value.close.assert_called_once()
+      grant.close()
+
   def test_no_two_command_branches_claim_one_operation(self):
     # Walks command()'s elif chain and evaluates every operation number each branch names. A number two branches name
     # reaches only the first, as phone name, submodules and sync once did behind the settings writes on 73 to 76.
