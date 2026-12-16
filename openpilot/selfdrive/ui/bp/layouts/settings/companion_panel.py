@@ -62,13 +62,14 @@ def _state() -> tuple[str, rl.Color]:
 
 
 def _chip(x: float, y: float, text: str, color: rl.Color, max_width: float) -> float:
-  """A pill with a colored dot; returns its width. Text past max_width is cut with an ellipsis."""
+  """A pill with a colored dot; returns its width. Text past max_width is cut with "...". The comma's fonts have no "…"
+  or "·" glyph (they draw "?"), so the text on this page keeps to plain punctuation."""
   font = gui_app.font(FontWeight.MEDIUM)
   inner = max(0.0, max_width - 92)
   if measure_text_cached(font, text, CHIP_FONT).x > inner:
-    while len(text) > 1 and measure_text_cached(font, text + "…", CHIP_FONT).x > inner:
+    while len(text) > 1 and measure_text_cached(font, text + "...", CHIP_FONT).x > inner:
       text = text[:-1]
-    text += "…"
+    text += "..."
   size = measure_text_cached(font, text, CHIP_FONT)
   pill = rl.Rectangle(x, y, size.x + 92, CHIP_H)
   rl.draw_rectangle_rounded(pill, 1.0, 16, rl.Color(color.r, color.g, color.b, 40))
@@ -117,7 +118,7 @@ class CompanionPanel(Widget):
     self._driving_header.set_items([self._live, self._camera])
 
     # Remote access
-    self._remote = toggle_item(tr("Remote access over Tailscale"), lambda: self._remote_state.detail,
+    self._remote = toggle_item(tr("Remote access"), lambda: self._remote_state.detail,
                                callback=self._toggle_remote)
     self._remote_sign_in = button_item(tr("Sign in to Tailscale"), lambda: tr("Hide code") if self._sign_in_qr else tr("Show code"),
                                        tr("Scan it with a phone signed in to the tailnet the comma should join."),
@@ -158,7 +159,7 @@ class CompanionPanel(Widget):
       row.action_item.set_enabled(can_forget)
     connected = len(self._links)
     paired = tr("{} of {} paired").format(len(self._phones), bond.MAX_PHONES) if bluetooth else tr("Bluetooth off")
-    self._phones_header.set_subtitle(f"{paired} · {tr('{} connected').format(connected)}" if connected else paired)
+    self._phones_header.set_subtitle(f"{paired}, {tr('{} connected').format(connected)}" if connected else paired)
 
     # While driving
     self._live.action_item.set_state(setup.live_preview_enabled())
@@ -167,7 +168,7 @@ class CompanionPanel(Widget):
     self._camera.action_item.set_enabled(parked and setup.live_preview_enabled())
     live = tr("Live view on") if setup.live_preview_enabled() else tr("Live view off")
     cameras = tr("cameras on") if setup.camera_preview_enabled() else tr("cameras off")
-    self._driving_header.set_subtitle(f"{live} · {cameras}" if setup.live_preview_enabled() else live)
+    self._driving_header.set_subtitle(f"{live}, {cameras}" if setup.live_preview_enabled() else live)
 
     # Remote access
     remote = self._remote_state = status.remote(params)
@@ -178,10 +179,7 @@ class CompanionPanel(Widget):
     self._remote_settings.action_item.set_state(remote.settings)
     self._remote_settings.action_item.set_enabled(parked and (remote.enabled or remote.settings))
     self._remote_sign_out.action_item.set_enabled(status.can_sign_out(params, parked))
-    subtitle = remote.headline
-    if remote.state == status.tailnet.CONNECTED and remote.address:
-      subtitle = f"{remote.headline} · {remote.address}"
-    self._remote_header.set_subtitle(subtitle)
+    self._remote_header.set_subtitle(remote.headline)
     if self._sign_in_qr is not None and (remote.sign_in_url != self._sign_in_url or not parked):
       self._close_sign_in()
 
@@ -198,7 +196,7 @@ class CompanionPanel(Widget):
       return tr("Paired phone")
     label = phone_label(self._phones[place], place)
     vias = self._links.get(self._phones[place].id)
-    return f"{label} · {' + '.join(vias)}" if vias else label
+    return f"{label} ({' + '.join(vias)})" if vias else label
 
   def _phone_description(self, place: int) -> str:
     if place < len(self._phones) and (vias := self._links.get(self._phones[place].id)):
@@ -248,7 +246,7 @@ class CompanionPanel(Widget):
     if self._pair_qr is not None:
       return tr("Pair your phone"), tr("Scan in the BluePilot Companion app"), self._pair_qr
     if self._sign_in_qr is not None:
-      return tr("Sign in to Tailscale"), tr("Scan with a phone signed in to your tailnet"), self._sign_in_qr
+      return tr("Sign in to Tailscale"), tr("Scan on a phone with Tailscale"), self._sign_in_qr
     if self._store_qr is not None and not self._phones:
       return tr("Get the app"), tr("Scan with your camera"), self._store_qr
     return None
@@ -286,9 +284,10 @@ class CompanionPanel(Widget):
     foot = rl.Rectangle(x, rect.y + rect.height - CARD_PAD - 110, width, 110)
     rl.draw_line(int(foot.x), int(foot.y - 20), int(foot.x + foot.width), int(foot.y - 20), CARD_EDGE)
     rl.draw_circle(int(x + 12), int(foot.y + 32), 11, TONES[remote.tone])
-    gui_label(rl.Rectangle(x + 40, foot.y, width - 40, 56), tr("Remote access: {}").format(remote.headline), font_size=44,
-              font_weight=FontWeight.MEDIUM, elide_right=True)
-    detail = remote.address if remote.state == status.tailnet.CONNECTED and remote.address else remote.detail
+    gui_label(rl.Rectangle(x + 40, foot.y, width - 40, 56), tr("Remote access"), font_size=44, font_weight=FontWeight.MEDIUM,
+              elide_right=True)
+    connected = remote.state == status.tailnet.CONNECTED and remote.address
+    detail = tr("{} at {}").format(remote.headline, remote.address) if connected else remote.headline
     gui_label(rl.Rectangle(x + 40, foot.y + 56, width - 40, 48), detail, font_size=38, color=BPColors.TEXT_SECONDARY, elide_right=True)
 
   def _toggle(self, enabled: bool) -> None:
