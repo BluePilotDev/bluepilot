@@ -342,6 +342,12 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
 
     // BluePilot: a manager process the paired Companion asked to restart while offroad (bluepilot/system/manager/companion_restart.py)
     {"BPCompanionRestartProcess", {CLEAR_ON_MANAGER_START, STRING}},
+    // BluePilot: manager processes the paired Companion stopped while offroad, comma-separated, until the next drive
+    // (bluepilot/system/manager/companion_restart.py)
+    {"BPCompanionStoppedProcesses", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, STRING}},
+    // BluePilot: the paired Companion holds the parked comma out of power save until the next drive
+    // (bluepilot/system/hardware/companion_power.py)
+    {"BPCompanionFullPower", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, BOOL}},
     // BluePilot: the Companion page has been shown once at boot (openpilot/selfdrive/ui/bp/widgets/companion_intro.py)
     {"BPCompanionIntroShown", {PERSISTENT, BOOL, "0"}},
     // BluePilot: the F-150 Lightning DC charge screen (bluepilot/selfdrive/dc_charge): 0 off (default), 1 bus 0 only,

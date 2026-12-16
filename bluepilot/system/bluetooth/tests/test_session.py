@@ -266,6 +266,24 @@ class TestBluetoothSession(unittest.TestCase):
         with patch("bluepilot.system.bluetooth.pairing.parked", return_value=False), self.assertRaises(PermissionError):
           self.connection.command(self.request(sequence, 8, 0))
 
+  def test_only_a_paired_phone_gets_the_drives_comma_connect_page(self):
+    root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+    route = "0000002a--e1f5b2d4c3"
+    (root / f"{route}--0").mkdir()
+    values = {"DongleId": "0123456789abcdef", "PrimeType": 0}
+    with patch("bluepilot.backend.config.ROUTES_DIR", str(root)), patch.object(self.params, "get", side_effect=values.get):
+      self.connection.command(self.request(1, 4, 0))
+      sequence, overview = self.document(2, 9, 0)
+      self.assertNotIn("connect", overview)
+      credential = bond.Bond(uuid4(), self.secret)
+      self.connection._trusted = credential
+      with patch.object(bond, "phones", return_value=(credential,)):
+        sequence, overview = self.document(sequence, 9, 0)
+        self.assertEqual(overview["connect"], f"https://connect.comma.ai/0123456789abcdef/{route}")
+        values["PrimeType"] = -1
+        _, overview = self.document(sequence, 9, 0)
+        self.assertNotIn("connect", overview)
+
   def test_recording_priority_uses_the_parked_bonds_selected_drive(self):
     root = Path(self.enterContext(tempfile.TemporaryDirectory()))
     keep, other = "2026-12-01--12-00-00", "2026-12-01--13-00-00"
