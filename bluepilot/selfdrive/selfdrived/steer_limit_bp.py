@@ -15,8 +15,9 @@ IMU's yaw rate times speed).
     is no shortfall on the way into a curve.
   - The shortfall is in m/s^2, not a ratio: the car's drift off its path grows with it alone (1/2 * a * t^2), the
     same at 15 mph as at 70.
-  - At the limit and still making the turn, `at_limit` is set instead: selfdrived shows a quiet "Steering at Limit"
-    (events_bp.steerAtLimit), with no chime.
+  - At the limit and still making the turn, `at_limit` is set instead, and with Show Steering at Limit on
+    (BPShowSteerAtLimit, off by default) `note`: selfdrived shows a quiet "Steering at Limit" (events_bp.steerAtLimit),
+    with no chime. On some modules that is nearly every curve, so it is the driver's choice.
   - Once per curve: after it has fired, the alert comes back only once the request has dropped below selfdrived's
     `turning` threshold or the driver has taken over, so a module flickering between "close" and "reached" through one
     curve gives one alert.
@@ -33,9 +34,11 @@ this. A Ford whose module reports no limit status never sets the flag, so only o
 from collections import deque
 
 import openpilot.cereal.messaging as messaging
+from openpilot.common.params import Params
 from openpilot.common.realtime import DT_CTRL
 
 SERVICE = "controllerStateBP"
+NOTE_PARAM = "BPShowSteerAtLimit"
 
 TURNING = 1.0    # m/s^2: selfdrived's `turning` threshold, which also re-arms the alert
 SHORTFALL = 0.4  # m/s^2: the car turns at least this much less than asked
@@ -44,10 +47,11 @@ LAG = 0.3        # s: the car's response lag, over which the request is taken at
 
 HOLD_FRAMES = int(round(HOLD / DT_CTRL))
 LAG_FRAMES = int(round(LAG / DT_CTRL)) + 1
+NOTE_READ_FRAMES = int(round(1. / DT_CTRL))  # the note's setting, read once a second
 
 
 class SteerLimitBP:
-  def __init__(self, sm: messaging.SubMaster | None = None):
+  def __init__(self, sm: messaging.SubMaster | None = None, params: Params | None = None):
     # its own SubMaster, so selfdrived's own (and its communication checks) stay as upstream has them; conflated, so
     # each read takes the newest status
     self.sm = sm if sm is not None else messaging.SubMaster([SERVICE])
@@ -56,8 +60,16 @@ class SteerLimitBP:
     self._short_frames = 0
     self._armed = True
     self._firing = False
-    # after a call that returned False: the module is at its limit in this turn (selfdrived's quiet indicator)
+    # after a call that returned False: the module is at its limit in this turn
     self.at_limit = False
+    self._params = params if params is not None else Params()
+    self._note_on = False
+    self._note_read_in = 0  # frames until the setting is read again
+
+  @property
+  def note(self) -> bool:
+    """selfdrived's quiet "Steering at Limit": at the limit and still making the turn, with the setting on."""
+    return self.at_limit and self._note_on
 
   def _reset(self) -> None:
     self._requests.clear()
@@ -77,6 +89,10 @@ class SteerLimitBP:
     if frame != self._last_frame + 1:
       self._reset()
     self._last_frame = frame
+    if self._note_read_in <= 0:
+      self._note_read_in = NOTE_READ_FRAMES
+      self._note_on = self._params.get_bool(NOTE_PARAM)
+    self._note_read_in -= 1
 
     turning = abs(desired_lateral_accel) > TURNING
     if not turning:

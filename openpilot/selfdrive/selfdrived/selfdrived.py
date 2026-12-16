@@ -569,8 +569,8 @@ class SelfdriveD:
           self.sm.frame, desired_lateral_accel, clipped_speed,
           self.calibrated_pose.angular_velocity.yaw if self.calibrated_pose is not None else None):
         self.events.add(EventName.steerSaturated)
-      # and at its limit but still making the turn: a quiet note on screen, no chime
-      elif self.steer_limit_bp is not None and self.steer_limit_bp.at_limit:
+      # and at its limit but still making the turn: a quiet note on screen, no chime, with Show Steering at Limit on
+      elif self.steer_limit_bp is not None and self.steer_limit_bp.note:
         self.events_bp.add(EventNameBP.steerAtLimit)
       # End BluePilot
 

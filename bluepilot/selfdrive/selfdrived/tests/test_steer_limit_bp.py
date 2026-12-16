@@ -1,9 +1,11 @@
 import time
 
 import openpilot.cereal.messaging as messaging
+from openpilot.common.params import Params
 from openpilot.common.test import OpenpilotTestCase
 
-from bluepilot.selfdrive.selfdrived.steer_limit_bp import HOLD_FRAMES, LAG_FRAMES, SERVICE, SHORTFALL, SteerLimitBP
+from bluepilot.selfdrive.selfdrived.steer_limit_bp import (HOLD_FRAMES, LAG_FRAMES, NOTE_PARAM, NOTE_READ_FRAMES, SERVICE,
+                                                            SHORTFALL, SteerLimitBP)
 
 V = 20.  # m/s
 ASKED = 2.5  # m/s^2 of turn asked, to the left
@@ -53,6 +55,27 @@ class _Drive:
 
 
 class TestSteerLimitBP(OpenpilotTestCase):
+  def test_the_note_needs_its_setting(self):
+    """Show Steering at Limit (off by default) decides whether selfdrived shows the note; the limit is tracked either
+    way, and the alert doesn't depend on it."""
+    drive = _Drive(_helper(True)[0])
+    drive.run(100)
+    self.assertTrue(drive.helper.at_limit)
+    self.assertFalse(drive.helper.note)
+    Params().put_bool(NOTE_PARAM, True)
+    drive.run(NOTE_READ_FRAMES)  # read again within a second
+    self.assertTrue(drive.helper.note)
+    self.assertTrue(any(drive.short(HOLD_FRAMES + 5)), "the alert with the note on")
+    self.assertFalse(drive.helper.note, "never the note and the alert together")
+    Params().put_bool(NOTE_PARAM, False)
+    drive.run(NOTE_READ_FRAMES + 1)
+    self.assertTrue(drive.helper.at_limit)
+    self.assertFalse(drive.helper.note)
+
+  def test_the_alert_without_the_note(self):
+    drive = _Drive(_helper(True)[0])
+    self.assertTrue(any(drive.short(HOLD_FRAMES + 5)))
+
   def test_at_the_limit_and_holding_the_turn(self):
     """The Super Duty's case: the module reports its limit in the curve, the truck makes the turn. No alert, only the
     quiet indicator."""
