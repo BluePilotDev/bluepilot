@@ -3026,6 +3026,20 @@
           ]
         },
         {
+          "key": "BPTrailerLightSideView",
+          "widget": "toggle",
+          "needs_onroad_cycle": true,
+          "title": "[Vehicle] Trailer Side View on Turn Signal",
+          "description": "F-150 Lightning only. While you hold the turn signal in a forward gear, the truck shows its own Trailer Side View camera for that side, as it does with a trailer light plugged in. From the first signal until you stop, the truck acts as if a light is plugged in, so blind-spot monitoring stays on and the rear parking sensors pause. Applies the next time the truck starts.",
+          "visibility": [
+            {
+              "type": "capability",
+              "field": "platform",
+              "equals": "FORD_F_150_LIGHTNING_MK1"
+            }
+          ]
+        },
+        {
           "key": "vbatt_pause_charging",
           "widget": "option",
           "title": "[Vehicle] 12V Battery Limit",
