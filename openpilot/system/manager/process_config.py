@@ -237,6 +237,13 @@ if is_bluepilot():
                   remote_support.should_run),
   ]
 
+  # BluePilot: the F-150 Lightning DC charge screen: watches for a DC charge in Park, then reads the charge module over
+  # the OBD-II port while the device is offroad (bluepilot/selfdrive/dc_charge). Off by default
+  from openpilot.bluepilot.selfdrive.dc_charge import gate as dc_charge_gate
+  procs += [
+    RestartingPythonProcess(dc_charge_gate.PROCESS, "openpilot.bluepilot.selfdrive.dc_charge.dc_charged", dc_charge_gate.should_run),
+  ]
+
   # BluePilot: keep updated's manager entry and conditions while publishing BluePilot progress and history.
   from openpilot.bluepilot.system.updated import process as bp_updated
   procs = bp_updated.replace(procs)

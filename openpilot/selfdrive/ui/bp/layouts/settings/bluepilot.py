@@ -37,6 +37,7 @@ from openpilot.selfdrive.ui.bp.lib.model_path_color_bp import PARAM_KEY as MODEL
 from openpilot.selfdrive.ui.bp.widgets.model_path_color_dialog_bp import ModelPathColorDialogBP
 from openpilot.selfdrive.ui.bp.lib.blendful import blendful_running
 from openpilot.selfdrive.ui.bp.lib.vehicle_support import battery_supported, blinker_hold_supported, cluster_display_supported, power_flow_supported
+from openpilot.bluepilot.selfdrive.dc_charge.gate import dc_charge_supported
 from openpilot.selfdrive.ui.bp.onroad.augmented_road_view_bp import GaugeStyle
 from openpilot.selfdrive.ui.bp.onroad.rendered_world import DRIVING_SCENE_RENDERED, DRIVING_SCENES_DRAWN, migrate_scenic_scene
 from openpilot.bluepilot.system.car_gps_bp import car_gps_supported
@@ -117,6 +118,7 @@ class BluePilotLayout(Widget):
       ("BPLaneChangeOnTap", self._lane_change_on_tap),
       ("FordPrefSteerAngleCurvature", self._steer_angle_curvature),
       ("BPCarGps", self._car_gps),
+      ("BPDcChargeScreen", self._dc_charge_screen),
       ("BPDisableLaneLineStatusColor", self._disable_lane_line_status_color),
       ("BPHideCameraView", self._hide_camera_view),
       ("BPParkSensors", self._park_sensors),
@@ -226,6 +228,18 @@ class BluePilotLayout(Widget):
       callback=lambda state: self._toggle_callback(state, "BPCarGps"),
       icon=bp_list_icon("gps"),
       enabled=lambda: car_gps_supported(ui_state.CP),
+    )
+
+    # F-150 Lightning DC charge screen (bluepilot/selfdrive/dc_charge)
+    self._dc_charge_screen = toggle_item(
+      lambda: tr("DC Charge Screen"),
+      self._vehicle_note("dc_charge", lambda: tr("While the truck DC fast-charges in Park, show the charge power, SOC, charge-port pin " +
+                                                  "temperatures and what limits the power. BluePilot goes offroad for the charge and " +
+                                                  "reads the truck's charge module through the OBD-II port. F-150 Lightning only.")),
+      initial_state=self._safe_get_bool(self._params, "BPDcChargeScreen"),
+      callback=lambda state: self._toggle_callback(state, "BPDcChargeScreen"),
+      icon=bp_list_icon("ev_battery"),
+      enabled=lambda: "dc_charge" not in self._unsupported,
     )
 
     # Lane line status color toggle (issue #109: option to keep lane lines grey instead of green when engaged)
@@ -982,9 +996,10 @@ class BluePilotLayout(Widget):
 
     lateral_section = [lateral_header] + lateral_items + [angle_header] + angle_items + [curv_header] + curv_items
 
-    vehicle_section = _section(tr("Vehicle"), tr("Pinion yaw sensor, car GPS, 12V battery"), sp_icons + "icon_vehicle.png", [
+    vehicle_section = _section(tr("Vehicle"), tr("Pinion yaw sensor, car GPS, DC charge screen, 12V battery"), sp_icons + "icon_vehicle.png", [
       self._steer_angle_curvature,
       self._car_gps,
+      self._dc_charge_screen,
       self._vbatt_pause_charging,
       self._fw_report_btn,
     ])
@@ -1191,7 +1206,8 @@ class BluePilotLayout(Widget):
     self._unsupported = {kind for kind, supported in (("battery", battery_supported(ui_state.CP)),
                                                       ("power_flow", power_flow_supported(ui_state.CP)),
                                                       ("cluster", cluster_display_supported(ui_state.CP)),
-                                                      ("blinker_hold", blinker_hold_supported(ui_state.CP))) if not supported}
+                                                      ("blinker_hold", blinker_hold_supported(ui_state.CP)),
+                                                      ("dc_charge", dc_charge_supported(ui_state.CP))) if not supported}
 
     # Refresh toggles from params to mirror external changes (use fresh for params we just wrote)
     for key, item in self._refresh_toggles:

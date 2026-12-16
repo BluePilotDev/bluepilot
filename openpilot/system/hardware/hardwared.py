@@ -33,6 +33,10 @@ from openpilot.common.version import terms_version, training_version, get_build_
 # BluePilot: JetLink's host powers off with the comma, and its offroad alert
 from openpilot.bluepilot.system.hardware.jetlink_shutdown import JetlinkShutdown
 # End BluePilot
+# BluePilot: a DC charge session holds the device offroad (bluepilot/selfdrive/dc_charge)
+from openpilot.common.bluepilot import is_bluepilot
+from openpilot.bluepilot.selfdrive.dc_charge import gate as dc_charge_gate
+# End BluePilot
 
 ThermalStatus = log.DeviceState.ThermalStatus
 NetworkType = log.DeviceState.NetworkType
@@ -380,6 +384,12 @@ def hardware_thread(end_event, hw_queue) -> None:
     # BluePilot: no drive starts while a power-off waits for JetLink's host to go down
     startup_conditions["not_powering_off"] = not jetlink_shutdown.waiting
     jetlink_shutdown.update_alert(set_offroad_alert_if_changed)
+    # End BluePilot
+
+    # BluePilot: offroad while a DC charge session reads the charge module over the OBD-II port; the session renews its
+    # deadline at every poll, so the device goes onroad again when it ends or its process dies
+    if is_bluepilot():
+      onroad_conditions["not_dc_charge_session"] = not dc_charge_gate.session_active(params)
     # End BluePilot
 
     # user-forced status

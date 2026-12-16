@@ -806,7 +806,53 @@ struct CustomReserved16 @0xfc6241ed8877b611 {
 struct CustomReserved17 @0xa30662f84033036c {
 }
 
-struct CustomReserved18 @0xc86a3d38d13eb3ef {
+# BluePilot: a DC fast-charge session on an F-150 Lightning, for the charge screen (claims the CustomReserved18 slot).
+# bluepilot/selfdrive/dc_charge/dc_charged.py sends it once a second while a session runs, with the values of its last
+# poll of the charge module over the OBD-II port. NaN: not read (yet). Temperatures C, power kW, energy kWh.
+struct DcChargeBP @0xc86a3d38d13eb3ef {
+  active @0 :Bool;                 # a session runs: the device is offroad and polls the charge module
+  elapsedS @1 :Float32;            # s since the session started
+  pollAgeS @2 :Float32;            # s since the last poll
+  dcStatus @3 :Text;               # the charge module's DC status (OBDb names: CHARGING, WAIT, ...)
+  powerKw @4 :Float32;             # into the pack
+  socDisplayed @5 :Float32;        # %
+  energyKwh @6 :Float32;           # left in the pack
+  packVoltage @7 :Float32;
+  packCurrent @8 :Float32;         # A, negative while charging
+  currentRequested @9 :Float32;    # A the truck asks the station for
+  truckMaxCurrent @10 :Float32;    # A
+  powerLimitKw @11 :Float32;       # what the pack takes now
+  stationMaxCurrent @12 :Float32;  # A
+  stationMaxVoltage @13 :Float32;  # V
+  chargerOutputPercent @14 :Float32;   # the truck's charger output, reduced below 100 for temperature
+  pinTemp1 @15 :Float32;           # DC coupler (charge port pin) temperatures
+  pinTemp3 @16 :Float32;
+  packTempMin @17 :Float32;
+  packTempAvg @18 :Float32;
+  packTempMax @19 :Float32;
+  coolantInletTemp @20 :Float32;
+  heaterKw @21 :Float32;           # coolant heater
+  powerKwMax @22 :Float32;         # this session
+  powerKwAvg @23 :Float32;         # this session, time-weighted from the first point above 5 kW
+  socStart @24 :Float32;
+  packTempMaxSession @25 :Float32;
+  energyAddedKwh @26 :Float32;
+  etaTargetPercent @27 :Float32;   # the time-to estimate: to this displayed SOC
+  etaMinutes @28 :Float32;         # NaN: no estimate
+  limit @29 :Limit;                # what limits the power now
+  historyS @30 :List(Float32);     # the power since plug-in: s since the start
+  historyKw @31 :List(Float32);
+  historyLimit @32 :List(Limit);
+
+  enum Limit {
+    unknown @0;    # no current yet, or no request read
+    full @1;       # the truck asks for its full current
+    station @2;    # the station gives less than the truck asks
+    pins @3;       # charge port pins at their limit
+    packHot @4;
+    packCold @5;
+    socCurve @6;   # the truck's request falls with the SOC
+  }
 }
 
 # BluePilot: the roads that leave yours ahead, from mapd's downloaded map tiles, for the comma 3X scenic road

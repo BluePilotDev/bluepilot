@@ -1,0 +1,240 @@
+import math
+import time
+import unittest
+from types import SimpleNamespace
+from unittest import mock
+
+from openpilot.bluepilot.selfdrive.dc_charge import dc_charged, dids, gate, session
+from openpilot.bluepilot.selfdrive.dc_charge.session import ChargeState, EndRules, Trigger, decode_watch_frame, limit_of
+
+
+def charging_row(**kw) -> dict:
+  row = {"dcStatus": "CHARGING", "evseType": "HIGH_LEVEL_DC", "gear": "PARK", "packVoltage": 400.0, "packCurrent": -400.0,
+         "socDisplayed": 40.0, "energyKwh": 52.0, "currentRequested": 500.0, "stationMaxCurrent": 500.0, "pinTemp1": 45.0,
+         "pinTemp3": 44.0, "packTempMin": 26.0, "packTempMax": 30.0}
+  row.update(kw)
+  return row
+
+
+class TestDids(unittest.TestCase):
+  def sig(self, name: str) -> dids.Signal:
+    return next(s for d in dids.POLL for s in d.signals if s.name == name)
+
+  def test_offset_and_scale(self):
+    self.assertEqual(dids.decode(self.sig("pinTemp1"), bytes([0x36])), 14)          # 54 - 40
+    self.assertEqual(dids.decode(self.sig("socDisplayed"), bytes([0x51])), 40.5)
+    self.assertEqual(dids.decode(self.sig("packVoltage"), (40123).to_bytes(2, "big")), 401.23)
+
+  def test_signed_current(self):
+    self.assertEqual(dids.decode(self.sig("packCurrent"), (65536 - 4000).to_bytes(2, "big")), -400.0)
+
+  def test_not_available_and_short(self):
+    self.assertIsNone(dids.decode(self.sig("stationMaxCurrent"), b"\xff\xff"))
+    self.assertIsNone(dids.decode(self.sig("packVoltage"), b"\x01"))
+
+  def test_enum_names(self):
+    self.assertEqual(dids.decode(self.sig("dcStatus"), bytes([5])), "CHARGING")
+    self.assertEqual(dids.decode(self.sig("gear"), bytes([70])), "PARK")
+    self.assertEqual(dids.decode(self.sig("evseType"), bytes([99])), "UNKNOWN_99")
+
+  def test_pack_temps_from_one_did(self):
+    d = next(d for d in dids.POLL if d.did == 0x4808)
+    values = {s.name: dids.decode(s, bytes([80, 74, 6, 77])) for s in d.signals}
+    self.assertEqual(values, {"packTempMax": 30, "packTempMin": 24, "packTempAvg": 27})
+
+  def test_every_module_has_a_response_address(self):
+    self.assertTrue(all(d.tx in dids.MODULES for d in dids.POLL))
+
+
+class TestWatch(unittest.TestCase):
+  def test_decode_watch_frames(self):
+    self.assertEqual(decode_watch_frame(0x440, bytes([0x80])), ("disp", 8))
+    self.assertEqual(decode_watch_frame(0x368, bytes([0, 0, 0, 0, 0, 0, 0x08])), ("plug", 1))
+    self.assertEqual(decode_watch_frame(0x449, bytes([0, 0, 0xFF, 0xFC])), ("dc_asked", False))
+    self.assertEqual(decode_watch_frame(0x449, bytes([0, 0, 0x4E, 0x20])), ("dc_asked", True))
+    self.assertIsNone(decode_watch_frame(0x123, bytes(8)))
+
+  def test_plug_and_dc_request_start(self):
+    t = Trigger()
+    self.assertIsNone(t.step(0, True, 0, 1, True))
+    self.assertEqual(t.step(3, True, 0, 1, True), "plug")
+
+  def test_ac_charger_does_not_start(self):
+    t = Trigger()
+    for i in range(10):
+      self.assertIsNone(t.step(i * 3, True, session.AC_DISP, 1, False))
+
+  def test_dc_status_fallback_after_arm_time(self):
+    t = Trigger()
+    self.assertIsNone(t.step(0, True, 8, None, None))
+    self.assertEqual(t.step(session.ARM_S, True, 8, None, None), "dc")
+
+  def test_not_parked_never_starts(self):
+    t = Trigger()
+    for i in range(5):
+      self.assertIsNone(t.step(i * 10, False, 8, 1, True))
+
+  def test_one_charge_one_session(self):
+    t = Trigger()
+    t.session_done()
+    for i in range(5):
+      self.assertIsNone(t.step(i * 10, True, 8, 1, True))
+    t.step(60, True, 0, 0, False)             # plug out: re-armed
+    self.assertIsNone(t.step(63, True, 0, 1, True))
+    self.assertEqual(t.step(66, True, 0, 1, True), "plug")
+
+
+class TestEndRules(unittest.TestCase):
+  def test_gear_out_of_park_ends_at_once(self):
+    self.assertEqual(EndRules(2, "plug").step(charging_row(gear="DRIVE"), set(), 10), "gear DRIVE")
+
+  def test_plug_out(self):
+    r = EndRules(2, "plug")
+    r.step(charging_row(), set(), 0)
+    self.assertIsNone(r.step(charging_row(evseType="NONE"), set(), 2))
+    self.assertIsNone(r.step(charging_row(evseType="NONE"), set(), 4))
+    self.assertEqual(r.step(charging_row(evseType="NONE"), set(), 6), "plug out")
+
+  def test_ac_charger(self):
+    r = EndRules(2, "plug")
+    reasons = [r.step(charging_row(evseType="LEVEL_2"), set(), i) for i in range(3)]
+    self.assertEqual(reasons[-1], "AC charger (LEVEL_2)")
+
+  def test_failed_status_read_is_not_idle(self):
+    r = EndRules(2, "dc")
+    for i in range(100):
+      self.assertIsNone(r.step(charging_row(dcStatus=None), {"dcStatus"}, i * 2))
+
+  def test_idle_60_s(self):
+    r = EndRules(2, "dc")
+    reasons = [r.step(charging_row(dcStatus="DONE"), set(), i * 2) for i in range(30)]
+    self.assertIsNone(reasons[-2])
+    self.assertEqual(reasons[-1], "DC status DONE for 60 s")
+
+  def test_silent_module(self):
+    r = EndRules(2, "dc")
+    reasons = [r.step({}, {"evseType", "dcStatus"}, i * 2) for i in range(8)]
+    self.assertEqual(reasons[-1], "charge module silent")
+
+
+class TestLimit(unittest.TestCase):
+  def test_limits(self):
+    self.assertEqual(limit_of(charging_row()), "full")
+    self.assertEqual(limit_of(charging_row(currentRequested=350.0, stationMaxCurrent=350.0)), "station")
+    self.assertEqual(limit_of(charging_row(currentRequested=400.0, packCurrent=-200.0)), "station")
+    self.assertEqual(limit_of(charging_row(currentRequested=300.0, packCurrent=-300.0, pinTemp1=80.0)), "pins")
+    self.assertEqual(limit_of(charging_row(currentRequested=300.0, packCurrent=-300.0, packTempMax=45.0)), "packHot")
+    self.assertEqual(limit_of(charging_row(currentRequested=200.0, packCurrent=-200.0, packTempMin=10.0)), "packCold")
+    self.assertEqual(limit_of(charging_row(currentRequested=290.0, packCurrent=-290.0, socDisplayed=70.0)), "socCurve")
+    self.assertEqual(limit_of(charging_row(packCurrent=-5.0)), "unknown")
+
+  def test_every_limit_is_a_message_value(self):
+    self.assertEqual(session.LIMITS, ("unknown", "full", "station", "pins", "packHot", "packCold", "socCurve"))
+
+
+class TestChargeState(unittest.TestCase):
+  def run_session(self, n: int = 120) -> ChargeState:
+    st = ChargeState(0.0)
+    for i in range(n):
+      st.update(charging_row(packCurrent=-min(500.0, 20 + i * 10), socDisplayed=20 + i * 0.25, energyKwh=26 + i * 0.33), i * 2.0)
+    return st
+
+  def test_energy_and_power(self):
+    st = self.run_session()
+    self.assertAlmostEqual(st.row["powerKw"], 200.0)
+    energy, avg = st.energy_added(), st.avg_kw()
+    assert energy is not None and avg is not None
+    self.assertGreater(energy, 5)
+    self.assertLess(avg, st.mm["powerKw"][1])
+    self.assertEqual(st.mm["socDisplayed"][0], 20.0)
+
+  def test_eta_to_80(self):
+    eta = self.run_session().eta_min()
+    assert eta is not None
+    self.assertTrue(0 < eta < 240)
+
+  def test_no_eta_above_target_or_without_power(self):
+    st = ChargeState(0.0)
+    st.update(charging_row(socDisplayed=85.0), 0.0)
+    self.assertIsNone(st.eta_min())
+    st.update(charging_row(packCurrent=0.0), 2.0)
+    self.assertIsNone(st.eta_min())
+
+  def test_new_limit_needs_two_polls(self):
+    st = ChargeState(0.0)
+    st.update(charging_row(), 0.0)
+    self.assertEqual(st.limit, "full")
+    st.update(charging_row(currentRequested=300.0, packCurrent=-300.0, pinTemp1=80.0), 2.0)
+    self.assertEqual(st.limit, "full")
+    st.update(charging_row(currentRequested=300.0, packCurrent=-300.0, pinTemp1=80.0), 4.0)
+    self.assertEqual(st.limit, "pins")
+
+  def test_history_is_bounded(self):
+    st = self.run_session(1500)
+    self.assertLessEqual(len(st.hist), session.HIST_MAX)
+
+  def test_message(self):
+    msg = dc_charged.to_message(self.run_session(), 241.0).dcChargeBP
+    self.assertTrue(msg.active)
+    self.assertEqual(str(msg.limit), "full")
+    self.assertEqual(len(msg.historyKw), len(msg.historyS))
+    self.assertTrue(math.isnan(msg.heaterKw))
+    self.assertFalse(dc_charged.to_message(None, 0.0).dcChargeBP.active)
+
+
+class FakeIsoTp:
+  def __init__(self, replies):
+    self.replies, self.sent = list(replies), []
+
+  def send(self, dat):
+    self.sent.append(dat)
+
+  def recv(self, timeout):
+    return (self.replies.pop(0) if self.replies else None), False
+
+
+class TestReadDid(unittest.TestCase):
+  def test_skips_a_reply_for_another_tester(self):
+    iso = FakeIsoTp([bytes([0x62, 0x48, 0x51, 0x03]), bytes([0x62, 0x48, 0x97, 0x36])])
+    self.assertEqual(dc_charged.read_did(iso, 0x4897), bytes([0x36]))
+    self.assertEqual(iso.sent, [bytes([0x22, 0x48, 0x97])])
+
+  def test_response_pending_then_answer(self):
+    iso = FakeIsoTp([bytes([0x7F, 0x22, 0x78]), bytes([0x62, 0x48, 0x97, 0x36])])
+    self.assertEqual(dc_charged.read_did(iso, 0x4897), bytes([0x36]))
+
+  def test_negative_response(self):
+    from opendbc.car.uds import NegativeResponseError
+    with self.assertRaises(NegativeResponseError):
+      dc_charged.read_did(FakeIsoTp([bytes([0x7F, 0x22, 0x31])]), 0x4897)
+
+
+class TestGate(unittest.TestCase):
+  def test_supported_cars(self):
+    self.assertTrue(gate.dc_charge_supported(None))
+    self.assertTrue(gate.dc_charge_supported(SimpleNamespace(carFingerprint="")))
+    self.assertTrue(gate.dc_charge_supported(SimpleNamespace(carFingerprint="FORD_F_150_LIGHTNING_MK1")))
+    self.assertFalse(gate.dc_charge_supported(SimpleNamespace(carFingerprint="FORD_MUSTANG_MACH_E_MK1")))
+
+  def test_session_deadline(self):
+    params = mock.Mock()
+    params.get.return_value = gate.boot_time() + 10
+    self.assertTrue(gate.session_active(params))
+    params.get.return_value = gate.boot_time() - 1
+    self.assertFalse(gate.session_active(params))
+    params.get.return_value = None
+    self.assertFalse(gate.session_active(params))
+
+  def test_should_run_follows_the_setting(self):
+    params = mock.Mock()
+    params.get_bool.return_value = False
+    self.assertFalse(gate.should_run(True, params, None))
+    params.get_bool.return_value = True
+    self.assertTrue(gate.should_run(False, params, None))
+
+  def test_boot_clock(self):
+    self.assertAlmostEqual(gate.boot_time(), time.clock_gettime(getattr(time, "CLOCK_BOOTTIME", time.CLOCK_MONOTONIC)), delta=1.0)
+
+
+if __name__ == "__main__":
+  unittest.main()
