@@ -148,6 +148,15 @@ class CollapsibleSectionHeader(Widget):
     return sum(item.item_count() if isinstance(item, CollapsibleSectionHeader) else 1
                for item in self._managed_items if self._item_visible.get(id(item), True))
 
+  def set_subtitle(self, subtitle: str) -> None:
+    """The one-line summary under the title, for a section that reports live state."""
+    self._subtitle = subtitle
+
+  def expand(self) -> None:
+    self._expanded = True
+    self._chevron_angle = 90.0
+    self._apply_visibility()
+
   def collapse(self) -> None:
     self._expanded = False
     for header in self._nested_headers:

@@ -133,6 +133,8 @@ class TestUiFrames(unittest.TestCase):
     # that moved there from the Vehicle page
     # the Companion entry adds 7 (its press, the page and presses on its five rows) and replaces the BP Portal's 3 (the
     # web routes server toggle, the QR code button and its dialog): 4 more
+    # the Companion page's connection and remote access rows add 5: presses on Connected now, Remote access, Sign in
+    # (hidden until there is a link), Settings from afar and Sign out (nothing to sign out of: no confirmation)
     # the Software panel adds its utilities page in each key state and install now's key backup before AGNOS, and its
     # repairs, reset page and submodules page in each state
     # the Remote Support entry adds 7 (its press, the page, presses on its four buttons and the start slider), and its
@@ -140,7 +142,7 @@ class TestUiFrames(unittest.TestCase):
     # the DC Charge Screen toggle and Match Dash Brightness on the Vehicle page add their presses: 2
     self._check("mici", "settings/", 102 + 3 + 4 + JETSON_STATS_STATES + 1 + 7 + 2 + 4 + 4 + UPDATER_STATES +
                 COMMA_UTILITY_STATES + UTILITIES_KEY_STATES + 1 + MICI_REPAIR_STATES + MICI_RESET_PHASES +
-                MICI_SUBMODULE_STATES + 7 + MICI_REMOTE_SUPPORT_STATES + 2)
+                MICI_SUBMODULE_STATES + 7 + MICI_REMOTE_SUPPORT_STATES + 2 + 5)
 
   def test_dc_charge_screen_drawn_in_each_state(self):
     for family in ("tici", "mici"):
