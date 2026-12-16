@@ -164,8 +164,21 @@ def hw_state_thread(end_event, hw_queue):
   count = 0
   prev_hw_state = None
   prev_usb_topology = set()
+  # BluePilot: keep Wi-Fi awake onroad with a Companion phone paired, and for parked camera grants, outside the thermal
+  # control loop
+  from openpilot.common.bluepilot import is_bluepilot
+  if COMMA_HARDWARE and is_bluepilot():
+    from openpilot.bluepilot.system.bluetooth.wifi_awake import WifiPower, poll_wifi_power
+    wifi_power = WifiPower(note=cloudlog.info)
+  else:
+    wifi_power = None
+  # End BluePilot
 
   while not end_event.is_set():
+    # BluePilot: the network may change between the more expensive modem polls
+    if wifi_power is not None:
+      poll_wifi_power(wifi_power)
+    # End BluePilot
     usb_topology = get_usb_topology()
     usb_changed = usb_topology != prev_usb_topology
 

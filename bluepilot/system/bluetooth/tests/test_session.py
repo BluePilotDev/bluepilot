@@ -74,7 +74,7 @@ class TestBluetoothSession(unittest.TestCase):
     original = self.connection.reply(self.connection.settings())
     self.assertEqual(self.decode(0, original), bytes([5]))
     self.assertEqual(original.hex(), "df28a1093d030d057dfe97831c57e3ac88")
-    self.assertEqual(self.decode(0, self.connection.hello()), bytes([5, session.PARKED_CAPABILITIES, session.EXTENDED_CAPABILITIES]))
+    self.assertEqual(self.decode(0, self.connection.hello()), bytes([5, session.PARKED_CAPABILITIES, session.EXTENDED_CAPABILITIES, session.MORE_CAPABILITIES]))
     command = self.request(1, 1, 0)
     self.connection.command(command)
     self.params.put_bool.assert_called_once_with("BPHideOnroadBorder", True, block=True)
@@ -196,6 +196,55 @@ class TestBluetoothSession(unittest.TestCase):
       with self.assertRaisesRegex(ValueError, "Unexpected"):
         self.connection.command(self.request(3, 4, 0, b"extra"))
 
+  def test_phone_hotspot_save_is_sealed_and_reads_back_without_the_password(self):
+    with self.assertRaises(PermissionError):
+      self.connection.command(self.request(1, session.PHONE_HOTSPOT, 0))
+    trusted = bond.Bond(uuid4(), self.secret)
+    self.connection = session.Session(self.secret, self.nonce, self.params, trusted=trusted)
+    cipher = AESGCM(hmac.digest(self.secret, session.PHONE_HOTSPOT_KEY + self.nonce, "sha256"))
+    sequence = 0
+
+    def command(operation, argument, fragment=b""):
+      nonlocal sequence
+      sequence += 1
+      return self.decode(sequence, self.connection.command(self.request(sequence, operation, argument, fragment)))
+
+    def save(value, chunk_size):
+      plain = json.dumps(value).encode()
+      sealed = cipher.encrypt((sequence + 1).to_bytes(12, "big"), plain, session.PHONE_HOTSPOT_AAD)
+      self.assertNotIn(b"correct horse", sealed)
+      reply = command(session.PHONE_HOTSPOT_SAVE, len(sealed), sealed[:chunk_size])
+      for offset in range(chunk_size, len(sealed), chunk_size or 3):
+        self.assertEqual(reply, b"")
+        chunk = sealed[offset:offset + (chunk_size or 3)]
+        reply = (command(session.PHONE_HOTSPOT_MORE, 0, chunk) if chunk_size else
+                 command(session.PHONE_HOTSPOT_MORE, int.from_bytes(chunk.ljust(3, b"\0"), "big")))
+      return json.loads(reply[2:])
+
+    status = {"configured": True, "ssid": "Truck phone", "connected": False}
+    with (patch.object(bond, "phones", return_value=(trusted,)),
+          patch("bluepilot.system.bluetooth.phone_hotspot.save", return_value=status) as saved,
+          patch("bluepilot.system.bluetooth.phone_hotspot.status", return_value=status),
+          patch("bluepilot.system.bluetooth.phone_hotspot.forget", return_value={"configured": False}) as forgot):
+      for chunk_size in (40, 0):
+        self.assertEqual(save({"ssid": "Truck phone", "password": "correct horse"}, chunk_size), status)
+        saved.assert_called_with("Truck phone", "correct horse")
+      saved.side_effect = ValueError("The hotspot password must be 8 to 63 characters")
+      self.assertEqual(save({"ssid": "Truck phone", "password": "short"}, 40), {"error": str(saved.side_effect)})
+      with self.assertRaisesRegex(ValueError, "Invalid hotspot"):
+        save({"ssid": "Truck phone"}, 40)
+      sequence += 1
+      _, value = self.document(sequence, session.PHONE_HOTSPOT, 0)
+      self.assertEqual(value, status)
+      _, value = self.document(sequence + 1, session.PHONE_HOTSPOT, 1)
+      self.assertEqual(value, {"configured": False})
+      forgot.assert_called_once()
+      with self.assertRaisesRegex(ValueError, "authentication"):
+        self.connection.command(self.request(sequence + 2, session.PHONE_HOTSPOT_SAVE, 17, bytes(17)))
+      with self.assertRaisesRegex(ValueError, "Invalid hotspot size"):
+        self.connection.command(self.request(sequence + 3, session.PHONE_HOTSPOT_SAVE, session.MAX_PHONE_HOTSPOT + 1))
+    self.assertTrue(session.EXTENDED_CAPABILITIES & session.PHONE_HOTSPOT_CAPABILITY)
+
   def test_saved_pairing_survives_and_rejects_a_replayed_challenge(self):
     with tempfile.TemporaryDirectory() as directory:
       root = Path(directory)
@@ -213,7 +262,7 @@ class TestBluetoothSession(unittest.TestCase):
         connection, reply = session.reconnect(saved, challenge, self.nonce + tag)
         key = hmac.digest(saved.secret, session.RESPONSE_KEY + challenge + self.nonce, "sha256")
         self.assertEqual(AESGCM(key).decrypt(bytes(12), reply, session.RESPONSE_AAD),
-                         bytes([5, session.PARKED_CAPABILITIES, session.EXTENDED_CAPABILITIES]))
+                         bytes([5, session.PARKED_CAPABILITIES, session.EXTENDED_CAPABILITIES, session.MORE_CAPABILITIES]))
         with self.assertRaises(PermissionError):
           session.reconnect(saved, bytes(16), self.nonce + tag)
         with patch.object(session.pairing, "parked", return_value=False):

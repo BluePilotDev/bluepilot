@@ -47,7 +47,6 @@ SHORT_STATUS = {
   "Bluetooth radio did not come up": "Radio not starting",
   "Could not start Companion Bluetooth pairing": "Companion failed",
   "Off while the car is on. Pair a phone with the car off.": "Off while car is on",
-  "Off while the car is on. Turn on Live View to keep it on.": "Off while car is on",
 }
 
 
@@ -175,7 +174,7 @@ class CompanionSetup(NavScroller):
     self._bluetooth.set_enabled(can_toggle_bluetooth())
     parked = ui_state.is_offroad()
     self._live.set_checked(setup.live_preview_enabled())
-    self._live.set_value(tr("Read-only, change with car off"))
+    self._live.set_value(tr("Live data and driving settings"))
     self._live.set_enabled(parked and setup.enabled())
     self._camera.set_checked(setup.camera_preview_enabled())
     self._camera.set_value(tr("Needs live view") if not setup.live_preview_enabled() else tr("Over Wi-Fi"))

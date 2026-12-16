@@ -38,12 +38,18 @@ class Grant:
     return f"bluepilot-companion:v1:{self.service}:{key}"
 
 
+def drive_phase() -> bool | None:
+  """Read IsOffroad once. Neither profile is available when manager has no valid phase."""
+  phase = setup.read(PARAMS / "IsOffroad") if setup.enabled() else ""
+  return phase == "0" if phase in ("0", "1") else None
+
+
 def parked() -> bool:
-  return setup.enabled() and setup.read(PARAMS / "IsOffroad") == "1"
+  return drive_phase() is False
 
 
 def onroad() -> bool:
-  return setup.enabled() and setup.read(PARAMS / "IsOffroad") == "0" and setup.live_preview_enabled()
+  return drive_phase() is True
 
 
 @contextmanager
