@@ -738,7 +738,8 @@ struct CarStateBP @0xb057204d7deadf3f {
   brakeLightStatus @2 :BrakeLightStatus;
   gps @3 :Gps;
   parkAid @4 :ParkAid;
-  illumination @5 :Illumination;
+  longitudinal @5 :Longitudinal;
+  illumination @6 :Illumination;
 
   # Ford APIM GPS; ubloxd's fallback when the u-blox has no fix
   struct Gps {
@@ -806,6 +807,12 @@ struct CarStateBP @0xb057204d7deadf3f {
     dimmingLevel @1 :UInt8;     # Dimming_Lvl: 1-12 Night_1..12 (the dimmer setting), 13-18 Day_1..6, 0 off, 254/255 unknown
     dayNight @2 :UInt8;         # Day_Night_Status: 1 day, 2 night, 0 null
     ambientLight @3 :UInt8;     # Litval: 0 night, 1-4 twilight, 5 day
+  }
+
+  # BluePilot: for the onroad braking indicator
+  struct Longitudinal {
+    frictionBrake @0 :Bool;
+    regenDecel @1 :Float32;  # m/s^2, 0 when not regen braking
   }
 }
 

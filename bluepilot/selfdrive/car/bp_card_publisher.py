@@ -183,6 +183,18 @@ def publish_controller_state_bp(CI, pm):
   pm.send('controllerStateBP', cs_bp_send)
 
 
+_PROPULSION_INACTIVE_GAS = -4.9  # at or below: propulsion off, not regen
+
+
+def longitudinal_indicator(brake_actuate: bool, gas: float) -> tuple[bool, float]:
+  """(friction requested, regen decel in m/s^2) from what the controller sent."""
+  if brake_actuate:
+    return True, 0.0
+  if _PROPULSION_INACTIVE_GAS < gas < 0.0:
+    return False, -gas
+  return False, 0.0
+
+
 def publish_car_state_bp(CI, pm, can_valid):
   """Publish carStateBP (hybrid gauges, brake lights) from the BluePilot car state; nothing before its first update."""
   bp = getattr(CI.CS, "bp", None)
@@ -196,4 +208,8 @@ def publish_car_state_bp(CI, pm, can_valid):
   cs_bp_send = messaging.new_message('carStateBP')
   cs_bp_send.valid = can_valid
   cs_bp_send.carStateBP = car_state_bp
+  cc = getattr(CI, 'CC', None)
+  friction, regen = longitudinal_indicator(bool(getattr(cc, 'bp_brake_actuate', False)), float(getattr(cc, 'gas', 0.0)))
+  cs_bp_send.carStateBP.longitudinal.frictionBrake = friction
+  cs_bp_send.carStateBP.longitudinal.regenDecel = regen
   pm.send('carStateBP', cs_bp_send)
