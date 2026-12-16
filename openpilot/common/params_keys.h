@@ -342,6 +342,12 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
 
     // BluePilot: a manager process the paired Companion asked to restart while offroad (bluepilot/system/manager/companion_restart.py)
     {"BPCompanionRestartProcess", {CLEAR_ON_MANAGER_START, STRING}},
+    // BluePilot: manager processes the paired Companion stopped while offroad, comma-separated, until the next drive
+    // (bluepilot/system/manager/companion_restart.py)
+    {"BPCompanionStoppedProcesses", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, STRING}},
+    // BluePilot: the paired Companion holds the parked comma out of power save until the next drive
+    // (bluepilot/system/hardware/companion_power.py)
+    {"BPCompanionFullPower", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, BOOL}},
     // BluePilot: the Companion page has been shown once at boot (openpilot/selfdrive/ui/bp/widgets/companion_intro.py)
     {"BPCompanionIntroShown", {PERSISTENT, BOOL, "0"}},
     // BluePilot: the F-150 Lightning DC charge screen (bluepilot/selfdrive/dc_charge): 0 off (default), 1 bus 0 only,
@@ -429,6 +435,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"BPDongleIdKonik", {PERSISTENT, STRING}},
     {"BPLastSeenVersion", {PERSISTENT, STRING}},
     {"BPCarGps", {PERSISTENT | BACKUP, BOOL, "1"}},  // BluePilot: car GPS fallback
+    {"BPCabinBrightness", {PERSISTENT | BACKUP, BOOL, "1"}},  // BluePilot: at night a Ford's screen follows the dash dimmer
     {"WifiFavoriteSSID", {PERSISTENT | BACKUP, STRING}},
     {"BPUpdaterStatus", {PERSISTENT, JSON}},  // BluePilot's updater wrapper: phase, progress, last check (bluepilot/system/updated)
     {"BPUpdaterHistory", {PERSISTENT, JSON}},  // and what it did: found, downloaded, installed, failed, kept local
@@ -448,5 +455,13 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     // A reboot or a drive clears the request, which ends the session.
     {"BPRemoteSupport", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, BOOL}},
     {"Offroad_BPRemoteSupport", {CLEAR_ON_MANAGER_START, JSON}},
+    // End BluePilot
+
+    // BluePilot: Companion remote access, the comma's own node on the owner's tailnet while parked
+    // (bluepilot/system/companion_tailnet). SignOut asks it to log out and forget its state at the next park.
+    {"BPCompanionTailnet", {PERSISTENT, BOOL, "0"}},
+    {"BPCompanionTailnetSignOut", {PERSISTENT, BOOL, "0"}},
+    // BluePilot: a phone on the tailnet may change settings, not only read them. Set on the comma's Companion page only.
+    {"BPCompanionRemoteSettings", {PERSISTENT, BOOL, "0"}},
     // End BluePilot
 };

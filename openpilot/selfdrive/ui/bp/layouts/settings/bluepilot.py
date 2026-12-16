@@ -36,8 +36,9 @@ from openpilot.bluepilot.selfdrive.car.ford_lateral_support import OFFROAD_ONLY_
 from openpilot.selfdrive.ui.bp.lib.model_path_color_bp import PARAM_KEY as MODEL_PATH_COLOR_PARAM, model_path_color_label
 from openpilot.selfdrive.ui.bp.widgets.model_path_color_dialog_bp import ModelPathColorDialogBP
 from openpilot.selfdrive.ui.bp.lib.blendful import blendful_running
-from openpilot.selfdrive.ui.bp.lib.vehicle_support import (battery_supported, blinker_hold_supported, cluster_display_supported,
-                                                          dc_charge_supported, power_flow_supported, trailer_light_supported)
+from openpilot.selfdrive.ui.bp.lib.vehicle_support import (battery_supported, blinker_hold_supported, cabin_brightness_supported,
+                                                            cluster_display_supported, dc_charge_supported, power_flow_supported,
+                                                            trailer_light_supported)
 from openpilot.selfdrive.ui.bp.onroad.augmented_road_view_bp import GaugeStyle
 from openpilot.selfdrive.ui.bp.onroad.rendered_world import DRIVING_SCENE_RENDERED, DRIVING_SCENES_DRAWN, migrate_scenic_scene
 from openpilot.bluepilot.system.car_gps_bp import car_gps_supported
@@ -118,6 +119,7 @@ class BluePilotLayout(Widget):
       ("BPLaneChangeOnTap", self._lane_change_on_tap),
       ("FordPrefSteerAngleCurvature", self._steer_angle_curvature),
       ("BPCarGps", self._car_gps),
+      ("BPCabinBrightness", self._cabin_brightness),
       ("BPTrailerLightSideView", self._trailer_side_view),
       ("BPDisableLaneLineStatusColor", self._disable_lane_line_status_color),
       ("BPHideCameraView", self._hide_camera_view),
@@ -229,6 +231,17 @@ class BluePilotLayout(Widget):
       callback=lambda state: self._toggle_callback(state, "BPCarGps"),
       icon=bp_list_icon("gps"),
       enabled=lambda: car_gps_supported(ui_state.CP),
+    )
+
+    # At night the screen follows the dash dimmer (bp/lib/cabin_brightness.py)
+    self._cabin_brightness = toggle_item(
+      lambda: tr("Match Dash Brightness"),
+      self._vehicle_note("cabin_brightness", lambda: tr("At night the screen follows the dash lights and the dimmer wheel. " +
+                                                        "By day it uses its own light sensor. Fords only.")),
+      initial_state=self._safe_get_bool(self._params, "BPCabinBrightness"),
+      callback=lambda state: self._toggle_callback(state, "BPCabinBrightness"),
+      icon=bp_list_icon("brightness"),
+      enabled=lambda: "cabin_brightness" not in self._unsupported,
     )
 
     # F-150 Lightning DC charge screen (bluepilot/selfdrive/dc_charge): off, bus 0 only, or bus 0 and the OBD-II port
@@ -1029,10 +1042,12 @@ class BluePilotLayout(Widget):
 
     lateral_section = [lateral_header] + lateral_items + [angle_header] + angle_items + [curv_header] + curv_items
 
-    vehicle_section = _section(tr("Vehicle"), tr("Pinion yaw sensor, car GPS, DC charge screen, Turn Signal Views, 12V battery"),
+    vehicle_section = _section(tr("Vehicle"), tr("Pinion yaw sensor, car GPS, dash brightness, DC charge screen, Turn Signal Views, " +
+                                                 "12V battery"),
                                sp_icons + "icon_vehicle.png", [
       self._steer_angle_curvature,
       self._car_gps,
+      self._cabin_brightness,
       self._dc_charge_screen,
       self._trailer_side_view,
       self._vbatt_pause_charging,
@@ -1243,6 +1258,7 @@ class BluePilotLayout(Widget):
                                                       ("power_flow", power_flow_supported(ui_state.CP)),
                                                       ("cluster", cluster_display_supported(ui_state.CP)),
                                                       ("blinker_hold", blinker_hold_supported(ui_state.CP)),
+                                                      ("cabin_brightness", cabin_brightness_supported(ui_state.CP)),
                                                       ("dc_charge", dc_charge_supported(ui_state.CP)),
                                                       ("trailer_light", trailer_light_supported(ui_state.CP))) if not supported}
 

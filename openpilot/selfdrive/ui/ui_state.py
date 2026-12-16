@@ -418,6 +418,12 @@ class Device(DeviceSP):
 
       clipped_brightness = float(np.interp(clipped_brightness, [0, 1], [min_brightness, 100]))
 
+      # BluePilot: at night a Ford's screen follows the dash brightness (BPCabinBrightness)
+      if is_bluepilot():
+        from openpilot.selfdrive.ui.bp.lib.cabin_brightness import cabin_brightness
+        clipped_brightness = cabin_brightness.apply(ui_state, clipped_brightness, min_brightness)
+      # End BluePilot
+
     brightness = self._brightness_filter.update(clipped_brightness)
 
     if gui_app.sunnypilot_ui():

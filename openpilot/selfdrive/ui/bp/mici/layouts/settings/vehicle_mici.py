@@ -8,9 +8,9 @@ from openpilot.bluepilot.system.car_gps_bp import car_gps_supported
 from openpilot.bluepilot.system.fw_status import report as fw_status_report
 from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
+from openpilot.selfdrive.ui.bp.lib.vehicle_support import cabin_brightness_supported, dc_charge_supported, trailer_light_supported
 from openpilot.selfdrive.ui.bp.mici.widgets.button_bp import BigButtonBP, BigMultiParamToggleBP, BigParamControlBP
 from openpilot.selfdrive.ui.bp.mici.widgets.floatbutton import BigParamFloatControl
-from openpilot.selfdrive.ui.bp.lib.vehicle_support import dc_charge_supported, trailer_light_supported
 from openpilot.selfdrive.ui.bp.mici.widgets.vehicle_select_mici import (VEHICLE_ICON, VEHICLE_ICON_SIZE, VehicleMakeSelectMici,
                                                                          load_car_platforms, vehicle_status_text)
 from openpilot.selfdrive.ui.mici.widgets.dialog import BigConfirmationDialog, BigDialog, SettingDescriptionDialog
@@ -66,6 +66,9 @@ class VehicleLayoutMici(NavScroller):
     # Read every few seconds by ubloxd/qcomgpsd, so it applies without a restart
     self.car_gps = BigParamControlBP("Use Car GPS", "BPCarGps")
     self.car_gps.set_enabled(lambda: car_gps_supported(ui_state.CP))
+    # At night the screen follows the dash dimmer (bp/lib/cabin_brightness.py)
+    self.cabin_brightness = BigParamControlBP("Match Dash Brightness", "BPCabinBrightness")
+    self.cabin_brightness.set_enabled(lambda: cabin_brightness_supported(ui_state.CP))
     # F-150 Lightning only: the charge screen while it DC charges in Park (bluepilot/selfdrive/dc_charge). "can + obd" also
     # reads the charge module over the OBD-II port (optional comma power), with BluePilot offroad for the charge
     self.dc_charge_screen = BigMultiParamToggleBP("DC Charge Screen", "BPDcChargeMode", ["off", "can", "can + obd"])
@@ -92,6 +95,7 @@ class VehicleLayoutMici(NavScroller):
       self.clear_vehicle_btn,
       self.steer_angle_curvature,
       self.car_gps,
+      self.cabin_brightness,
       self.dc_charge_screen,
       self.trailer_side_view,
       self.vbatt_pause_charging,
@@ -101,6 +105,7 @@ class VehicleLayoutMici(NavScroller):
     self._refresh_toggles = (
       ("FordPrefSteerAngleCurvature", self.steer_angle_curvature),
       ("BPCarGps", self.car_gps),
+      ("BPCabinBrightness", self.cabin_brightness),
       ("BPTrailerLightSideView", self.trailer_side_view),
     )
 

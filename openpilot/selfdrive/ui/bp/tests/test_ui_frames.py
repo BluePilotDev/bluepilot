@@ -38,9 +38,20 @@ COMPANION_BLUETOOTH_STATES = {
   "no AGNOS radio": ("Bluetooth needs sunnypilot AGNOS", False, False),
   "radio did not come up": ("Bluetooth radio did not come up", True, True),
   "companion did not start": ("Could not start Companion Bluetooth pairing", True, True),
+  "car on, no phone": ("Off while the car is on. Pair a phone with the car off.", True, True),
+  "car on, live view off": ("Bluetooth is on", True, True),
 }
 # the Companion page with this many phones paired, on each device (ui_frames_child.draw_companion_phones)
 COMPANION_PHONE_COUNTS = (1, 2, 3)
+# the prompt for a phone's Wi-Fi change, on each device (ui_frames_child.draw_companion_wifi_approval): case, change, network,
+# whether the comma knows the phone's name
+COMPANION_WIFI_PROMPTS = (
+  ("connect", "connect", "Home network 5G", True),
+  ("connect, longest name", "connect", "W" * 32, True),
+  ("forget", "forget", "Coffee shop", True),
+  ("order", "order", "", True),
+  ("unnamed phone", "connect", "Home network 5G", False),
+)
 STEERING_DATABASE_STATES = 12  # the comma 3X Steering Database card's states (ui_frames_child.steering_database_states())
 DC_CHARGE_STATES = 5  # the DC charge screen's states, on each device (ui_frames_child.draw_dc_charge_screen)
 
@@ -94,11 +105,11 @@ class TestUiFrames(unittest.TestCase):
 
   def test_tici_settings(self):
     # One per settings panel, radar overlay size, Lanefull locked, Big Model states, the Jetson stats states, the Software
-    # panel states and history, the Steering Database card's states and with the setting off, and the Big Model log view
-    # with and without lines.
+    # panel states and history, the Steering Database card's states and with the setting off, the Big Model log view
+    # with and without lines, and the sidebar's Companion and BluePilot shortcuts.
     self._check("tici", "settings/", 19 + 1 + 1 + 18 + JETSON_STATS_STATES + UPDATER_STATES + SOFTWARE_HISTORY +
                 COMMA_UTILITY_STATES + UTILITIES_KEY_STATES + REPAIR_STATES + RESET_PHASES + SUBMODULE_STATES +
-                STEERING_DATABASE_STATES + 1 + 2)
+                STEERING_DATABASE_STATES + 1 + 2 + 2)
 
   def test_tici_big_model_panel_drawn_in_each_state(self):
     self._check("tici", "settings/big model, ", 18)
@@ -122,14 +133,16 @@ class TestUiFrames(unittest.TestCase):
     # that moved there from the Vehicle page
     # the Companion entry adds 7 (its press, the page and presses on its five rows) and replaces the BP Portal's 3 (the
     # web routes server toggle, the QR code button and its dialog): 4 more
+    # the Companion page's connection and remote access rows add 5: presses on Connected now, Remote access, Sign in
+    # (hidden until there is a link), Settings from afar and Sign out (nothing to sign out of: no confirmation)
     # the Software panel adds its utilities page in each key state and install now's key backup before AGNOS, and its
     # repairs, reset page and submodules page in each state
     # the Remote Support entry adds 7 (its press, the page, presses on its four buttons and the start slider), and its
     # page in each state
-    # the DC Charge Screen toggle on the Vehicle page adds its press: 1
+    # the DC Charge Screen toggle and Match Dash Brightness on the Vehicle page add their presses: 2
     self._check("mici", "settings/", 102 + 3 + 4 + JETSON_STATS_STATES + 1 + 7 + 2 + 4 + 4 + UPDATER_STATES +
                 COMMA_UTILITY_STATES + UTILITIES_KEY_STATES + 1 + MICI_REPAIR_STATES + MICI_RESET_PHASES +
-                MICI_SUBMODULE_STATES + 7 + MICI_REMOTE_SUPPORT_STATES + 1)
+                MICI_SUBMODULE_STATES + 7 + MICI_REMOTE_SUPPORT_STATES + 2 + 5)
 
   def test_dc_charge_screen_drawn_in_each_state(self):
     for family in ("tici", "mici"):
@@ -162,6 +175,10 @@ class TestUiFrames(unittest.TestCase):
   def test_companion_lists_each_paired_phone(self):
     for family in ("tici", "mici"):
       self._check(family, "companion/phones, ", len(COMPANION_PHONE_COUNTS))
+
+  def test_companion_wifi_prompt_drawn_for_each_change(self):
+    for family in ("tici", "mici"):
+      self._check(family, "companion/wifi, ", len(COMPANION_WIFI_PROMPTS))
 
   def test_jetson_stats_drawn_in_each_state(self):
     for family in ("tici", "mici"):

@@ -1,9 +1,11 @@
 import base64
 import hmac
 import http.client
+import os
 from pathlib import Path
 import struct
 import tempfile
+import time
 import unittest
 from unittest.mock import Mock, patch
 from uuid import uuid4
@@ -11,12 +13,16 @@ from uuid import uuid4
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from bluepilot.system.bluetooth import bond, lan, session
+from bluepilot.system.companion_tailnet import tailnet
 
 
 class TestCompanionWifiSession(unittest.TestCase):
   def setUp(self):
     root = Path(self.enterContext(tempfile.TemporaryDirectory()))
     (root / "IsOffroad").write_text("1")
+    # No tailnet node unless a test writes its record
+    self.enterContext(patch.dict(os.environ, {"BP_COMPANION_TAILNET_SHM": str(root / "tailnet"),
+                                              "BP_COMPANION_LINKS": str(root / "links.json")}))
     self.params = Mock()
     self.params.get_bool.side_effect = lambda key: key == "IsOffroad"
     self.enterContext(patch.object(bond, "BOND_FILE", root / "bond.json"))
@@ -65,8 +71,10 @@ class TestCompanionWifiSession(unittest.TestCase):
     self.assertEqual(status, 200)
     token, hello = reply[:16], reply[16:]
     response_key = hmac.digest(self.saved.secret, session.RESPONSE_KEY + transcript, "sha256")
-    self.assertEqual(AESGCM(response_key).decrypt(bytes(12), hello, session.RESPONSE_AAD)[-2:],
-                     bytes([session.PARKED_CAPABILITIES, session.EXTENDED_CAPABILITIES]))
+    self.assertEqual(AESGCM(response_key).decrypt(bytes(12), hello, session.RESPONSE_AAD)[1:],
+                     bytes([session.PARKED_CAPABILITIES, session.EXTENDED_CAPABILITIES, session.MORE_CAPABILITIES]))
+    # A session the Wi-Fi network carries cannot change the comma's Wi-Fi (wifi.py)
+    self.assertTrue(all(opened.over_wifi for _, opened in self.server._sessions.values()))
 
     body = struct.pack(">II", 1, 0)
     command_key = hmac.digest(self.saved.secret, session.COMMAND_KEY + transcript, "sha256")
@@ -166,6 +174,84 @@ class TestCompanionWifiSession(unittest.TestCase):
         self.assertEqual(announcer.server.phones, (self.saved,))
       finally:
         announcer.stop()
+
+
+class TestRemoteAccessListener(unittest.TestCase):
+  """The listener for a phone on the owner's tailnet (bluepilot/system/companion_tailnet), beside the Wi-Fi one. It
+  borrows the Wi-Fi session tests' setup and helpers without running their tests again."""
+
+  TAILNET_IP = "100.101.102.103"
+  call = TestCompanionWifiSession.call
+  open = TestCompanionWifiSession.open
+
+  def setUp(self):
+    TestCompanionWifiSession.setUp(self)  # type: ignore[arg-type]
+    self.enterContext(patch.object(lan.tailnet, "PORT", 0))  # any free port, as a test cannot count on one
+    self.announcer = lan.Announcer()
+    self.addCleanup(self.announcer.stop)
+
+  def connect_node(self, state=tailnet.CONNECTED, heartbeat=None):
+    tailnet.write_record({"state": state, "ip": self.TAILNET_IP, "heartbeat": time.monotonic() if heartbeat is None else heartbeat})
+
+  def test_it_listens_on_loopback_while_the_node_is_connected(self):
+    with patch.object(lan, "wifi_address", return_value=None):
+      self.announcer.update()
+      self.assertIsNone(self.announcer.tailnet_server)
+      self.connect_node(tailnet.SIGN_IN)
+      self.announcer.update()
+      self.assertIsNone(self.announcer.tailnet_server)
+      self.connect_node()
+      self.announcer.update()
+    server = self.announcer.tailnet_server
+    self.assertIsNotNone(server)
+    self.assertEqual((server.server_address[0], server.media_host), ("127.0.0.1", self.TAILNET_IP))
+    self.assertIsNone(self.announcer.server)
+
+    # its sessions are network sessions that hand out the tailnet address
+    self.server = server
+    status, _, _ = self.open()
+    self.assertEqual(status, 200)
+    opened = next(iter(server._sessions.values()))[1]
+    self.assertEqual((opened.over_wifi, opened.tailnet_host), (True, self.TAILNET_IP))
+
+    # a node whose process died, a drive, and a node that stopped each close it
+    with patch.object(lan, "wifi_address", return_value=None):
+      self.connect_node(heartbeat=time.monotonic() - tailnet.STALE_S - 1)
+      self.announcer.update()
+      self.assertIsNone(self.announcer.tailnet_server)
+      self.connect_node()
+      self.announcer.update()
+      self.assertIsNotNone(self.announcer.tailnet_server)
+      with patch.object(session.pairing, "parked", return_value=False):
+        self.announcer.update()
+      self.assertIsNone(self.announcer.tailnet_server)
+      self.announcer.update()
+      self.connect_node(tailnet.STOPPED)
+      self.announcer.update()
+      self.assertIsNone(self.announcer.tailnet_server)
+
+  def test_the_wifi_listener_and_the_tailnet_listener_come_and_go_apart(self):
+    self.connect_node()
+    with (patch.object(lan, "wifi_address", return_value="127.0.0.1") as wifi,
+          patch.object(lan.shutil, "which", return_value="/usr/bin/avahi-publish"),
+          patch.object(lan.subprocess, "Popen") as publish):
+      publish.return_value.poll.return_value = None
+      self.announcer.update()
+      remote = self.announcer.tailnet_server
+      self.assertIsNotNone(self.announcer.server)
+      self.assertIsNotNone(remote)
+      # only the Wi-Fi listener is announced
+      self.assertEqual(publish.call_count, 1)
+      wifi.return_value = None
+      self.announcer.update()
+      self.assertIsNone(self.announcer.server)
+      self.assertIs(self.announcer.tailnet_server, remote)
+      wifi.return_value = "127.0.0.1"
+      self.announcer.update()
+      self.connect_node(tailnet.STOPPED)
+      self.announcer.update()
+      self.assertIsNotNone(self.announcer.server)
+      self.assertIsNone(self.announcer.tailnet_server)
 
 
 if __name__ == "__main__":

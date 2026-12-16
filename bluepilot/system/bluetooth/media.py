@@ -96,8 +96,11 @@ class MediaRequest(BaseHTTPRequestHandler):
 
 
 class MediaServer(ThreadingHTTPServer):
-  def __init__(self, address, authorized, seconds, proof_key=None, camera=None, screen_only=False):
+  def __init__(self, address, authorized, seconds, proof_key=None, camera=None, screen_only=False, host=None):
     self._authorized = authorized
+    # The address the phone uses, when it is not the one bound: a remote access listener binds loopback and the phone
+    # reaches it at the comma's tailnet address (bluepilot/system/companion_tailnet)
+    self.host = host
     self.proof_key = proof_key
     self.camera = camera
     # A driving session's screen listener serves the proof and the screen, nothing parked.
@@ -134,7 +137,7 @@ class MediaServer(ThreadingHTTPServer):
     if self.expires_at <= time.monotonic() or not self._authorized():
       return None
     host, port = self.server_address
-    return f"http://{host}:{port}"
+    return f"http://{self.host or host}:{port}"
 
   def renew(self, seconds):
     self.expires_at = time.monotonic() + seconds

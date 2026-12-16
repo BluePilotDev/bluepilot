@@ -135,12 +135,22 @@ by scanning a one-time code, and then connects over Bluetooth.
 
 - **App:** the iOS and Android app isn't in this repository; this one holds what runs on the comma.
 - **Device service:** `bluepilot/system/bluetooth/`, run by the `bp_bluetooth` process. It handles pairing, the
-  authenticated Bluetooth link and the device operations, and it runs while parked; while driving it runs only for
-  the live view, when a phone is paired and the live view is on. Video and other large files go over a separate
+  authenticated Bluetooth link and the device operations. With Bluetooth enabled it runs parked and stays available
+  onroad for already paired phones. At ignition the phone authenticates again using the driving profile. The comma
+  requires **Live view while driving** for telemetry, screen mirroring, driving settings and phone hotspot requests.
+  BP view and live cameras also require **Cameras in live view**. Both switches are changed only while parked.
+  While parked, paired phones can request a scan and read recent WPA personal network names (operation 107).
+  Scanning leaves saved profiles and the current association alone. During an authenticated session the
+  preferred Wi-Fi manager defers automatic switches until the network hold expires.
+  Video and other large files go over a separate
   listener for the paired session: on shared Wi-Fi at a random port, or on the comma's hotspot at `172.29.165.1:8089`.
   The radio is AGNOS's own: sunnypilot's AGNOS (20.8-sunnypilot.1 and later) ships the Bluetooth kernel and BlueZ, and
   `setup.py` starts its `btattach` and `bluetooth` units while the service runs. dbus-next is vendored in
   `bluepilot/vendor/`.
+- **Wi-Fi power** is managed by the hardware state thread in `hardwared`. It requests power save off throughout
+  a drive while Companion Bluetooth is on and a phone is paired, and while a parked camera grant is active; a drive
+  without a paired phone leaves power save as NetworkManager set it. It repeats the request every two seconds to
+  cover network changes. The parked CPU power control is separate.
 - **Backend:** `bluepilot/backend/`, the drive, clip, export and settings code the service calls. Its
   [README](../bluepilot/backend/README.md) lists the modules.
 - **Drive place names:** `bp_route_places` runs while parked once a phone is paired, and names where each drive

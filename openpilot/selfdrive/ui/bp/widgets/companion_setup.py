@@ -5,6 +5,7 @@ import raylib_nb as rl
 
 from openpilot.common import qrcode
 from openpilot.bluepilot.system.bluetooth import bond, pairing, setup
+from openpilot.selfdrive.ui.bp.lib import companion_status as status
 from openpilot.selfdrive.ui.bp.mici.widgets.button_bp import BigButtonBP, BigToggleBP
 from openpilot.selfdrive.ui.mici.widgets.dialog import BigConfirmationDialog, BigDialog
 from openpilot.selfdrive.ui.ui_state import ui_state
@@ -46,6 +47,7 @@ SHORT_STATUS = {
   "Could not start Bluetooth service": "Radio won't start",
   "Bluetooth radio did not come up": "Radio not starting",
   "Could not start Companion Bluetooth pairing": "Companion failed",
+  "Off while the car is on. Pair a phone with the car off.": "Off while car is on",
 }
 
 
@@ -97,7 +99,7 @@ def start_pairing() -> pairing.Grant | None:
     try:
       return pairing.open_window()
     except OSError:
-      show_notice(tr("Unable to open Bluetooth pairing. Try again while parked."))
+      show_notice(tr("Unable to open Bluetooth pairing. Try again with the car off."))
   elif phones_full():
     show_notice(tr("{} phones are paired. Forget one to pair another.").format(bond.MAX_PHONES))
   return None
@@ -142,7 +144,20 @@ class CompanionSetup(NavScroller):
       self._phone_rows.append(row)
     self._live = BigToggleBP(tr("Live view while driving"), toggle_callback=self._toggle_live)
     self._camera = BigToggleBP(tr("Cameras in live view"), toggle_callback=self._toggle_camera)
-    self._scroller.add_widgets([self._bluetooth, self._pair_phone, *self._phone_rows, self._live, self._camera])
+    # Who is connected now and how: shown, not pressed
+    self._connected = BigButtonBP(tr("Connected now"))
+    self._connected.set_enabled(False)
+    # Remote access: the comma's own Tailscale node, while parked
+    self._remote_state: status.Remote | None = None
+    self._remote = BigToggleBP(tr("Remote access"), toggle_callback=self._toggle_remote)
+    self._sign_in = BigButtonBP(tr("Sign in to Tailscale"), tr("show the code"))
+    self._sign_in.set_click_callback(self._show_sign_in)
+    self._sign_in.set_visible(False)
+    self._remote_settings = BigToggleBP(tr("Settings from afar"), toggle_callback=self._toggle_remote_settings)
+    self._sign_out = BigButtonBP(tr("Sign out of Tailscale"))
+    self._sign_out.set_click_callback(self._confirm_sign_out)
+    self._scroller.add_widgets([self._bluetooth, self._connected, self._pair_phone, *self._phone_rows, self._live, self._camera,
+                                self._remote, self._sign_in, self._remote_settings, self._sign_out])
     if (url := setup.app_url()):
       store = BigButtonBP(tr("Get the BluePilot app"), tr("Scan the App Store code"))
       store.set_enabled(False)
@@ -156,12 +171,16 @@ class CompanionSetup(NavScroller):
     if pair_value != self._pair_phone.value:
       self._pair_phone.set_value(pair_value)
     can_forget = can_forget_phone()
+    # A greyed-out Forget says why: the comma forgets a phone only with the car off
+    forget_value = tr("Forget") if can_forget else tr("Car off to forget")
     for place, row in enumerate(self._phone_rows):
       phone = self._phones[place] if place < len(self._phones) else None
       row.set_visible(phone is not None)
       if phone is None:
         continue
       row.set_enabled(can_forget)
+      if forget_value != row.value:
+        row.set_value(forget_value)
       if (label := phone_label(phone, place)) != row.text:
         row.set_text(label)
     self._bluetooth.set_checked(setup.enabled())
@@ -169,11 +188,28 @@ class CompanionSetup(NavScroller):
     self._bluetooth.set_enabled(can_toggle_bluetooth())
     parked = ui_state.is_offroad()
     self._live.set_checked(setup.live_preview_enabled())
-    self._live.set_value(tr("Read-only, change while parked"))
+    self._live.set_value(tr("Live data and driving settings"))
     self._live.set_enabled(parked and setup.enabled())
     self._camera.set_checked(setup.camera_preview_enabled())
     self._camera.set_value(tr("Needs live view") if not setup.live_preview_enabled() else tr("Over Wi-Fi"))
     self._camera.set_enabled(parked and setup.live_preview_enabled())
+    if (summary := status.connected_summary(self._phones).lower()) != self._connected.value:
+      self._connected.set_value(summary)
+    # Remote access
+    remote = self._remote_state = status.remote(ui_state.params)
+    self._remote.set_checked(remote.enabled)
+    self._remote.set_value(remote.short)
+    self._remote.set_enabled(status.can_change_remote(parked, setup.enabled()) or (parked and remote.enabled))
+    self._sign_in.set_visible(bool(remote.sign_in_url))
+    self._sign_in.set_enabled(parked and bool(remote.sign_in_url))
+    self._remote_settings.set_checked(remote.settings)
+    self._remote_settings.set_value(tr("phones may change them") if remote.settings else tr("read only"))
+    self._remote_settings.set_enabled(parked and (remote.enabled or remote.settings))
+    can_sign_out = status.can_sign_out(ui_state.params, parked)
+    self._sign_out.set_enabled(can_sign_out)
+    sign_out_value = tr("leave your tailnet") if can_sign_out else tr("not signed in") if parked else tr("car off to sign out")
+    if sign_out_value != self._sign_out.value:
+      self._sign_out.set_value(sign_out_value)
 
   def show_event(self):
     super().show_event()
@@ -196,6 +232,32 @@ class CompanionSetup(NavScroller):
   def _toggle_camera(self, enabled):
     setup.set_camera_preview(enabled, ui_state.is_offroad())
     self._refresh()
+
+  def _toggle_remote(self, enabled):
+    if ui_state.is_offroad():
+      status.set_remote(ui_state.params, enabled)
+    self._refresh()
+
+  def _toggle_remote_settings(self, enabled):
+    if ui_state.is_offroad():
+      status.set_remote_settings(ui_state.params, enabled)
+    self._refresh()
+
+  def _confirm_sign_out(self):
+    if not status.can_sign_out(ui_state.params, ui_state.is_offroad()):
+      return
+
+    def confirm() -> None:
+      if ui_state.is_offroad():
+        status.sign_out(ui_state.params)
+      self._refresh()
+
+    confirm_action(tr("Sign the comma out of Tailscale? It leaves your tailnet, and signing in again gives it a new address."),
+                   tr("Sign out"), tr("Slide to sign out\nof Tailscale"), confirm)
+
+  def _show_sign_in(self):
+    if self._remote_state is not None and self._remote_state.sign_in_url and ui_state.is_offroad():
+      gui_app.push_widget(TailscaleSignIn(self._remote_state.sign_in_url))
 
   def _show_pairing(self):
     if grant := start_pairing():
@@ -236,6 +298,29 @@ class PhonePairing(NavWidget):
   def hide_event(self):
     pairing.close_window(self._grant)
     super().hide_event()
+
+
+class TailscaleSignIn(NavWidget):
+  """The Tailscale sign-in code, until the node is past signing in or the car starts."""
+
+  def __init__(self, url: str):
+    super().__init__()
+    self._url = url
+    self._last_poll = 0.0
+    self._instruction = self._child(Label(tr("Scan with a phone signed in to your tailnet"), 42, FontWeight.MEDIUM))
+    self._qr = self._child(QRCode(url))
+
+  def _render(self, rect):
+    now = time.monotonic()
+    if now - self._last_poll >= 0.5:
+      self._last_poll = now
+      if not ui_state.is_offroad() or status.remote(ui_state.params).sign_in_url != self._url:
+        gui_app.pop_widget()
+        return
+    margin = 24
+    split = rect.width * 0.52
+    self._instruction.render(rl.Rectangle(rect.x + margin, rect.y + margin, split - 2 * margin, rect.height - 2 * margin))
+    self._qr.render(rl.Rectangle(rect.x + split, rect.y + margin, rect.width - split - margin, rect.height - 2 * margin))
 
 
 def open_companion_setup():

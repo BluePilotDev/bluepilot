@@ -5,6 +5,10 @@ announces `_bpcompanion._tcp` once for each saved phone. Each announcement carri
 phone can check (HMAC of the nonce with its bond secret), so it names no phone or comma. A session opens with the same
 challenge and proof as a Bluetooth reconnect, and every command after it is the same sealed command the Bluetooth link
 carries. Bodies travel as base64 text, which the app's native HTTP client sends as is.
+
+Remote access (bluepilot/system/companion_tailnet) runs the same sessions for a phone on the owner's tailnet. Its
+userspace-mode node hands a peer's connection to the comma's tailnet address to loopback on the same port, so that
+listener binds 127.0.0.1 on tailnet.PORT, is not announced, and gives the phone the tailnet address for media.
 """
 import base64
 import binascii
@@ -19,7 +23,8 @@ import subprocess
 from threading import BoundedSemaphore, Lock, Thread
 import time
 
-from bluepilot.system.bluetooth import bond, pairing, session
+from bluepilot.system.bluetooth import bond, pairing, session, setup
+from bluepilot.system.companion_tailnet import tailnet
 
 SERVICE_TYPE = "_bpcompanion._tcp"
 ANNOUNCE_TAG = b"BluePilot Companion v2 lan\0"
@@ -89,8 +94,10 @@ class SessionServer(ThreadingHTTPServer):
 
   daemon_threads = True
 
-  def __init__(self, address, phones: tuple[bond.Bond, ...]):
+  def __init__(self, address, phones: tuple[bond.Bond, ...], media_host: str | None = None):
     self.phones = phones
+    # The tailnet address a remote access listener's sessions give the phone; None on the shared Wi-Fi
+    self.media_host = media_host
     self._lock = Lock()
     self._requests = BoundedSemaphore(4)
     self._challenges: dict[bytes, tuple[bytes, float]] = {}
@@ -141,6 +148,8 @@ class SessionServer(ThreadingHTTPServer):
         raise PermissionError("Challenge unavailable")
       self._last_open = now
       opened, hello = self._worker.submit(session.reconnect, self.phones, stored[0], proof).result()
+      opened.over_wifi = True
+      opened.tailnet_host = self.media_host
       handle = secrets.token_bytes(16)
       previous = self._sessions.get(opened.phone)
       self._sessions[opened.phone] = handle, opened
@@ -165,6 +174,7 @@ class SessionServer(ThreadingHTTPServer):
       if time.monotonic() >= opened.expires or not opened.credential_valid() or not pairing.parked():
         self._end(phone, opened)
         continue
+      setup.hold_network()
       self._worker.submit(opened.close_expired_networks).result()
       if opened.terminal_active():
         self._worker.submit(opened.maintain_terminal).result()
@@ -202,10 +212,12 @@ def instance_name(index: int) -> str:
 
 
 class Announcer:
-  """Runs the listener, and an announcement for each saved phone, while the comma is parked on Wi-Fi."""
+  """Runs the listener, and an announcement for each saved phone, while the comma is parked on Wi-Fi; and the remote
+  access listener while the comma's tailnet node is connected. Each starts and stops on its own."""
 
   def __init__(self):
     self.server: SessionServer | None = None
+    self.tailnet_server: SessionServer | None = None
     self._publishers: list[subprocess.Popen] = []
 
   def update(self):
@@ -214,11 +226,23 @@ class Announcer:
     if self.server is not None and (address is None or phones != self.server.phones
                                     or self.server.server_address[0] != address
                                     or any(publisher.poll() is not None for publisher in self._publishers)):
-      self.stop()
+      self._stop_wifi()
     if self.server is None and phones and address is not None:
       self._start(phones, address)
+    self._update_tailnet(phones)
     if self.server is not None:
       self.server.maintain()
+    if self.tailnet_server is not None:
+      self.tailnet_server.maintain()
+
+  def _update_tailnet(self, phones: tuple[bond.Bond, ...]):
+    host = tailnet.connected_address() if phones else None
+    current = self.tailnet_server
+    if current is not None and (host is None or phones != current.phones or current.media_host != host):
+      self._stop_tailnet()
+    if self.tailnet_server is None and phones and host is not None:
+      with suppress(OSError):  # the port is taken: try again at the next update
+        self.tailnet_server = SessionServer(("127.0.0.1", tailnet.PORT), phones, media_host=host)
 
   def _start(self, phones: tuple[bond.Bond, ...], address: str):
     avahi = shutil.which("avahi-publish")
@@ -237,11 +261,20 @@ class Announcer:
                                                  stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
       except OSError:
         self.server = server
-        self.stop()
+        self._stop_wifi()
         return
     self.server = server
 
   def stop(self):
+    self._stop_wifi()
+    self._stop_tailnet()
+
+  def _stop_tailnet(self):
+    if self.tailnet_server is not None:
+      self.tailnet_server.close()
+      self.tailnet_server = None
+
+  def _stop_wifi(self):
     publishers, self._publishers = self._publishers, []
     for publisher in publishers:
       with suppress(ProcessLookupError):

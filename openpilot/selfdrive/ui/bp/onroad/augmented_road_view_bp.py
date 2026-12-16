@@ -27,6 +27,9 @@ from openpilot.selfdrive.ui.onroad.driver_state import BTN_SIZE
 from openpilot.selfdrive.ui.sunnypilot.onroad.developer_ui import DeveloperUiState, get_bottom_dev_ui_offset
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.selfdrive.ui.bp.lib.ui_debug_logger import bp_ui_log
+from openpilot.bluepilot.system.bluetooth.bpview_streaming import bp_view_streaming
+from openpilot.system.ui.lib.application import gui_app, FontWeight
+from openpilot.system.ui.lib.text_measure import measure_text_cached
 # BluePilot: unified theme selector (BPThemePack param)
 from openpilot.selfdrive.ui.bp.lib import theme_scene
 
@@ -58,6 +61,18 @@ EGPU_BADGE_SCALE = 0.6  # of egpu_badge_bp's sizes: 1 is too big beside the spee
 
 # Full screen reference for sidebar detection
 FULL_CONTENT_WIDTH = 2100.0
+
+# BluePilot: while BP view shows the drive on the Companion phone, this screen dims to a still message (alerts, blind
+# spots, the driver monitor and the border stay). Frames between checks of the camera stream's marker.
+ON_PHONE_CHECK_FRAMES = 10
+ON_PHONE_TITLE = "BP view is on your phone"
+ON_PHONE_DETAIL = "Alerts still show here"
+ON_PHONE_TITLE_SIZE = 64
+ON_PHONE_DETAIL_SIZE = 40
+ON_PHONE_LINE_GAP = 18
+ON_PHONE_BACKGROUND = rl.Color(0, 0, 0, 255)
+ON_PHONE_TITLE_COLOR = rl.Color(255, 255, 255, 80)
+ON_PHONE_DETAIL_COLOR = rl.Color(255, 255, 255, 50)
 
 
 class AugmentedRoadViewBP(CameraViewBP, AugmentedRoadView, BlindspotRendererMixin):
@@ -107,6 +122,11 @@ class AugmentedRoadViewBP(CameraViewBP, AugmentedRoadView, BlindspotRendererMixi
     # BluePilot: external GPU badge (chestnut, JetLink), lower right (BPEgpuBadge)
     self._egpu_badge = EgpuBadgeBP(EGPU_BADGE_SCALE)
 
+    # BluePilot: BP view on the Companion phone (bpview_streaming.py), checked every ON_PHONE_CHECK_FRAMES
+    self._on_phone = False
+    self._on_phone_counter = 0
+    self._on_phone_font = gui_app.font(FontWeight.MEDIUM)
+
   def update_fade_out_bottom_overlay(self, _content_rect):
     """BluePilot: Skip sunnypilot's 3X fade overlay (its texture is the comma four's) — causes unwanted black gradient at bottom."""
 
@@ -116,20 +136,26 @@ class AugmentedRoadViewBP(CameraViewBP, AugmentedRoadView, BlindspotRendererMixi
     if not ui_state.started:
       return
 
+    self._on_phone_counter -= 1
+    if self._on_phone_counter <= 0:
+      self._on_phone_counter = ON_PHONE_CHECK_FRAMES
+      was_on_phone = self._on_phone
+      self._on_phone = bp_view_streaming()
+      if was_on_phone and not self._on_phone:
+        self._param_counter = 60
+
+    # Keep border preferences current. Defer camera selection, calibration and gauge work until local rendering resumes.
+    if not self._on_phone:
+      self._switch_stream_if_needed(ui_state.sm)
+      self._update_calibration()
+
     # Refresh param periodically (~1s at 60fps)
     self._param_counter += 1
     if self._param_counter >= 60:
       self._param_counter = 0
-      self._show_confidence_ball = self._bp_params.get_bool("BPShowConfidenceBall")
       self._hide_onroad_border = self._bp_params.get_bool("BPHideOnroadBorder")
-      try:
-        self._cached_gauge_size = int(self._bp_params.get("FordPrefHybridDriveGaugeSize", return_default=True))
-      except (TypeError, ValueError):
-        self._cached_gauge_size = 2
-      self._hybrid_gauge_style = GaugeStyle(self._bp_params.get("FordPrefGaugeStyle", return_default=True) or 0)
-
-    self._switch_stream_if_needed(ui_state.sm)
-    self._update_calibration()
+      if not self._on_phone:
+        self._refresh_gauges()
 
     # Create inner content area with border padding
     self._content_rect = rl.Rectangle(
@@ -137,15 +163,6 @@ class AugmentedRoadViewBP(CameraViewBP, AugmentedRoadView, BlindspotRendererMixi
       rect.y + UI_BORDER_SIZE,
       rect.width - 2 * UI_BORDER_SIZE,
       rect.height - 2 * UI_BORDER_SIZE,
-    )
-
-    # BluePilot: Offset rect pushes HUD/driver state/alerts right of the confidence ball
-    ball_offset = (ConfidenceBallTiciBP.BALL_WIDTH + BALL_BORDER_MARGIN) if self._show_confidence_ball else 0
-    ui_rect = rl.Rectangle(
-      self._content_rect.x + ball_offset,
-      self._content_rect.y,
-      self._content_rect.width - ball_offset,
-      self._content_rect.height,
     )
 
     bp_ui_log.scissor("AugRoadView", "begin",
@@ -156,6 +173,19 @@ class AugmentedRoadViewBP(CameraViewBP, AugmentedRoadView, BlindspotRendererMixi
       int(self._content_rect.y),
       int(self._content_rect.width),
       int(self._content_rect.height)
+    )
+
+    if self._on_phone:
+      self._render_on_phone(rect)
+      return
+
+    # BluePilot: Offset rect pushes HUD/driver state/alerts right of the confidence ball
+    ball_offset = (ConfidenceBallTiciBP.BALL_WIDTH + BALL_BORDER_MARGIN) if self._show_confidence_ball else 0
+    ui_rect = rl.Rectangle(
+      self._content_rect.x + ball_offset,
+      self._content_rect.y,
+      self._content_rect.width - ball_offset,
+      self._content_rect.height,
     )
 
     # Render the base camera view. Minimal Driving View suppression lives in CameraViewBP.
@@ -314,6 +344,40 @@ class AugmentedRoadViewBP(CameraViewBP, AugmentedRoadView, BlindspotRendererMixi
     bp_ui_log.scissor("AugRoadView", "end (rad racer)")
     rl.end_scissor_mode()
 
+    if not self._hide_onroad_border:
+      self._draw_border(rect)
+
+  def _refresh_gauges(self):
+    self._show_confidence_ball = self._bp_params.get_bool("BPShowConfidenceBall")
+    try:
+      self._cached_gauge_size = int(self._bp_params.get("FordPrefHybridDriveGaugeSize", return_default=True))
+    except (TypeError, ValueError):
+      self._cached_gauge_size = 2
+    self._hybrid_gauge_style = GaugeStyle(self._bp_params.get("FordPrefGaugeStyle", return_default=True) or 0)
+
+  def _render_on_phone(self, rect: rl.Rectangle):
+    """BP view shows the drive on the phone: a dim still message in place of the camera, road and gauges. What warns
+    the driver stays: blind spot edges, the driver monitor, alerts (last, over everything) and the status border.
+
+    Called from _render with scissor mode on the content rect; ends it and draws the border, as the stock path does.
+    """
+    content = self._content_rect
+    rl.draw_rectangle_rec(content, ON_PHONE_BACKGROUND)
+    title = measure_text_cached(self._on_phone_font, ON_PHONE_TITLE, ON_PHONE_TITLE_SIZE)
+    detail = measure_text_cached(self._on_phone_font, ON_PHONE_DETAIL, ON_PHONE_DETAIL_SIZE)
+    top = content.y + (content.height - title.y - ON_PHONE_LINE_GAP - detail.y) / 2
+    rl.draw_text_ex(self._on_phone_font, ON_PHONE_TITLE, rl.Vector2(content.x + (content.width - title.x) / 2, top),
+                    ON_PHONE_TITLE_SIZE, 0, ON_PHONE_TITLE_COLOR)
+    rl.draw_text_ex(self._on_phone_font, ON_PHONE_DETAIL,
+                    rl.Vector2(content.x + (content.width - detail.x) / 2, top + title.y + ON_PHONE_LINE_GAP),
+                    ON_PHONE_DETAIL_SIZE, 0, ON_PHONE_DETAIL_COLOR)
+
+    self._draw_blindspot_screen_edges(content, self.BLIND_SPOT_WIDTH)
+    self.driver_state_renderer.render(content)
+    self.alert_renderer.render(content)
+
+    bp_ui_log.scissor("AugRoadView", "end (on phone)")
+    rl.end_scissor_mode()
     if not self._hide_onroad_border:
       self._draw_border(rect)
 

@@ -36,7 +36,8 @@ requests are spaced at least a second apart, and names are cached by the rounded
 ## Media
 
 The Bluetooth service serves previews, downloads and exports from its own listener, opened for an authenticated
-Companion session: on shared Wi-Fi at a random port, or on the comma's hotspot at `172.29.165.1:8089`.
+Companion session: on shared Wi-Fi at a random port, on the comma's hotspot at `172.29.165.1:8089`, or for a remote
+access session on loopback at a random port, which the phone reaches at the comma's tailnet address.
 
 ## Web bundle
 
@@ -48,9 +49,59 @@ checks the signature with a public key built into it, and the zip's SHA-256 and 
 it loads the bundle. The comma only checks that the zip matches its manifest and never signs anything; a bundle
 that doesn't match is not offered.
 
+## Parked mounting level
+
+A paired parked session advertises bit 1 of the third capability byte. Command
+118 with argument 0 requests one fresh accelerometer reading. The reply is
+two big-endian signed 16-bit angles in hundredths of a degree (pitch, roll)
+or a single byte (0 waiting, 1 moving or near vertical, 2 session limit).
+Argument 1 releases the level. This requires both the Companion service
+and the manager hook on the comma. The manager runs the existing sensord
+process while the level has its own active lease, independent of camera
+requests, with an eight-second expiry and a twenty-minute limit. Driving
+keeps its original sensord condition. No calibration values are written.
+
+## Remote access
+
+A paired parked session advertises bit 2 (value 4) of the third capability byte. Command 119 (`TAILNET`) reads the
+status of the comma's node on its owner's tailnet (argument 0), turns it on (1) or off (2), or turns it off and signs
+the comma out (3). The reply is a document: `enabled`, `signOutPending`, `state` (`preparing`, `starting`, `sign_in`,
+`approval`, `connected`, `signed_out`, `stopped` or `error`), `port`, `remoteSettings`, `signedIn` (a sign-in to sign out
+of), `remoteRefused` (the handles of settings never changed from afar), and when known `hostname`, `address`, `tailnet`,
+`error`, `progress`. While the state is `sign_in` it carries `signInUrl`, which adds the comma to whichever tailnet
+opens it first, so the app opens it for the owner and never shows or stores it. The comma's own Companion page shows
+it as a QR code, on request.
+
+`bp_companion_tailnet` ([`bluepilot/system/companion_tailnet/`](../system/companion_tailnet/)) runs the node while
+parked: tailscaled in userspace mode, as the openpilot user, with its state under `/data` so the comma stays signed in.
+Userspace mode hands a peer's connection to the comma's tailnet address to `127.0.0.1` on the same port, where the
+Bluetooth service listens on port 19736 with the same sealed session as Wi-Fi.
+
+A remote access session may send only the commands in `session.REMOTE_COMMANDS` and `session.REMOTE_ARGUMENTS`:
+reading the comma, its drives, clips, exports, logs and settings, keeping or removing drives, and a look-only screen.
+Anything else is refused and ends the session, so the app grays it out first. That covers settings writes, models,
+maps, software updates and submodules, repairs, device actions, the terminal, Wi-Fi changes, the comma's hotspot,
+cameras and replay, the mounting level, touching the screen, and forgetting the pairing. A command added later is
+refused remotely until it is listed. Live video is out: WebRTC would need the comma to send UDP to the phone's tailnet
+address, which only a kernel-mode node routes.
+
+Settings from afar (`BPCompanionRemoteSettings`) is set only on the comma's own Companion page. On, a remote session may
+also send the display settings and the settings catalog's writes (`session.REMOTE_SETTINGS_COMMANDS`), except the
+settings that let someone else onto the comma (`companion_settings.REMOTE_REFUSED_KEYS`: SSH, GitHub keys, the file
+server, the GitHub runner), since SSH answers on the tailnet.
+
+Each session the Bluetooth service answers for a paired phone is noted in `/dev/shm/bp_companion_links.json`
+([`links.py`](../system/bluetooth/links.py)) until it closes, so the comma's Companion page shows which phone is
+connected and over what: Bluetooth, Wi-Fi or Tailscale.
+
+The node is apart from [remote support](../../docs/how-to/remote-support.md)'s: no interface, routing table, ip rule,
+socket, state, systemd unit or param in common, so the two run at once. It runs remote support's downloaded binaries
+when they are complete and otherwise downloads its own copy into its own folder.
+
 ## Tests
 
 ```bash
 python tools/test_runner.py bluepilot/backend/tests
 python tools/test_runner.py bluepilot/system/bluetooth/tests
+python tools/test_runner.py bluepilot/system/companion_tailnet/tests
 ```

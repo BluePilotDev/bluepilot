@@ -71,10 +71,12 @@ class MainLayout(Widget):
 
     gui_app.push_widget(self)
 
-    # BluePilot: receive parked Companion terminal approval requests anywhere in the UI.
+    # BluePilot: receive parked Companion terminal and Wi-Fi approval requests anywhere in the UI.
     if is_bluepilot():
       from openpilot.selfdrive.ui.bp.widgets.companion_terminal import register_terminal_prompt
+      from openpilot.selfdrive.ui.bp.widgets.companion_wifi import register_wifi_prompt
       register_terminal_prompt()
+      register_wifi_prompt()
     # End BluePilot
     # BluePilot: the F-150 Lightning DC charge screen covers the UI while a DC charge session runs
     if is_bluepilot():
@@ -102,11 +104,12 @@ class MainLayout(Widget):
   def _setup_callbacks(self):
     self._sidebar.set_callbacks(on_settings=self._on_settings_clicked,
                                 on_flag=self._on_bookmark_clicked,
-                                # BluePilot: sidebar debug, network, BluePilot and Big Model settings buttons
+                                # BluePilot: sidebar debug, network, BluePilot, Companion and Big Model settings buttons
                                 **({"on_debug": self._on_debug_clicked,
                                     "on_network": lambda: self.open_settings(PanelType.NETWORK),
                                     # by name: sunnypilot builds PanelType's BluePilot members at runtime, where ty can't see them
                                     "on_bluepilot": lambda: self.open_settings(PanelType["BLUEPILOT"]),
+                                    "on_companion": lambda: self.open_settings(PanelType["COMPANION"]),
                                     "on_big_model": lambda: self.open_settings(PanelType["BIG_MODEL"])} if is_bluepilot() else {}),
                                 open_settings=lambda: self.open_settings(PanelType.TOGGLES))
     self._home_layout._setup_widget.set_open_settings_callback(lambda: self.open_settings(PanelType.FIREHOSE))
