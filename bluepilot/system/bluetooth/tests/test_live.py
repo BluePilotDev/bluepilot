@@ -210,6 +210,8 @@ class TestLiveTelemetry(unittest.TestCase):
       grant = json.loads(self.decode(1, connection.command(self.request(1, 2))))
       self.assertEqual(grant["address"], media.return_value.origin)
       self.assertEqual(grant["key"], media.call_args.kwargs["camera"].key.hex())
+      self.assertEqual(grant["proofKey"], media.call_args.kwargs["proof_key"].hex())
+      self.assertNotEqual(grant["key"], grant["proofKey"])
       preview.return_value = False
       self.assertFalse(media.call_args.args[1]())
       self.assertEqual(self.decode(2, connection.command(self.request(2, 3))), b"")

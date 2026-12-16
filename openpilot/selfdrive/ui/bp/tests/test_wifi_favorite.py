@@ -41,6 +41,18 @@ class TestWifiFavorite(unittest.TestCase):
     self.assertEqual(self.manager.check(Params(favorite="Home")), "Home")
     self.wifi_manager.activate_connection.assert_called_once_with("Home", block=False)
 
+  def test_companion_session_protects_the_network_before_and_during_a_scan(self):
+    self.on("Truck phone")
+    self.nm.add("Home")
+    self.nm.see("Home", 70)
+    with patch.object(wifi_favorite, "network_held", side_effect=[True, False, True, False, False]):
+      self.assertIsNone(self.manager.check(Params(favorite="Home")))
+      self.assertEqual(self.nm.scan_requests, 0)
+      self.assertIsNone(self.manager.check(Params(favorite="Home")))
+      self.assertEqual(self.nm.scan_requests, 1)
+      self.wifi_manager.activate_connection.assert_not_called()
+      self.assertEqual(self.manager.check(Params(favorite="Home")), "Home")
+
   def test_moves_by_the_order_the_app_set(self):
     self.on("Truck phone", priority=1)
     self.nm.add("Home", priority=3)

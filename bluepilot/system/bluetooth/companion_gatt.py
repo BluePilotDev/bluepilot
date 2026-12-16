@@ -217,6 +217,8 @@ async def publish(identity: pairing.Grant | tuple[bond.Bond, ...], stopped: asyn
             or (characteristic.session is not None and not characteristic.session.credential_valid())
             or not await peer_connected(bus, characteristic.peer)):
         break
+      if characteristic.session is not None:
+        setup.hold_network()
       if onroad and characteristic.session is not None:
         characteristic.session.release_idle_streams()
       if (not onroad and characteristic.session is not None and not characteristic.write_lock.locked()

@@ -28,6 +28,15 @@ class TestBluetoothSetup(unittest.TestCase):
       enabled.return_value = False
       self.assertFalse(setup.should_run(True, None, None))
 
+  def test_network_hold_expires_when_companion_stops_refreshing_it(self):
+    with (tempfile.TemporaryDirectory() as directory, patch.object(setup, "NETWORK_HOLD", Path(directory) / "hold"),
+          patch.object(setup, "_hold_until", 0)):
+      self.assertFalse(setup.network_held())
+      setup.hold_network()
+      self.assertTrue(setup.network_held())
+      with patch.object(setup.time, "monotonic", return_value=float(setup.NETWORK_HOLD.read_text()) + setup.NETWORK_HOLD_SECONDS):
+        self.assertFalse(setup.network_held())
+
   def test_live_view_switches_change_only_while_parked_and_off_clears_the_camera(self):
     with (tempfile.TemporaryDirectory() as directory,
           patch.object(setup, "LIVE_PREVIEW", Path(directory) / "live-preview"),

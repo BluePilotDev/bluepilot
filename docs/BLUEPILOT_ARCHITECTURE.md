@@ -139,6 +139,9 @@ by scanning a one-time code, and then connects over Bluetooth.
   onroad for already paired phones. At ignition the phone authenticates again using the driving profile. The comma
   requires **Live view while driving** for telemetry, screen mirroring, driving settings and phone hotspot requests.
   BP view and live cameras also require **Cameras in live view**. Both switches are changed only while parked.
+  While parked, paired phones can request a scan and read recent WPA personal network names (operation 107).
+  Scanning leaves saved profiles and the current association alone. During an authenticated session the
+  preferred Wi-Fi manager defers automatic switches until the network hold expires.
   Video and other large files go over a separate
   listener for the paired session: on shared Wi-Fi at a random port, or on the comma's hotspot at `172.29.165.1:8089`.
   The radio is AGNOS's own: sunnypilot's AGNOS (20.8-sunnypilot.1 and later) ships the Bluetooth kernel and BlueZ, and

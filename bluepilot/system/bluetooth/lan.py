@@ -19,7 +19,7 @@ import subprocess
 from threading import BoundedSemaphore, Lock, Thread
 import time
 
-from bluepilot.system.bluetooth import bond, pairing, session
+from bluepilot.system.bluetooth import bond, pairing, session, setup
 
 SERVICE_TYPE = "_bpcompanion._tcp"
 ANNOUNCE_TAG = b"BluePilot Companion v2 lan\0"
@@ -166,6 +166,7 @@ class SessionServer(ThreadingHTTPServer):
       if time.monotonic() >= opened.expires or not opened.credential_valid() or not pairing.parked():
         self._end(phone, opened)
         continue
+      setup.hold_network()
       self._worker.submit(opened.close_expired_networks).result()
       if opened.terminal_active():
         self._worker.submit(opened.maintain_terminal).result()

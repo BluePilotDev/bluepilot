@@ -225,10 +225,13 @@ if is_bluepilot():
   ]
 
   # BluePilot: a paired Companion phone may watch the cameras while parked (bluepilot/system/bluetooth/parked_cameras.py)
-  from openpilot.bluepilot.system.bluetooth import parked_cameras
+  from openpilot.bluepilot.system.bluetooth import mount_level, parked_cameras
   for _proc in procs:
     if _proc.name in ("camerad", "stream_encoderd"):
       _proc.should_run = or_(_proc.should_run, parked_cameras.wanted)
+    elif _proc.name == "sensord":
+      # BluePilot: the parked mounting level shares manager's single sensor process with driving.
+      _proc.should_run = or_(_proc.should_run, mount_level.wanted)
 
   # BluePilot: remote support, parked only, while the user has a session open
   from openpilot.bluepilot.system.remote_support import session as remote_support

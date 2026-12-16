@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from bluepilot.system.bluetooth import bond, diagnostic_tools, pairing, repairs, setup, terminal
+from bluepilot.system.bluetooth import bond, diagnostic_tools, mount_level, pairing, repairs, setup, terminal
 
 if TYPE_CHECKING:
   from bluepilot.backend.recording_removal import RemovalReview, RemovalResult
@@ -54,7 +54,8 @@ CAMERA_START, CAMERA_STOP = 104, 105
 # the media listener and returns where to download bundle.zip.
 WEB_BUNDLE = 106
 # The phone's own hotspot, for the comma to join while driving (phone_hotspot.py). PHONE_HOTSPOT reads its status
-# (argument 0) or forgets it (1): {"configured", "ssid", "connected"}. PHONE_HOTSPOT_SAVE starts a sealed save, its argument
+# (argument 0) or forgets it (1). A status with picker=true also supports listing recent names (2) and requesting
+# a fresh scan (3). Neither action joins a network. PHONE_HOTSPOT_SAVE starts a sealed save, its argument
 # the sealed size, and PHONE_HOTSPOT_MORE continues it, as route searches do (48 and 49): AES-GCM under PHONE_HOTSPOT_KEY,
 # its nonce the first command's sequence, over {"ssid", "password"}. The reply is the status, or {"error"}.
 PHONE_HOTSPOT, PHONE_HOTSPOT_SAVE, PHONE_HOTSPOT_MORE = 107, 108, 109
@@ -64,6 +65,10 @@ PHONE_HOTSPOT, PHONE_HOTSPOT_SAVE, PHONE_HOTSPOT_MORE = 107, 108, 109
 # while the comma's screen asks the driver, or {"error", "code"}. WIFI_RESULT reads a change by its token, WIFI_CANCEL
 # withdraws one still waiting. Changes are refused on a session over Wi-Fi.
 WIFI, WIFI_CHANGE, WIFI_MORE, WIFI_RESULT, WIFI_CANCEL = 110, 111, 112, 113, 114
+# Parked, on the selected route only. Seek counts frames in the list of playable minutes.
+REPLAY_START, REPLAY_SEEK, REPLAY_CONTROL = 115, 116, 117
+# Read fresh parked tilt (0) or release it (1). Two signed big-endian centidegrees, or a one-byte status.
+MOUNT_LEVEL = 118
 PARKED_CAMERAS = ("road", "wide", "driver")
 MAX_PAYLOAD = 496
 DOCUMENT_LIMIT = 65_535
@@ -87,7 +92,8 @@ RETIRE_CAPABILITY = 64  # op 6 with argument 1 retires the pairing phone's earli
 PHONE_HOTSPOT_CAPABILITY = 128  # PHONE_HOTSPOT, PHONE_HOTSPOT_SAVE and PHONE_HOTSPOT_MORE here, live.PHONE_HOTSPOT_JOIN driving
 # The second capability byte is full too; this third one is read only by apps that know it.
 WIFI_CAPABILITY = 1  # WIFI to WIFI_CANCEL
-MORE_CAPABILITIES = WIFI_CAPABILITY
+MOUNT_LEVEL_CAPABILITY = 2
+MORE_CAPABILITIES = WIFI_CAPABILITY | MOUNT_LEVEL_CAPABILITY
 EXTENDED_CAPABILITIES = (MAPS_CAPABILITY | REPAIRS_CAPABILITY | SCREEN_CAPABILITY | PARKED_CAMERAS_CAPABILITY |
                          LIVE_CAMERAS_CAPABILITY | WEB_BUNDLE_CAPABILITY | RETIRE_CAPABILITY | PHONE_HOTSPOT_CAPABILITY)
 PARKED_CAPABILITIES = (HOTSPOT_POLL_CAPABILITY | STORAGE_CAPABILITY | ROUTE_REFRESH_CAPABILITY | DIAGNOSTICS_CAPABILITY |
@@ -222,6 +228,7 @@ class Session:
     self._diagnostics = None
     self._repairs = None
     self._screen = None
+    self._level = mount_level.MountLevel()
     self._parked_cameras: dict[str, Any] = {}
     self._model_refresh: dict[str, float] = {}
     self._active_clips = {}
@@ -345,18 +352,22 @@ class Session:
       except (OSError, EOFError):
         return self._start_document({"error": "The comma could not save the hotspot in its Wi-Fi settings."})
 
-  def _phone_hotspot(self, forget):
+  def _phone_hotspot(self, argument):
     from bluepilot.system.bluetooth import phone_hotspot
 
     if self._trusted is None:
       raise PermissionError("Pair before reading the hotspot")
     try:
-      if forget:
+      if argument == 2:
+        return self._start_document(phone_hotspot.nearby())
+      if argument == 3:
+        return self._start_document(phone_hotspot.request_scan())
+      if argument == 1:
         with pairing.pairing_lock():
           if not self.credential_valid():
             raise PermissionError("Pair before forgetting the hotspot")
           return self._start_document(phone_hotspot.forget())
-      return self._start_document(phone_hotspot.status())
+      return self._start_document({**phone_hotspot.status(), "picker": True})
     except (OSError, EOFError):
       return self._start_document({"error": "The comma could not read its Wi-Fi settings."})
 
@@ -529,6 +540,8 @@ class Session:
     camera_tracks = CAMERAS if supports_clips and full_resolution_available() else ["lq"] if supports_clips else []
     result = self._start_document({
       "route": name,
+      **({"bpViewClips": [n for n, (p, cameras) in clips.items() if "lq" in cameras and full_log(p)]}
+         if self._trusted is not None else {}),
       "clips": [{"number": number, "cameras": cameras, **(
         {"drivingOverlay": True} if supports_clips and "lq" in cameras and full_log(path) else {}
       )} for number, (path, cameras) in clips.items()],
@@ -773,6 +786,7 @@ class Session:
     if self._screen is not None:
       self._screen.close()
       self._screen = None
+    self._level.close()
     self._stop_parked_cameras()
     self._cancel_route_timing()
     self._cancel_route_storage()
@@ -893,7 +907,19 @@ class Session:
     # The paired phone may already download every recording parked, cabin video included; watching needs no more.
     return self._media_authorized()
 
-  def _start_parked_camera(self, name):
+  def _start_replay(self, first):
+    from bluepilot.backend.companion import full_log
+    from bluepilot.system.bluetooth.route_replay import RouteReplay
+
+    if not self._media_authorized() or not self._active_route or first not in self._active_clips:
+      raise PermissionError("Open the recording while paired and parked")
+    clips = {n: p for n, (p, cameras) in self._resolve_active_clips(self._active_clips).items()
+             if "lq" in cameras and full_log(p)}
+    if first not in clips:
+      raise ValueError("This clip needs road video and a full log")
+    return {**self._start_parked_camera("replay", RouteReplay(clips, first)), "route": self._active_route, "clips": list(clips)}
+
+  def _start_parked_camera(self, name, replay=None):
     from bluepilot.backend.network.utils import get_wifi_ip
     from bluepilot.system.bluetooth import parked_cameras
     from bluepilot.system.bluetooth.camera import OFFER_SECONDS, CameraGrant
@@ -913,7 +939,7 @@ class Session:
       address = get_wifi_ip()
       if not address or not ip_address(address).is_private:
         return {"error": "The comma has no shared Wi-Fi connection.", "code": "wifi_unavailable"}
-    if not parked_cameras.request():
+    if replay is None and not parked_cameras.request():
       limit = parked_cameras.MAX_SECONDS // 60
       return {"error": f"The cameras stop after {limit} minutes parked. Start them again in a few seconds.",
               "code": "camera_time_limit"}
@@ -927,7 +953,10 @@ class Session:
       asked[0] = now
       return parked_cameras.request()
 
-    grant = CameraGrant(self._cameras_authorized, topic=parked_cameras.TOPICS[name], first_frame_seconds=20, tick=keep_running)
+    if replay is not None:
+      grant = CameraGrant(self._cameras_authorized, replay=replay)
+    else:
+      grant = CameraGrant(self._cameras_authorized, topic=parked_cameras.TOPICS[name], first_frame_seconds=20, tick=keep_running)
     try:
       server = MediaServer((address, 0), self._cameras_authorized, OFFER_SECONDS, camera=grant)
     except (OSError, RuntimeError):
@@ -943,7 +972,7 @@ class Session:
       server = self._parked_cameras.pop(camera, None)
       if server is not None:
         server.close()
-    if release and not self._parked_cameras:
+    if release and not any(camera in self._parked_cameras for camera in PARKED_CAMERAS):
       parked_cameras.stop()
 
   def _download(self, number, bounds=None, overlay_units=None):
@@ -1289,6 +1318,25 @@ class Session:
       if self._repairs is None:
         self._repairs = repairs.Repairs(self._params, self._media_authorized)
       result = self._repairs.command(operation, argument, self._start_document)
+    elif operation == MOUNT_LEVEL and argument in (0, 1):
+      if self._trusted is None or not self._params.get_bool("IsOffroad"):
+        raise PermissionError("Pair and park the comma to use the mounting level")
+      if argument == 1:
+        self._level.close()
+        result = b""
+      else:
+        result = self._level.sample()
+    elif operation == REPLAY_START:
+      result = self._start_document(self._start_replay(argument))
+    elif operation in (REPLAY_SEEK, REPLAY_CONTROL) and self._media_authorized():
+      if operation == REPLAY_CONTROL and argument == 0:
+        self._stop_parked_cameras("replay", release=False)
+      else:
+        server = self._parked_cameras.get("replay")
+        if server is None or server.camera.expired:
+          raise ValueError("No recording is playing")
+        server.camera.replay.control(operation == REPLAY_SEEK, argument)
+      result = b""
     elif operation == CAMERA_START and argument < len(PARKED_CAMERAS):
       result = self._start_document(self._start_parked_camera(PARKED_CAMERAS[argument]))
     elif operation == CAMERA_STOP and (argument < len(PARKED_CAMERAS) or argument == 255):
@@ -1298,8 +1346,8 @@ class Session:
       result = self._start_document(self._screen_grant())
     elif operation == WEB_BUNDLE and argument in (0, 1):
       result = self._start_document(self._web_bundle(download=argument == 1))
-    elif operation == PHONE_HOTSPOT and argument in (0, 1):
-      result = self._phone_hotspot(forget=argument == 1)
+    elif operation == PHONE_HOTSPOT and argument in (0, 1, 2, 3):
+      result = self._phone_hotspot(argument)
     elif operation in (PHONE_HOTSPOT_SAVE, PHONE_HOTSPOT_MORE):
       result = self._phone_hotspot_save(sequence, operation, argument, fragment)
     elif (operation == WIFI and argument in (0, 1)) or operation in (WIFI_RESULT, WIFI_CANCEL):
