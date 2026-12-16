@@ -1,5 +1,7 @@
 import subprocess
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import call, patch
@@ -181,8 +183,14 @@ class TestBluetoothSetup(unittest.TestCase):
       adapter = root / "hci0"
       ticks = iter(range(100))
       present = {*range(3), *range(70, 73)}
+      # time.sleep is patched for the whole process: a thread another test left running sleeps for real instead of
+      # taking main's ticks
+      main_thread, real_sleep = threading.get_ident(), time.sleep
 
-      def tick(_):
+      def tick(seconds):
+        if threading.get_ident() != main_thread:
+          real_sleep(seconds)
+          return
         if next(ticks) + 1 in present:
           adapter.touch()
         else:
