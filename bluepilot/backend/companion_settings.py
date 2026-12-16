@@ -251,8 +251,11 @@ BP_ITEMS: tuple[tuple[str, str, str, tuple[dict, ...]], ...] = (
   ("visuals", "bp_accelerator", "Accelerator", (
     _bp("BPEgpuBadge", "multiple_button", "External GPU badge", "Choose when the accelerator badge appears.",
         options=((0, "Off"), (1, "Always"), (2, "Warnings"))),
+    _bp("BPEgpuBadgeStyle", "multiple_button", "External GPU badge style",
+        "The colored badge, or the eGPU icon with the GPU's power draw, load and temperature.",
+        options=((0, "Badge"), (1, "Icon")), enablement=[{"type": "not", "condition": _param("BPEgpuBadge", 0)}]),
     _bp("BPEgpuBadgeBar", "toggle", "GPU heat bar", "Show thermal headroom on the external GPU badge.",
-        enablement=[{"type": "not", "condition": _param("BPEgpuBadge", 0)}]),
+        enablement=[{"type": "not", "condition": _param("BPEgpuBadge", 0)}, _param("BPEgpuBadgeStyle", 0)]),
   )),
   ("device", "bp_audio", "Audio", (
     _bp("BPUseCustomSounds", "toggle", "Custom engage and disengage sounds",

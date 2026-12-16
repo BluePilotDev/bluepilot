@@ -1,6 +1,7 @@
 """BluePilot: eGPU (Chestnut) badge for the MICI onroad view, upper right above the complication.
 
 The eGPU logo with the GPU's current power draw printed where the "GPU" lettering normally is.
+Drawn in the icon style only (BPEgpuBadgeStyle; egpu_badge_bp.py draws the badge style).
 Shown while the big model is running on the eGPU (ChestnutState.ACTIVE), while External GPU Badge (BPEgpuBadge) is not off.
 While it loads (ChestnutState.LOADING) the plain white GPU logo pulses instead, the same way the
 home screen's GPU icon does. When the big model tried to load and failed (ChestnutState.FAILED, so the small model
@@ -21,7 +22,7 @@ import raylib_nb as rl
 
 from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.common.params import Params
-from openpilot.selfdrive.ui.bp.lib.egpu_badge import Badge, BadgeMode, BadgeReader, read_mode
+from openpilot.selfdrive.ui.bp.lib.egpu_badge import Badge, BadgeMode, BadgeReader, BadgeStyle, read_mode
 from openpilot.selfdrive.ui.bp.lib.egpu_watts import (LINK_COLORS, badge_mode, failure_reason, jetlink_mode, temp_color, temp_text,
                                                       usage_fraction)
 from openpilot.selfdrive.ui.ui_state import ui_state
@@ -84,6 +85,7 @@ class EgpuWattsIcon(Widget):
   def __init__(self, scale: float = 1.0):
     super().__init__()
     self._s = scale
+    self._icon_opacity = ICON_OPACITY  # see-through over the road; a panel with no road behind it draws it opaque
     self._icon_w, self._icon_h = round(ICON_W * scale), round(ICON_H * scale)
     self._failed_h = round(FAILED_H * scale)
     self._params = Params()
@@ -161,7 +163,9 @@ class EgpuWattsIcon(Widget):
     rl.draw_text_ex(self._font, text, pos, size, 0, rl.Color(color.r, color.g, color.b, int(255 * alpha)))
 
   def _mode(self) -> tuple[str | None, Badge | None]:
-    """What to draw (None for nothing), and JetLink's badge when it is JetLink's."""
+    """What to draw (None for nothing), and JetLink's badge when it is JetLink's; nothing in the badge style."""
+    if self._reader.style != BadgeStyle.icon:
+      return None, None
     mode = badge_mode(ui_state.chestnut_state.value, bool(self._enabled))
     if mode is None and self._link is not None:   # JetLink's: the same icon with LINK where the wattage goes
       return jetlink_mode(self._link), self._link
@@ -187,7 +191,7 @@ class EgpuWattsIcon(Widget):
     if loading:
       pulse = PULSE_MIN + (1.0 - PULSE_MIN) * (0.5 - 0.5 * math.cos(rl.get_time() * PULSE_RATE))
       rl.draw_texture_ex(self._link_loading_texture if link is not None else self._loading_texture, rl.Vector2(x, y), 0.0, 1.0,
-                         rl.Color(255, 255, 255, int(255 * ICON_OPACITY * pulse * alpha)))
+                         rl.Color(255, 255, 255, int(255 * self._icon_opacity * pulse * alpha)))
       self._draw_caption(link.label if link is not None else "LOADING", LOADING_COLOR, column_center_x, y + self._icon_h, alpha, rect.x + rect.width)
       return
 
@@ -210,7 +214,7 @@ class EgpuWattsIcon(Widget):
     roundness = min(1.0, 2 * BACKDROP_RADIUS * s / min(backdrop.width, backdrop.height))
     rl.draw_rectangle_rounded(backdrop, roundness, 12, rl.Color(BACKDROP_COLOR.r, BACKDROP_COLOR.g, BACKDROP_COLOR.b, int(BACKDROP_COLOR.a * alpha)))
 
-    rl.draw_texture_ex(self._texture, rl.Vector2(x, y), 0.0, 1.0, rl.Color(255, 255, 255, int(255 * ICON_OPACITY * alpha)))
+    rl.draw_texture_ex(self._texture, rl.Vector2(x, y), 0.0, 1.0, rl.Color(255, 255, 255, int(255 * self._icon_opacity * alpha)))
 
     text = "LINK" if link is not None else self.watts_text()
     font_size = round(MAX_FONT_SIZE * s)

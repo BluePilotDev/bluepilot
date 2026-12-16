@@ -13,7 +13,8 @@ from openpilot.selfdrive.ui.bp.onroad.blindspot_renderer import BlindspotRendere
 from openpilot.selfdrive.ui.bp.mici.onroad.hud_renderer_bp import MiciHudRendererBP
 from openpilot.selfdrive.ui.bp.onroad.driver_state_bp import DriverStateRendererBP
 from openpilot.selfdrive.ui.bp.lib.dm_icon_style import DMIconStyle
-from openpilot.selfdrive.ui.bp.mici.onroad.complication import MiciComplication
+from openpilot.selfdrive.ui.bp.mici.onroad.complication import MiciComplication, ComplicationType, FONT_SIZE as COMPLICATION_FONT_SIZE
+from openpilot.selfdrive.ui.bp.onroad.egpu_badge_bp import EgpuBadgeBP, MICI_SCALE as EGPU_BADGE_SCALE
 from openpilot.selfdrive.ui.bp.mici.onroad.egpu_watts_icon import EgpuWattsIcon
 from openpilot.selfdrive.ui.bp.mici.onroad.alert_renderer_bp import MiciAlertRendererBP
 from openpilot.selfdrive.ui.bp.mici.onroad.confidence_ball_bp import ConfidenceBallMiciBP
@@ -73,6 +74,23 @@ class _VerticalSwipeDetector(Widget):
     pass  # transparent — visual is handled by parent
 
 
+# BluePilot: the external GPU badge's distance from the road view's right edge and from what it sits above
+EGPU_BADGE_MARGIN = 10
+# how far the torque bar reaches up from the road view's bottom at full torque (mici/onroad/torque_bar.py: offset 26
+# plus thickness 56); the bar spans most of the bottom edge, so the badge sits above it
+TORQUE_BAR_REACH = 26 + 56
+
+
+def egpu_badge_corner(rect: rl.Rectangle, complication_on: bool) -> tuple[float, float]:
+  """The badge's bottom-right corner in the road view: at the right edge, above the torque bar, and above the
+  lower-right display's number (centered 0.66 down the view, complication.py) when that is on."""
+  right = rect.x + rect.width - EGPU_BADGE_MARGIN
+  bottom = rect.y + rect.height - TORQUE_BAR_REACH - EGPU_BADGE_MARGIN
+  if complication_on:
+    bottom = min(bottom, rect.y + rect.height * 0.66 - COMPLICATION_FONT_SIZE / 2 - EGPU_BADGE_MARGIN)
+  return right, bottom
+
+
 class MiciAugmentedRoadViewBP(MiciCameraViewBP, AugmentedRoadView, BlindspotRendererMixin):
   """BluePilot MICI AugmentedRoadView with blindspot indicators, BP HUD, and complication."""
 
@@ -106,7 +124,9 @@ class MiciAugmentedRoadViewBP(MiciCameraViewBP, AugmentedRoadView, BlindspotRend
     # BluePilot: HV battery temperature icon on the left edge, under the scaled long indicator
     self._battery_temp_icon = BatteryTempIcon(0.8)
 
-    # BluePilot: eGPU icon (chestnut or JetLink), upper right above the complication; alert text steps around it
+    # BluePilot: external GPU state (chestnut, JetLink) in the style BPEgpuBadgeStyle picks: the badge, right side
+    # above the torque bar, or the eGPU icon, upper right above the complication (alert text steps around it)
+    self._egpu_badge = EgpuBadgeBP(EGPU_BADGE_SCALE)
     self._egpu_icon = EgpuWattsIcon()
     self._alert_renderer = MiciAlertRendererBP()
 
@@ -148,9 +168,13 @@ class MiciAugmentedRoadViewBP(MiciCameraViewBP, AugmentedRoadView, BlindspotRend
     self._show_confidence_ball = self._read_show_confidence_ball()
 
   def _render_egpu_icon(self) -> None:
-    """The eGPU icon, upper right; alert text steps around it."""
+    """The external GPU badge at the right edge, clear of the torque bar and the lower-right display, or the eGPU
+    icon, upper right, with alert text stepping around it: each draws only in its own style."""
+    badge = self._egpu_badge.update() is not None
+    if badge:
+      self._egpu_badge.draw(*egpu_badge_corner(self._content_rect, self._complication._render_type != ComplicationType.off))
     self._egpu_icon.render(self._content_rect)
-    self._hud_renderer.egpu_badge_shown = self._egpu_icon.shown
+    self._hud_renderer.egpu_badge_shown = badge or self._egpu_icon.shown
     self._alert_renderer.set_reserved_right(self._egpu_icon.reserved_right())  # ty: ignore[missing-attribute]
 
   def _render_dashboard(self) -> None:

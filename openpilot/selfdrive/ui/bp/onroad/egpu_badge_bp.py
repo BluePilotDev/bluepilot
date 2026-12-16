@@ -7,7 +7,7 @@ draw(right, bottom) at the corner the view picks (the comma four's sits above it
 """
 import raylib_nb as rl
 
-from openpilot.selfdrive.ui.bp.lib.egpu_badge import Badge, BadgeReader, Level
+from openpilot.selfdrive.ui.bp.lib.egpu_badge import Badge, BadgeReader, BadgeStyle, Level
 from openpilot.system.ui.lib.application import gui_app, FontWeight
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 
@@ -46,7 +46,9 @@ class EgpuBadgeBP:
     self.badge: Badge | None = None
 
   def update(self) -> Badge | None:
-    self.badge = self._reader.update()
+    """The badge to draw now: none in the icon style (BPEgpuBadgeStyle), where egpu_watts_icon.py draws it."""
+    badge = self._reader.update()
+    self.badge = badge if self._reader.style == BadgeStyle.badge else None
     return self.badge
 
   def size(self) -> tuple[float, float]:

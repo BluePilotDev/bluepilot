@@ -117,6 +117,7 @@ COUNTED = {
     ("openpilot.selfdrive.ui.bp.mici.onroad.dashboard_mici", "DashboardMici", "_draw_long"),
     ("openpilot.selfdrive.ui.bp.mici.onroad.dashboard_mici", "DashboardMici", "_draw_wheel"),
     ("openpilot.selfdrive.ui.bp.mici.onroad.dashboard_mici", "DashboardMici", "_draw_info"),
+    ("openpilot.selfdrive.ui.bp.mici.onroad.dashboard_mici", "DashboardMici", "_draw_egpu"),
     ("openpilot.selfdrive.ui.bp.mici.onroad.dashboard_mici", "DashboardMici", "_draw_follow"),
     ("openpilot.selfdrive.ui.bp.mici.onroad.dashboard_mici", "TargetWheelAngle", "update"),
   ],
@@ -146,7 +147,7 @@ DISPLAY_PARAMS = ("FordPrefShowRadarLeadOverlay", "FordPrefRadarOverlayStyle", "
                   "ShowBlindspotOverlay", "ShowBrakeStatus", "BPRainbowLines", "BPHideCameraView", "BPHideOnroadBorder",
                   "mici_hide_onroad_fade", "FordPrefHybridBatteryStatus", "FordPrefHybridPowerFlow", "FordPrefGaugeStyle", "RainbowMode",
                   "NavigationEnabled", "NavDestination", "CustomModelPathColor", "BPShowMadsBeam", "TorqueBar",
-                  "FordPrefHybridPowerFlowAlternate", "DevUIInfo", "BPEgpuBadge", "BPEgpuBadgeBar", "BPDrivingScene", "BPSceneRoadMotion",
+                  "FordPrefHybridPowerFlowAlternate", "DevUIInfo", "BPEgpuBadge", "BPEgpuBadgeBar", "BPEgpuBadgeStyle", "BPDrivingScene", "BPSceneRoadMotion",
                   "BPSceneDashedLines", "BPSceneLeadVehicle", "BPSceneScenery", "BPSceneGround", "BPSceneSky",
                   "BPSceneMapRoads", "BPLaneChangeAnimation", "BPParkSensors",
                   "BPShowConfidenceBall")

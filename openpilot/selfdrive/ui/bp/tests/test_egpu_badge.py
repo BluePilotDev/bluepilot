@@ -121,6 +121,11 @@ class TestVisible(unittest.TestCase):
   def test_default_is_always(self):
     self.assertEqual(BadgeMode(1), BadgeMode.always)
 
+  def test_the_style_is_the_badge_unless_set_to_the_icon(self):
+    self.assertEqual(egpu_badge.read_style(FakeParams({})), egpu_badge.BadgeStyle.badge)  # ty: ignore[invalid-argument-type]
+    self.assertEqual(egpu_badge.read_style(FakeParams({egpu_badge.STYLE_PARAM: 1})), egpu_badge.BadgeStyle.icon)  # ty: ignore[invalid-argument-type]
+    self.assertEqual(egpu_badge.read_style(FakeParams({egpu_badge.STYLE_PARAM: 7})), egpu_badge.BadgeStyle.badge)  # ty: ignore[invalid-argument-type]
+
 
 class FakeParams:
   def __init__(self, values: dict):
@@ -145,6 +150,17 @@ class TestBadgeReader(unittest.TestCase):
     self.state.start()
     self.addCleanup(self.state.stop)
     self.reader._read_telemetry = lambda: WORKING  # no chestnutState socket here
+
+  def test_the_style_is_read_with_the_other_settings_and_changes_nothing_shown(self):
+    self.assertEqual(self.reader.style, egpu_badge.BadgeStyle.badge)
+    self.params.values[egpu_badge.STYLE_PARAM] = 1
+    self.assertEqual(self.reader.update(), Badge(Level.GOOD, "142W", "71°"))  # each widget draws only its own style
+    self.assertEqual(self.reader.style, egpu_badge.BadgeStyle.icon)
+    self.params.values[egpu_badge.MODE_PARAM] = 0  # read even with the badge off: the settings gray by it
+    self.params.values[egpu_badge.STYLE_PARAM] = 0
+    self.now[0] += egpu_badge.SLOW_PERIOD_S
+    self.assertIsNone(self.reader.update())
+    self.assertEqual(self.reader.style, egpu_badge.BadgeStyle.badge)
 
   def test_chestnut_badge_and_params_on_a_timer(self):
     self.assertEqual(self.reader.update(), Badge(Level.GOOD, "142W", "71°"))
