@@ -1,6 +1,8 @@
 # Syncs
 
-Four jobs bring upstream changes into BluePilot. All four follow the same flow, so a maintainer only learns it once.
+Four syncs bring upstream changes into BluePilot, run by three jobs (`bpx sync` runs two steps). All four follow the same
+flow, so a maintainer only learns it once. (public-sync, which copies ford-op/bp-sunnypilot's `bp-sunnypilot` to
+BluePilotDev/bluepilot and starts `bpx sync`, is a copy, not a sync.)
 
 | Sync | Repo | Mirror → integration branch | Job |
 |---|---|---|---|
@@ -13,6 +15,10 @@ The mirror is an exact copy of upstream, written only by its job. `sync/bp-sunny
 the `bpx sync` job points it at the ford-op/opendbc commit that bp-sunnypilot pins, and nobody else pushes to it. Step 2
 starts once `bp-full` has that commit; after the job merges step 1, it starts a new `bpx sync` run for step 2 by itself.
 
+The two `upstream sync` jobs run nightly. `bpx sync` runs when public-sync publishes `bp-sunnypilot`, after it merges step 1
+itself, and by hand (Actions → bpx sync → Run workflow). Nothing else starts it: after a maintainer merges a step 1 resolve
+by hand, or a fresh review clears a hold, the next step waits for the next publish or a run by hand.
+
 ## The flow
 
 1. **Sync PR.** The job opens one PR from the mirror into the integration branch, conflicts or not. Its body lists the
@@ -22,11 +28,13 @@ starts once `bp-full` has that commit; after the job merges step 1, it starts a 
    is the verdict: "Good to merge", "Needs a look" or "Do not merge".
 3. **No conflicts.** The job merges the sync PR with a merge commit once the required checks pass, unless something
    holds it (see [Holds](#holds)).
-4. **Only a pin conflicts.** In step 2 the pins are `opendbc_repo` (set to the `bp-full` commit that has bp-sunnypilot's
-   opendbc pin) and `panda` (set to the `bp-panda` commit that has its panda pin); in ford-op/bp-sunnypilot it is
-   `opendbc_repo` (the `bp-opendbc` commit). The job builds that merge on `sync/resolve-<integration branch>`, opens a resolve
-   PR, and merges it on green under the same hold rule. In `bp-dev` this is the common case: `opendbc_repo` conflicts on
-   almost every sync.
+4. **Only a pin needs setting.** In step 2 the pins are `opendbc_repo` (set to the `bp-full` commit that has
+   bp-sunnypilot's opendbc pin) and `panda` (set to the `bp-panda` commit that has its panda pin); in ford-op/bp-sunnypilot
+   it is `opendbc_repo` (the `bp-opendbc` commit). When the pins are all that conflicts, or the merge is clean but leaves a
+   pin anywhere else, the job builds the merge with the pins set on `sync/resolve-<integration branch>`, opens a resolve PR,
+   and merges it on green under the same hold rule. In `bp-dev` this is the common case: `opendbc_repo` conflicts on
+   almost every sync. When the integration branch already has the mirror and only a pin moved, the resolve PR is the only
+   PR (a sync PR would have no commits).
 5. **Real conflicts.** A maintainer resolves them on `sync/resolve-<integration branch>` in the same repo (a fork's branch
    never counts) and opens a resolve PR. The bot reviews it once when it is opened. The job never merges a resolve that
    carries someone's commits: a maintainer merges it with a merge commit.
@@ -43,14 +51,18 @@ starts once `bp-full` has that commit; after the job merges step 1, it starts a 
 
 Only these hold a PR the job would merge:
 
-- the review's first line says "Do not merge" (any red mark or "do not merge" counts);
-- the review is missing, or could not read every diff in full, and files overlap;
-- a required check failed.
+- the review says "Do not merge" (its first line: any red mark or "do not merge" counts);
+- the review is missing or could not read every diff in full while files overlap;
+- a required check failed or was canceled.
 
 Nothing else holds: not "Needs a look", not a move of the `panda` pin (the PR body says when every device flashes new
 panda firmware), not a sync that moves Ford safety or lateral code (the checks are the gate; the review says what moved).
 A hold follows the current state on every run: once the cause is gone (a fresh review, a rerun of the failed check), the
-next run removes `sync-hold` and merges on green. To take a held PR now, merge it by hand with a merge commit.
+next run removes `sync-hold` and merges on green; see [above](#syncs) for when the next run comes. To take a held PR now,
+merge it by hand with a merge commit.
+
+The job merges only on checks that ran against the integration branch as it is. When that branch moves under a PR whose
+head didn't change, the job closes and reopens the PR so its checks run again, and counts only those runs.
 
 ## Labels and notices
 
@@ -106,5 +118,6 @@ after a push to the resolve.
 - Merge a resolve whose content is not exactly the merge the job computed in that run.
 - Squash or rebase a sync.
 - Give the review model tools or a write token: it reads only the diffs the job hands it, in a job without the App's token.
-- Check out or run a PR's code for a review request or a newly opened resolve PR: those run the default branch's copy of
-  the workflow.
+- Check out or run a PR's code for a review request or a newly opened resolve PR. A comment runs the default branch's
+  copy of the workflow; an opened PR runs its base branch's copy, and the job's gate accepts only PRs from the repo's own
+  `sync/resolve-<default branch>` into the default branch.
