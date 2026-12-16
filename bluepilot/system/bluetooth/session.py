@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from bluepilot.system.bluetooth import bond, diagnostic_tools, pairing, repairs, setup, terminal
+from bluepilot.system.bluetooth import bond, diagnostic_tools, mount_level, pairing, repairs, setup, terminal
 
 if TYPE_CHECKING:
   from bluepilot.backend.recording_removal import RemovalReview, RemovalResult
@@ -66,6 +66,8 @@ PHONE_HOTSPOT, PHONE_HOTSPOT_SAVE, PHONE_HOTSPOT_MORE = 107, 108, 109
 WIFI, WIFI_CHANGE, WIFI_MORE, WIFI_RESULT, WIFI_CANCEL = 110, 111, 112, 113, 114
 # Parked, on the selected route only. Seek counts frames in the list of playable minutes.
 REPLAY_START, REPLAY_SEEK, REPLAY_CONTROL = 115, 116, 117
+# Read fresh parked tilt (0) or release it (1). Two signed big-endian centidegrees, or a one-byte status.
+MOUNT_LEVEL = 118
 PARKED_CAMERAS = ("road", "wide", "driver")
 MAX_PAYLOAD = 496
 DOCUMENT_LIMIT = 65_535
@@ -89,7 +91,8 @@ RETIRE_CAPABILITY = 64  # op 6 with argument 1 retires the pairing phone's earli
 PHONE_HOTSPOT_CAPABILITY = 128  # PHONE_HOTSPOT, PHONE_HOTSPOT_SAVE and PHONE_HOTSPOT_MORE here, live.PHONE_HOTSPOT_JOIN driving
 # The second capability byte is full too; this third one is read only by apps that know it.
 WIFI_CAPABILITY = 1  # WIFI to WIFI_CANCEL
-MORE_CAPABILITIES = WIFI_CAPABILITY
+MOUNT_LEVEL_CAPABILITY = 2
+MORE_CAPABILITIES = WIFI_CAPABILITY | MOUNT_LEVEL_CAPABILITY
 EXTENDED_CAPABILITIES = (MAPS_CAPABILITY | REPAIRS_CAPABILITY | SCREEN_CAPABILITY | PARKED_CAMERAS_CAPABILITY |
                          LIVE_CAMERAS_CAPABILITY | WEB_BUNDLE_CAPABILITY | RETIRE_CAPABILITY | PHONE_HOTSPOT_CAPABILITY)
 PARKED_CAPABILITIES = (HOTSPOT_POLL_CAPABILITY | STORAGE_CAPABILITY | ROUTE_REFRESH_CAPABILITY | DIAGNOSTICS_CAPABILITY |
@@ -224,6 +227,7 @@ class Session:
     self._diagnostics = None
     self._repairs = None
     self._screen = None
+    self._level = mount_level.MountLevel()
     self._parked_cameras: dict[str, Any] = {}
     self._model_refresh: dict[str, float] = {}
     self._active_clips = {}
@@ -777,6 +781,7 @@ class Session:
     if self._screen is not None:
       self._screen.close()
       self._screen = None
+    self._level.close()
     self._stop_parked_cameras()
     self._cancel_route_timing()
     self._cancel_route_storage()
@@ -1308,6 +1313,14 @@ class Session:
       if self._repairs is None:
         self._repairs = repairs.Repairs(self._params, self._media_authorized)
       result = self._repairs.command(operation, argument, self._start_document)
+    elif operation == MOUNT_LEVEL and argument in (0, 1):
+      if self._trusted is None or not self._params.get_bool("IsOffroad"):
+        raise PermissionError("Pair and park the comma to use the mounting level")
+      if argument == 1:
+        self._level.close()
+        result = b""
+      else:
+        result = self._level.sample()
     elif operation == REPLAY_START:
       result = self._start_document(self._start_replay(argument))
     elif operation in (REPLAY_SEEK, REPLAY_CONTROL) and self._media_authorized():

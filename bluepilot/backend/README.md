@@ -48,6 +48,18 @@ checks the signature with a public key built into it, and the zip's SHA-256 and 
 it loads the bundle. The comma only checks that the zip matches its manifest and never signs anything; a bundle
 that doesn't match is not offered.
 
+## Parked mounting level
+
+A paired parked session advertises bit 1 of the third capability byte. Command
+118 with argument 0 requests one fresh accelerometer reading. The reply is
+two big-endian signed 16-bit angles in hundredths of a degree (pitch, roll)
+or a single byte (0 waiting, 1 moving or near vertical, 2 session limit).
+Argument 1 releases the level. This requires both the Companion service
+and the manager hook on the comma. The manager runs the existing sensord
+process while the level has its own active lease, independent of camera
+requests, with an eight-second expiry and a twenty-minute limit. Driving
+keeps its original sensord condition. No calibration values are written.
+
 ## Tests
 
 ```bash

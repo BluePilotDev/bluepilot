@@ -170,6 +170,24 @@ class TestBluetoothSession(unittest.TestCase):
       order = search({"names": [attached["baseName"], old["baseName"]], "oldest": True}, 0)["routes"]
       self.assertEqual([row["catalogIndex"] for row in order], [older["catalogIndex"], external[0]["catalogIndex"]])
 
+  def test_mount_level_is_for_a_paired_parked_phone_and_releases_on_close(self):
+    self.assertTrue(self.decode(0, self.connection.hello())[3] & session.MOUNT_LEVEL_CAPABILITY)
+    with self.assertRaises(PermissionError):
+      self.connection.command(self.request(1, session.MOUNT_LEVEL, 0))
+    self.connection._trusted = Mock()
+    self.connection._level = Mock()
+    self.connection._level.sample.return_value = b"\x00\x64\xff\x9c"
+    with patch.object(bond, "trusted", return_value=True):
+      response = self.connection.command(self.request(2, session.MOUNT_LEVEL, 0))
+      self.assertEqual(self.decode(2, response), struct.pack(">hh", 100, -100))
+      self.connection.command(self.request(3, session.MOUNT_LEVEL, 1))
+      self.connection._level.close.assert_called_once()
+      with patch.object(session.pairing, "parked", return_value=False), self.assertRaises(PermissionError):
+        self.connection.command(self.request(4, session.MOUNT_LEVEL, 0))
+      self.connection._level.sample.assert_called_once()
+      self.connection.close()
+      self.assertEqual(self.connection._level.close.call_count, 2)
+
   def test_route_refresh_requires_a_parked_bond(self):
     with patch("bluepilot.backend.companion.recording_index", return_value=[]) as scan:
       with self.assertRaises(PermissionError):
