@@ -169,6 +169,15 @@ class TestCarStateBP(OpenpilotTestCase):
     self.assertEqual((report.frontStatus, report.rearStatus, report.frontChime, report.rearChime, report.fault), (1, 1, 3, 2, 0))
     self.assertTrue(msg.carStateBP.brakeLightStatus.brakeLightsOn)
 
+  def test_asks_the_car_code_for_the_illumination_and_carries_it(self):
+    CI = _ford(car_state_bp=self.CAR_STATE_BP)
+    self._send(CI, True)
+    self.assertTrue(CI.CS.bp.publish_illumination)
+    lit = {"dataAvailable": True, "dimmingLevel": 4, "dayNight": 2, "ambientLight": 0}
+    CI.CS.bp.car_state_bp = dict(self.CAR_STATE_BP, illumination=lit)
+    report = self._send(CI, True)["carStateBP"].carStateBP.illumination
+    self.assertEqual((report.dataAvailable, report.dimmingLevel, report.dayNight, report.ambientLight), (True, 4, 2, 0))
+
   def test_follows_can_validity(self):
     self.assertFalse(self._send(_ford(car_state_bp=self.CAR_STATE_BP), False)["carStateBP"].valid)
 

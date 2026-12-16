@@ -401,6 +401,11 @@ sections:
     title: '[Vehicle] Use Car GPS'
     description: Use the car's built-in GPS when the device has no GPS fix or only a weak one, for example behind a
       windshield film that blocks GPS. CAN FD Fords only.
+  # BluePilot: openpilot/selfdrive/ui/bp/lib/cabin_brightness.py
+  - key: BPCabinBrightness
+    widget: toggle
+    title: '[Vehicle] Match Dash Brightness'
+    description: At night the screen follows the dash lights and the dimmer wheel. By day it uses its own light sensor.
   # BluePilot: the F-150 Lightning DC charge screen (bluepilot/selfdrive/dc_charge), shown for the Lightning only
   - key: BPDcChargeMode
     widget: multiple_button

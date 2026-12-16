@@ -2999,6 +2999,12 @@
           "description": "Use the car's built-in GPS when the device has no GPS fix or only a weak one, for example behind a windshield film that blocks GPS. CAN FD Fords only."
         },
         {
+          "key": "BPCabinBrightness",
+          "widget": "toggle",
+          "title": "[Vehicle] Match Dash Brightness",
+          "description": "At night the screen follows the dash lights and the dimmer wheel. By day it uses its own light sensor."
+        },
+        {
           "key": "BPDcChargeMode",
           "widget": "multiple_button",
           "title": "[Vehicle] DC Charge Screen",
