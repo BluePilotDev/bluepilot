@@ -134,18 +134,30 @@ class OnroadSender:
     self.queued = 0
     self.retry_at = 0.
     self.stopped = False
+    self.sent_at = None
+
+  def fresh(self, now):
+    # This is sender health, not proof of presentation on the remote display.
+    return not self.stopped and not self.queued and self.sent_at is not None and 0 <= now - self.sent_at < 1.
 
   def tick(self, first_timestamp, start_timestamp, clock):
     if self.stopped:
       return
     try:
+      now = time.monotonic()
+      if self.queued >= MAX_OVERLAY_QUEUED and now < self.retry_at:
+        return
       if self.source is None:
+        if not self.channel.is_open():
+          return
         from bluepilot.system.bluetooth.onroad_frame import OnroadSource
 
         self.source = OnroadSource()
       camera_time = self.source.poll()
-      now = time.monotonic()
-      if camera_time is None or not self.channel.is_open() or (self.queued >= MAX_OVERLAY_QUEUED and now < self.retry_at):
+      if camera_time is None:
+        return
+      if not self.channel.is_open():
+        self.sent_at = None
         return
       rtp = None
       if first_timestamp is not None:
@@ -155,6 +167,7 @@ class OnroadSender:
         return
       if self.channel.send(json.dumps(message, separators=(",", ":"))):
         self.queued = 0
+        self.sent_at = now
       else:
         self.queued += 1
         self.retry_at = now + OVERLAY_RETRY_SECONDS
@@ -246,8 +259,10 @@ async def stream_road(offer, payload, profile, address, authorized, answer, topi
           pts = (timestamp - first_timestamp) * clock // 1_000_000_000
           track.send_frame(data, FrameInfo((rtp.start_timestamp + pts) & 0xFFFFFFFF))
           sent += 1
-          if overlay:
+          if overlay and overlay[0].fresh(time.monotonic()):
             showing.beat()
+          else:
+            showing.end()
           ending = "no new frame for 3s"
           deadline = time.monotonic() + 3
           continue

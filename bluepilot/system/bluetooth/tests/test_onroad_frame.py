@@ -345,6 +345,45 @@ class FakeSource:
 
 
 class TestOnroadSender(unittest.TestCase):
+  def test_only_recent_unqueued_data_can_keep_the_local_view_dimmed(self):
+    channel, source = FakeChannel(), FakeSource()
+    sender = camera.OnroadSender(channel, source)
+    with patch.object(camera.time, "monotonic", return_value=42.):
+      sender.tick(None, 0, 90_000)
+      self.assertFalse(sender.fresh(42.))
+      source.camera_time = 1
+      sender.tick(None, 0, 90_000)
+      self.assertTrue(sender.fresh(42.99))
+      self.assertFalse(sender.fresh(43.))
+      channel.accept = False
+      sender.tick(None, 0, 90_000)
+      self.assertFalse(sender.fresh(42.))
+      channel.accept = True
+      sender.tick(None, 0, 90_000)
+      channel.open = False
+      sender.tick(None, 0, 90_000)
+      self.assertFalse(sender.fresh(42.))
+
+  def test_device_sample_requires_new_data_and_is_rate_limited(self):
+    source = onroad_frame.OnroadSource()
+    source.latest = drive()
+    _, device = struct("deviceState", cpuUsagePercent=[10, 42], gpuUsagePercent=15, memoryUsagePercent=54,
+                       networkType="wifi", networkStrength="good", gpuTempC=[48.5], maxTempC=52., fanSpeedPercentDesired=35)
+    source.latest["deviceState"] = device
+    with patch.object(camera.time, "monotonic", return_value=10.) as now:
+      source._device_at = 10.
+      self.assertEqual(source.message()["device"], {"cpu": 26, "gpu": 15, "memory": 54, "network": "wifi", "strength": 3,
+                                                    "gpuTemp": 48.5, "maxTemp": 52., "fan": 35})
+      source._device_at = 10.4
+      now.return_value = 10.4
+      self.assertNotIn("device", source.message())
+      now.return_value = 11.
+      self.assertIn("device", source.message())
+      now.return_value = 12.
+      self.assertNotIn("device", source.message())
+      source._device_at = 8.
+      self.assertNotIn("device", source.message())
+
   def test_sends_each_new_model_frame_with_its_video_frames_rtp_time(self):
     channel, source = FakeChannel(), FakeSource()
     sender = camera.OnroadSender(channel, source)
@@ -365,6 +404,9 @@ class TestOnroadSender(unittest.TestCase):
     for _ in range(10):
       sender.tick(0, 0, 90_000)
     self.assertEqual(len(channel.sent), camera.MAX_OVERLAY_QUEUED)
+    with patch.object(source, "poll", side_effect=AssertionError("backoff")) as poll:
+      sender.tick(0, 0, 90_000)
+      poll.assert_not_called()
     channel.accept = True
     with patch.object(camera.time, "monotonic", return_value=camera.time.monotonic() + camera.OVERLAY_RETRY_SECONDS):
       sender.tick(0, 0, 90_000)
@@ -428,7 +470,7 @@ class TestOnroadSender(unittest.TestCase):
       source._next_poll = 0.
       source.poll()  # settings are read again only after SETTINGS_SECONDS
     self.assertEqual(Params.reads, reads)
-    self.assertEqual(source.settings, {"speedLimitMode": "off", "standstillTimer": True, "parkSensors": True, "devUi": "off"})
+    self.assertEqual(source.settings, {"metric": True, "speedLimitMode": "off", "standstillTimer": True, "parkSensors": True, "devUi": "off"})
     self.assertEqual(source.held.e2e_alert, "leadDepart")
     self.assertEqual(source.held.standstill_seconds, 0.)
 

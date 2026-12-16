@@ -136,25 +136,26 @@ class AugmentedRoadViewBP(CameraViewBP, AugmentedRoadView, BlindspotRendererMixi
     if not ui_state.started:
       return
 
+    self._on_phone_counter -= 1
+    if self._on_phone_counter <= 0:
+      self._on_phone_counter = ON_PHONE_CHECK_FRAMES
+      was_on_phone = self._on_phone
+      self._on_phone = bp_view_streaming()
+      if was_on_phone and not self._on_phone:
+        self._param_counter = 60
+
+    # Keep border preferences current. Defer camera selection, calibration and gauge work until local rendering resumes.
+    if not self._on_phone:
+      self._switch_stream_if_needed(ui_state.sm)
+      self._update_calibration()
+
     # Refresh param periodically (~1s at 60fps)
     self._param_counter += 1
     if self._param_counter >= 60:
       self._param_counter = 0
-      self._show_confidence_ball = self._bp_params.get_bool("BPShowConfidenceBall")
       self._hide_onroad_border = self._bp_params.get_bool("BPHideOnroadBorder")
-      try:
-        self._cached_gauge_size = int(self._bp_params.get("FordPrefHybridDriveGaugeSize", return_default=True))
-      except (TypeError, ValueError):
-        self._cached_gauge_size = 2
-      self._hybrid_gauge_style = GaugeStyle(self._bp_params.get("FordPrefGaugeStyle", return_default=True) or 0)
-
-    self._switch_stream_if_needed(ui_state.sm)
-    self._update_calibration()
-
-    self._on_phone_counter -= 1
-    if self._on_phone_counter <= 0:
-      self._on_phone_counter = ON_PHONE_CHECK_FRAMES
-      self._on_phone = bp_view_streaming()
+      if not self._on_phone:
+        self._refresh_gauges()
 
     # Create inner content area with border padding
     self._content_rect = rl.Rectangle(
@@ -162,15 +163,6 @@ class AugmentedRoadViewBP(CameraViewBP, AugmentedRoadView, BlindspotRendererMixi
       rect.y + UI_BORDER_SIZE,
       rect.width - 2 * UI_BORDER_SIZE,
       rect.height - 2 * UI_BORDER_SIZE,
-    )
-
-    # BluePilot: Offset rect pushes HUD/driver state/alerts right of the confidence ball
-    ball_offset = (ConfidenceBallTiciBP.BALL_WIDTH + BALL_BORDER_MARGIN) if self._show_confidence_ball else 0
-    ui_rect = rl.Rectangle(
-      self._content_rect.x + ball_offset,
-      self._content_rect.y,
-      self._content_rect.width - ball_offset,
-      self._content_rect.height,
     )
 
     bp_ui_log.scissor("AugRoadView", "begin",
@@ -186,6 +178,15 @@ class AugmentedRoadViewBP(CameraViewBP, AugmentedRoadView, BlindspotRendererMixi
     if self._on_phone:
       self._render_on_phone(rect)
       return
+
+    # BluePilot: Offset rect pushes HUD/driver state/alerts right of the confidence ball
+    ball_offset = (ConfidenceBallTiciBP.BALL_WIDTH + BALL_BORDER_MARGIN) if self._show_confidence_ball else 0
+    ui_rect = rl.Rectangle(
+      self._content_rect.x + ball_offset,
+      self._content_rect.y,
+      self._content_rect.width - ball_offset,
+      self._content_rect.height,
+    )
 
     # Render the base camera view. Minimal Driving View suppression lives in CameraViewBP.
     CameraViewBP._render(self, rect)
@@ -345,6 +346,14 @@ class AugmentedRoadViewBP(CameraViewBP, AugmentedRoadView, BlindspotRendererMixi
 
     if not self._hide_onroad_border:
       self._draw_border(rect)
+
+  def _refresh_gauges(self):
+    self._show_confidence_ball = self._bp_params.get_bool("BPShowConfidenceBall")
+    try:
+      self._cached_gauge_size = int(self._bp_params.get("FordPrefHybridDriveGaugeSize", return_default=True))
+    except (TypeError, ValueError):
+      self._cached_gauge_size = 2
+    self._hybrid_gauge_style = GaugeStyle(self._bp_params.get("FordPrefGaugeStyle", return_default=True) or 0)
 
   def _render_on_phone(self, rect: rl.Rectangle):
     """BP view shows the drive on the phone: a dim still message in place of the camera, road and gauges. What warns

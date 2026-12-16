@@ -141,6 +141,7 @@ def read_settings(params):
   """The comma's onroad display settings, from its params; each falls back to its default when it can't be read."""
   settings = dict(DEFAULT_SETTINGS)
   readers = {
+    "metric": lambda: bool(params.get_bool("IsMetric")),
     "speedLimitMode": lambda: SPEED_LIMIT_MODES[int(params.get("SpeedLimitMode", return_default=True))],
     "standstillTimer": lambda: bool(params.get_bool("StandstillTimer")),
     "parkSensors": lambda: bool(params.get_bool("BPParkSensors")),
@@ -371,6 +372,16 @@ def message(msgs, trip, rtp=None, settings=None, held=None):
           "trip": trip.as_dict(), "frame": frame}
 
 
+def sidebar_sample(device):
+  """A small display-only sample. Never include a network name or a device identifier."""
+  cpu = list(device.cpuUsagePercent)
+  gpu = list(device.gpuTempC)
+  return {"cpu": round(sum(cpu) / len(cpu)) if cpu else None, "gpu": device.gpuUsagePercent,
+          "maxTemp": _num(device.maxTempC, 1), "gpuTemp": _num(gpu[0], 1) if gpu else None,
+          "memory": device.memoryUsagePercent, "fan": device.fanSpeedPercentDesired,
+          "network": str(device.networkType), "strength": device.networkStrength.raw}
+
+
 class OnroadSource:
   """The latest message of each service, read without ever creating a queue (see SERVICES)."""
 
@@ -386,6 +397,8 @@ class OnroadSource:
     self._params = None
     self._settings_at = -SETTINGS_SECONDS
     self._model_frame = None
+    self._next_metrics = 0.
+    self._device_at = None
     self._next_poll = 0.
 
   def _refresh_settings(self, now):
@@ -417,7 +430,9 @@ class OnroadSource:
       if msg is None:
         continue
       self.latest[service] = getattr(msg, service)
-      if service == "carState":
+      if service == "deviceState":
+        self._device_at = now
+      elif service == "carState":
         selfdrive = self.latest.get("selfdriveState")
         self.trip.update(msg.logMonoTime, msg.carState.vEgo, selfdrive is not None and selfdrive.enabled)
         self.held.car(msg.logMonoTime, msg.carState.standstill)
@@ -430,4 +445,16 @@ class OnroadSource:
     return fresh_model
 
   def message(self, rtp=None):
-    return message(self.latest, self.trip, rtp, self.settings, self.held)
+    result = message(self.latest, self.trip, rtp, self.settings, self.held)
+    # Piggyback on one model frame per second at most. A stopped deviceState publisher must expire on the phone.
+    if result is not None and self._device_at is not None:
+      now = time.monotonic()
+      if now >= self._next_metrics:
+        self._next_metrics = now + 1.
+        if now - self._device_at < 2.:
+          try:
+            result["device"] = sidebar_sample(self.latest["deviceState"])
+          except (AttributeError, TypeError, ValueError, OverflowError):
+            pass  # optional instruments cannot interrupt the road stream
+        self._device_at = None
+    return result
