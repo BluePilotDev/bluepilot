@@ -412,6 +412,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"BPShowConfidenceBall", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"BPShowMadsBeam", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"BPAnimateSteeringWheel", {PERSISTENT | BACKUP, BOOL, "1"}},
+    {"BPShowWheelHand", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"BPSteeringWheelIconStyle", {PERSISTENT | BACKUP, INT}},
     {"BPDMStylingChoice", {PERSISTENT | BACKUP, INT}},
     {"BPUseCustomSounds", {PERSISTENT | BACKUP, BOOL, "0"}},

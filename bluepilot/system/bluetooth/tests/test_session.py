@@ -17,7 +17,7 @@ from uuid import uuid4
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from bluepilot.system import recording_retention
-from bluepilot.system.bluetooth import bond, session
+from bluepilot.system.bluetooth import bond, links, session
 # Loaded before any test patches media.MediaServer: a module first imported under that patch keeps the mock.
 from bluepilot.system.bluetooth import hotspot
 from bluepilot.system.companion_tailnet import tailnet
@@ -36,6 +36,8 @@ class TestBluetoothSession(unittest.TestCase):
     self.addCleanup(self.parked.stop)
     state = Path(self.enterContext(tempfile.TemporaryDirectory()))
     self.enterContext(patch.dict(os.environ, {"BP_COMPANION_LINKS": str(state / "links.json")}))
+    # the open sessions live in the links module, not the file: start each test without the last one's
+    self.enterContext(patch.dict(links._open, clear=True))
     self.enterContext(patch.object(session.pairing.setup, "STATE", state))
     self.enterContext(patch.object(session.pairing, "LOCK", state / "pairing.lock"))
 

@@ -298,10 +298,13 @@ class TestOnroadFrame(unittest.TestCase):
       def get_bool(self, key):
         return self.get(key)
 
-    self.assertEqual(read_settings(Params({"SpeedLimitMode": 2, "StandstillTimer": True, "BPParkSensors": True, "DevUIInfo": 3})),
-                     {"speedLimitMode": "warning", "standstillTimer": True, "parkSensors": True, "devUi": "both"})
-    broken = read_settings(Params({"SpeedLimitMode": 9, "StandstillTimer": KeyError("x"), "BPParkSensors": False, "DevUIInfo": None}))
-    self.assertEqual(broken, {"speedLimitMode": "information", "standstillTimer": False, "parkSensors": False, "devUi": "off"})
+    self.assertEqual(read_settings(Params({"SpeedLimitMode": 2, "StandstillTimer": True, "BPParkSensors": True, "DevUIInfo": 3,
+                                           "BPShowWheelHand": True})),
+                     {"speedLimitMode": "warning", "standstillTimer": True, "parkSensors": True, "devUi": "both", "wheelHand": True})
+    broken = read_settings(Params({"SpeedLimitMode": 9, "StandstillTimer": KeyError("x"), "BPParkSensors": False, "DevUIInfo": None,
+                                   "BPShowWheelHand": KeyError("x")}))
+    self.assertEqual(broken, {"speedLimitMode": "information", "standstillTimer": False, "parkSensors": False, "devUi": "off",
+                              "wheelHand": False})
     settings = {**onroad_frame.DEFAULT_SETTINGS, "speedLimitMode": "off"}
     self.assertEqual(build_frame(drive(), settings)["settings"]["speedLimitMode"], "off")
     self.assertEqual(message(drive(), Trip(), settings=settings)["frame"]["settings"], settings)
@@ -501,7 +504,8 @@ class TestOnroadSender(unittest.TestCase):
       source._next_poll = 0.
       source.poll()  # settings are read again only after SETTINGS_SECONDS
     self.assertEqual(Params.reads, reads)
-    self.assertEqual(source.settings, {"metric": True, "speedLimitMode": "off", "standstillTimer": True, "parkSensors": True, "devUi": "off"})
+    self.assertEqual(source.settings, {"metric": True, "speedLimitMode": "off", "standstillTimer": True, "parkSensors": True, "devUi": "off",
+                                       "wheelHand": True})
     self.assertEqual(source.held.e2e_alert, "leadDepart")
     self.assertEqual(source.held.standstill_seconds, 0.)
 

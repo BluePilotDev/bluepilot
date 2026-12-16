@@ -139,6 +139,7 @@ class BluePilotLayout(Widget):
       ("BPShowBatteryTemp", self._show_battery_temp),
       ("BPShowMadsBeam", self._show_mads_beam),
       ("BPAnimateSteeringWheel", self._animate_steering_wheel),
+      ("BPShowWheelHand", self._show_wheel_hand),
       ("BPUseCustomSounds", self._use_custom_sounds),
       ("FordPrefShowRadarLeadOverlay", self._show_ford_radar_overlay),
       ("FordPrefHybridBatteryStatus", self._show_hybrid_battery_status),
@@ -441,6 +442,14 @@ class BluePilotLayout(Widget):
       lambda: tr("Rotate the steering wheel icon to match the current steering angle."),
       initial_state=self._safe_get_bool(self._params, "BPAnimateSteeringWheel"),
       callback=lambda state: self._toggle_callback(state, "BPAnimateSteeringWheel"),
+      icon=bp_list_icon("animate_wheel")
+    )
+
+    self._show_wheel_hand = toggle_item(
+      lambda: tr("Show Hand While You Steer"),
+      lambda: tr("Draw a hand on the steering wheel icon while you turn the wheel yourself. Hands only resting on the wheel don't show it."),
+      initial_state=self._safe_get_bool(self._params, "BPShowWheelHand"),
+      callback=lambda state: self._toggle_callback(state, "BPShowWheelHand"),
       icon=bp_list_icon("animate_wheel")
     )
 
@@ -1093,6 +1102,7 @@ class BluePilotLayout(Widget):
         self._show_mads_beam,
         self._show_battery_temp,
         self._animate_steering_wheel,
+        self._show_wheel_hand,
         self._wheel_icon_style_btn,
         self._dm_icon_style_btn,
         self._show_ford_radar_overlay,

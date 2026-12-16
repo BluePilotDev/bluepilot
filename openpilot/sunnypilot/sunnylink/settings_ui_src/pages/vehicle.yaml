@@ -578,6 +578,10 @@ sections:
     widget: toggle
     title: '[Visuals] Animate Steering Wheel'
     description: Rotate the steering wheel icon to match the current steering angle.
+  - key: BPShowWheelHand
+    widget: toggle
+    title: '[Visuals] Show Hand While You Steer'
+    description: Draw a hand on the steering wheel icon while you turn the wheel yourself. Hands only resting on the wheel don't show it.
   # ==================== BLUEPILOT SUNNYLINK ICON STYLES ====================
   - key: BPSteeringWheelIconStyle
     widget: multiple_button
