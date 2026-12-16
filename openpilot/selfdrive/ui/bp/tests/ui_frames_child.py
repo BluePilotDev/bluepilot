@@ -1687,7 +1687,7 @@ def draw_companion_phones(layout, draw, attempt, snap=lambda name: None) -> None
   """The Companion page with one to bond.MAX_PHONES phones paired: a row with its own Forget for each, named or
   numbered, and Pair phone off once the comma keeps no more."""
   from unittest import mock
-  from openpilot.bluepilot.system.bluetooth import bond, setup
+  from openpilot.bluepilot.system.bluetooth import bond, links, setup
   from openpilot.selfdrive.ui.ui_state import ui_state
   from openpilot.system.ui.lib.application import gui_app
 
@@ -1698,6 +1698,8 @@ def draw_companion_phones(layout, draw, attempt, snap=lambda name: None) -> None
       with (mock.patch.object(setup, "status", return_value="Bluetooth is on"), mock.patch.object(setup, "enabled", return_value=True),
             mock.patch.object(setup, "available", return_value=True), mock.patch.object(setup, "pairing_available", return_value=True),
             mock.patch.object(bond, "listing", return_value=phones), mock.patch.object(bond, "paired", return_value=True),
+            # no phone connected: the real links file can name these ids (another test's, or one left on the machine)
+            mock.patch.object(links, "read", return_value=[]),
             mock.patch.object(ui_state, "is_offroad", return_value=True)):
         if FAMILY == "tici":
           from openpilot.selfdrive.ui.bp.layouts.settings.companion_panel import CompanionPanel
