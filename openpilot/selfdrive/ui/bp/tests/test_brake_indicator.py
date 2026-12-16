@@ -38,7 +38,9 @@ class TestBrakeIndicator(unittest.TestCase):
   def test_regen_share_is_pack_power_over_braking_power(self):
     from openpilot.selfdrive.ui.bp.lib.brake_indicator import regen_share
     # 20 m/s at 2.0 m/s^2 with a 2300 kg car = 92 kW of braking; 80 kW into the pack
-    self.assertAlmostEqual(regen_share(80.0, 2.0, 20.0), 80.0 / 92.0)
+    share = regen_share(80.0, 2.0, 20.0)
+    assert share is not None
+    self.assertAlmostEqual(share, 80.0 / 92.0)
     self.assertIsNone(regen_share(80.0, 0.3, 20.0))
     self.assertIsNone(regen_share(80.0, 2.0, 2.0))
     self.assertEqual(regen_share(-5.0, 2.0, 20.0), 0.0)
