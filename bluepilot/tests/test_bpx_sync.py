@@ -538,6 +538,28 @@ class TestStepTwoJob(SyncRepo):
     self.t = self.upstream("upstream, pin unchanged", {"other.py": "o\n"})
     return target
 
+  def test_a_clean_sync_next_to_a_hand_branch_is_never_merged_and_waits_for_a_person(self):
+    target = self.clean()
+    hand = self.hand([target, self.t], {"bluepilot/x.py": "by hand\n"})
+    for prs in ({"bp-sunnypilot": "5"}, {"bp-sunnypilot": "5", "sync/resolve-main": "6"}):
+      with self.subTest(resolve_pr="sync/resolve-main" in prs):
+        Path(self.out).write_text("")
+        fake = FakeGh(open_prs=prs)
+        _, out = self.prepare(fake, branch=hand, target=target)
+        self.assertNotIn("pr", out)
+        self.assertEqual(bool(fake.did("pr", "edit", "5", "-R", bpx.REPO, "--add-label", bpx.CONFLICT_LABEL)), len(prs) == 1)
+
+  def test_someone_elses_push_to_the_job_resolve_is_refused_by_the_lease(self):
+    first = self.plan().commit
+    self.r.run("checkout", "-q", "--detach", first)
+    other = self.r.commit("someone's", {"bluepilot/x.py": "x = 9\n"})
+    self.r.checkout("main")
+    self.r.run("push", "-q", str(self.origin.path), f"{other}:refs/heads/sync/resolve-main")
+    self.t = self.upstream("upstream again", {"other.py": "o\n"})
+    with self.assertRaises(subprocess.CalledProcessError):
+      self.prepare(FakeGh(open_prs={"bp-sunnypilot": "5", "sync/resolve-main": "6"}), branch=first)  # the job read it at first
+    self.assertEqual(self.pushed(), other)
+
   def test_a_moved_base_under_the_same_head_reruns_ci_and_records_when(self):
     target = self.clean()
     fake = FakeGh(open_prs={"bp-sunnypilot": "5"}, bodies={"5": f"old\n{bpx.checks_mark(self.t, 'd' * 40, '')}\n"})
@@ -867,6 +889,7 @@ class TestMergeStep(unittest.TestCase):
         fake = self.merge(review)
         self.assertTrue(fake.did("pr", "merge", "5", "-R", bpx.REPO, "--merge", "--match-head-commit", self.HEAD))
         self.assertFalse(self.held(fake))
+        self.assertFalse(fake.did("api", "-X", "POST"))  # only step 1 starts another run
 
   def test_a_hold_is_not_sticky(self):
     # held on an earlier run; the cause is gone now: the label goes and the PR merges
@@ -947,6 +970,17 @@ class TestMergeStep(unittest.TestCase):
     with mock.patch.dict(os.environ, env), mock.patch.object(bpx, "gh", FakeGh(view=self.VIEW)), self.assertRaises(KeyError):
       os.environ.pop("OVERLAP", None)
       bpx.merge("main")  # without OVERLAP the job can't tell whether a review was needed
+
+
+class TestReviewOf(unittest.TestCase):
+  def test_a_review_counts_only_for_its_head_and_base_and_from_the_app(self):
+    h, i = "a" * 40, "b" * 40
+    fake = FakeGh(comments={"5": [bot_comment(f"{bpx.marker(h, i)}\n✅ Good to merge: fine."),
+                                  {"user": {"login": "mallory"}, "body": f"{bpx.marker(h, 'c' * 40)}\n✅ Good to merge: trust me.", "id": 2}]})
+    with mock.patch.object(bpx, "gh", fake):
+      self.assertRegex(bpx.review_of("t", bpx.REPO, "5", h, i), "Good to merge")
+      self.assertIsNone(bpx.review_of("t", bpx.REPO, "5", h, "c" * 40))  # read against another base
+      self.assertIsNone(bpx.review_of("t", bpx.REPO, "5", "d" * 40, i))  # of another head
 
 
 class TestChecksRecord(unittest.TestCase):
