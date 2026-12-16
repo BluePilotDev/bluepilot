@@ -412,9 +412,10 @@ class TestRequest(unittest.TestCase):
 
 class FakeGh:
   """gh with canned answers; every call is recorded. open_prs: {head: number}; labels: {pr: [names]}; comments: {pr: [comment]}."""
-  def __init__(self, open_prs=None, merged=(), comments=None, view=None, head="", checks=None, labels=None, issues=None):
+  def __init__(self, open_prs=None, merged=(), comments=None, view=None, head="", checks=None, labels=None, issues=None, bodies=None):
     self.open, self.merged, self.comments, self.labels = dict(open_prs or {}), list(merged), comments or {}, labels or {}
     self.view, self.head, self.checks, self.issues, self.calls = view or {}, head, checks or [], issues or {}, []
+    self.bodies = bodies or {}
 
   def __call__(self, token, *args, check=True):
     self.calls.append(args)
@@ -430,7 +431,7 @@ class FakeGh:
       if fields == "labels":
         return "\n".join(self.labels.get(a[2], []))
       if fields == "body":
-        return "- [ ] a check"
+        return self.bodies.get(a[2], "- [ ] a check")
       return self.head if fields == "headRefOid" else json.dumps(self.view)
     if a[:2] == ["pr", "checks"]:
       return json.dumps(self.checks)
@@ -529,6 +530,33 @@ class TestStepTwoJob(SyncRepo):
     _, out = self.prepare(fake, target=target)
     self.assertEqual((out["pr"], out["head"], out["resolve_head"], out["overlap"]), ("5", t, "", ""))
     self.assertNotIn("review", out)  # nothing on the hook list changed: no review needed
+
+  def clean(self):
+    """main has an earlier sync merged; the mirror moved on without touching the pin."""
+    target = self.plan().commit
+    self.r.run("merge", "-q", "--ff-only", target)
+    self.t = self.upstream("upstream, pin unchanged", {"other.py": "o\n"})
+    return target
+
+  def test_a_moved_base_under_the_same_head_reruns_ci_and_records_when(self):
+    target = self.clean()
+    fake = FakeGh(open_prs={"bp-sunnypilot": "5"}, bodies={"5": f"old\n{bpx.checks_mark(self.t, 'd' * 40, '')}\n"})
+    with mock.patch.object(bpx, "now", return_value="2026-12-16T10:00:00Z"):
+      self.prepare(fake, target=target)
+    self.assertEqual([c[:3] for c in fake.calls if c[:2] in (("pr", "close"), ("pr", "reopen"))], [("pr", "close", "5"), ("pr", "reopen", "5")])
+    self.assertEqual(bpx.checks_record(fake.body("bp-sunnypilot")), (self.t, target, "2026-12-16T10:00:00Z"))
+
+  def test_an_unchanged_base_reruns_nothing(self):
+    target = self.clean()
+    fake = FakeGh(open_prs={"bp-sunnypilot": "5"}, bodies={"5": bpx.checks_mark(self.t, target, "")})
+    self.prepare(fake, target=target)
+    self.assertFalse(fake.did("pr", "close") or fake.did("pr", "reopen"))
+    self.assertEqual(bpx.checks_record(fake.body("bp-sunnypilot")), (self.t, target, ""))
+
+  def test_a_new_pr_records_its_head_and_base(self):
+    fake = FakeGh()
+    _, out = self.prepare(fake)
+    self.assertEqual(bpx.checks_record(fake.body("sync/resolve-main")), (out["head"], self.target, ""))
 
   def test_update_while_open_rewrites_the_bodies_and_opens_nothing_new(self):
     fake = FakeGh()
@@ -804,15 +832,21 @@ class TestMergeStep(unittest.TestCase):
   VIEW = {"headRefName": "bp-sunnypilot", "baseRefName": "main", "isCrossRepository": False, "state": "OPEN"}
   HEAD, I, R = "a" * 40, "b" * 40, "c" * 40
 
-  def merge(self, review=None, overlap="", checks=("pass", ""), view=None, tips=None, resolve_head="", step="2", labels=None):
-    """review: the review the job finds, or a list of them in the order it reads them (before and after the wait)."""
-    fake = FakeGh(view=view or self.VIEW, labels=labels)
+  def merge(self, review=None, overlap="", checks=("pass", ""), view=None, tips=None, resolve_head="", step="2", labels=None, record=None):
+    """review: the review the job finds, or a list of them in the order it reads them (before and after the wait). record: the
+    PR body's checks record (head, integration, since); by default the checks belong to this head and base."""
+    rec = record or (self.HEAD, self.I, "")
+    fake = FakeGh(view=view or self.VIEW, labels=labels, bodies={"5": f"- [ ] a check\n{bpx.checks_mark(*rec)}\n"})
+    self.waited = []
     reviews = review if isinstance(review, list) else [review, review]
     st = bpx.step_one() if step == "1" else STEP2
     tips = {st.integration: self.I, st.resolve: resolve_head, **(tips or {})}
     env = {"STEP": step, "PR": "5", "HEAD": self.HEAD, "UP": self.HEAD, "INTEGRATION": self.I, "OVERLAP": overlap,
            "RESOLVE_HEAD": resolve_head, "SYNC_ASSIGNEES": "alice", "BP_TOKEN": "bp", "ODBC_TOKEN": "odbc"}
-    with mock.patch.multiple(bpx, gh=fake, review_of=mock.Mock(side_effect=reviews), wait_checks=lambda *a: checks,
+    def wait(*a, since):
+      self.waited.append(since)
+      return checks
+    with mock.patch.multiple(bpx, gh=fake, review_of=mock.Mock(side_effect=reviews), wait_checks=wait,
                              remote_head=lambda repo, b: tips.get(b, "")), mock.patch.dict(os.environ, env):
       self.assertEqual(bpx.merge("main"), 0)
     return fake
@@ -838,6 +872,19 @@ class TestMergeStep(unittest.TestCase):
     # held on an earlier run; the cause is gone now: the label goes and the PR merges
     fake = self.merge("✅ Good to merge: fine.", overlap="yes", labels={"5": [bpx.HOLD_LABEL]})
     self.assertTrue(fake.did("pr", "edit", "5", "-R", bpx.REPO, "--remove-label", bpx.HOLD_LABEL))
+    self.assertTrue(fake.did("pr", "merge"))
+
+  def test_checks_from_before_the_base_moved_never_merge(self):
+    # the record says the PR's runs are for another base: the sync step reruns CI first, this run merges nothing
+    for record in ((self.HEAD, "d" * 40, ""), ("e" * 40, self.I, ""), None):
+      with self.subTest(record=record):
+        fake = self.merge("✅ Good to merge: fine.", record=record or ("e" * 40, "d" * 40, ""))
+        self.assertFalse(fake.did("pr", "merge"))
+        self.assertEqual(self.waited, [])
+
+  def test_only_runs_since_the_rerun_count(self):
+    fake = self.merge("✅ Good to merge: fine.", record=(self.HEAD, self.I, "2026-12-16T10:00:00Z"))
+    self.assertEqual(self.waited, ["2026-12-16T10:00:00Z"])
     self.assertTrue(fake.did("pr", "merge"))
 
   def test_a_review_that_lands_during_the_wait_is_read_again(self):
@@ -902,6 +949,28 @@ class TestMergeStep(unittest.TestCase):
       bpx.merge("main")  # without OVERLAP the job can't tell whether a review was needed
 
 
+class TestChecksRecord(unittest.TestCase):
+  H, I, J, NOW = "a" * 40, "b" * 40, "c" * 40, "2026-12-16T10:00:00Z"
+
+  def since(self, old):
+    return bpx.checks_since(old, self.H, self.I, self.NOW)
+
+  def test_a_new_pr_or_head_counts_its_own_runs(self):
+    self.assertEqual(self.since(""), ("", False))
+    self.assertEqual(self.since(f"body\n{bpx.checks_mark(self.J, self.I, '')}"), ("", False))
+
+  def test_an_unchanged_head_and_base_keeps_the_record(self):
+    self.assertEqual(self.since(bpx.checks_mark(self.H, self.I, "2026-12-01T00:00:00Z")), ("2026-12-01T00:00:00Z", False))
+
+  def test_the_base_moved_under_the_same_head_reruns(self):
+    self.assertEqual(self.since(bpx.checks_mark(self.H, self.J, "")), (self.NOW, True))
+
+  def test_the_record_round_trips(self):
+    self.assertEqual(bpx.checks_record(f"x\n{bpx.checks_mark(self.H, self.I, self.NOW)}\n"), (self.H, self.I, self.NOW))
+    self.assertEqual(bpx.checks_record(f"x\n{bpx.checks_mark(self.H, self.I, '')}\n"), (self.H, self.I, ""))
+    self.assertIsNone(bpx.checks_record("no record"))
+
+
 class Canned:
   """gh answering by the command's first words."""
   def __init__(self, answers):
@@ -915,15 +984,15 @@ class Canned:
     return ""
 
 
-def check(name, bucket, event="pull_request"):
-  return {"name": name, "bucket": bucket, "event": event, "link": f"https://example.com/{name}"}
+def check(name, bucket, event="pull_request", started="2026-12-16T12:00:00Z"):
+  return {"name": name, "bucket": bucket, "event": event, "link": f"https://example.com/{name}", "startedAt": started}
 
 
 class TestWaitChecks(unittest.TestCase):
   HEAD = "d" * 40
   NAMES = ("build", "test")
 
-  def wait(self, polls, head=HEAD, names=NAMES):
+  def wait(self, polls, head=HEAD, names=NAMES, since=""):
     """polls: one list of checks per poll; the last one repeats."""
     seen = []
     def checks(args):
@@ -931,7 +1000,7 @@ class TestWaitChecks(unittest.TestCase):
       return json.dumps(polls[min(len(seen), len(polls)) - 1])
     gh = Canned({("pr", "view"): head, ("pr", "checks"): checks})
     with mock.patch.object(bpx, "gh", gh), mock.patch.object(bpx.time, "sleep"):
-      return bpx.wait_checks("tok", "o/r", "5", self.HEAD, names, minutes=1)
+      return bpx.wait_checks("tok", "o/r", "5", self.HEAD, names, minutes=1, since=since)
 
   def test_the_required_checks(self):
     self.assertEqual(bpx.required_checks("bp-dev"), (*bpx.REQUIRED, "submodule pins", "PR metadata"))
@@ -963,6 +1032,18 @@ class TestWaitChecks(unittest.TestCase):
     # step 1's head is a bp-opendbc commit: its green push runs must not stand in for the PR's own
     self.assertEqual(self.wait([[check("build", "pass", "push"), check("test", "pass", "push")]])[0], "timeout")
     self.assertEqual(self.wait([[check("build", "fail", "push"), check("build", "pass"), check("test", "pass")]])[0], "pass")
+
+  def test_runs_from_before_the_rerun_do_not_count(self):
+    since = "2026-12-16T11:00:00Z"
+    old = [check("build", "pass", started="2026-12-16T10:59:59Z"), check("test", "fail", started="2026-12-16T10:00:00Z")]
+    self.assertEqual(self.wait([old], since=since)[0], "timeout")
+    self.assertEqual(self.wait([[*old, check("build", "pass"), check("test", "pass")]], since=since)[0], "pass")
+    queued = check("test", "pending", started="0001-01-01T00:00:00Z")
+    self.assertEqual(self.wait([[check("build", "pass"), queued]], since=since)[0], "timeout")
+    # the metadata status reads the PR body, not the base: it counts whenever it was posted
+    names = (*self.NAMES, bpx.PR_METADATA_CHECK)
+    meta = check(bpx.PR_METADATA_CHECK, "pass", "", started="2026-12-01T00:00:00Z")
+    self.assertEqual(self.wait([[check("build", "pass"), check("test", "pass"), meta]], names=names, since=since)[0], "pass")
 
   def test_skipped_counts_as_passed(self):
     self.assertEqual(self.wait([[check("build", "pass"), check("test", "skipping")]])[0], "pass")
