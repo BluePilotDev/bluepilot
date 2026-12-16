@@ -53,6 +53,7 @@ GOOD, LOOK, STOP = "✅ Good to merge", "⚠️ Needs a look:", "❌ Do not merg
 REQUEST = "@bluepilot-sync review"
 HOLD_LABEL, CONFLICT_LABEL = "sync-hold", "sync-conflict"
 MARK = "<!-- bpx-sync-review"
+RESOLVE_PREFIX = "sync/resolve-"  # + the integration branch: a step's resolve branch
 BEHIND = "<!-- bpx-sync-behind -->"
 CHECKS = re.compile(r"<!-- bpx-sync-checks ([0-9a-f]{40}) ([0-9a-f]{40}) (\S+) -->")
 
@@ -81,7 +82,7 @@ class Step:
 
   @property
   def resolve(self) -> str:
-    return f"sync/resolve-{self.integration}"
+    return f"{RESOLVE_PREFIX}{self.integration}"
 
 
 def required_checks(target: str) -> tuple[str, ...]:
@@ -147,8 +148,8 @@ def job_result(git: Git, commit: str, integration: str, up: str, pins: dict[str,
 def hand_commits(git: Git, branch: str, integration: str, up: str) -> list[str]:
   """Commits on the resolve branch that neither side has and the job didn't commit. Only decides whether the job may rebuild
   the branch; what it merges is decided by job_result."""
-  out = git("log", "--format=%H %ce", branch, "--not", integration, up)
-  return [line.split()[0] for line in out.splitlines() if line.split()[1] != BOT_EMAIL]
+  out = git("log", "--format=%H%x09%ce", branch, "--not", integration, up)  # a commit with no committer address is a hand commit
+  return [sha for sha, email in (line.split("\t", 1) for line in out.splitlines()) if email != BOT_EMAIL]
 
 
 @dataclass
@@ -709,8 +710,12 @@ def set_label(token: str, repo: str, pr: str, label: str, on: bool, why: str = "
   if on and not has:
     gh(token, "label", "create", label, "-R", repo, "--force", "--color", "D93F0B",
        "--description", "A sync PR that waits for a maintainer (BluePilotDev/bluepilot#699)")
-    who = [a.strip() for a in os.environ.get("SYNC_ASSIGNEES", "").split(",") if a.strip()]
-    gh(token, "pr", "edit", pr, "-R", repo, "--add-label", label, *[a for w in who for a in ("--add-assignee", w)])
+    gh(token, "pr", "edit", pr, "-R", repo, "--add-label", label)
+    for who in [a.strip() for a in os.environ.get("SYNC_ASSIGNEES", "").split(",") if a.strip()]:
+      try:  # a login that can't be assigned here must not cost the label or the run
+        gh(token, "pr", "edit", pr, "-R", repo, "--add-assignee", who)
+      except subprocess.CalledProcessError:
+        print(f"::warning::couldn't assign {who} to {repo}#{pr} (SYNC_ASSIGNEES)")
     if why:
       gh(token, "pr", "comment", pr, "-R", repo, "--body",
          f"Held: {why}. The job won't merge this PR on its own; the checks still run. To release it, merge it by hand with a "
@@ -733,14 +738,14 @@ def review_of(token: str, repo: str, pr: str, head: str, integration: str) -> st
 def wait_checks(token: str, repo: str, pr: str, head: str, names: tuple, minutes: int = 45, since: str = "") -> tuple[str, str]:
   """("pass" | "fail" | "timeout", links to the failed checks). Only the PR's own runs count: step 1's head is a bp-opendbc
   commit whose push runs are green already. With since, only runs started then or later (the PR metadata status reads the
-  body, not the base: it always counts). Skipped counts as passed, as in branch protection; canceled as still pending."""
+  body, not the base: it always counts). Skipped counts as passed, as in branch protection; canceled as failed."""
   for _ in range(minutes * 3):
     # only trust checks for the new head: right after a push the PR can still show the old one's
     if gh(token, "pr", "view", pr, "-R", repo, "--json", "headRefOid", "-q", ".headRefOid", check=False) == head:
       out = gh(token, "pr", "checks", pr, "-R", repo, "--json", "name,bucket,event,link,startedAt", check=False)  # exits non-zero while pending
       checks = [c for c in json.loads(out or "[]") if c["name"] in names
                 and (c["event"] == "" if c["name"] == PR_METADATA_CHECK else c["event"] == "pull_request" and c["startedAt"] >= since)]
-      failed = [c for c in checks if c["bucket"] == "fail"]
+      failed = [c for c in checks if c["bucket"] in ("fail", "cancel")]
       if failed:
         return "fail", ", ".join(f"[{c['name']}]({c['link']})" for c in failed)
       # a name passes only when every run with it has: a check can run twice on one commit, and GitHub refuses the
@@ -1042,7 +1047,7 @@ def merge(target: str) -> int:
     return hold(why)
   result, links = wait_checks(token, st.repo, pr, head, st.required, since=rec[2])
   if result == "fail":
-    return hold(f"a required check failed ({links})" + (REPLAY if st.repo == REPO else ""))
+    return hold(f"a required check failed or was canceled ({links})" + (REPLAY if st.repo == REPO else ""))
   if result == "timeout":
     print(f"::notice::{st.repo}#{pr} stays open: the required checks didn't finish in 45 minutes; the next run picks it up")
     return 0

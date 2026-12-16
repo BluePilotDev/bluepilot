@@ -13,12 +13,11 @@ import sys
 from dataclasses import dataclass
 
 from bp_release import SECTIONS, VERSION, Config, Refused, parse_tag, push_not_green, version_branch
-from bpx_sync import HOLD_LABEL, MIRROR, REPO, Git
+from bpx_sync import HOLD_LABEL, MIRROR, REPO, RESOLVE_PREFIX, Git
 
 CFG = Config()
 UPSTREAM = "ford-op/bp-sunnypilot"
 Line = tuple[str, str, str]  # (ok | FAIL | info, the check's name, a short plain reason)
-RESOLVE_PREFIX = "sync/resolve-"  # the resolve branches of a sync: the job's, or a maintainer's
 
 
 @dataclass(frozen=True)
@@ -75,7 +74,7 @@ def sync_prs(prs: list[dict]) -> list[dict]:
 
 def upstream_sync_prs(prs: list[dict]) -> list[int]:
   """ford-op/bp-sunnypilot's open sync PR (from sunnypilot-clean) and resolve PRs (sync/resolve-*)."""
-  return [p["number"] for p in prs if p["headRefName"] == "sunnypilot-clean" or p["headRefName"].startswith("sync/resolve-")]
+  return [p["number"] for p in prs if p["headRefName"] == "sunnypilot-clean" or p["headRefName"].startswith(RESOLVE_PREFIX)]
 
 
 def check_ours(ours: list[dict]) -> Line:

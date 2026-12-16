@@ -222,6 +222,13 @@ class TestPlanStepTwo(SyncRepo):
     pl = self.plan(branch=hand, t=t3)
     self.assertEqual((pl.hand, pl.behind, pl.resolve, pl.commit), (True, 2, False, ""))
 
+  def test_an_empty_committer_email_is_a_hand_commit(self):
+    first = self.plan().commit
+    raw = f"tree {self.r.run('rev-parse', first + '^{tree}')}\nparent {first}\nauthor a <a@a> 0 +0000\ncommitter c <> 0 +0000\n\nno address\n"
+    odd = subprocess.run(["git", "hash-object", "-t", "commit", "-w", "--stdin"], cwd=self.r.path, input=raw, text=True,
+                         check=True, stdout=subprocess.PIPE).stdout.strip()
+    self.assertEqual(bpx.hand_commits(self.r.git, odd, self.target, self.t), [odd])
+
   def test_the_committer_decides_not_the_author(self):
     as_bot = {"GIT_AUTHOR_NAME": "bot", "GIT_AUTHOR_EMAIL": bpx.BOT_EMAIL}
     first = self.plan().commit
@@ -459,6 +466,12 @@ def outputs(path):
   return {k: v for k, _, v in re.findall(r"^(\w+)<<(\w+)\n(.*?)\n\2$", Path(path).read_text(), flags=re.M | re.S)}
 
 
+def waits(fake, pr, repo, label, *who):
+  """The PR got the label and was assigned to each login."""
+  return bool(fake.did("pr", "edit", pr, "-R", repo, "--add-label", label)) and \
+    all(fake.did("pr", "edit", pr, "-R", repo, "--add-assignee", w) for w in who)
+
+
 def bot_comment(body, i=1):
   return {"user": {"login": bpx.BOT_LOGIN}, "body": body, "id": i}
 
@@ -518,8 +531,7 @@ class TestStepTwoJob(SyncRepo):
     self.assertNotIn("pr", out)
     self.assertFalse(fake.did("issue", "create"))
     self.assertFalse(self.origin.git.ok("rev-parse", "-q", "--verify", "refs/heads/sync/resolve-main"))
-    self.assertTrue(fake.did("pr", "edit", fake.open["bp-sunnypilot"], "-R", bpx.REPO, "--add-label", bpx.CONFLICT_LABEL,
-                             "--add-assignee", "alice", "--add-assignee", "bob"))
+    self.assertTrue(waits(fake, fake.open["bp-sunnypilot"], bpx.REPO, bpx.CONFLICT_LABEL, "alice", "bob"))
     self.assertEqual(json.loads(out["review"])["on"], fake.open["bp-sunnypilot"])  # the review says how to resolve each file
 
   def test_a_clean_sync_is_handed_to_the_merge_step(self):
@@ -619,7 +631,7 @@ class TestStepTwoJob(SyncRepo):
     hand = self.hand([target, self.t], {"shared.py": "both\n"})
     fake = FakeGh(open_prs={"bp-sunnypilot": "5"})
     self.prepare(fake, branch=hand, target=target)
-    self.assertTrue(fake.did("pr", "edit", "5", "-R", bpx.REPO, "--add-label", bpx.CONFLICT_LABEL, "--add-assignee", "alice", "--add-assignee", "bob"))
+    self.assertTrue(waits(fake, "5", bpx.REPO, bpx.CONFLICT_LABEL, "alice", "bob"))
     self.assertRegex(fake.body("bp-sunnypilot"), "has no open PR")
 
   def test_a_merged_resolve_branch_is_deleted_and_not_built_on(self):
@@ -750,7 +762,7 @@ class TestStepOneJob(OdbcRepo):
     self.assertRegex(body, f"git checkout -B sync/resolve-bp-full origin/bp-full\ngit merge --no-ff {self.p}")
     self.assertNotIn("pr", out)
     self.assertFalse(fake.did("issue", "create"))
-    self.assertTrue(fake.did("pr", "edit", fake.open[bpx.POINTER], "-R", bpx.ODBC, "--add-label", bpx.CONFLICT_LABEL, "--add-assignee", "alice"))
+    self.assertTrue(waits(fake, fake.open[bpx.POINTER], bpx.ODBC, bpx.CONFLICT_LABEL, "alice"))
     review = json.loads(out["review"])
     self.assertEqual((review["repo"], review["files"]), (bpx.ODBC, ["car.py"]))
 
@@ -874,7 +886,7 @@ class TestMergeStep(unittest.TestCase):
     return fake
 
   def held(self, fake, repo=bpx.REPO):
-    return bool(fake.did("pr", "edit", "5", "-R", repo, "--add-label", bpx.HOLD_LABEL, "--add-assignee", "alice"))
+    return waits(fake, "5", repo, bpx.HOLD_LABEL, "alice")
 
   def test_do_not_merge_or_a_missing_review_with_overlap_holds(self):
     for review, overlap in (("❌ Do not merge: `a.py` loses an edit.", ""), (None, "yes")):
@@ -970,6 +982,19 @@ class TestMergeStep(unittest.TestCase):
     with mock.patch.dict(os.environ, env), mock.patch.object(bpx, "gh", FakeGh(view=self.VIEW)), self.assertRaises(KeyError):
       os.environ.pop("OVERLAP", None)
       bpx.merge("main")  # without OVERLAP the job can't tell whether a review was needed
+
+
+class TestSetLabel(unittest.TestCase):
+  def test_a_login_that_cannot_be_assigned_loses_neither_the_label_nor_the_others(self):
+    fake = FakeGh()
+    def gh(token, *args, check=True):
+      if "nobody" in args:
+        raise subprocess.CalledProcessError(1, ["gh", *args])
+      return fake(token, *args, check=check)
+    with mock.patch.object(bpx, "gh", gh), mock.patch.dict(os.environ, {"SYNC_ASSIGNEES": "nobody, bob"}):
+      bpx.set_label("t", bpx.REPO, "5", bpx.HOLD_LABEL, True, "why")
+    self.assertTrue(waits(fake, "5", bpx.REPO, bpx.HOLD_LABEL, "bob"))
+    self.assertTrue(fake.did("pr", "comment", "5"))
 
 
 class TestReviewOf(unittest.TestCase):
@@ -1082,8 +1107,8 @@ class TestWaitChecks(unittest.TestCase):
   def test_skipped_counts_as_passed(self):
     self.assertEqual(self.wait([[check("build", "pass"), check("test", "skipping")]])[0], "pass")
 
-  def test_cancelled_is_pending_not_red(self):
-    self.assertEqual(self.wait([[check("build", "pass"), check("test", "cancel")]])[0], "timeout")
+  def test_a_canceled_check_fails(self):
+    self.assertEqual(self.wait([[check("build", "pass"), check("test", "cancel")]])[0], "fail")
 
   def test_a_failure_is_red_with_its_link(self):
     self.assertEqual(self.wait([[check("build", "fail"), check("test", "pass")]]), ("fail", "[build](https://example.com/build)"))
@@ -1323,6 +1348,14 @@ class TestWorkflowWiring(unittest.TestCase):
     run = next(s["run"] for s in review["steps"] if "claude -p" in s.get("run", ""))
     self.assertIn('claude -p --strict-mcp-config --max-turns 2 --tools "" < "$RUNNER_TEMP/prompt.md"', run)
     self.assertIn('grep -qF "$CLAUDE_CODE_OAUTH_TOKEN"', run)
+
+  def test_the_cli_is_installed_in_a_step_without_the_token(self):
+    steps = self.jobs["review"]["steps"]
+    install = next(i for i, s in enumerate(steps) if "npm install" in s.get("run", ""))
+    model = next(i for i, s in enumerate(steps) if "claude -p" in s.get("run", ""))
+    self.assertLess(install, model)
+    self.assertNotIn("CLAUDE_CODE_OAUTH_TOKEN", json.dumps(steps[install]))
+    self.assertNotIn("npm", steps[model]["run"])
 
   def test_the_prompt_is_built_before_the_token_is_in_the_environment(self):
     steps = self.jobs["review"]["steps"]
