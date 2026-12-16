@@ -22,13 +22,16 @@ usage: replay.py <route> <first seg> <last seg> [--scenarios all|none|name,name]
   --bpview: send the road video and mark the comma onroad, for BP view on the Companion phone
 """
 import argparse
+from contextlib import contextmanager
 import glob
 import signal
 import sys
+from threading import Event, Thread
 import time
 
 from openpilot.cereal import messaging
 from openpilot.cereal.services import SERVICE_LIST
+from openpilot.common.hardware import COMMA_HARDWARE
 from openpilot.tools.lib.logreader import LogReader
 
 try:
@@ -49,6 +52,41 @@ def wanted(name: str) -> bool:
   """Whether the replay sends this service."""
   return name in SERVICE_LIST and name not in SKIP and not name.endswith(('EncodeIdx', 'EncodeData')) \
     and not name.startswith('livestream')
+
+
+@contextmanager
+def replay_wifi():
+  """Stand in for hardwared while sim.sh has openpilot stopped, including drives without a phone."""
+  if not COMMA_HARDWARE:
+    yield
+    return
+  try:
+    from bluepilot.system.bluetooth.wifi_awake import WifiPower
+  except ImportError:  # ui_sim copied onto a build predating the onroad Wi-Fi policy
+    print('Wi-Fi power management unavailable on this build', flush=True)
+    yield
+    return
+
+  power = WifiPower(note=lambda message: print(message, flush=True))
+  stopped = Event()
+
+  def maintain():
+    # NetworkManager can reset power save on a hotspot join. Keep socket waits off the frame clock.
+    while not stopped.wait(.5):
+      power.update(onroad=True, camera=False)
+
+  worker = Thread(target=maintain, name='replay-wifi', daemon=True)
+  try:
+    power.update(onroad=True, camera=False)
+    worker.start()
+    yield
+  finally:
+    stopped.set()
+    if worker.is_alive():
+      worker.join()
+    # WifiPower only restores a setting it changed. Retry once if the first command timed out.
+    for _ in range(2):
+      power.update(onroad=False, camera=False)
 
 
 def main():
@@ -83,19 +121,20 @@ def main():
     sock.send(data)
 
   video = RoadVideo(send) if a.bpview else None
-  params = None
-  if video is not None:
-    from openpilot.common.params import Params
-    # sim.sh ends the replay with SIGHUP (stop) or SIGTERM (restart-replay): exit through finally, so IsOffroad is put back
-    for sig in (signal.SIGHUP, signal.SIGTERM):
-      signal.signal(sig, lambda *_: sys.exit(0))
-    params = Params()
-    params.put_bool('IsOffroad', False)
-  try:
-    play(a, player, send, video)
-  finally:
-    if params is not None:
-      params.put_bool('IsOffroad', True)
+  # sim.sh uses SIGHUP for stop and SIGTERM for restart-replay. Both must unwind the replay's holds.
+  for sig in (signal.SIGHUP, signal.SIGTERM):
+    signal.signal(sig, lambda *_: sys.exit(0))
+  with replay_wifi():
+    params = None
+    try:
+      if video is not None:
+        from openpilot.common.params import Params
+        params = Params()
+        params.put_bool('IsOffroad', False)
+      play(a, player, send, video)
+    finally:
+      if params is not None:
+        params.put_bool('IsOffroad', True)
 
 
 def play(a, player, send, video) -> None:
@@ -115,7 +154,7 @@ def play(a, player, send, video) -> None:
         name = ev.which()
         if not wanted(name) and not (video is not None and name == INDEX):
           continue
-        if log_t0 is None:
+        if log_t0 is None or wall_t0 is None:
           log_t0, wall_t0 = ev.logMonoTime, time.monotonic()
           shift = time.monotonic_ns() - log_t0
         ahead = (ev.logMonoTime - log_t0) / 1e9 - (time.monotonic() - wall_t0)

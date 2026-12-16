@@ -51,9 +51,14 @@ to the device (for example to `/data/ui_sim/`) and run it from there.
 4. Try a change: copy the changed UI files into `/data/openpilot` (back up the originals first), then
    `sim.sh restart-ui`. The replay keeps going. To change the replay's options or scenarios without restarting the
    UI: `sim.sh restart-replay <route> <first> <last> [options]`.
-5. Stop: `sim.sh stop` ends it and starts openpilot again, which puts power saving back.
+5. Stop: `sim.sh stop` ends the replay and starts openpilot again.
 
 Logs: `/tmp/uisim_ui.log` and `/tmp/uisim_replay.log`.
+
+On a comma with BluePilot's onroad Wi-Fi policy, every replay keeps Wi-Fi power save off, even without
+`--bpview` or a connected phone. The replay takes over from `hardwared` while openpilot is stopped. It repeats
+the setting every two seconds in case the network changes and restores power save when the replay exits.
+Check `/tmp/uisim_replay.log` for the Wi-Fi status. No separate process or network profile change is needed.
 
 ### BP view on the Companion phone
 
