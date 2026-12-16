@@ -16,7 +16,7 @@ class FakeSM(messaging.SubMaster):
 
 
 class TestLateralBadge(unittest.TestCase):
-  def label(self, b: LateralBadge) -> str:
+  def label(self, b: LateralBadge) -> str | None:
     return lmb._badge(b)[0]
 
   def test_labels(self):

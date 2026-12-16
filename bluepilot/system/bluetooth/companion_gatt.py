@@ -1,4 +1,4 @@
-"""Publish parked management or read-only live telemetry through AGNOS's bluetoothd, on the system D-Bus."""
+"""Publish parked management or the separately authorized driving profile through AGNOS's bluetoothd."""
 # dbus-next interprets these annotations as D-Bus signatures.
 # ruff: noqa: F722, F821
 import asyncio
@@ -25,7 +25,7 @@ from dbus_next.errors import InterfaceNotFoundError
 from dbus_next.service import ServiceInterface, dbus_property, method
 
 from bluepilot.backend.companion_preview_cache import PREVIEWS
-from bluepilot.system.bluetooth import bond, lan, live, pairing, session
+from bluepilot.system.bluetooth import bond, lan, live, pairing, session, setup
 
 logger = logging.getLogger(__name__)
 
@@ -206,7 +206,7 @@ async def publish(identity: pairing.Grant | tuple[bond.Bond, ...], stopped: asyn
         # this service or the advertisement. Raises DBusError while it is gone; either way serve() registers again.
         if not await controller.get_powered():
           break
-      current = pairing.active_grant()
+      current = None if onroad else pairing.active_grant()
       if characteristic.reply is None:
         if isinstance(identity, pairing.Grant) and current != identity:
           break
@@ -217,6 +217,8 @@ async def publish(identity: pairing.Grant | tuple[bond.Bond, ...], stopped: asyn
             or (characteristic.session is not None and not characteristic.session.credential_valid())
             or not await peer_connected(bus, characteristic.peer)):
         break
+      if characteristic.session is not None:
+        setup.hold_network()
       if onroad and characteristic.session is not None:
         characteristic.session.release_idle_streams()
       if (not onroad and characteristic.session is not None and not characteristic.write_lock.locked()
@@ -287,12 +289,17 @@ async def run() -> None:
 
 async def serve(stopped: asyncio.Event) -> None:
   while not stopped.is_set():
-    onroad = pairing.onroad()
+    onroad = pairing.drive_phase()
+    if onroad is None:
+      if not setup.enabled():
+        break
+      # A transient gap in manager's phase must not cost a full service restart.
+      with suppress(TimeoutError):
+        await asyncio.wait_for(stopped.wait(), .2)
+      continue
     if onroad:
       PREVIEWS.clear()
-    if not onroad and not pairing.parked():
-      break
-    if not onroad:
+    else:
       # A phone paired by an older version: the comma's UI reads the service UUID new pairings share from here
       with suppress(OSError), pairing.pairing_lock():
         bond.publish_service()
@@ -300,9 +307,13 @@ async def serve(stopped: asyncio.Event) -> None:
     if identity:
       try:
         await publish(identity, stopped, onroad)
+        # Switch profiles immediately after the old session has closed. Back off on registration errors.
+        if not stopped.is_set() and pairing.drive_phase() != onroad:
+          continue
       except (DBusError, EOFError, InterfaceNotFoundError, OSError, RuntimeError):
         logger.warning("Companion BLE registration unavailable, retrying")
-    await asyncio.sleep(1)
+    with suppress(TimeoutError):
+      await asyncio.wait_for(stopped.wait(), 1)
 
 
 if __name__ == "__main__":

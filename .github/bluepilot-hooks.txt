@@ -18,10 +18,10 @@ docs/SAFETY.md                                                                  
 launch_chffrplus.sh                                                                    # boot logo
 launch_env.sh                                                                          # connect backend (comma / Konik / offline)
 opendbc_repo                                                                           # points at ford-op/opendbc bp-full (BluePilot's Ford car code), not bp-opendbc
-openpilot/cereal/custom.capnp                                                          # controllerStateBP, carStateBP, mapAheadBP, laneNudgeBP and BluePilot's other structs
-openpilot/cereal/log.capnp                                                             # controllerStateBP, carStateBP, laneNudgeBP in customReserved13/14/15; YOLO and Texas personalities (#572)
+openpilot/cereal/custom.capnp                                                          # controllerStateBP, carStateBP, mapAheadBP, laneNudgeBP and BluePilot's other structs; DcChargeBP (the DC charge screen)
+openpilot/cereal/log.capnp                                                             # controllerStateBP, carStateBP, laneNudgeBP in customReserved13/14/15; YOLO and Texas personalities (#572); dcChargeBP in customReserved18
 openpilot/cereal/messaging/tests/test_messaging.py                                     # test forks its subprocess, so it runs on macOS
-openpilot/cereal/services.py                                                           # controllerStateBP, carStateBP, laneNudgeBP services
+openpilot/cereal/services.py                                                           # controllerStateBP, carStateBP, laneNudgeBP services; dcChargeBP
 openpilot/common/hardware/comma/hardware.py                                            # no core frequency cap; lifts the boot cap out of power save (thermal framework throttles)
 openpilot/common/params_keys.h                                                         # BluePilot params
 openpilot/selfdrive/car/card.py                                                        # publishes controllerStateBP / carStateBP; crash reporting
@@ -35,13 +35,14 @@ openpilot/selfdrive/controls/plannerd.py                                        
 openpilot/selfdrive/controls/radard.py                                                 # hands over to radard_bp for the in-lane nudge
 openpilot/selfdrive/controls/tests/test_following_distance.py                          # also runs YOLO and Texas (#572)
 openpilot/selfdrive/modeld/modeld.py                                                   # JetLink: the big model on a USB host
+openpilot/selfdrive/pandad/pandad.cc                                                   # ELM327 with OBD multiplexing (the OBD-II port) while a DC charge OBD session (dcChargeBP) holds the device offroad
 openpilot/selfdrive/selfdrived/alerts_offroad.json                                     # JetLink's offroad alert; the Ford lateral support notice
 openpilot/selfdrive/selfdrived/events.py                                               # personality alert shows YOLO in capitals (#572)
 openpilot/selfdrive/selfdrived/selfdrived.py                                           # commIssue debounce; the Ford steering module's limit raises steerSaturated; distance button cycles five personalities (#572)
 openpilot/selfdrive/test/process_replay/test_processes.py                              # a replay difference fails the step, not only an error
-openpilot/selfdrive/ui/layouts/main.py                                                 # BluePilot sidebar (debug, network, BluePilot settings buttons), home, onroad view, debug panel; Driving Models card opens Models
+openpilot/selfdrive/ui/layouts/main.py                                                 # BluePilot sidebar (debug, network, BluePilot settings buttons), home, onroad view, debug panel; Driving Models card opens Models; Companion terminal and Wi-Fi approval prompts; DC charge screen
 openpilot/selfdrive/ui/layouts/settings/toggles.py                                     # five driving personalities, closest first (#572)
-openpilot/selfdrive/ui/mici/layouts/main.py                                            # BluePilot home and onroad view; Driving Models page right of home while a big model is in play (comma four); Companion intro and terminal approval prompt; update alert backs up the GitHub SSH key before AGNOS
+openpilot/selfdrive/ui/mici/layouts/main.py                                            # BluePilot home and onroad view; Driving Models page right of home while a big model is in play (comma four); Companion intro and terminal and Wi-Fi approval prompts; update alert backs up the GitHub SSH key before AGNOS; DC charge screen
 openpilot/selfdrive/ui/mici/layouts/settings/device/prime.py                           # pairing on the selected connect backend
 openpilot/selfdrive/ui/mici/layouts/settings/driving.py                                # five driving personalities, closest first (#572)
 openpilot/selfdrive/ui/mici/onroad/long_indicator.py                                   # three arcs for five personalities (#572)
@@ -51,7 +52,7 @@ openpilot/selfdrive/ui/sunnypilot/layouts/settings/vehicle/__init__.py          
 openpilot/selfdrive/ui/sunnypilot/mici/layouts/settings.py                             # BluePilot settings button; Models panel shared with the Driving Models page, BluePilot's with Camera Offset (comma four)
 openpilot/selfdrive/ui/sunnypilot/model_info.py                                        # JetLink's default big model in the pickers
 openpilot/selfdrive/ui/sunnypilot/ui_state.py                                          # subscribes to controllerStateBP; skips an unreadable vehicle cache; a mirroring phone may turn the screen off onroad
-openpilot/selfdrive/ui/ui_state.py                                                     # subscribes to carStateBP; a JetLink host on the port is not a chestnut nor an unknown USB device; skips an unreadable vehicle cache
+openpilot/selfdrive/ui/ui_state.py                                                     # subscribes to carStateBP; a JetLink host on the port is not a chestnut nor an unknown USB device; skips an unreadable vehicle cache; a Ford's screen follows the dash brightness at night
 openpilot/selfdrive/ui/ui.py                                                           # hands frames to a phone mirroring the screen
 openpilot/selfdrive/ui/widgets/pairing_dialog.py                                       # pairing on the selected connect backend
 openpilot/sunnypilot/mads/state.py                                                     # MADS pauses, not refuses, in JetLink's second after a model swap
@@ -82,11 +83,11 @@ openpilot/sunnypilot/system/params_migration.py                                 
 openpilot/system/athena/athenad.py                                                     # keeps vehicle RPCs working with an unreadable cache
 openpilot/system/athena/registration.py                                                # dongle ID per connect backend
 openpilot/system/hardware/fan_controller.py                                            # fan setpoint 77C
-openpilot/system/hardware/hardwared.py                                                 # JetLink's host powers off before the comma does
+openpilot/system/hardware/hardwared.py                                                 # JetLink's host powers off before the comma does; Companion full-power hold and onroad Wi-Fi power save; offroad while a DC charge OBD session (dcChargeBP) reads the OBD-II port
 openpilot/system/loggerd/deleter.py                                                    # apply Companion recording priority and coordinate recording mutations
-openpilot/system/manager/manager.py                                                    # crash reporting; Companion process restart
+openpilot/system/manager/manager.py                                                    # crash reporting; Companion process restart and stop
 openpilot/system/manager/process.py                                                    # crash reporting
-openpilot/system/manager/process_config.py                                             # BluePilot soundd, Companion Bluetooth, drive place names and parked cameras, map-ahead publisher, VIN rules downloader
+openpilot/system/manager/process_config.py                                             # BluePilot soundd, Companion Bluetooth, drive place names and parked cameras/level, map-ahead publisher, VIN rules downloader; DC charge screen (bp_dc_charge); Companion remote access (bp_companion_tailnet)
 openpilot/system/qcomgpsd/qcomgpsd.py                                                  # all GNSS constellations, diag-port fault recovery, car GPS fallback
 openpilot/system/tombstoned.py                                                         # crash reporting
 openpilot/system/ubloxd/ubloxd.py                                                      # car GPS fallback
@@ -97,7 +98,7 @@ openpilot/system/ui/spinner.py                                                  
 openpilot/system/ui/sunnypilot/widgets/screen_saver.py                                 # screensaver text is BluePilot (#255)
 panda                                                                                  # points at BluePilotDev/bluepilot-panda bp-panda: sunnypilot's panda plus the 16-byte F-150's CAN-only ignition
 pyproject.toml                                                                         # lint and spelling skip bluepilot/vendor
-scripts/lint/lint.sh                                                                   # ruff also lints bluepilot/ (#306)
+scripts/lint/lint.sh                                                                   # ruff also lints bluepilot/ (#306); sunnylink settings_ui.json checked at 256 KB, not 120
 tools/release/build_release.sh                                                         # JetLink on the release build's PYTHONPATH
 tools/release/check-submodules.sh                                                      # JetLink's pin must be a tagged release
 tools/release/release_files.py                                                         # ships only JetLink's device code

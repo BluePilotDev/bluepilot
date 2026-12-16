@@ -90,6 +90,9 @@ PARKED_ONLY_KEYS = {
   "EnableCopyparty", "EnableGithubRunner", "SunnylinkEnabled", "EnableSunnylinkUploader", "BPUseKonik", "GsmApn",
   "GsmMetered", "GsmRoaming", "NetworkMetered", "WifiFavoriteSSID", "CarPlatformBundle", "ModelManager_Favs",
 }
+# Never changed from a remote access session (bluetooth/session.py), even where the comma's Companion page allows
+# settings from afar: each lets someone else onto the comma, and its SSH port answers on the tailnet.
+REMOTE_REFUSED_KEYS = {"SshEnabled", "GithubUsername", "EnableCopyparty", "EnableGithubRunner"}
 # Changed while driving only after the driver confirms it in Companion (the live link's confirmed write, op 8): every
 # driving setting above (steering and its tuning, cruise and speed limits, lane changes, disengagement), every setting
 # the catalog marks as driving, and the display settings that decide whether the driver sees or hears an alert.

@@ -1,5 +1,6 @@
 """Driving snapshots, and the settings the comma applies while driving, for an already paired phone.
 
+Op 0 returns the live permissions and hotspot support. Older phones ignore its payload. The profile hello stays v1.
 Commands are fixed size: sequence, operation and a 3-byte argument, then a 12-byte tag. A settings write (ops 6 and 8)
 adds the setting's 4-byte signed value. Ops 0-4: ping, snapshot and the live cameras: op 2 starts one and op 3 stops
 one, their argument naming it (LIVE_CAMERAS: 0 road, 1 wide road, 2 cabin; 255 stops them all), and op 4 brings the
@@ -14,6 +15,11 @@ current document on from an offset; a document is framed as the parked session's
 Op 9 opens a mirror of the comma's screen on its shared Wi-Fi (screen.py) and returns {"address", "proofKey", "token",
 "key"} or {"error", "code"}; op 10 closes it. Apps learn the comma has them from the parked hello
 (session.SCREEN_CAPABILITY).
+
+Op 11 asks the comma to join the phone's own hotspot now (phone_hotspot.py), when the phone saved it parked; it returns
+phone_hotspot.Joiner.request's reply and never waits on the radio. With a phone hotspot saved, op 4 is refused: the comma
+starting its own hotspot would drop the phone's, and a phone whose Wi-Fi radio serves wireless CarPlay cannot join it. Apps
+learn the comma has op 11 from the live ping or the parked hello (session.PHONE_HOTSPOT_CAPABILITY).
 """
 import hmac
 from ipaddress import IPv4Address
@@ -25,7 +31,7 @@ import time
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from bluepilot.system.bluetooth import bond, pairing, setup
+from bluepilot.system.bluetooth import bond, link_log, pairing, phone_hotspot, setup
 
 DOMAIN = b"BluePilot Companion live v1"
 CHALLENGE_VERSION = 1
@@ -33,10 +39,12 @@ STALE_MS = 500
 SETTINGS_LIST, SETTINGS_WRITE, SETTINGS_PAGE, SETTINGS_WRITE_CONFIRMED = 5, 6, 7, 8
 SETTINGS_WRITES = (SETTINGS_WRITE, SETTINGS_WRITE_CONFIRMED)
 SCREEN_START, SCREEN_STOP = 9, 10
+PHONE_HOTSPOT_JOIN = 11
 CAMERA_START, CAMERA_STOP, CAMERA_HOTSPOT = 2, 3, 4
 LIVE_CAMERAS = ("road", "wide", "driver")
 ALL_CAMERAS = 255
-OPERATIONS = (0, 1, 2, 3, 4, SETTINGS_LIST, SETTINGS_WRITE, SETTINGS_PAGE, SETTINGS_WRITE_CONFIRMED, SCREEN_START, SCREEN_STOP)
+OPERATIONS = (0, 1, 2, 3, 4, SETTINGS_LIST, SETTINGS_WRITE, SETTINGS_PAGE, SETTINGS_WRITE_CONFIRMED, SCREEN_START, SCREEN_STOP,
+              PHONE_HOTSPOT_JOIN)
 MAX_REPLY = 496  # one Bluetooth reply, less the AES-GCM tag
 DOCUMENT_LIMIT = 60_000  # the 2-byte length in front of a document
 WRITE_INTERVAL = .25
@@ -121,6 +129,7 @@ class LiveSession:
     self._screen = None
     self._document = b""
     self._last_write = -math.inf
+    self._last_join_state = None
     self.expires = time.monotonic() + IDLE_SECONDS
 
   def credential_valid(self):
@@ -145,7 +154,20 @@ class LiveSession:
       raise PermissionError("Invalid live Bluetooth command")
 
     result = b""
-    if operation == 1:
+    if operation == 0:
+      enabled = setup.live_preview_enabled()
+      profile = {"v": 1, "livePreview": enabled, "cameraPreview": enabled and setup.camera_preview_enabled(), "phoneHotspot": enabled}
+      if enabled:
+        # BP view gets video and overlays together, without the road model's separate telemetry poll.
+        profile["metric"] = setup.read(pairing.PARAMS / "IsMetric") == "1"
+      result = json.dumps(profile, separators=(",", ":")).encode()
+    elif operation in (1, SCREEN_START, PHONE_HOTSPOT_JOIN) and not setup.live_preview_enabled():
+      self._streams = None
+      result = b'{"error":"Live view while driving is off on this comma.","code":"live_disabled"}'
+    elif operation in (SETTINGS_LIST, SETTINGS_PAGE, *SETTINGS_WRITES) and not setup.live_preview_enabled():
+      # Keeping a paired radio up must not expand access to the driving controls.
+      raise PermissionError("Live view while driving is off")
+    elif operation == 1:
       if now - self._last_sample < .075:
         raise PermissionError("Live snapshot requested too soon")
       if self._streams is None:
@@ -163,8 +185,14 @@ class LiveSession:
       result = self._start_camera(LIVE_CAMERAS[argument])
     elif operation == CAMERA_STOP:
       self._stop_camera(None if argument == ALL_CAMERAS else LIVE_CAMERAS[argument])
+    elif operation == CAMERA_HOTSPOT and phone_hotspot.configured():
+      link_log.note("live: refused the comma's own hotspot, a phone hotspot is saved")
+      result = json.dumps({"error": "This comma joins your phone's hotspot instead of starting its own.",
+                           "code": "phone_hotspot"}, separators=(",", ":")).encode()
     elif operation == CAMERA_HOTSPOT:
       result = self._poll_camera_hotspot()
+    elif operation == PHONE_HOTSPOT_JOIN:
+      result = self._join_phone_hotspot()
     elif operation == SCREEN_START:
       result = self._start_screen()
     elif operation == SCREEN_STOP:
@@ -211,7 +239,7 @@ class LiveSession:
     model = setup.read(setup.MODEL).rstrip("\x00")
     try:
       with pairing.pairing_lock():
-        if not self.credential_valid():
+        if not self.credential_valid() or not setup.live_preview_enabled():
           raise PermissionError("Live Bluetooth session unavailable")
         companion_settings.write(params, model, handle, wire, confirmed=confirmed)
         pairing.count_settings_write()
@@ -264,16 +292,25 @@ class LiveSession:
       address = IPv4Address(get_wifi_ip() or "0.0.0.0")
       if not address.is_private or address.is_loopback or address.is_unspecified or address.is_link_local:
         raise OSError("No local Wi-Fi")
-      server = MediaServer((str(address), 0), self._camera_authorized, OFFER_SECONDS, camera=grant)
-    except (OSError, ValueError, RuntimeError):
+      proof_key = secrets.token_bytes(32)
+      server = MediaServer((str(address), 0), self._camera_authorized, OFFER_SECONDS, proof_key=proof_key, camera=grant)
+    except (OSError, ValueError, RuntimeError) as error:
       grant.close()
       self._release_cameras()
+      if phone_hotspot.configured():
+        # Start joining now: the phone's next request, op 11, then finds it under way.
+        joining = phone_hotspot.JOINER.request("camera", self._camera_authorized)
+        link_log.note(f"live: {name} camera, no Wi-Fi address ({error}); phone hotspot {joining.get('state', joining.get('code'))}")
+      else:
+        link_log.note(f"live: {name} camera, no Wi-Fi address ({error}); no phone hotspot saved")
       return b'{"error":"The comma has no shared Wi-Fi connection.","code":"wifi_unavailable"}'
     self._camera_servers[name] = server
-    return json.dumps({"address": server.origin, "key": grant.key.hex(), "camera": name}, separators=(",", ":")).encode()
+    link_log.note(f"live: {name} camera granted on {server.origin}")
+    return json.dumps({"address": server.origin, "key": grant.key.hex(), "proofKey": proof_key.hex(), "camera": name},
+                      separators=(",", ":")).encode()
 
-  def _screen_authorized(self):
-    return time.monotonic() < self.expires and self.credential_valid()
+  def _live_authorized(self):
+    return time.monotonic() < self.expires and self.credential_valid() and setup.live_preview_enabled()
 
   def _start_screen(self):
     from bluepilot.backend.network.utils import get_wifi_ip
@@ -291,11 +328,11 @@ class LiveSession:
       address = IPv4Address(get_wifi_ip() or "0.0.0.0")
       if not address.is_private or address.is_loopback or address.is_unspecified or address.is_link_local:
         raise OSError("No local Wi-Fi")
-      self._screen_server = MediaServer((str(address), 0), self._screen_authorized, LEASE_SECONDS, secrets.token_bytes(32),
+      self._screen_server = MediaServer((str(address), 0), self._live_authorized, LEASE_SECONDS, secrets.token_bytes(32),
                                         screen_only=True)
     except (OSError, ValueError, RuntimeError):
       return b'{"error":"The comma has no shared Wi-Fi connection.","code":"wifi_unavailable"}'
-    self._screen = ScreenGrant(self._screen_authorized)
+    self._screen = ScreenGrant(self._live_authorized)
     return self._screen_reply()
 
   def _screen_reply(self):
@@ -329,6 +366,14 @@ class LiveSession:
     if not any(name != "road" for name in self._camera_servers):
       parked_cameras.stop()
 
+  def _join_phone_hotspot(self):
+    reply = phone_hotspot.JOINER.request("phone", self._live_authorized)
+    state = reply.get("state", reply.get("code"))
+    if state != self._last_join_state:
+      link_log.note(f"live: phone asked to join its hotspot: {state}")
+      self._last_join_state = state
+    return json.dumps(reply, separators=(",", ":")).encode()
+
   def _poll_camera_hotspot(self):
     from bluepilot.system.bluetooth.hotspot import HotspotWorker
 
@@ -339,10 +384,11 @@ class LiveSession:
       road = self._camera_servers.pop("road", None)
       if road is not None:
         road.close()
-      self._camera_hotspot = HotspotWorker(self._camera_authorized, camera=True)
-    return json.dumps(self._camera_hotspot.result, separators=(",", ":")).encode()
+      previous = self._camera_hotspot = HotspotWorker(self._camera_authorized, camera=True)
+    return json.dumps(previous.result, separators=(",", ":")).encode()
 
   def close(self):
+    self.expires = 0
     self._streams = None
     self._stop_camera()
     self._stop_screen()
@@ -358,4 +404,5 @@ def reconnect(candidates, offered, request):
   if identity is None or not bond.trusted(identity):
     raise PermissionError("Invalid live Bluetooth proof")
   connection = LiveSession(identity, transcript)
+  link_log.note("live: Bluetooth session opened")
   return connection, connection._reply(bytes([CHALLENGE_VERSION]))

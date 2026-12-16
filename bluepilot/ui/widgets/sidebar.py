@@ -66,7 +66,7 @@ class SidebarBP(Widget):
   - CPU, GPU, Memory metric cards (compact layout)
   - Vehicle, Connect, SunnyLink metric cards (standard layout)
   - Animated fan icon
-  - Settings, Flag/Home, Info, BluePilot and Big Model settings shortcuts, Debug buttons
+  - Settings, Flag/Home, Info, BluePilot, Companion and Big Model settings shortcuts, Debug buttons
   """
 
   def __init__(self):
@@ -107,6 +107,7 @@ class SidebarBP(Widget):
     self._on_debug_click: Callable | None = None
     self._on_bluepilot_click: Callable | None = None
     self._on_big_model_click: Callable | None = None
+    self._on_companion_click: Callable | None = None
     self._on_network_click: Callable | None = None
     self._open_settings_callback: Callable | None = None  # For compatibility
 
@@ -145,7 +146,12 @@ class SidebarBP(Widget):
     self._bluepilot_btn.set_on_click(self._handle_bluepilot_click)
     self._bluepilot_btn.set_scale(0.65)
 
-    # Shortcut to the Big Model panel (JetLink, chestnut), above the BluePilot one: a GPU card, as in its settings nav
+    # Shortcut to the Companion panel, above the BluePilot one: a phone with link arcs, as in its settings nav entry
+    self._companion_btn = IconButton("../../../bluepilot/assets/offroad/icon_companion.png")
+    self._companion_btn.set_on_click(self._handle_companion_click)
+    self._companion_btn.set_scale(0.65)
+
+    # Shortcut to the Big Model panel (JetLink, chestnut), above the Companion one: a GPU card, as in its settings nav
     # entry. The card is wide and short, so it is drawn larger than the square icons to match their weight
     self._big_model_btn = IconButton("../../../bluepilot/assets/offroad/icon_big_model.png")
     self._big_model_btn.set_on_click(self._handle_big_model_click)
@@ -186,7 +192,8 @@ class SidebarBP(Widget):
   def set_callbacks(self, on_settings: Callable | None = None, on_flag: Callable | None = None,
                     on_info: Callable | None = None, on_debug: Callable | None = None,
                     on_network: Callable | None = None, open_settings: Callable | None = None,
-                    on_bluepilot: Callable | None = None, on_big_model: Callable | None = None):
+                    on_bluepilot: Callable | None = None, on_big_model: Callable | None = None,
+                    on_companion: Callable | None = None):
     """Set button callbacks - supports both old and new API"""
     self._on_settings_click = on_settings
     self._on_flag_click = on_flag
@@ -195,6 +202,7 @@ class SidebarBP(Widget):
     self._on_network_click = on_network
     self._on_bluepilot_click = on_bluepilot
     self._on_big_model_click = on_big_model
+    self._on_companion_click = on_companion
     self._open_settings_callback = open_settings
 
   def _handle_settings_click(self):
@@ -220,6 +228,10 @@ class SidebarBP(Widget):
   def _handle_bluepilot_click(self):
     if self._on_bluepilot_click:
       self._on_bluepilot_click()
+
+  def _handle_companion_click(self):
+    if self._on_companion_click:
+      self._on_companion_click()
 
   def _handle_big_model_click(self):
     if self._on_big_model_click:
@@ -574,7 +586,12 @@ class SidebarBP(Widget):
       self._bluepilot_btn.render(rl.Rectangle(self._btn_x, bottom_y, btn_size, btn_size))
       bottom_y -= btn_size + btn_spacing
 
-    # Big Model shortcut, directly above the BluePilot one, while a chestnut or a JetLink host is in play
+    # Companion shortcut, always visible, directly above the BluePilot one
+    if self._on_companion_click is not None:
+      self._companion_btn.render(rl.Rectangle(self._btn_x, bottom_y, btn_size, btn_size))
+      bottom_y -= btn_size + btn_spacing
+
+    # Big Model shortcut, directly above the Companion one, while a chestnut or a JetLink host is in play
     if self._on_big_model_click is not None and self._big_model_shown:
       self._big_model_btn.render(rl.Rectangle(self._btn_x, bottom_y, btn_size, btn_size))
       bottom_y -= btn_size + btn_spacing

@@ -9,10 +9,15 @@ With no car known yet, or with an empty opendbc_repo, everything counts as suppo
   (FordFlags.TRON), where the car controller leaves the camera's cluster messages alone (car/ford/carcontroller.py).
 - Ford Radar Leads: CAN FD Fords, 16-byte ones included; the car code also checks for the radar on bus 1 at car start
   (opendbc sunnypilot/car/ford/bluepilot/radar_canfd.py).
+- Matching the screen to the dash brightness: every Ford (BodyInfo_3_FD1, which Ford's CarState already reads).
 - Holding the blinker through a lane change, and one-tap lane changes with it: the 16-byte Fords (FordFlags.TRON), the
   only ones the camera's turn request was decoded on (bluepilot/selfdrive/controls/bp_desire_helper.py BPLaneChangeHold).
+- The DC charge screen: the F-150 Lightning, the car its bus 0 signals and DIDs were found on
+  (bluepilot/selfdrive/dc_charge).
 - Move Over for Trucks: CAN FD Fords, as Ford Radar Leads; it reads the same radar.
 """
+
+DC_CHARGE_CARS = ("FORD_F_150_LIGHTNING_MK1",)
 
 
 def _hybrid_flags() -> tuple[int, int] | None:
@@ -75,3 +80,15 @@ def canfd_radar_supported(CP) -> bool:
   except ImportError:
     return True
   return str(CP.brand) == "ford" and bool(CP.flags & FordFlags.CANFD)
+
+
+def cabin_brightness_supported(CP) -> bool:
+  """The screen can follow the dash brightness: a Ford (carStateBP.illumination)."""
+  return CP is None or str(CP.brand) == "ford"
+
+
+def dc_charge_supported(CP) -> bool:
+  """The DC charge screen: the F-150 Lightning."""
+  if CP is None or not CP.carFingerprint:
+    return True
+  return str(CP.carFingerprint) in DC_CHARGE_CARS

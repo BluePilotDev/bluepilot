@@ -147,7 +147,8 @@ class SettingsLayoutSP(OP.SettingsLayout):
       **(({PanelType.BIG_MODEL: PanelInfo(tr_noop("Big Model"), BigModelLayout(),
                                           icon="../../../bluepilot/assets/offroad/icon_big_model.png"),
            PanelType.BLUEPILOT: PanelInfo(tr_noop("BluePilot"), BluePilotLayout(), icon=BP_ICON),
-           PanelType.COMPANION: PanelInfo(tr_noop("Companion"), CompanionPanel(), icon="icons/network.png"),
+           PanelType.COMPANION: PanelInfo(tr_noop("Companion"), CompanionPanel(),
+                                          icon="../../../bluepilot/assets/offroad/icon_companion.png"),
            PanelType.REMOTE_SUPPORT: PanelInfo(tr_noop("Remote Support"), RemoteSupportPanel(), icon="icons/shell.png")})
          if is_bluepilot() else {}),
     }
@@ -242,8 +243,9 @@ class SettingsLayoutSP(OP.SettingsLayout):
     super().show_event()
     self._panels[self._current_panel].instance.show_event()
     self._sidebar_scroller.show_event()
-    # BluePilot: schedule the reveal after the scroller resets, using the first frame's viewport
-    if is_bluepilot() and self._current_panel.name == "BIG_MODEL" and isinstance(self._sidebar_scroller, SettingsNavScrollerBP):
+    # BluePilot: bring the open panel's row into view, however Settings was opened (a BP sidebar shortcut, a home card);
+    # scheduled after the scroller resets, using the first frame's viewport
+    if is_bluepilot() and isinstance(self._sidebar_scroller, SettingsNavScrollerBP):
       row_index = list(self._panels).index(self._current_panel)
       self._sidebar_scroller.reveal_row_on_next_frame((row_index + 1) * OP.NAV_BTN_HEIGHT)
     # End BluePilot

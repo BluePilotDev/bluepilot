@@ -3,7 +3,7 @@ from http.client import HTTPConnection
 import json
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from openpilot.cereal import messaging
 from bluepilot.system.bluetooth import camera
@@ -22,6 +22,10 @@ OFFER = "\r\n".join((
   "",
 ))
 
+# How Safari and Chrome write the data channel section; some offerers add a=sendrecv, which means nothing there.
+DATA = "\r\n".join(("m=application 9 UDP/DTLS/SCTP webrtc-datachannel", "c=IN IP4 0.0.0.0", "a=mid:1", "a=sendrecv",
+                      "a=sctp-port:5000", ""))
+
 
 class TestCompanionCamera(unittest.TestCase):
   def test_offer_limits_media_and_uses_the_signaling_peers_address(self):
@@ -30,20 +34,81 @@ class TestCompanionCamera(unittest.TestCase):
     self.assertIn("c=IN IP4 192.168.1.12", offer)
     self.assertIn("a=candidate:1 1 udp 101 192.168.1.12 40000 typ host", offer)
     self.assertNotIn("203.0.113.5", offer)
-    for bad in (OFFER + "m=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n",
+    for bad in (OFFER + DATA + DATA,
+                OFFER + OFFER[OFFER.index("m=video"):],
+                OFFER + "m=audio 9 UDP/TLS/RTP/SAVPF 111\r\n",
+                OFFER + "m=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\na=recvonly\r\n",
+                (OFFER + DATA).replace("a=recvonly", "a=sendrecv"),
                 OFFER.replace("a=recvonly", "a=sendrecv"),
                 OFFER.replace("packetization-mode=1", "packetization-mode=0")):
       with self.assertRaises(ValueError):
         camera.prepare_offer(bad, "192.168.1.12")
 
+  def test_offer_may_carry_one_data_channel_for_bp_view(self):
+    # A bundled offer repeats its candidates in each section; the answer lists each once.
+    sdp = OFFER + DATA + "a=candidate:1 1 udp 101 example.local 40000 typ host generation 0\r\n"
+    offer, payload, _ = camera.prepare_offer(sdp, "192.168.1.12")
+    self.assertEqual(payload, 97)
+    self.assertIn("m=application 9 UDP/DTLS/SCTP webrtc-datachannel", offer)
+    self.assertEqual(offer.count("a=candidate:"), 1)
+    self.assertEqual(camera.prepare_offer(OFFER, "192.168.1.12")[1], 97)
+
+  def test_hd_is_only_for_bp_view_on_the_road_grant(self):
+    from bluepilot.system.bluetooth import parked_cameras
+
+    hd = OFFER.replace("m=video", camera.HD_ATTRIBUTE + "\r\nm=video")
+    offer, _, _ = camera.prepare_offer(hd + DATA, "192.168.1.12")
+    self.assertTrue(camera.wants_high_res(offer, camera.ROAD_TOPIC))
+    self.assertFalse(camera.wants_high_res(hd, camera.ROAD_TOPIC))
+    self.assertFalse(camera.wants_high_res(OFFER + DATA, camera.ROAD_TOPIC))
+    for topic in parked_cameras.TOPICS.values():
+      self.assertFalse(camera.wants_high_res(offer, topic))
+
+  def test_hd_warms_up_on_standard_and_falls_back_on_stall(self):
+    from bluepilot.system.bluetooth import parked_cameras
+
+    with (patch.object(parked_cameras, "request") as lease, patch.object(camera.time, "monotonic", return_value=10.) as now,
+          patch.object(camera, "RoadFrames", autospec=True) as frames):
+      standard = frames.return_value
+      hd, fallback = Mock(), Mock()
+      frames.side_effect = [standard, hd, fallback]
+      stream = camera.PreferredRoadFrames()
+      self.assertEqual(frames.call_args.args, (parked_cameras.TOPICS["road"],))
+      standard.latest.return_value = (100, b"sd")
+      hd.latest.side_effect = [None, (100, b"late"), (105, b"hd"), None]
+      self.assertEqual(stream.latest(), (100, b"sd"))
+      self.assertIsNone(stream.latest())
+      hd.require_keyframe.assert_called_once()
+      now.return_value = 10.25
+      self.assertEqual(stream.latest(), (105, b"hd"))
+      self.assertIsNone(stream.latest())
+      now.return_value = 11.6
+      fallback.latest.return_value = (135, b"sd")
+      self.assertEqual(stream.latest(), (135, b"sd"))
+      lease.assert_called_once_with(limited=False)
+
+  def test_missing_hd_stops_requesting_encoder(self):
+    from bluepilot.system.bluetooth import parked_cameras
+
+    with (patch.object(parked_cameras, "request", side_effect=OSError) as request,
+          patch.object(camera.time, "monotonic", return_value=1.) as now, patch.object(camera, "RoadFrames") as frames):
+      frames.return_value.latest.return_value = None
+      stream = camera.PreferredRoadFrames()
+      self.assertIsNone(stream.latest())
+      now.return_value = 10.
+      frames.return_value.latest.return_value = (42, b"sd")
+      self.assertEqual(stream.latest(), (42, b"sd"))
+      request.assert_called_once_with(limited=False)
+
   def test_camera_listener_requires_signed_offer_and_rejects_replay_and_downloads(self):
     grant = camera.CameraGrant(lambda: True)
     server = MediaServer(("127.0.0.1", 0), lambda: True, 10, camera=grant)
     self.addCleanup(server.close)
+    port = int(server.server_address[1])
     nonce = "ab" * 16
 
     def offer(proof):
-      with closing(HTTPConnection(*server.server_address, timeout=2)) as client:
+      with closing(HTTPConnection("127.0.0.1", port, timeout=2)) as client:
         client.request("POST", "/api/companion/camera", json.dumps({"nonce": nonce, "proof": proof, "sdp": OFFER}),
                        headers={"Content-Type": "application/json"})
         response = client.getresponse()
@@ -53,7 +118,7 @@ class TestCompanionCamera(unittest.TestCase):
       self.assertTrue(authorized())
       answer.set_result("signed-answer")
 
-    with closing(HTTPConnection(*server.server_address, timeout=2)) as client:
+    with closing(HTTPConnection("127.0.0.1", port, timeout=2)) as client:
       client.request("GET", "/api/companion/download")
       self.assertEqual(client.getresponse().status, 404)
     with patch.object(camera, "stream_road", side_effect=negotiate) as negotiate_camera:
