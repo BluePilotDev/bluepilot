@@ -422,7 +422,7 @@ sections:
   # or 16-byte field, so every Ford sees it; the car code sets its bit only on a CAN FD Ford that isn't a 16-byte one
   - key: BPTrailerLightSideView
     widget: toggle
-    title: '[Vehicle] Trailer Side View on Turn Signal'
+    title: '[Vehicle] Turn Signal Views'
     needs_onroad_cycle: true
     description: 'While you hold the turn signal in a forward gear, the vehicle shows its own Trailer Side View camera
       for that side, as it does with a trailer light plugged in. Only turn this on if your vehicle shows Trailer Side

@@ -247,10 +247,10 @@ class BluePilotLayout(Widget):
     )
     self._dc_charge_screen.action_item.set_enabled(lambda: "dc_charge" not in self._unsupported)
 
-    # a CAN FD Ford (not TRON): the vehicle's trailer side view while the turn signal is held (opendbc trailer_light.py).
+    # Turn Signal Views, a CAN FD Ford (not TRON): its trailer side view while the turn signal is held (opendbc trailer_light.py).
     # Read at car start for the panda's bit
     self._trailer_side_view = toggle_item(
-      lambda: tr("Trailer Side View on Turn Signal"),
+      lambda: tr("Turn Signal Views"),
       self._vehicle_note("trailer_light", lambda: tr("While you hold the turn signal in a forward gear, the vehicle shows its " +
                                                      "own Trailer Side View camera for that side, as it does with a trailer " +
                                                      "light plugged in. Only turn this on if your vehicle shows Trailer Side " +
@@ -1028,7 +1028,7 @@ class BluePilotLayout(Widget):
 
     lateral_section = [lateral_header] + lateral_items + [angle_header] + angle_items + [curv_header] + curv_items
 
-    vehicle_section = _section(tr("Vehicle"), tr("Pinion yaw sensor, car GPS, DC charge screen, trailer side view, 12V battery"),
+    vehicle_section = _section(tr("Vehicle"), tr("Pinion yaw sensor, car GPS, DC charge screen, Turn Signal Views, 12V battery"),
                                sp_icons + "icon_vehicle.png", [
       self._steer_angle_curvature,
       self._car_gps,

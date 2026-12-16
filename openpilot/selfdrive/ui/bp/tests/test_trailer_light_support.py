@@ -1,4 +1,4 @@
-"""The trailer side view on the turn signal (opendbc sunnypilot/car/ford/bluepilot/trailer_light.py): offered on a
+"""Turn Signal Views, the trailer side view on the turn signal (opendbc sunnypilot/car/ford/bluepilot/trailer_light.py): offered on a
 CAN FD Ford that isn't a 16-byte (TRON) one, the rule the car code sets its safety bit by, and before any car is known."""
 import unittest
 from types import SimpleNamespace
