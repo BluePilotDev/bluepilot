@@ -170,9 +170,9 @@ def plan(git: Git, integration: str, up: str, pins: dict[str, str], branch: str 
     return Plan(conflicts, real)
   if branch and job_result(git, branch, integration, up, pins):
     return Plan(conflicts, real, resolve=True, commit=branch)
-  # the previous resolve is an extra parent, so the branch only fast-forwards
-  parents = ["-p", integration, "-p", up] + (["-p", branch] if branch else [])
-  commit = git(*BOT, "commit-tree", resolved_tree(git, integration, up, pins), *parents, "-m", f"Merge bp-sunnypilot {up[:8]}; pins set by the job",
+  # the previous resolve is an extra parent, so the branch only fast-forwards; with the mirror already in, only the pins move
+  parents = ["-p", integration] + ([] if git.is_ancestor(up, integration) else ["-p", up]) + (["-p", branch] if branch else [])
+  commit = git(*BOT, "commit-tree", resolved_tree(git, integration, up, pins), *parents, "-m", f"bp-sunnypilot {up[:8]}: pins set by the job",
                "-m", "; ".join(f"{path}: {sha[:8]}" for path, sha in pins.items()) + ". Built by the BPx sync job (#225).")
   return Plan(conflicts, real, resolve=True, commit=commit)
 
@@ -808,10 +808,12 @@ def keep_prs(git: Git, st: Step, pl: Plan, up: str, integration: str, branch: st
        + "(merge the commit the sync PR names into it, fix the conflicts, push): the job then leaves the branch to you.")
     resolve_pr = ""
   sync_merges = not (pl.hand or pl.conflicts or pl.resolve)
-  sync_pr = upsert_pr(token, st.repo, st.mirror, st.integration, sync_title, body(resolve_pr=resolve_pr, merge=sync_merges))
-  # waits for a person: a real conflict, or someone's resolve branch nobody has opened a PR for
-  set_label(token, st.repo, sync_pr, CONFLICT_LABEL, bool(pl.real) or (pl.hand and not resolve_pr))
-  print(f"{st.repo} sync PR #{sync_pr}" + (f", resolve PR #{resolve_pr}" if resolve_pr else ""))
+  sync_pr = ""
+  if not git.is_ancestor(up, integration):  # else only the pins move: GitHub refuses a sync PR with no commits
+    sync_pr = upsert_pr(token, st.repo, st.mirror, st.integration, sync_title, body(resolve_pr=resolve_pr, merge=sync_merges))
+    # waits for a person: a real conflict, or someone's resolve branch nobody has opened a PR for
+    set_label(token, st.repo, sync_pr, CONFLICT_LABEL, bool(pl.real) or (pl.hand and not resolve_pr))
+  print(f"{st.repo} sync PR #{sync_pr or '-'}" + (f", resolve PR #{resolve_pr}" if resolve_pr else ""))
 
   # the PR the job may merge: its own resolve (plan() reuses a resolve only when its tree is exactly this run's merge), never
   # next to a hand resolve. The merge step merges nothing if the integration branch or the resolve branch moved since.
@@ -864,10 +866,6 @@ def prepare(bp: Git, odbc: Git, target: str, t: str, p: str) -> int:
   require(target_sha is not None, f"no branch {target}")
   assert target_sha
   branch = tidy_resolve(bp, token, st, target_sha)
-  if bp.is_ancestor(t, target_sha):
-    print(f"{target} already contains bp-sunnypilot {t[:8]}")
-    close_issue(token, target, f"Nothing left to wait for: `{target}` contains bp-sunnypilot `{t[:8]}`.")
-    return 0
   pin = bp("rev-parse", f"{target_sha}:opendbc_repo")
   ensure(odbc, pin)
   q = pick_q(odbc, p, pin, odbc("rev-parse", "origin/bp-full"))
@@ -882,7 +880,10 @@ def prepare(bp: Git, odbc: Git, target: str, t: str, p: str) -> int:
       return stuck(token, target, panda_issue_body(target=target, t=t, u=u, pin=panda_pin),
                    f"bp-sunnypilot moved panda to {u[:8]}, which {PANDA_BRANCH} doesn't have yet")
     pins["panda"] = r
-  close_issue(token, target, f"`{PANDA_BRANCH}` has bp-sunnypilot's panda commit now: the sync PR carries on.")
+  close_issue(token, target, f"`{PANDA_BRANCH}` has bp-sunnypilot's panda commit now.")
+  if bp.is_ancestor(t, target_sha) and all(bp("rev-parse", f"{target_sha}:{path}") == sha for path, sha in pins.items()):
+    print(f"{target} already contains bp-sunnypilot {t[:8]} and pins {', '.join(sha[:8] for sha in pins.values())}")
+    return 0
   pl = plan(bp, target_sha, t, pins, branch)
   if pl.resolve and pl.commit != branch:
     # a fast-forward (plan keeps the old head as a parent); the lease refuses if anyone pushed to it since it was read

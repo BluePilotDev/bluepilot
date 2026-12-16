@@ -190,7 +190,7 @@ class TestPlanStepTwo(SyncRepo):
     again = self.plan(branch=first)
     self.assertEqual((again.resolve, again.commit, again.hand), (True, first, False))
 
-  def test_update_while_open_rebuilds_the_job_branch_forward(self):
+  def test_update_while_open_rebuilds_the_job_resolve_forward(self):
     first = self.plan().commit
     t2 = self.upstream("upstream again", {"other.py": "o = 1\n"})
     pl = self.plan(branch=first, t=t2)
@@ -200,10 +200,20 @@ class TestPlanStepTwo(SyncRepo):
     self.assertEqual(self.pin(pl.commit), Q)
     self.assertEqual(self.r.run("show", f"{pl.commit}:other.py"), "o = 1")
 
-  def test_a_new_q_rebuilds_the_job_branch_too(self):
+  def test_a_new_q_rebuilds_the_job_resolve_too(self):
     first = self.plan().commit
     pl = self.plan(branch=first, pins={"opendbc_repo": "6" * 40})
     self.assertEqual((self.pin(pl.commit), self.r.git.is_ancestor(first, pl.commit)), ("6" * 40, True))
+
+  def test_the_mirror_in_with_the_pins_right_is_nothing_to_do(self):
+    merged = self.synced()
+    self.assertEqual(self.plan(target=merged), bpx.Plan())
+
+  def test_only_q_moving_adds_a_pin_commit_to_the_target(self):
+    # the mirror is in already: no sync PR can show this, the job's resolve carries the new pin alone
+    merged = self.synced()
+    pl = self.plan(target=merged, pins={"opendbc_repo": "6" * 40})
+    self.assertEqual((pl.resolve, self.parents(pl.commit), self.pin(pl.commit)), (True, [merged], "6" * 40))
 
   def test_stale_hand_resolve_is_never_rebuilt(self):
     hand = self.hand([self.target, self.t], {"shared.py": "fixed by hand\n"})
@@ -274,6 +284,14 @@ class TestPlanStepTwoPanda(unittest.TestCase):
     self.assertEqual((sorted(pl.conflicts), pl.real, pl.resolve), (["opendbc_repo", "panda"], [], True))
     self.assertEqual((self.r.run("rev-parse", f"{pl.commit}:opendbc_repo"), self.r.run("rev-parse", f"{pl.commit}:panda")), (Q, PANDA_R))
     self.assertEqual(self.r.run("show", f"{pl.commit}:.gitmodules"), GITMODULES.strip())  # BluePilot's URL survives the merge
+
+  def test_a_repeated_run_after_the_merge_does_nothing_until_r_moves(self):
+    pins = {"opendbc_repo": Q, "panda": PANDA_R}
+    merged = bpx.plan(self.r.git, self.target, self.t, pins, None).commit
+    self.assertEqual(bpx.plan(self.r.git, merged, self.t, pins, None), bpx.Plan())
+    again = bpx.plan(self.r.git, merged, self.t, {**pins, "panda": "9" * 40}, None)
+    self.assertEqual((again.resolve, self.r.run("rev-parse", f"{again.commit}:panda")), (True, "9" * 40))
+    self.assertEqual(self.r.run("rev-list", "--parents", "-n1", again.commit).split()[1:], [merged])
 
   def test_a_panda_the_job_does_not_set_is_a_real_conflict(self):
     pl = bpx.plan(self.r.git, self.target, self.t, {"opendbc_repo": Q}, None)
@@ -452,10 +470,10 @@ class TestStepTwoJob(SyncRepo):
     self.out = str(self.origin.path / "out")
     Path(self.out).write_text("")
 
-  def prepare(self, fake, branch=None, target=None, r=None, panda=False):
+  def prepare(self, fake, branch=None, target=None, r=None, panda=False, q=Q):
     heads = {"main": target or self.target, "sync/resolve-main": branch}
     with mock.patch.multiple(bpx, gh=fake, remote_branch=lambda git, b: heads.get(b), push_url=lambda tok, repo: str(self.origin.path),
-                             ensure=mock.DEFAULT, pick_q=lambda *a: Q, library_tags=dict, library_label=lambda *a: "`lib`",
+                             ensure=mock.DEFAULT, pick_q=lambda *a: q, library_tags=dict, library_label=lambda *a: "`lib`",
                              firmware=lambda *a: [], panda_managed=lambda *a: panda, panda_repo=mock.DEFAULT,
                              ensure_panda=mock.DEFAULT, pick_r=lambda *a: r), \
          mock.patch.object(bpx.Git, "__call__", self.git_call(r)), \
@@ -589,6 +607,15 @@ class TestStepTwoJob(SyncRepo):
     rc, out = self.prepare(fake, target=self.r.run("rev-parse", "HEAD"))
     self.assertEqual((rc, out), (0, {}))
     self.assertFalse(fake.did("pr", "create"))
+
+  def test_only_q_moving_after_the_mirror_is_in_opens_just_the_resolve_pr(self):
+    self.r.run("merge", "-q", "--ff-only", self.plan().commit)
+    merged = self.r.run("rev-parse", "HEAD")
+    fake = FakeGh()
+    _, out = self.prepare(fake, target=merged, q="6" * 40)
+    self.assertEqual(self.pin(self.pushed()), "6" * 40)
+    self.assertNotIn("bp-sunnypilot", fake.open)  # GitHub refuses a PR with no commits
+    self.assertEqual((out["pr"], out["head"]), (fake.open["sync/resolve-main"], self.pushed()))
 
   def test_bp_panda_without_u_opens_the_one_issue_and_touches_no_pr(self):
     fake = FakeGh()
