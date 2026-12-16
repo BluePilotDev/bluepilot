@@ -1,10 +1,12 @@
 import time
+from types import SimpleNamespace
 
 import openpilot.cereal.messaging as messaging
 from openpilot.common.params import Params
 from openpilot.common.test import OpenpilotTestCase
 
-from bluepilot.selfdrive.selfdrived.steer_limit_bp import (HOLD_FRAMES, LAG_FRAMES, NOTE_PARAM, NOTE_READ_FRAMES, SERVICE,
+from bluepilot.selfdrive.selfdrived.steer_limit_bp import (CLEARANCE, HALF_WIDTH, HOLD_FRAMES, LAG_FRAMES, LINE_PROB,
+                                                            NEAR_HOLD_FRAMES, NOTE_PARAM, NOTE_READ_FRAMES, SERVICE,
                                                             SHORTFALL, SteerLimitBP)
 
 V = 20.  # m/s
@@ -36,16 +38,24 @@ def _helper(alert: bool | None, age: float = 0.) -> tuple[SteerLimitBP, _SM]:
   return SteerLimitBP(sm), sm
 
 
+def _lanes(clearance: float = 0.8, prob: float = 0.9):
+  """modelV2's lane lines with the car's side `clearance` m inside each of the two nearest (y to the right)."""
+  y = HALF_WIDTH + clearance
+  lines = [SimpleNamespace(y=[-y - 3.6]), SimpleNamespace(y=[-y]), SimpleNamespace(y=[y]), SimpleNamespace(y=[y + 3.6])]
+  return SimpleNamespace(laneLines=lines, laneLineProbs=[prob] * 4)
+
+
 class _Drive:
   """selfdrived's frames, one call each, inside its gate."""
   def __init__(self, helper: SteerLimitBP):
     self.helper = helper
     self.frame = 0
+    self.model = None  # no lane lines
 
   def run(self, frames: int, asked: float = ASKED, yaw: float | None = MADE, speed: float = V) -> list[bool]:
     out = []
     for _ in range(frames):
-      out.append(self.helper.saturated(self.frame, asked, speed, yaw))
+      out.append(self.helper.saturated(self.frame, asked, speed, yaw, self.model))
       self.frame += 1
     return out
 
@@ -174,3 +184,91 @@ class TestSteerLimitBP(OpenpilotTestCase):
     """The car process stopped publishing: a status older than ten of its frames counts for nothing."""
     drive = _Drive(_helper(True, age=0.5)[0])
     self.assertFalse(any(drive.short(300)))
+
+
+class TestSteerLimitBPLaneLine(OpenpilotTestCase):
+  """The long fast curve: the car makes the turn asked of it, the request falls short of the road, and the car drifts
+  to the outer line."""
+  def _curve(self, alert: bool = True):
+    helper, sm = _helper(alert)
+    drive = _Drive(helper)
+    drive.model = _lanes()
+    drive.run(50)  # into the curve, the module at its limit, well inside the lane
+    sm.limit(False)  # the flag drops before the car reaches the line
+    return drive, sm
+
+  def test_drifting_to_the_outer_line(self):
+    drive, _ = self._curve()
+    self.assertFalse(any(drive.run(100)))
+    drive.model = _lanes(CLEARANCE - 0.05)
+    out = drive.run(NEAR_HOLD_FRAMES + 20)
+    self.assertEqual(out.index(True), NEAR_HOLD_FRAMES - 1)
+
+  def test_over_the_line(self):
+    drive, _ = self._curve()
+    drive.model = _lanes(-0.5)
+    self.assertTrue(any(drive.run(NEAR_HOLD_FRAMES + 5)))
+
+  def test_to_the_right_it_is_the_left_line(self):
+    helper = _helper(True)[0]
+    drive = _Drive(helper)
+    drive.model = _lanes()
+    drive.run(50, asked=-ASKED, yaw=-MADE)
+    lanes = _lanes()
+    lanes.laneLines[2].y = [HALF_WIDTH]  # the inner (right) line close: not the one a right turn runs wide to
+    drive.model = lanes
+    self.assertFalse(any(drive.run(100, asked=-ASKED, yaw=-MADE)))
+    lanes.laneLines[1].y = [-HALF_WIDTH]  # the outer (left) one
+    self.assertTrue(any(drive.run(NEAR_HOLD_FRAMES + 5, asked=-ASKED, yaw=-MADE)))
+
+  def test_at_the_line_only_briefly(self):
+    drive, _ = self._curve()
+    drive.model = _lanes(0.)
+    drive.run(NEAR_HOLD_FRAMES - 5)
+    drive.model = _lanes()
+    drive.run(1)
+    drive.model = _lanes(0.)
+    self.assertFalse(any(drive.run(NEAR_HOLD_FRAMES - 5)))
+
+  def test_without_the_modules_flag_in_the_curve(self):
+    """Near the line with the module below its limit throughout: not this check's case."""
+    drive, _ = self._curve(alert=False)
+    drive.model = _lanes(0.)
+    self.assertFalse(any(drive.run(300)))
+
+  def test_the_flag_is_forgotten_after_the_curve(self):
+    drive, _ = self._curve()
+    drive.run(10, asked=0.5, yaw=0.5 / V)  # out of the curve
+    drive.model = _lanes(0.)
+    self.assertFalse(any(drive.run(300)), "the next curve, the module never at its limit in it")
+
+  def test_a_line_the_model_is_unsure_of(self):
+    drive, _ = self._curve()
+    drive.model = _lanes(0., prob=LINE_PROB - 0.1)
+    self.assertFalse(any(drive.run(300)))
+
+  def test_no_lane_lines(self):
+    drive, _ = self._curve()
+    drive.model = SimpleNamespace(laneLines=[], laneLineProbs=[])
+    self.assertFalse(any(drive.run(300)))
+
+  def test_once_per_curve_with_the_shortfall(self):
+    """The shortfall's alert and the line's are one alert per curve between them."""
+    helper = _helper(True)[0]
+    drive = _Drive(helper)
+    drive.model = _lanes()
+    self.assertTrue(any(drive.short(HOLD_FRAMES + 20)))
+    drive.run(20)
+    drive.model = _lanes(0.)
+    self.assertFalse(any(drive.run(300)))
+
+  def test_openpilots_own_alert_is_no_gap(self):
+    """selfdrived calls this on every frame in its gate, whichever check raises the alert, so after it the curve's
+    alert is spent: a frame missed is the gate closing, not openpilot's own check firing."""
+    drive, _ = self._curve()
+    drive.model = _lanes(0.)
+    self.assertTrue(any(drive.run(NEAR_HOLD_FRAMES + 5)))
+    drive.model = _lanes()
+    drive.run(50)
+    drive.model = _lanes(0.)
+    self.assertFalse(any(drive.run(300)))
