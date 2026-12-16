@@ -61,7 +61,9 @@ def _as_owner(base: Path) -> dict:
 
 
 def _git(base: Path, *args: str, cwd: Path | None = None, timeout: float = GIT_TIMEOUT) -> str:
-  result = subprocess.run(["git", *args], cwd=cwd or base, capture_output=True, text=True, timeout=timeout,
+  # --no-optional-locks: a read (git status) must not rewrite an index. The launcher installs a downloaded update only
+  # when nothing under .git is newer than the updater's marker, so a rewritten index makes it skip the install.
+  result = subprocess.run(["git", "--no-optional-locks", *args], cwd=cwd or base, capture_output=True, text=True, timeout=timeout,
                           check=False, **_as_owner(base))
   if result.returncode:
     raise RuntimeError((result.stderr or result.stdout).strip().splitlines()[-1:] or ["git failed"])

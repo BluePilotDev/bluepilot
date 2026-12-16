@@ -1,3 +1,4 @@
+import math
 from enum import IntEnum
 import raylib_nb as rl
 from openpilot.cereal import log
@@ -7,6 +8,7 @@ from openpilot.selfdrive.ui.onroad.augmented_road_view import AugmentedRoadView
 from openpilot.selfdrive.ui.bp.onroad.cameraview_bp import CameraViewBP
 from openpilot.selfdrive.ui.bp.onroad.blindspot_renderer import BlindspotRendererMixin
 from openpilot.selfdrive.ui.bp.onroad.hud_renderer_bp import HudRendererBP
+from openpilot.selfdrive.ui.bp.onroad.status_icons_bp import BatteryTempIconTiciBP
 from openpilot.selfdrive.ui.bp.onroad.alert_renderer_bp import AlertRendererBP
 from openpilot.selfdrive.ui.onroad.alert_renderer import get_alert
 from openpilot.selfdrive.ui.bp.onroad.model_renderer_bp import ModelRendererBP
@@ -25,6 +27,9 @@ from openpilot.selfdrive.ui.onroad.driver_state import BTN_SIZE
 from openpilot.selfdrive.ui.sunnypilot.onroad.developer_ui import DeveloperUiState, get_bottom_dev_ui_offset
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.selfdrive.ui.bp.lib.ui_debug_logger import bp_ui_log
+from openpilot.bluepilot.system.bluetooth.bpview_streaming import bp_view_streaming
+from openpilot.system.ui.lib.application import gui_app, FontWeight
+from openpilot.system.ui.lib.text_measure import measure_text_cached
 # BluePilot: unified theme selector (BPThemePack param)
 from openpilot.selfdrive.ui.bp.lib import theme_scene
 
@@ -56,6 +61,18 @@ EGPU_BADGE_SCALE = 0.6  # of egpu_badge_bp's sizes: 1 is too big beside the spee
 
 # Full screen reference for sidebar detection
 FULL_CONTENT_WIDTH = 2100.0
+
+# BluePilot: while BP view shows the drive on the Companion phone, this screen dims to a still message (alerts, blind
+# spots, the driver monitor and the border stay). Frames between checks of the camera stream's marker.
+ON_PHONE_CHECK_FRAMES = 10
+ON_PHONE_TITLE = "BP view is on your phone"
+ON_PHONE_DETAIL = "Alerts still show here"
+ON_PHONE_TITLE_SIZE = 64
+ON_PHONE_DETAIL_SIZE = 40
+ON_PHONE_LINE_GAP = 18
+ON_PHONE_BACKGROUND = rl.Color(0, 0, 0, 255)
+ON_PHONE_TITLE_COLOR = rl.Color(255, 255, 255, 80)
+ON_PHONE_DETAIL_COLOR = rl.Color(255, 255, 255, 50)
 
 
 class AugmentedRoadViewBP(CameraViewBP, AugmentedRoadView, BlindspotRendererMixin):
@@ -99,9 +116,16 @@ class AugmentedRoadViewBP(CameraViewBP, AugmentedRoadView, BlindspotRendererMixi
     # BluePilot: Rad Racer 8-bit theme (drawing host; selection lives in theme_scene)
     self._rad_racer_theme = RadRacerTheme()
     self._park_sensors = ParkSensorsOverlay(self._bp_params)
+    self._battery_temp_icon = BatteryTempIconTiciBP()
+    self._gauge_panel: rl.Rectangle | None = None
 
     # BluePilot: external GPU badge (chestnut, JetLink), lower right (BPEgpuBadge)
     self._egpu_badge = EgpuBadgeBP(EGPU_BADGE_SCALE)
+
+    # BluePilot: BP view on the Companion phone (bpview_streaming.py), checked every ON_PHONE_CHECK_FRAMES
+    self._on_phone = False
+    self._on_phone_counter = 0
+    self._on_phone_font = gui_app.font(FontWeight.MEDIUM)
 
   def update_fade_out_bottom_overlay(self, _content_rect):
     """BluePilot: Skip sunnypilot's 3X fade overlay (its texture is the comma four's) — causes unwanted black gradient at bottom."""
@@ -112,20 +136,26 @@ class AugmentedRoadViewBP(CameraViewBP, AugmentedRoadView, BlindspotRendererMixi
     if not ui_state.started:
       return
 
+    self._on_phone_counter -= 1
+    if self._on_phone_counter <= 0:
+      self._on_phone_counter = ON_PHONE_CHECK_FRAMES
+      was_on_phone = self._on_phone
+      self._on_phone = bp_view_streaming()
+      if was_on_phone and not self._on_phone:
+        self._param_counter = 60
+
+    # Keep border preferences current. Defer camera selection, calibration and gauge work until local rendering resumes.
+    if not self._on_phone:
+      self._switch_stream_if_needed(ui_state.sm)
+      self._update_calibration()
+
     # Refresh param periodically (~1s at 60fps)
     self._param_counter += 1
     if self._param_counter >= 60:
       self._param_counter = 0
-      self._show_confidence_ball = self._bp_params.get_bool("BPShowConfidenceBall")
       self._hide_onroad_border = self._bp_params.get_bool("BPHideOnroadBorder")
-      try:
-        self._cached_gauge_size = int(self._bp_params.get("FordPrefHybridDriveGaugeSize", return_default=True))
-      except (TypeError, ValueError):
-        self._cached_gauge_size = 2
-      self._hybrid_gauge_style = GaugeStyle(self._bp_params.get("FordPrefGaugeStyle", return_default=True) or 0)
-
-    self._switch_stream_if_needed(ui_state.sm)
-    self._update_calibration()
+      if not self._on_phone:
+        self._refresh_gauges()
 
     # Create inner content area with border padding
     self._content_rect = rl.Rectangle(
@@ -133,15 +163,6 @@ class AugmentedRoadViewBP(CameraViewBP, AugmentedRoadView, BlindspotRendererMixi
       rect.y + UI_BORDER_SIZE,
       rect.width - 2 * UI_BORDER_SIZE,
       rect.height - 2 * UI_BORDER_SIZE,
-    )
-
-    # BluePilot: Offset rect pushes HUD/driver state/alerts right of the confidence ball
-    ball_offset = (ConfidenceBallTiciBP.BALL_WIDTH + BALL_BORDER_MARGIN) if self._show_confidence_ball else 0
-    ui_rect = rl.Rectangle(
-      self._content_rect.x + ball_offset,
-      self._content_rect.y,
-      self._content_rect.width - ball_offset,
-      self._content_rect.height,
     )
 
     bp_ui_log.scissor("AugRoadView", "begin",
@@ -152,6 +173,19 @@ class AugmentedRoadViewBP(CameraViewBP, AugmentedRoadView, BlindspotRendererMixi
       int(self._content_rect.y),
       int(self._content_rect.width),
       int(self._content_rect.height)
+    )
+
+    if self._on_phone:
+      self._render_on_phone(rect)
+      return
+
+    # BluePilot: Offset rect pushes HUD/driver state/alerts right of the confidence ball
+    ball_offset = (ConfidenceBallTiciBP.BALL_WIDTH + BALL_BORDER_MARGIN) if self._show_confidence_ball else 0
+    ui_rect = rl.Rectangle(
+      self._content_rect.x + ball_offset,
+      self._content_rect.y,
+      self._content_rect.width - ball_offset,
+      self._content_rect.height,
     )
 
     # Render the base camera view. Minimal Driving View suppression lives in CameraViewBP.
@@ -230,8 +264,10 @@ class AugmentedRoadViewBP(CameraViewBP, AugmentedRoadView, BlindspotRendererMixi
         torque_rect = rl.Rectangle(ui_rect.x, ui_rect.y, ui_rect.width, ui_rect.height - get_bottom_dev_ui_offset())
       self._torque_bar.render(torque_rect, gauge_height_offset=gauge_height_offset)
 
-    # BluePilot: the external GPU badge, under alerts
+    # BluePilot: the external GPU badge and the battery temperature, under alerts
     self._render_egpu_badge(ui_rect)
+    self._battery_temp_icon.place(self._content_rect, self._gauge_panel, self._get_dm_center_y(self._content_rect))
+    self._battery_temp_icon.render(ui_rect)
     # BluePilot: park sensor zones while the sensors are on and something is near, under alerts (in Reverse, over
     # them: the full-screen Reverse Gear alert would cover them)
     self._park_sensors.update(ui_state.sm, ui_state._started_frame)
@@ -311,6 +347,40 @@ class AugmentedRoadViewBP(CameraViewBP, AugmentedRoadView, BlindspotRendererMixi
     if not self._hide_onroad_border:
       self._draw_border(rect)
 
+  def _refresh_gauges(self):
+    self._show_confidence_ball = self._bp_params.get_bool("BPShowConfidenceBall")
+    try:
+      self._cached_gauge_size = int(self._bp_params.get("FordPrefHybridDriveGaugeSize", return_default=True))
+    except (TypeError, ValueError):
+      self._cached_gauge_size = 2
+    self._hybrid_gauge_style = GaugeStyle(self._bp_params.get("FordPrefGaugeStyle", return_default=True) or 0)
+
+  def _render_on_phone(self, rect: rl.Rectangle):
+    """BP view shows the drive on the phone: a dim still message in place of the camera, road and gauges. What warns
+    the driver stays: blind spot edges, the driver monitor, alerts (last, over everything) and the status border.
+
+    Called from _render with scissor mode on the content rect; ends it and draws the border, as the stock path does.
+    """
+    content = self._content_rect
+    rl.draw_rectangle_rec(content, ON_PHONE_BACKGROUND)
+    title = measure_text_cached(self._on_phone_font, ON_PHONE_TITLE, ON_PHONE_TITLE_SIZE)
+    detail = measure_text_cached(self._on_phone_font, ON_PHONE_DETAIL, ON_PHONE_DETAIL_SIZE)
+    top = content.y + (content.height - title.y - ON_PHONE_LINE_GAP - detail.y) / 2
+    rl.draw_text_ex(self._on_phone_font, ON_PHONE_TITLE, rl.Vector2(content.x + (content.width - title.x) / 2, top),
+                    ON_PHONE_TITLE_SIZE, 0, ON_PHONE_TITLE_COLOR)
+    rl.draw_text_ex(self._on_phone_font, ON_PHONE_DETAIL,
+                    rl.Vector2(content.x + (content.width - detail.x) / 2, top + title.y + ON_PHONE_LINE_GAP),
+                    ON_PHONE_DETAIL_SIZE, 0, ON_PHONE_DETAIL_COLOR)
+
+    self._draw_blindspot_screen_edges(content, self.BLIND_SPOT_WIDTH)
+    self.driver_state_renderer.render(content)
+    self.alert_renderer.render(content)
+
+    bp_ui_log.scissor("AugRoadView", "end (on phone)")
+    rl.end_scissor_mode()
+    if not self._hide_onroad_border:
+      self._draw_border(rect)
+
   def _render_egpu_badge(self, rect: rl.Rectangle) -> None:
     """The external GPU badge in the bottom-right corner, clear of the developer UI's right column and bottom bar,
     and left of the driver monitor where a right-hand-drive car puts it there."""
@@ -349,6 +419,7 @@ class AugmentedRoadViewBP(CameraViewBP, AugmentedRoadView, BlindspotRendererMixi
             content_rect to top of gauge area (0 if nothing visible). hybrid_active is True
             when at least one hybrid gauge was rendered (strip was used for torque).
     """
+    self._gauge_panel: rl.Rectangle | None = None  # bottom gauge extent, for the battery temp icon
     # Arched style + powerflow on: use arched layout. Powerflow off → flat battery only.
     if getattr(self, "_hybrid_gauge_style", GaugeStyle.flat) == GaugeStyle.arched:
       self._power_flow_gauge_arched._update_state()
@@ -522,6 +593,11 @@ class AugmentedRoadViewBP(CameraViewBP, AugmentedRoadView, BlindspotRendererMixi
     pf_visible = self._power_flow_gauge_arched._should_render()
     hybrid_active = battery_visible or pf_visible
 
+    if battery_visible:  # the arch has no panel rect: give the battery temp icon its left end
+      geo = self._power_flow_gauge_arched.get_arch_geometry(content_rect)
+      arch_left = geo["cx"] + geo["outer_radius"] * math.cos(math.radians(BATTERY_START_ANGLE))
+      self._gauge_panel = rl.Rectangle(arch_left, self._get_dm_center_y(content_rect), 0, 0)
+
     strip_drawn_by_view = False
     if battery_visible and pf_visible and ui_state.torque_bar and self._power_flow_gauge_arched._torque_bar is not None:
       geo = self._power_flow_gauge_arched.get_arch_geometry(content_rect)
@@ -553,6 +629,7 @@ class AugmentedRoadViewBP(CameraViewBP, AugmentedRoadView, BlindspotRendererMixi
 
   def _draw_shared_background(self, rect: rl.Rectangle):
     """Draw shared background container (glow + fill). Border drawn separately."""
+    self._gauge_panel = rect
     glow_exp = SHARED_BG_GLOW_EXPANSION
     glow_rect = rl.Rectangle(
       rect.x - glow_exp, rect.y - glow_exp,

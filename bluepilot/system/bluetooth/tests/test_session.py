@@ -3,13 +3,15 @@ from contextlib import nullcontext
 import hmac
 from http.client import HTTPConnection
 import json
+import os
 from types import SimpleNamespace
 import struct
 import tempfile
+import time
 from threading import Event
 import unittest
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 from uuid import uuid4
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -18,6 +20,7 @@ from bluepilot.system import recording_retention
 from bluepilot.system.bluetooth import bond, session
 # Loaded before any test patches media.MediaServer: a module first imported under that patch keeps the mock.
 from bluepilot.system.bluetooth import hotspot
+from bluepilot.system.companion_tailnet import tailnet
 from openpilot.system.loggerd import deleter
 
 
@@ -32,6 +35,7 @@ class TestBluetoothSession(unittest.TestCase):
     self.parked.start()
     self.addCleanup(self.parked.stop)
     state = Path(self.enterContext(tempfile.TemporaryDirectory()))
+    self.enterContext(patch.dict(os.environ, {"BP_COMPANION_LINKS": str(state / "links.json")}))
     self.enterContext(patch.object(session.pairing.setup, "STATE", state))
     self.enterContext(patch.object(session.pairing, "LOCK", state / "pairing.lock"))
 
@@ -74,7 +78,7 @@ class TestBluetoothSession(unittest.TestCase):
     original = self.connection.reply(self.connection.settings())
     self.assertEqual(self.decode(0, original), bytes([5]))
     self.assertEqual(original.hex(), "df28a1093d030d057dfe97831c57e3ac88")
-    self.assertEqual(self.decode(0, self.connection.hello()), bytes([5, session.PARKED_CAPABILITIES, session.EXTENDED_CAPABILITIES]))
+    self.assertEqual(self.decode(0, self.connection.hello()), bytes([5, session.PARKED_CAPABILITIES, session.EXTENDED_CAPABILITIES, session.MORE_CAPABILITIES]))
     command = self.request(1, 1, 0)
     self.connection.command(command)
     self.params.put_bool.assert_called_once_with("BPHideOnroadBorder", True, block=True)
@@ -170,6 +174,139 @@ class TestBluetoothSession(unittest.TestCase):
       order = search({"names": [attached["baseName"], old["baseName"]], "oldest": True}, 0)["routes"]
       self.assertEqual([row["catalogIndex"] for row in order], [older["catalogIndex"], external[0]["catalogIndex"]])
 
+  def test_mount_level_is_for_a_paired_parked_phone_and_releases_on_close(self):
+    self.assertTrue(self.decode(0, self.connection.hello())[3] & session.MOUNT_LEVEL_CAPABILITY)
+    with self.assertRaises(PermissionError):
+      self.connection.command(self.request(1, session.MOUNT_LEVEL, 0))
+    self.connection._trusted = Mock()
+    self.connection._level = Mock()
+    self.connection._level.sample.return_value = b"\x00\x64\xff\x9c"
+    with patch.object(bond, "trusted", return_value=True):
+      response = self.connection.command(self.request(2, session.MOUNT_LEVEL, 0))
+      self.assertEqual(self.decode(2, response), struct.pack(">hh", 100, -100))
+      self.connection.command(self.request(3, session.MOUNT_LEVEL, 1))
+      self.connection._level.close.assert_called_once()
+      with patch.object(session.pairing, "parked", return_value=False), self.assertRaises(PermissionError):
+        self.connection.command(self.request(4, session.MOUNT_LEVEL, 0))
+      self.connection._level.sample.assert_called_once()
+      self.connection.close()
+      self.assertEqual(self.connection._level.close.call_count, 2)
+
+  def test_remote_access_is_set_up_by_a_paired_parked_phone(self):
+    self.assertTrue(self.decode(0, self.connection.hello())[3] & session.TAILNET_CAPABILITY)
+    with self.assertRaises(PermissionError):
+      self.connection.command(self.request(1, session.TAILNET, 0))
+    self.connection._trusted = Mock()
+    shm = self.enterContext(tempfile.TemporaryDirectory())
+    with patch.dict(os.environ, {"BP_COMPANION_TAILNET_SHM": shm, "BP_COMPANION_TAILNET_DIR": shm}), patch.object(bond, "trusted", return_value=True):
+      sequence, status = self.document(2, session.TAILNET, 0)
+      refused = status.pop("remoteRefused")
+      self.assertEqual(status, {"enabled": False, "signOutPending": False, "state": tailnet.STOPPED, "port": tailnet.PORT,
+                                "remoteSettings": False, "signedIn": False})
+      from bluepilot.backend import companion_settings
+      self.assertEqual(refused, sorted(companion_settings.handle_for(key) for key in ("SshEnabled", "GithubUsername",
+                                                                                      "EnableCopyparty", "EnableGithubRunner")))
+      self.params.put_bool.assert_not_called()
+      sequence, _ = self.document(sequence, session.TAILNET, 1)
+      self.assertEqual(self.params.put_bool.call_args_list, [call(tailnet.PARAM, True)])
+      sequence, _ = self.document(sequence, session.TAILNET, 2)
+      self.assertEqual(self.params.put_bool.call_args_list[-1], call(tailnet.PARAM, False))
+      sequence, _ = self.document(sequence, session.TAILNET, 3)
+      self.assertEqual(self.params.put_bool.call_args_list[-2:], [call(tailnet.PARAM, False), call(tailnet.SIGN_OUT, True)])
+      with self.assertRaises(ValueError):
+        self.connection.command(self.request(sequence, session.TAILNET, 4))
+      with patch.object(session.pairing, "parked", return_value=False), self.assertRaises(PermissionError):
+        self.connection.command(self.request(sequence + 1, session.TAILNET, 0))
+
+  def test_remote_access_media_listens_on_loopback_and_gives_the_tailnet_address(self):
+    identity = bond.Bond(uuid4(), self.secret)
+    connection = session.Session(self.secret, self.nonce, self.params, trusted=identity)
+    connection.tailnet_host = "100.101.102.103"
+    self.addCleanup(connection.close)
+    with (patch.object(bond, "phones", return_value=(identity,)),
+          patch("bluepilot.backend.network.utils.get_wifi_ip", return_value="192.168.1.20"),
+          patch("bluepilot.system.bluetooth.parked_cameras.request") as asked):
+      origin, proof_key = connection._download_peer()
+      self.assertTrue(origin.startswith("http://100.101.102.103:"), origin)
+      host, port = connection._lan_media.server_address
+      self.assertEqual(host, "127.0.0.1")
+      client = HTTPConnection(host, port, timeout=2)
+      self.addCleanup(client.close)
+      nonce = bytes(range(16))
+      client.request("GET", f"/api/companion/proof?nonce={nonce.hex()}")
+      self.assertEqual(json.load(client.getresponse()), {"proof": hmac.digest(proof_key, nonce, "sha256").hex()})
+      # neither the comma's hotspot nor live video reaches a phone that is elsewhere
+      self.assertEqual(json.loads(connection._start_hotspot())["code"], "remote_access")
+      self.assertIsNone(connection._hotspot)
+      self.assertEqual(connection._start_parked_camera("road")["code"], "remote_access")
+      asked.assert_not_called()
+      # the screen mirror is look-only from afar
+      grant = connection._screen_grant()
+      self.assertTrue(grant["address"].startswith("http://100.101.102.103:"), grant)
+      self.assertIsNone(connection._screen.touch)
+
+  def test_remote_access_sessions_send_only_the_remote_commands(self):
+    self.connection.tailnet_host = "100.101.102.103"
+    self.connection._trusted = Mock()
+    locked = [(1, 0), (6, 0), (7, 0), (13, 2), (20, 0), (23, 0), (24, 1), (25, 0), (26, 0), (27, 2), (60, 1), (68, 0),
+              (session.SETTINGS_WRITE, 0), (session.SETTINGS_RESTORE, 0), (86, 0), (87, 0), (89, 0), (session.MAPS_SELECT, 0),
+              (session.MAPS_REQUEST, 1), (session.SUBMODULE_SYNC, 0), (session.CAMERA_START, 0), (session.PHONE_HOTSPOT, 1),
+              (session.PHONE_HOTSPOT_SAVE, 0), (session.WIFI, 1), (session.WIFI_CHANGE, 0), (session.WIFI_RESULT, 0),
+              (session.REPLAY_START, 0), (session.MOUNT_LEVEL, 0), (200, 0)]
+    with patch.object(bond, "trusted", return_value=True):
+      for sequence, (operation, argument) in enumerate(locked, 1):
+        with self.subTest(operation=operation, argument=argument), self.assertRaisesRegex(PermissionError, "near the comma"):
+          self.connection.command(self.request(sequence, operation, argument))
+      # reading still works, and the refusals left the session open
+      shm = self.enterContext(tempfile.TemporaryDirectory())
+      with patch.dict(os.environ, {"BP_COMPANION_TAILNET_SHM": shm, "BP_COMPANION_TAILNET_DIR": shm}):
+        _, status = self.document(len(locked) + 1, session.TAILNET, 0)
+      self.assertEqual(status["port"], tailnet.PORT)
+    for operation, argument in ((4, 0), (8, 0), (11, 2), (14, 1), (44, 3), (66, 1), (session.SCREEN_GRANT, 0), (80, 0),
+                                (88, 0), (0, 0), (27, 0), (session.PHONE_HOTSPOT, 0), (session.WIFI, 0)):
+      self.assertTrue(session.remote_allowed(operation, argument), (operation, argument))
+
+  def test_remote_lists_match_the_app(self):
+    # bluepilot-companion keeps the same lists (src/comma/remoteAccess.ts, checked in remoteAccess.test.ts) so it grays
+    # out what the comma refuses from afar: change both together.
+    self.assertEqual(sorted(session.REMOTE_COMMANDS), [
+      4, 8, 9, 10, 11, 12, 14, 15, 16, 17, 19, 21, 22, 28, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 48, 49, 50,
+      51, 52, 53, 54, 56, 61, 62, 63, 64, 65, 66, 67, 72, 80, 81, 82, 83, 84, 85, 88, 96, 99, 100, 101, 103, 105, 106, 119])
+    self.assertEqual({operation: list(arguments) for operation, arguments in session.REMOTE_ARGUMENTS.items()},
+                     {0: [0], 24: [0], 27: [0, 1], 55: [0, 1], 107: [0, 2], 110: [0]})
+    self.assertEqual(sorted(session.REMOTE_SETTINGS_COMMANDS), [1, 2, 3, 13, 60, 73, 74, 75, 76])
+
+  def test_settings_changes_from_afar_follow_the_commas_own_switch(self):
+    self.connection.tailnet_host = "100.101.102.103"
+    writes = [1, 13, 60, *session.SETTINGS_WRITES]
+    for operation in writes:
+      self.assertFalse(self.connection._remote_allowed(operation, 0), operation)
+    self.params.get_bool.side_effect = lambda key: key in ("IsOffroad", tailnet.REMOTE_SETTINGS)
+    for operation in writes:
+      self.assertTrue(self.connection._remote_allowed(operation, 0), operation)
+    # the switch opens settings and nothing else
+    for operation in (7, 20, 23, 26, 68, 86, 89, session.CAMERA_START, session.MOUNT_LEVEL, session.WIFI_CHANGE):
+      self.assertFalse(self.connection._remote_allowed(operation, 0), operation)
+
+  def test_the_commas_page_sees_which_phone_is_connected_and_how(self):
+    from bluepilot.system.bluetooth import links
+
+    identity = bond.Bond(uuid4(), self.secret, id="phone-a")
+    connection = session.Session(self.secret, self.nonce, self.params, trusted=identity)
+    remote = session.Session(self.secret, self.nonce, self.params, trusted=identity)
+    remote.tailnet_host = "100.101.102.103"
+    with patch.object(bond, "trusted", return_value=True):
+      connection.command(self.request(1, 0, 0))
+      self.assertEqual(links.read(), [{"phone": "phone-a", "via": links.BLUETOOTH}])
+      remote.command(self.request(1, 0, 0))
+      self.assertEqual(sorted(link["via"] for link in links.read()), [links.BLUETOOTH, links.TAILSCALE])
+      connection.close()
+      self.assertEqual(links.read(), [{"phone": "phone-a", "via": links.TAILSCALE}])
+      # a session the phone stopped using drops out once it would have closed
+      self.assertEqual(links.read(now=time.monotonic() + links.IDLE_SECONDS + links.REFRESH_SECONDS + 1), [])
+      remote.close()
+      self.assertEqual(links.read(), [])
+
   def test_route_refresh_requires_a_parked_bond(self):
     with patch("bluepilot.backend.companion.recording_index", return_value=[]) as scan:
       with self.assertRaises(PermissionError):
@@ -196,6 +333,73 @@ class TestBluetoothSession(unittest.TestCase):
       with self.assertRaisesRegex(ValueError, "Unexpected"):
         self.connection.command(self.request(3, 4, 0, b"extra"))
 
+  def test_phone_hotspot_picker_only_works_for_a_paired_phone_while_parked(self):
+    trusted = bond.Bond(uuid4(), self.secret)
+    with (patch.object(bond, "phones", return_value=(trusted,)),
+          patch("bluepilot.system.bluetooth.phone_hotspot.nearby", return_value={"names": ["Test"]}) as nearby,
+          patch("bluepilot.system.bluetooth.phone_hotspot.request_scan", return_value={"requested": True}) as scan):
+      for argument in (2, 3):
+        with self.assertRaises(PermissionError):
+          self.connection.command(self.request(1, session.PHONE_HOTSPOT, argument))
+      self.connection = session.Session(self.secret, self.nonce, self.params, trusted=trusted)
+      with patch.object(session.pairing, "parked", return_value=False):
+        for argument in (2, 3):
+          with self.assertRaises(PermissionError):
+            self.connection.command(self.request(1, session.PHONE_HOTSPOT, argument))
+      nearby.assert_not_called()
+      scan.assert_not_called()
+      self.assertEqual(self.document(1, session.PHONE_HOTSPOT, 3)[1], {"requested": True})
+      self.assertEqual(self.document(2, session.PHONE_HOTSPOT, 2)[1], {"names": ["Test"]})
+
+  def test_phone_hotspot_save_is_sealed_and_reads_back_without_the_password(self):
+    with self.assertRaises(PermissionError):
+      self.connection.command(self.request(1, session.PHONE_HOTSPOT, 0))
+    trusted = bond.Bond(uuid4(), self.secret)
+    self.connection = session.Session(self.secret, self.nonce, self.params, trusted=trusted)
+    cipher = AESGCM(hmac.digest(self.secret, session.PHONE_HOTSPOT_KEY + self.nonce, "sha256"))
+    sequence = 0
+
+    def command(operation, argument, fragment=b""):
+      nonlocal sequence
+      sequence += 1
+      return self.decode(sequence, self.connection.command(self.request(sequence, operation, argument, fragment)))
+
+    def save(value, chunk_size):
+      plain = json.dumps(value).encode()
+      sealed = cipher.encrypt((sequence + 1).to_bytes(12, "big"), plain, session.PHONE_HOTSPOT_AAD)
+      self.assertNotIn(b"correct horse", sealed)
+      reply = command(session.PHONE_HOTSPOT_SAVE, len(sealed), sealed[:chunk_size])
+      for offset in range(chunk_size, len(sealed), chunk_size or 3):
+        self.assertEqual(reply, b"")
+        chunk = sealed[offset:offset + (chunk_size or 3)]
+        reply = (command(session.PHONE_HOTSPOT_MORE, 0, chunk) if chunk_size else
+                 command(session.PHONE_HOTSPOT_MORE, int.from_bytes(chunk.ljust(3, b"\0"), "big")))
+      return json.loads(reply[2:])
+
+    status = {"configured": True, "ssid": "Truck phone", "connected": False}
+    with (patch.object(bond, "phones", return_value=(trusted,)),
+          patch("bluepilot.system.bluetooth.phone_hotspot.save", return_value=status) as saved,
+          patch("bluepilot.system.bluetooth.phone_hotspot.status", return_value=status),
+          patch("bluepilot.system.bluetooth.phone_hotspot.forget", return_value={"configured": False}) as forgot):
+      for chunk_size in (40, 0):
+        self.assertEqual(save({"ssid": "Truck phone", "password": "correct horse"}, chunk_size), status)
+        saved.assert_called_with("Truck phone", "correct horse")
+      saved.side_effect = ValueError("The hotspot password must be 8 to 63 characters")
+      self.assertEqual(save({"ssid": "Truck phone", "password": "short"}, 40), {"error": str(saved.side_effect)})
+      with self.assertRaisesRegex(ValueError, "Invalid hotspot"):
+        save({"ssid": "Truck phone"}, 40)
+      sequence += 1
+      _, value = self.document(sequence, session.PHONE_HOTSPOT, 0)
+      self.assertEqual(value, {**status, "picker": True})
+      _, value = self.document(sequence + 1, session.PHONE_HOTSPOT, 1)
+      self.assertEqual(value, {"configured": False})
+      forgot.assert_called_once()
+      with self.assertRaisesRegex(ValueError, "authentication"):
+        self.connection.command(self.request(sequence + 2, session.PHONE_HOTSPOT_SAVE, 17, bytes(17)))
+      with self.assertRaisesRegex(ValueError, "Invalid hotspot size"):
+        self.connection.command(self.request(sequence + 3, session.PHONE_HOTSPOT_SAVE, session.MAX_PHONE_HOTSPOT + 1))
+    self.assertTrue(session.EXTENDED_CAPABILITIES & session.PHONE_HOTSPOT_CAPABILITY)
+
   def test_saved_pairing_survives_and_rejects_a_replayed_challenge(self):
     with tempfile.TemporaryDirectory() as directory:
       root = Path(directory)
@@ -213,7 +417,7 @@ class TestBluetoothSession(unittest.TestCase):
         connection, reply = session.reconnect(saved, challenge, self.nonce + tag)
         key = hmac.digest(saved.secret, session.RESPONSE_KEY + challenge + self.nonce, "sha256")
         self.assertEqual(AESGCM(key).decrypt(bytes(12), reply, session.RESPONSE_AAD),
-                         bytes([5, session.PARKED_CAPABILITIES, session.EXTENDED_CAPABILITIES]))
+                         bytes([5, session.PARKED_CAPABILITIES, session.EXTENDED_CAPABILITIES, session.MORE_CAPABILITIES]))
         with self.assertRaises(PermissionError):
           session.reconnect(saved, bytes(16), self.nonce + tag)
         with patch.object(session.pairing, "parked", return_value=False):
@@ -265,6 +469,24 @@ class TestBluetoothSession(unittest.TestCase):
           self.connection.command(self.request(sequence, 11, 0))
         with patch("bluepilot.system.bluetooth.pairing.parked", return_value=False), self.assertRaises(PermissionError):
           self.connection.command(self.request(sequence, 8, 0))
+
+  def test_only_a_paired_phone_gets_the_drives_comma_connect_page(self):
+    root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+    route = "0000002a--e1f5b2d4c3"
+    (root / f"{route}--0").mkdir()
+    values = {"DongleId": "0123456789abcdef", "PrimeType": 0}
+    with patch("bluepilot.backend.config.ROUTES_DIR", str(root)), patch.object(self.params, "get", side_effect=values.get):
+      self.connection.command(self.request(1, 4, 0))
+      sequence, overview = self.document(2, 9, 0)
+      self.assertNotIn("connect", overview)
+      credential = bond.Bond(uuid4(), self.secret)
+      self.connection._trusted = credential
+      with patch.object(bond, "phones", return_value=(credential,)):
+        sequence, overview = self.document(sequence, 9, 0)
+        self.assertEqual(overview["connect"], f"https://connect.comma.ai/0123456789abcdef/{route}")
+        values["PrimeType"] = -1
+        _, overview = self.document(sequence, 9, 0)
+        self.assertNotIn("connect", overview)
 
   def test_recording_priority_uses_the_parked_bonds_selected_drive(self):
     root = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -815,6 +1037,25 @@ class TestBluetoothSession(unittest.TestCase):
     self.assertIsNone(result)
     self.assertEqual(self.params.writes, writes)
 
+  def test_settings_from_afar_change_settings_but_never_who_can_reach_the_comma(self):
+    settings = self.settings_session()
+    self.connection.tailnet_host = "100.101.102.103"
+    apn = settings.handle_for("GsmApn")
+    sequence, state = self.document(1, 61, 0)
+    with self.assertRaisesRegex(PermissionError, "near the comma"):  # off: reading only
+      self.connection.command(self.request(sequence, 60, state["writeRevision"]))
+    self.params.values[tailnet.REMOTE_SETTINGS] = True
+    sequence = self.arm_settings(sequence + 1, state["writeRevision"])
+    sequence, state = self.document_with(sequence, 76, apn, b"internet")
+    self.assertEqual(self.params.values["GsmApn"], "internet")
+    for key in ("SshEnabled", "GithubUsername"):
+      with self.subTest(key=key), self.assertRaisesRegex(PermissionError, "near the comma"):
+        sequence = self.arm_settings(sequence, state["writeRevision"])
+        self.connection.command(self.request(sequence, 76 if key == "GithubUsername" else 73, settings.handle_for(key),
+                                             b"someone" if key == "GithubUsername" else (1).to_bytes(4, "big")))
+      sequence += 1
+    self.assertNotIn("GithubUsername", self.params.values)
+
   def test_settings_writes_need_a_bond_and_a_parked_comma(self):
     settings = self.settings_session()
     self.connection = session.Session(self.secret, self.nonce, self.params)
@@ -971,6 +1212,34 @@ class TestBluetoothSession(unittest.TestCase):
         self.connection.command(self.request(sequence + 1, session.CAMERA_START, 3))
     self.assertTrue(session.EXTENDED_CAPABILITIES & session.PARKED_CAMERAS_CAPABILITY)
     self.assertTrue(session.EXTENDED_CAPABILITIES & session.LIVE_CAMERAS_CAPABILITY)
+
+  def test_replay_is_bound_to_a_parked_route_and_never_requests_a_live_camera(self):
+    with self.assertRaises(PermissionError):
+      self.connection._start_replay(2)
+    self.connection._active_route = "recording"
+    tracks = self.recording_sources(self.connection, {2: ["lq"], 4: ["lq"], 5: ["driver"]})
+    (tracks[2][0] / "rlog.zst").write_bytes(b"test")
+    with (patch.object(self.connection, "_media_authorized", return_value=True) as allowed,
+          patch("bluepilot.backend.network.utils.get_wifi_ip", return_value="192.168.1.21"),
+          patch("bluepilot.system.bluetooth.parked_cameras.request") as request,
+          patch("bluepilot.system.bluetooth.media.MediaServer") as media):
+      media.return_value.origin = "http://192.168.1.21:22000"
+      with self.assertRaises(ValueError):
+        self.connection._start_replay(4)
+      seq, reply = self.document(1, session.REPLAY_START, 2)
+      self.assertEqual((reply["route"], reply["clips"]), ("recording", [2]))
+      grant = media.call_args.kwargs["camera"]
+      media.return_value.camera = grant
+      request.assert_not_called()
+      assert isinstance(self.params, Mock)
+      self.assertNotIn("put_bool", [call[0] for call in self.params.mock_calls])
+      self.connection.command(self.request(seq, session.REPLAY_SEEK, 300))
+      self.assertEqual(grant.replay.commands.get_nowait(), (True, 300))
+      allowed.return_value = False
+      self.assertFalse(grant._authorized())
+      self.connection.close()
+      media.return_value.close.assert_called_once()
+      grant.close()
 
   def test_no_two_command_branches_claim_one_operation(self):
     # Walks command()'s elif chain and evaluates every operation number each branch names. A number two branches name

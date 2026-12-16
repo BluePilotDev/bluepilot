@@ -198,7 +198,8 @@ def _network_env(base: Path) -> dict:
 
 def _git(base: Path, *args: str, env: dict | None = None, timeout: float = GIT_TIMEOUT) -> str:
   try:
-    result = subprocess.run(["git", *args], cwd=base, capture_output=True, text=True, timeout=timeout, check=False, env=env)
+    # --no-optional-locks: as in submodules._git, a read must not rewrite an index
+    result = subprocess.run(["git", "--no-optional-locks", *args], cwd=base, capture_output=True, text=True, timeout=timeout, check=False, env=env)
   except subprocess.TimeoutExpired:
     raise RepairError(f"git {args[0]} took longer than {int(timeout)} s") from None
   if result.returncode:

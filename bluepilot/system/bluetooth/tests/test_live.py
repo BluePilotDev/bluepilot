@@ -46,14 +46,32 @@ class TestLiveTelemetry(unittest.TestCase):
         with self.assertRaises(PermissionError):
           live.reconnect(self.identity, self.challenge, self.proof())
       flag.write_text("0")
-      with self.assertRaises(PermissionError):
-        live.reconnect(self.identity, self.challenge, self.proof())
+      basic, _ = live.reconnect(self.identity, self.challenge, self.proof())
+      state = json.loads(self.decode(1, basic.command(self.request(1, 0))))
+      self.assertFalse(state["livePreview"])
+      self.assertFalse(state["cameraPreview"])
+      self.assertFalse(state["phoneHotspot"])
+      self.assertNotIn("metric", state)
+      with patch.object(live.phone_hotspot.JOINER, "request") as join:
+        self.assertEqual(json.loads(self.decode(2, basic.command(self.request(2, live.PHONE_HOTSPOT_JOIN))))["code"], "live_disabled")
+        join.assert_not_called()
+      with patch.object(messaging, "SubMaster") as streams:
+        for seq, op in enumerate((1, live.SCREEN_START, live.CAMERA_START, live.CAMERA_HOTSPOT), 3):
+          code = "live_disabled" if op in (1, live.SCREEN_START) else "camera_disabled"
+          self.assertEqual(json.loads(self.decode(seq, basic.command(self.request(seq, op))))["code"], code)
+        streams.assert_not_called()
+      for op in (live.SETTINGS_LIST, live.SETTINGS_PAGE, *live.SETTINGS_WRITES):
+        with self.assertRaises(PermissionError):
+          basic.command(self.request(7, op, data=bytes(4) if op in live.SETTINGS_WRITES else b""))
       preview.write_text("1")
       with self.assertRaises(PermissionError):
         live.reconnect(self.identity, self.challenge, self.proof(session.RECONNECT_REQUEST))
       connection, hello = live.reconnect(self.identity, self.challenge, self.proof())
       self.assertEqual(self.decode(0, hello), b"\1")
-      self.assertEqual(self.decode(1, connection.command(self.request(1, 0))), b"")
+      (Path(directory) / "IsMetric").write_text("1")
+      state = json.loads(self.decode(1, connection.command(self.request(1, 0))))
+      self.assertTrue(state["livePreview"])
+      self.assertTrue(state["metric"])
       for wrong in (self.request(1, 0), self.request(2, 0, 1), self.request(2, 17), self.request(2, 26),
                     self.request(2, 47), self.request(2, 1, prefix=session.COMMAND_KEY)):
         with self.assertRaises(PermissionError):
@@ -163,6 +181,7 @@ class TestLiveTelemetry(unittest.TestCase):
   def test_sampling_starts_only_for_the_viewer_and_stops_when_idle(self):
     with (patch.object(pairing, "onroad", return_value=True),
           patch.object(bond, "phones", return_value=(self.identity,)),
+          patch.object(live.setup, "live_preview_enabled", return_value=True),
           patch.object(messaging, "SubMaster") as subscribe,
           patch("openpilot.common.params.Params"),
           patch.object(live, "snapshot", return_value=b"{}"),
@@ -191,6 +210,8 @@ class TestLiveTelemetry(unittest.TestCase):
       grant = json.loads(self.decode(1, connection.command(self.request(1, 2))))
       self.assertEqual(grant["address"], media.return_value.origin)
       self.assertEqual(grant["key"], media.call_args.kwargs["camera"].key.hex())
+      self.assertEqual(grant["proofKey"], media.call_args.kwargs["proof_key"].hex())
+      self.assertNotEqual(grant["key"], grant["proofKey"])
       preview.return_value = False
       self.assertFalse(media.call_args.args[1]())
       self.assertEqual(self.decode(2, connection.command(self.request(2, 3))), b"")
@@ -242,6 +263,7 @@ class TestLiveTelemetry(unittest.TestCase):
           patch.object(bond, "phones", return_value=(self.identity,)),
           patch("bluepilot.backend.network.utils.get_wifi_ip", return_value="192.168.1.21") as address,
           patch("bluepilot.system.bluetooth.media.MediaServer") as media,
+          patch.object(live.setup, "live_preview_enabled", return_value=True),
           patch("bluepilot.system.bluetooth.screen.ScreenGrant") as grant):
       media.return_value.origin = "http://192.168.1.21:22000"
       media.return_value.proof_key = bytes(32)
@@ -267,6 +289,7 @@ class TestLiveTelemetry(unittest.TestCase):
 
   def test_hotspot_request_remains_pollable_while_bluetooth_keeps_responding(self):
     with (patch.object(pairing, "onroad", return_value=True),
+          patch.object(live.setup, "live_preview_enabled", return_value=True),
           patch.object(live.setup, "camera_preview_enabled", return_value=True),
           patch.object(bond, "phones", return_value=(self.identity,)),
           patch("bluepilot.system.bluetooth.hotspot.HotspotWorker") as worker):
@@ -279,7 +302,7 @@ class TestLiveTelemetry(unittest.TestCase):
         return self.decode(sequence, connection.command(self.request(sequence, operation)))
 
       self.assertEqual(json.loads(reply(1, 4)), {"pending": True})
-      self.assertEqual(reply(2, 0), b"")
+      self.assertTrue(json.loads(reply(2, 0))["cameraPreview"])
       worker.return_value.result = {"address": "http://172.29.165.1:8089", "cameraKey": "ab" * 32}
       self.assertEqual(json.loads(reply(3, 4)), worker.return_value.result)
       self.assertEqual(reply(4, 3), b"")
@@ -287,6 +310,31 @@ class TestLiveTelemetry(unittest.TestCase):
       worker.return_value.cancelled = True
       self.assertEqual(json.loads(reply(5, 4)), {"pending": True})
       worker.assert_called_once()
+
+  def test_phone_hotspot_join_and_refusing_the_comma_hotspot_once_one_is_saved(self):
+    with (patch.object(pairing, "onroad", return_value=True),
+          patch.object(live.setup, "camera_preview_enabled", return_value=True),
+          patch.object(bond, "phones", return_value=(self.identity,)),
+          patch.object(live.link_log, "note"),
+          patch.object(live.setup, "live_preview_enabled", return_value=True),
+          patch.object(live.phone_hotspot, "configured", return_value=True),
+          patch.object(live.phone_hotspot, "JOINER") as joiner,
+          patch("bluepilot.backend.network.utils.get_wifi_ip", return_value=None),
+          patch("bluepilot.system.bluetooth.hotspot.HotspotWorker") as worker):
+      joiner.request.return_value = {"state": "joining"}
+      connection, _ = live.reconnect(self.identity, self.challenge, self.proof())
+
+      def reply(sequence, operation):
+        return json.loads(self.decode(sequence, connection.command(self.request(sequence, operation))))
+
+      self.assertEqual(reply(1, live.PHONE_HOTSPOT_JOIN), {"state": "joining"})
+      joiner.request.assert_called_with("phone", connection._live_authorized)
+      self.assertEqual(reply(2, live.CAMERA_HOTSPOT)["code"], "phone_hotspot")
+      worker.assert_not_called()
+      self.assertEqual(reply(3, live.CAMERA_START)["code"], "wifi_unavailable")
+      joiner.request.assert_called_with("camera", connection._camera_authorized)
+      with self.assertRaises(PermissionError):
+        connection.command(self.request(4, live.PHONE_HOTSPOT_JOIN, 1))
 
   def test_camera_preview_requires_local_opt_in_separately_from_the_live_link(self):
     with (patch.object(pairing, "onroad", return_value=True),
@@ -298,6 +346,6 @@ class TestLiveTelemetry(unittest.TestCase):
       for sequence, operation in enumerate((2, 4), 1):
         reply = self.decode(sequence, connection.command(self.request(sequence, operation)))
         self.assertEqual(json.loads(reply)["code"], "camera_disabled")
-      self.assertEqual(self.decode(3, connection.command(self.request(3, 0))), b"")
+      self.assertFalse(json.loads(self.decode(3, connection.command(self.request(3, 0))))["cameraPreview"])
       media.assert_not_called()
       worker.assert_not_called()

@@ -2676,7 +2676,7 @@ struct Event {
     customReserved15 @141 :Custom.CustomReserved15;
     customReserved16 @142 :Custom.CustomReserved16;
     customReserved17 @143 :Custom.CustomReserved17;
-    customReserved18 @144 :Custom.CustomReserved18;
+    dcChargeBP @144 :Custom.DcChargeBP;  # BluePilot: claims customReserved18 slot
     mapAheadBP @145 :Custom.MapAheadBP;  # BluePilot: claims customReserved19 slot
 
     # *********** legacy + deprecated ***********
