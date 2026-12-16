@@ -87,10 +87,17 @@ class MiciMainLayout(Scroller):
 
     gui_app.add_nav_stack_tick(self._handle_transitions)
     gui_app.push_widget(self)
-    # BluePilot: receive parked Companion terminal approval requests anywhere in the UI.
+    # BluePilot: receive parked Companion terminal and Wi-Fi approval requests anywhere in the UI.
     if is_bluepilot():
       from openpilot.selfdrive.ui.bp.widgets.companion_terminal import register_terminal_prompt
+      from openpilot.selfdrive.ui.bp.widgets.companion_wifi import register_wifi_prompt
       register_terminal_prompt()
+      register_wifi_prompt()
+    # End BluePilot
+    # BluePilot: the F-150 Lightning DC charge screen covers the UI while a DC charge session runs
+    if is_bluepilot():
+      from openpilot.selfdrive.ui.bp.widgets.dc_charge_screen import register_dc_charge_screen
+      register_dc_charge_screen()
     # End BluePilot
 
     # Start onboarding if terms or training not completed, make sure to push after self

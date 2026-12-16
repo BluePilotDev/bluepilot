@@ -2999,6 +2999,39 @@
           "description": "Use the car's built-in GPS when the device has no GPS fix or only a weak one, for example behind a windshield film that blocks GPS. CAN FD Fords only."
         },
         {
+          "key": "BPCabinBrightness",
+          "widget": "toggle",
+          "title": "[Vehicle] Match Dash Brightness",
+          "description": "At night the screen follows the dash lights and the dimmer wheel. By day it uses its own light sensor."
+        },
+        {
+          "key": "BPDcChargeMode",
+          "widget": "multiple_button",
+          "title": "[Vehicle] DC Charge Screen",
+          "description": "F-150 Lightning only. While the truck DC fast-charges in Park, the comma shows the charge power, SOC, cell spread and pack temperatures. CAN + OBD also shows the charge-port pin temperatures, the station's limits and what limits the power: it needs the optional comma power cable, and BluePilot goes offroad for the charge while it reads the truck's charge module.",
+          "options": [
+            {
+              "value": 0,
+              "label": "Off"
+            },
+            {
+              "value": 1,
+              "label": "CAN"
+            },
+            {
+              "value": 2,
+              "label": "CAN + OBD"
+            }
+          ],
+          "visibility": [
+            {
+              "type": "capability",
+              "field": "platform",
+              "equals": "FORD_F_150_LIGHTNING_MK1"
+            }
+          ]
+        },
+        {
           "key": "vbatt_pause_charging",
           "widget": "option",
           "title": "[Vehicle] 12V Battery Limit",
@@ -3205,6 +3238,12 @@
           "description": "Display red overlay when a vehicle is detected in the blindspot."
         },
         {
+          "key": "BPShowBatteryTemp",
+          "widget": "toggle",
+          "title": "[Visuals] Show Battery Temp",
+          "description": "Show the battery temperature icon."
+        },
+        {
           "key": "ShowBrakeStatus",
           "widget": "toggle",
           "title": "[Visuals] Show Brake Status",
@@ -3227,6 +3266,12 @@
           "widget": "toggle",
           "title": "[Visuals] Animate Steering Wheel",
           "description": "Rotate the steering wheel icon to match the current steering angle."
+        },
+        {
+          "key": "BPShowWheelHand",
+          "widget": "toggle",
+          "title": "[Visuals] Show Hand While You Steer",
+          "description": "Draw a hand on the steering wheel icon while you turn the wheel yourself. Hands only resting on the wheel don't show it."
         },
         {
           "key": "BPSteeringWheelIconStyle",

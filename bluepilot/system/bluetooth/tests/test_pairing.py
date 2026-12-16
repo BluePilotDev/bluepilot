@@ -1,4 +1,6 @@
+import fcntl
 import hmac
+import os
 import tempfile
 import time
 import unittest
@@ -64,6 +66,36 @@ class TestCompanionPairing(unittest.TestCase):
     self.assertEqual(pairing.active_grant(), new)
     pairing.close_window(new)
     self.assertIsNone(pairing.active_grant())
+
+
+class TestPairingLock(unittest.TestCase):
+  def setUp(self):
+    self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+    self.enterContext(patch.multiple(setup, STATE=self.root))
+    self.enterContext(patch.multiple(pairing, LOCK=self.root / "pairing.lock"))
+
+  def try_lock(self):
+    with pairing.LOCK.open() as f:
+      try:
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return True
+      except BlockingIOError:
+        return False
+
+  @unittest.skipIf(os.geteuid() == 0, "root can write to any file, so this would pass without the fix")
+  def test_a_lock_file_without_write_permission_can_be_taken(self):
+    # The Companion service runs as root and creates the lock first; the screen (comma) cannot write to it
+    pairing.LOCK.touch(mode=0o444)
+    pairing.LOCK.chmod(0o444)
+    with pairing.pairing_lock():
+      pass
+
+  def test_the_lock_excludes_while_held_and_is_created_when_missing(self):
+    self.assertFalse(pairing.LOCK.exists())
+    with pairing.pairing_lock():
+      self.assertTrue(pairing.LOCK.exists())
+      self.assertFalse(self.try_lock())
+    self.assertTrue(self.try_lock())
 
 
 class TestPhoneName(unittest.TestCase):

@@ -6,9 +6,10 @@ for coding agents. Agents: read [Pitfalls](#pitfalls) before you start.
 
 | File | Runs on | What it does |
 |---|---|---|
-| `sim.sh` | device | Stops openpilot, starts the UI alone the way a drive runs it, and replays a drive into it |
+| `sim.sh` | device | Stops openpilot, starts the UI alone the way a drive runs it, and replays a drive into it; with `--phone-hotspot`, takes the comma off Wi-Fi as on the road |
 | `replay.py` | device | Sends a route's logged messages at real time, with driving scenarios staged over them |
 | `scenarios.py` | device | The driving scenarios: each edits the drive's messages for a few seconds |
+| `road_video.py` | device | With `--bpview`: the drive's road video as the live road-camera encode, for BP view on the phone |
 | `ui_stats.py` | device | fps and CPU ms per frame, from the `uiDebug` message the UI sends each frame |
 | `bench_rendered_world.py` | computer | Draws `RenderedWorld` into a buffer: time it, or save a PNG |
 
@@ -50,9 +51,63 @@ to the device (for example to `/data/ui_sim/`) and run it from there.
 4. Try a change: copy the changed UI files into `/data/openpilot` (back up the originals first), then
    `sim.sh restart-ui`. The replay keeps going. To change the replay's options or scenarios without restarting the
    UI: `sim.sh restart-replay <route> <first> <last> [options]`.
-5. Stop: `sim.sh stop` ends it and starts openpilot again, which puts power saving back.
+5. Stop: `sim.sh stop` ends the replay and starts openpilot again.
 
 Logs: `/tmp/uisim_ui.log` and `/tmp/uisim_replay.log`.
+
+On a comma with BluePilot's onroad Wi-Fi policy, every replay keeps Wi-Fi power save off, even without
+`--bpview` or a connected phone. The replay takes over from `hardwared` while openpilot is stopped. It repeats
+the setting every two seconds in case the network changes and restores power save when the replay exits.
+Check `/tmp/uisim_replay.log` for the Wi-Fi status. No separate process or network profile change is needed.
+
+### BP view on the Companion phone
+
+`--bpview` plays the drive to the phone as well, so the app's BP view (Device, Live view, Live source: BP view) can be
+tried parked:
+
+```bash
+bash /data/openpilot/bluepilot/tools/ui_sim/sim.sh start <route> 2 4 --bpview --loop
+```
+
+- **Video:** the replay sends each segment's `qcamera.ts` as the road-camera encode (`qNarrowRoadEncodeData`, the
+  526 x 330 H.264 stream the Companion streams while driving), one frame per logged `qNarrowRoadEncodeIdx` entry,
+  with its flags (`road_video.py`).
+- **Sync:** the frames' timestamps move onto this boot's clock, and `modelV2.timestampEof` moves with them. The data
+  channel then keys each message to its own video frame, as on a drive.
+- **Drive link:** the replay turns `IsOffroad` off while it runs. That param is how the Companion decides it is
+  driving, so it offers the phone the driving link and the road camera. The replay puts `IsOffroad` back when it ends,
+  and `sim.sh stop` puts it back too.
+- **Needs:**
+  - a build with BP view's data channel (`bluepilot/system/bluetooth/onroad_frame.py`);
+  - Live preview and road-camera preview on in the Companion settings;
+  - the phone on the comma's Wi-Fi network or its hotspot.
+- **Doesn't do:** a segment without `qcamera.ts` plays with no picture. The phone shows "Video only" until data
+  flows, and the data stops when the replay does.
+
+### The phone's hotspot, as on the road
+
+In the car the comma has no Wi-Fi of its own: the phone shares its hotspot, and the comma joins it when BP view asks
+(Device > Phone hotspot in the Companion). `--phone-hotspot` reproduces that parked: 5 s after the start, the comma
+leaves Wi-Fi and doesn't join any saved network by itself. Only the phone's join request brings it onto the phone's
+hotspot.
+
+```bash
+bash /data/openpilot/bluepilot/tools/ui_sim/sim.sh start <route> 2 4 --bpview --loop --phone-hotspot
+```
+
+- **Needs:** `--bpview`, and a phone hotspot saved on the comma (Device > Phone hotspot, parked). `sim.sh` refuses
+  without them.
+- **Your ssh session drops** when the comma leaves Wi-Fi. To get back in: join the Mac to the phone's hotspot too and
+  ssh to the comma's address there (172.20.10.x), or wait for Wi-Fi to come back.
+- **Wi-Fi comes back** after 15 minutes (`--phone-hotspot=<minutes>`, 1 to 120), on `sim.sh stop`, or on a reboot:
+  NetworkManager doesn't keep the setting. Then the comma rejoins a saved network as usual.
+- **The phone:** turn Personal Hotspot on and keep its settings page open. In Companion, Device > Phone hotspot > Try
+  it parked makes the app act as if wireless CarPlay were connected, so it never offers the comma's own hotspot. That
+  switch turns itself off after an hour.
+- **What happened:** each step is in `/data/bluepilot-bluetooth/companion-link.log` on the comma (also in the app's
+  Logs), with this script's lines marked `simulation:`, and in the Phone hotspot screen's attempt list on the phone.
+- **Doesn't show:** whether the phone keeps its hotspot up while wireless CarPlay is using its Wi-Fi radio. Only a
+  drive shows that.
 
 ### Trying local changes on the device
 

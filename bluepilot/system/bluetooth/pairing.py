@@ -5,6 +5,7 @@ from dataclasses import dataclass
 import fcntl
 import hmac
 import json
+import os
 from pathlib import Path
 import secrets
 import tempfile
@@ -37,20 +38,31 @@ class Grant:
     return f"bluepilot-companion:v1:{self.service}:{key}"
 
 
+def drive_phase() -> bool | None:
+  """Read IsOffroad once. Neither profile is available when manager has no valid phase."""
+  phase = setup.read(PARAMS / "IsOffroad") if setup.enabled() else ""
+  return phase == "0" if phase in ("0", "1") else None
+
+
 def parked() -> bool:
-  return setup.enabled() and setup.read(PARAMS / "IsOffroad") == "1"
+  return drive_phase() is False
 
 
 def onroad() -> bool:
-  return setup.enabled() and setup.read(PARAMS / "IsOffroad") == "0" and setup.live_preview_enabled()
+  return drive_phase() is True
 
 
 @contextmanager
 def pairing_lock():
   setup.STATE.mkdir(exist_ok=True)
-  with LOCK.open("a") as f:
-    fcntl.flock(f, fcntl.LOCK_EX)
+  # Read-only: the Companion service (root) usually creates the lock first, and the screen (comma) cannot write to it.
+  # flock needs no write permission.
+  fd = os.open(LOCK, os.O_RDONLY | os.O_CREAT, 0o644)
+  try:
+    fcntl.flock(fd, fcntl.LOCK_EX)
     yield
+  finally:
+    os.close(fd)
 
 
 # Settings writes from every Companion session in this process (each paired phone's, over Bluetooth or Wi-Fi). A
@@ -85,7 +97,7 @@ def active_grant() -> Grant | None:
 
 def open_window() -> Grant:
   if not parked():
-    raise PermissionError("Pair with the car parked and Bluetooth enabled")
+    raise PermissionError("Pair with the car off and Bluetooth enabled")
   from bluepilot.system.bluetooth import bond
 
   with pairing_lock():
