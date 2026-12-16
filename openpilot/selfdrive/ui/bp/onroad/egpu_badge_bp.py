@@ -49,9 +49,10 @@ class EgpuBadgeBP:
 
   def update(self) -> Badge | None:
     """The badge to draw now: none in the icon style (BPEgpuBadgeStyle), where egpu_watts_icon.py draws it. BP view gets
-    it in both styles."""
+    the badge in either style: it draws only the badge."""
     badge = self._reader.update()
-    self._share.update(badge)  # to BP view on the phone, while it streams
+    style = "icon" if self._reader.style == BadgeStyle.icon else "badge"
+    self._share.update(badge, style=style)  # to BP view on the phone, while it streams
     self.badge = badge if self._reader.style == BadgeStyle.badge else None
     return self.badge
 

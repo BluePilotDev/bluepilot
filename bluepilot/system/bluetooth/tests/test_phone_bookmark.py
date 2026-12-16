@@ -76,6 +76,43 @@ class TestEgpuShare(unittest.TestCase):
       shm_note.write(path, json.dumps({"at": 1., "badge": {"level": "fault", "text": "GPU", "label": "NO USB", "fill": "x"}}))
       self.assertEqual(egpu_share.read(path, now=1.), {"level": "fault", "text": "GPU", "label": "NO USB", "fill": None, "outline": False})
 
+  def test_the_badge_goes_with_the_style_the_comma_draws(self):
+    with tempfile.TemporaryDirectory() as directory:
+      path = os.path.join(directory, "badge")
+      self.assertEqual(egpu_share.read_style(path, now=1.), "badge")  # nothing shared, or an older UI
+      share = egpu_share.Share(path, streaming=lambda: True)
+      share.update(self.badge(), now=1., style="icon")
+      self.assertEqual(egpu_share.read_style(path, now=1.5), "icon")
+      self.assertEqual((egpu_share.read(path, now=1.5) or {}).get("text"), "61W")  # the badge too, in either style
+      self.assertEqual(egpu_share.read_style(path, now=1. + egpu_share.FRESH_SECONDS), "badge")
+      share.update(None, now=2., style="purple")
+      self.assertEqual(egpu_share.read_style(path, now=2.), "badge")
+
+  def test_the_icon_is_shared_as_the_ui_draws_it(self):
+    with tempfile.TemporaryDirectory() as directory:
+      path = os.path.join(directory, "icon")
+      streaming = [False]
+      share = egpu_share.IconShare(path, streaming=lambda: streaming[0])
+      view = {"mode": "running", "link": False, "text": "142W", "temp": "71°", "tempColor": "#ffd200", "usage": .55, "caption": ""}
+      share.update(view, now=1.)
+      self.assertIsNone(egpu_share.read_icon(path, now=1.))  # nobody watching
+      streaming[0] = True
+      share.update(view, now=2.)
+      self.assertEqual(egpu_share.read_icon(path, now=2.5), view)
+      self.assertIsNone(egpu_share.read_icon(path, now=2. + egpu_share.FRESH_SECONDS))
+      share.update(None, now=3.)
+      self.assertIsNone(egpu_share.read_icon(path, now=3.))  # the badge style, or nothing to show
+
+  def test_reading_a_bad_icon_note(self):
+    with tempfile.TemporaryDirectory() as directory:
+      path = os.path.join(directory, "icon")
+      for note in ("{", json.dumps({"at": 1.}), json.dumps({"at": 1., "icon": {"mode": "spinning"}}), json.dumps([1])):
+        shm_note.write(path, note)
+        self.assertIsNone(egpu_share.read_icon(path, now=1.))
+      shm_note.write(path, json.dumps({"at": 1., "icon": {"mode": "running", "text": "142W", "tempColor": "red", "usage": 3}}))
+      self.assertEqual(egpu_share.read_icon(path, now=1.), {"mode": "running", "link": False, "text": "142W", "temp": "",
+                                                            "tempColor": "#ffffff", "usage": 1., "caption": ""})
+
 
 if __name__ == "__main__":
   unittest.main()

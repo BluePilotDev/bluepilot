@@ -404,6 +404,9 @@ def build_frame(msgs, settings=None, held=None):
     "batteryThermal": _battery_thermal(car_bp),
     "navigation": _navigation(held.navigation if held is not None else None),
     "egpu": held.egpu if held is not None else None,
+    # the style the comma draws it in (BPEgpuBadgeStyle), and the eGPU icon's view in the icon style
+    "egpuStyle": held.egpu_style if held is not None else "badge",
+    "egpuIcon": held.egpu_icon if held is not None else None,
   }
 
 
@@ -443,6 +446,8 @@ class Held:
     self._now = 0
     self.navigation = None  # the latest navInstruction while it keeps coming
     self.egpu = None  # the external GPU badge (egpu_badge_bp), or None
+    self.egpu_style = "badge"  # how the comma draws it: "badge", or "icon" (egpu_watts_icon)
+    self.egpu_icon = None  # the eGPU icon's view in the icon style (egpu_share.read_icon), or None
 
   def car(self, mono_ns, standstill):
     self._now = max(self._now, mono_ns)
@@ -585,6 +590,8 @@ class OnroadSource:
     if now >= self._next_egpu:
       self._next_egpu = now + EGPU_SECONDS
       self.held.egpu = egpu_share.read()
+      self.held.egpu_style = egpu_share.read_style()
+      self.held.egpu_icon = egpu_share.read_icon()
     return fresh_model
 
   def message(self, rtp=None):

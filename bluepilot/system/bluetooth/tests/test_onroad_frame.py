@@ -86,7 +86,7 @@ class TestOnroadFrame(unittest.TestCase):
     self.assertEqual(set(frame), {"frameId", "path", "pathAccel", "lanes", "edges", "leads", "car", "assist", "driver", "hybrid",
                                   "speedLimitMps", "alert", "laneChange", "roadName", "laneChangeState", "speedLimit",
                                   "smartCruise", "e2eAlert", "standstill", "reverse", "parkAid", "dev", "settings",
-                                  "longitudinal", "batteryThermal", "navigation", "egpu"})
+                                  "longitudinal", "batteryThermal", "navigation", "egpu", "egpuStyle", "egpuIcon"})
     self.assertEqual(frame["frameId"], 1234)
     self.assertEqual(frame["path"]["x"], [0., 10.5, 20.123])
     # Lines stay camera-relative (z down from the camera); the phone lowers them by the calibration height.
@@ -599,6 +599,10 @@ class TestCommaFourParts(unittest.TestCase):
     self.assertEqual(frame["navigation"], {"modifier": "slight left", "type": "turn", "distanceM": 413., "secondsLeft": 754.,
                                            "metersLeft": 0.})
     self.assertEqual(frame["egpu"], held.egpu)
+    self.assertEqual((frame["egpuStyle"], frame["egpuIcon"]), ("badge", None))
+    held.egpu_style, held.egpu_icon = "icon", {"mode": "loading", "caption": "LOADING"}
+    frame = build_frame(drive(), held=held)
+    self.assertEqual((frame["egpuStyle"], frame["egpuIcon"]), ("icon", held.egpu_icon))
 
   def test_openpilot_longitudinal_as_the_comma_ui_decides_it(self):
     from opendbc.car.structs import car
@@ -630,6 +634,8 @@ class TestCommaFourParts(unittest.TestCase):
           patch.object(messaging, "recv_one_or_none", side_effect=lambda sock: replies.get(sock, [None]).pop(0) if replies.get(sock) else None),
           patch.object(onroad_frame.os.path, "exists", side_effect=lambda path: path == camera.queue_path("navInstruction")),
           patch.object(onroad_frame.egpu_share, "read", return_value={"level": "warn"}) as badge,
+          patch.object(onroad_frame.egpu_share, "read_style", return_value="icon"),
+          patch.object(onroad_frame.egpu_share, "read_icon", return_value={"mode": "failed"}),
           patch.object(onroad_frame.time, "monotonic", side_effect=[100., 100.5, 104.])):
       source = onroad_frame.OnroadSource()
       source._settings_at = 1e9  # settings already read
@@ -637,6 +643,7 @@ class TestCommaFourParts(unittest.TestCase):
       source.poll()
       self.assertIsNotNone(source.held.navigation)
       self.assertEqual(source.held.egpu, {"level": "warn"})
+      self.assertEqual((source.held.egpu_style, source.held.egpu_icon), ("icon", {"mode": "failed"}))
       source.poll()  # the next poll comes too soon
       source.poll()  # four seconds without a navInstruction: no route
       self.assertIsNone(source.held.navigation)
