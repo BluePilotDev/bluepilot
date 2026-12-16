@@ -141,15 +141,27 @@ def onroad_cases(family: str, theme_packs: list[str]) -> list[tuple[str, dict, d
             "!ModelRendererBP._draw_lane_lines", "!MiciHudRendererBP._draw_steering_wheel", "!long indicator drawn"]
     cases += [
       # follow distance only in the external GPU's place when there is none
-      ("dashboard", {"BPThemePack": "dashboard"}, {}, dash + ["DashboardMici._draw_follow", "!DashboardMici._draw_egpu"]),
+      ("dashboard", {"BPThemePack": "dashboard"}, {}, dash + ["DashboardMici._draw_follow", "!egpu icon drawn", "!DashboardMici._draw_egpu"]),
       ("dashboard, openpilot long", {"BPThemePack": "dashboard"}, {"op_long": True}, dash),
       ("dashboard, disengaged", {"BPThemePack": "dashboard"}, {"engaged": False}, dash),
       ("dashboard, MADS", {"BPThemePack": "dashboard"}, {"engaged": False, "mads": True}, dash),
       ("dashboard, auto seasonal", {"BPThemePack": "dashboard", "BPThemeAutoSeasonal": True}, {}, dash),
       ("dashboard, blind spot", {"BPThemePack": "dashboard", "BlindSpot": True, "ShowBlindspotOverlay": True},
        {"blind_spot": True}, dash + ["BlindspotRendererMixin._draw_blindspot_screen_edges"]),
-      ("dashboard, chestnut", {"BPThemePack": "dashboard"}, {"chestnut": True},
-       dash + ["EgpuBadgeBP.draw", "DashboardMici._draw_egpu", "!DashboardMici._draw_follow"]),
+      ("dashboard, chestnut, badge", {"BPThemePack": "dashboard"}, {"chestnut": True},
+       dash + ["EgpuBadgeBP.draw", "DashboardMici._draw_egpu", "!egpu icon drawn", "!DashboardMici._draw_follow"]),
+      ("dashboard, chestnut", {"BPThemePack": "dashboard", "BPEgpuBadgeStyle": 1}, {"chestnut": True, "chestnut_state": "ACTIVE"},
+       dash + ["egpu icon drawn", "!DashboardMici._draw_follow"]),
+      ("dashboard, chestnut loading", {"BPThemePack": "dashboard", "BPEgpuBadgeStyle": 1}, {"chestnut": True, "chestnut_state": "LOADING"},
+       dash + ["egpu icon drawn", "!DashboardMici._draw_follow"]),
+      ("dashboard, chestnut failed", {"BPThemePack": "dashboard", "BPEgpuBadgeStyle": 1}, {"chestnut": True, "chestnut_state": "FAILED"},
+       dash + ["egpu icon drawn", "!DashboardMici._draw_follow"]),
+      ("dashboard, JetLink", {"BPThemePack": "dashboard", "BPEgpuBadgeStyle": 1}, {"jetlink": "active"},
+       dash + ["egpu icon drawn", "!DashboardMici._draw_follow"]),
+      ("dashboard, JetLink preparing", {"BPThemePack": "dashboard", "BPEgpuBadgeStyle": 1}, {"jetlink": "preparing"},
+       dash + ["egpu icon drawn", "!DashboardMici._draw_follow"]),
+      ("dashboard, JetLink failed", {"BPThemePack": "dashboard", "BPEgpuBadgeStyle": 1}, {"jetlink": "failed"},
+       dash + ["egpu icon drawn", "!DashboardMici._draw_follow"]),
       ("dashboard, not started", {"BPThemePack": "dashboard"}, {"started": False}, ["!DashboardMici._draw_long"]),
     ]
   cases += [
@@ -187,17 +199,17 @@ def onroad_cases(family: str, theme_packs: list[str]) -> list[tuple[str, dict, d
     ("rainbow lines and path", {"BPRainbowLines": True, "RainbowMode": True}, {}, model + hud),
     ("minimal view, no border", {"BPHideCameraView": True, "BPHideOnroadBorder": True}, {}, model + hud),
   ]
-  # The external GPU badge: shown for a chestnut in any state with the badge on (which state depends on whether this
-  # machine has the big model built; Warnings by state is in test_egpu_badge.py); on the comma four it stands in
-  # for the chestnut icon
+  # The external GPU badge, the default style (BPEgpuBadgeStyle 0): shown for a chestnut in any state with the badge on
+  # (which state depends on whether this machine has the big model built; Warnings by state is in test_egpu_badge.py);
+  # on the comma four it stands in for the chestnut icon
   icon = ["!model source icon drawn"] if family == "mici" else []
-  # the comma four's HUD leaves out its chestnut icon (HudRenderer._draw_model_source) while the badge is drawn
+  # the comma four's HUD leaves out its chestnut icon (HudRenderer._draw_model_source) while the badge or icon is drawn
   hud_badge = [m for m in hud if m != "HudRenderer._draw_model_source"]
   cases += [
-    ("egpu badge, chestnut", {}, {"chestnut": True}, model + hud_badge + ["EgpuBadgeBP.draw"] + icon),
+    ("egpu badge, chestnut", {}, {"chestnut": True}, model + hud_badge + ["EgpuBadgeBP.draw", "!egpu icon drawn"] + icon),
     ("egpu badge, chestnut, heat bar", {"BPEgpuBadgeBar": True}, {"chestnut": True},
      model + hud_badge + ["EgpuBadgeBP.draw"]),
-    ("egpu badge off, chestnut", {"BPEgpuBadge": 0}, {"chestnut": True}, model + hud + ["!EgpuBadgeBP.draw"]),
+    ("egpu badge off, chestnut", {"BPEgpuBadge": 0}, {"chestnut": True}, model + hud + ["!EgpuBadgeBP.draw", "!egpu icon drawn"]),
     ("egpu badge warnings only, no external GPU", {"BPEgpuBadge": 2}, {}, model + hud + ["!EgpuBadgeBP.draw"]),
     ("egpu badge, no external GPU", {}, {}, model + hud + ["!EgpuBadgeBP.draw"]),
     ("egpu badge, rad racer", {"BPThemePack": "rad_racer"}, {"chestnut": True},
@@ -208,6 +220,31 @@ def onroad_cases(family: str, theme_packs: list[str]) -> list[tuple[str, dict, d
   else:
     cases.append(("egpu badge, lower right display on", {"mici_complication": 2}, {"chestnut": True},
                   model + hud_badge + ["EgpuBadgeBP.draw", "MiciComplication._render_current_speed"]))
+  # The eGPU icon (BPEgpuBadgeStyle 1): drawn while the big model runs or loads, and when it failed, with the badge
+  # setting on (a failure shows with it off), never with the badge. JetLink's badge is test_egpu_badge.py's.
+  icon_style = {"BPEgpuBadgeStyle": 1}
+  driving = {"chestnut": True, "chestnut_state": "ACTIVE"}
+  cases += [
+    ("egpu icon, big model driving", icon_style, driving, model + hud_badge + ["egpu icon drawn", "!EgpuBadgeBP.draw"] + icon),
+    ("egpu icon, big model loading", icon_style, {**driving, "chestnut_state": "LOADING"}, model + hud_badge + ["egpu icon drawn"]),
+    ("egpu icon, big model failed", {**icon_style, "BPEgpuBadge": 0}, {**driving, "chestnut_state": "FAILED"},
+     model + hud_badge + ["egpu icon drawn"]),
+    ("egpu icon off, big model driving", {**icon_style, "BPEgpuBadge": 0}, driving, model + hud + ["!egpu icon drawn"]),
+    ("egpu icon, no external GPU", icon_style, {}, model + hud + ["!egpu icon drawn", "!EgpuBadgeBP.draw"]),
+    ("egpu icon, rad racer", {**icon_style, "BPThemePack": "rad_racer"}, driving,
+     ["RadRacerTheme.render_background", "egpu icon drawn", "!EgpuBadgeBP.draw"]),
+  ]
+  # JetLink's states on the same icon (LINK where the wattage goes), the link on with no chestnut
+  cases += [
+    ("egpu icon, JetLink driving", icon_style, {"jetlink": "active"}, model + hud_badge + ["egpu icon drawn"]),
+    ("egpu icon, JetLink preparing", icon_style, {"jetlink": "preparing"}, model + hud_badge + ["egpu icon drawn"]),
+    ("egpu icon, JetLink failed", icon_style, {"jetlink": "failed"}, model + hud_badge + ["egpu icon drawn"]),
+  ]
+  if family == "tici":
+    cases.append(("egpu icon, developer UI", {**icon_style, "DevUIInfo": 3}, driving, model + hud_badge + ["egpu icon drawn"]))
+  else:
+    cases.append(("egpu icon, lower right display on", {**icon_style, "mici_complication": 2}, driving,
+                  model + hud_badge + ["egpu icon drawn", "MiciComplication._render_current_speed"]))
   # the comma four's torque bar isn't drawn while a theme is active
   no_bar = ["!torque bar drawn"] if family == "mici" else []
   cases += [(f"theme pack {name}", {"BPThemePack": name}, {}, model + hud + no_bar) for name in theme_packs]

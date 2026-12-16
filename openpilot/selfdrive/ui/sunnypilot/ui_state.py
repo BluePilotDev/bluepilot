@@ -53,6 +53,7 @@ class UIStateSP:
       "modelManagerSP", "selfdriveStateSP", "longitudinalPlanSP", "backupManagerSP",
       "lateralTorqueParameters", "carStateSP", "liveMapDataSP", "carParamsSP", "lateralDelay", "modelDataV2SP",
       "controllerStateBP",  # BluePilot: lateral uncertainty for torque bar
+      "chestnutState",  # BluePilot: eGPU power draw, load and temperature for the road view icon
     ]
 
     self.sunnylink_state = SunnylinkState()
