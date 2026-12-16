@@ -106,10 +106,10 @@ class TestUiFrames(unittest.TestCase):
   def test_tici_settings(self):
     # One per settings panel, radar overlay size, Lanefull locked, Big Model states, the Jetson stats states, the Software
     # panel states and history, the Steering Database card's states and with the setting off, the Big Model log view
-    # with and without lines, and the sidebar's Companion shortcut.
+    # with and without lines, and the sidebar's Companion and BluePilot shortcuts.
     self._check("tici", "settings/", 19 + 1 + 1 + 18 + JETSON_STATS_STATES + UPDATER_STATES + SOFTWARE_HISTORY +
                 COMMA_UTILITY_STATES + UTILITIES_KEY_STATES + REPAIR_STATES + RESET_PHASES + SUBMODULE_STATES +
-                STEERING_DATABASE_STATES + 1 + 2 + 1)
+                STEERING_DATABASE_STATES + 1 + 2 + 2)
 
   def test_tici_big_model_panel_drawn_in_each_state(self):
     self._check("tici", "settings/big model, ", 18)

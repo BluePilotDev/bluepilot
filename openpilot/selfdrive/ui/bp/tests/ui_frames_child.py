@@ -728,6 +728,7 @@ def main() -> None:
       draw_big_model_log(layout, draw, attempt)
       draw_settings_shortcut(layout, draw, attempt, "_big_model_btn", "BIG_MODEL", "settings/big model, shortcut")
       draw_settings_shortcut(layout, draw, attempt, "_companion_btn", "COMPANION", "settings/companion shortcut")
+      draw_settings_shortcut(layout, draw, attempt, "_bluepilot_btn", "BLUEPILOT", "settings/bluepilot shortcut")
       draw_steering_database(layout, draw, attempt)
     else:
       draw_mici_settings(layout, draw, attempt)
