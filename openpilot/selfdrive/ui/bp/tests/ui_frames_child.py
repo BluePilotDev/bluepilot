@@ -36,9 +36,10 @@ os.environ.setdefault("SCALE", "1")
 
 import numpy as np
 
-from openpilot.selfdrive.ui.bp.tests.test_ui_frames import COMPANION_BLUETOOTH_STATES, COMPANION_PHONE_COUNTS, COMPANION_WIFI_PROMPTS, NO_WINDOW
+from openpilot.selfdrive.ui.bp.tests.test_ui_frames import COMPANION_BLUETOOTH_STATES, COMPANION_PHONE_COUNTS, NO_WINDOW
 from openpilot.selfdrive.ui.bp.tests.ui_frames_cases import onroad_cases
 from openpilot.selfdrive.ui.bp.tests.ui_frames_charge import draw_dc_charge_screen
+from openpilot.selfdrive.ui.bp.tests.ui_frames_companion_wifi import draw_companion_wifi_approval
 from openpilot.selfdrive.ui.bp.tests.ui_frames_repairs import draw_mici_repairs, draw_tici_repairs
 from openpilot.selfdrive.ui.bp.tests.ui_frames_remote_support import draw_mici_remote_support
 
@@ -737,7 +738,7 @@ def main() -> None:
       draw_mici_software_panel(layout, draw, attempt, lambda name: save_png(PNG_DIR, name) if PNG_DIR else None)
     draw_companion_bluetooth(layout, draw, attempt, lambda name: save_png(PNG_DIR, name) if PNG_DIR else None)
     draw_companion_phones(layout, draw, attempt, lambda name: save_png(PNG_DIR, name) if PNG_DIR else None)
-    draw_companion_wifi_approval(layout, draw, attempt, lambda name: save_png(PNG_DIR, name) if PNG_DIR else None)
+    draw_companion_wifi_approval(FAMILY, layout, draw, attempt, lambda name: save_png(PNG_DIR, name) if PNG_DIR else None)
 
     # #285: the lateral settings with Blendful running (both Lanefull toggles locked off, with the reason), both modes
     def lanefull_locked():
@@ -1721,42 +1722,6 @@ def draw_companion_phones(layout, draw, attempt, snap=lambda name: None) -> None
         if pair_enabled != (count < bond.MAX_PHONES):
           raise AssertionError(f"Pair phone enabled={pair_enabled} with {count} phones paired")
     attempt(f"companion/phones, {count}", run)
-
-
-def draw_companion_wifi_approval(layout, draw, attempt, snap=lambda name: None) -> None:
-  """The prompt a phone's Wi-Fi change puts on the comma's screen (companion_wifi.py), for each kind of change, from a
-  named phone and from one the comma cannot name; Allow and Decline answer the request they were drawn for."""
-  from unittest import mock
-  from openpilot.bluepilot.system.bluetooth import wifi
-  from openpilot.selfdrive.ui.bp.widgets import companion_wifi
-  from openpilot.selfdrive.ui.ui_state import ui_state
-  from openpilot.system.ui.lib.application import gui_app
-
-  phone = wifi.bond.Phone("a" * 16, "Sam's iPhone", 1.0)
-  for case, action, ssid, named in COMPANION_WIFI_PROMPTS:
-    def run(case=case, action=action, ssid=ssid, named=named):
-      request = {"key": "k" * 32, "action": action, "ssid": ssid, "count": 3 if action == "order" else 0,
-                 "phone": phone.id if named else "f" * 16}
-      decision = "deny" if action == "forget" else "allow"
-      with (mock.patch.object(wifi.bond, "listing", return_value=[phone]), mock.patch.object(ui_state, "is_offroad", return_value=True),
-            mock.patch.object(wifi, "answer", return_value=True) as answered):
-        title = companion_wifi.question(request)
-        if (phone.name in title) != named or (ssid and ssid not in title):
-          raise AssertionError(f"prompt titled {title!r}")
-        if FAMILY == "tici":
-          dialog = companion_wifi.WifiApproval(request)
-          draw(dialog, 3, last_frame=lambda: snap(f"companion wifi {case}"))
-          dialog.buttons[1 if decision == "allow" else 0]._click_callback()
-        else:
-          dialog = companion_wifi._mici_approval(request)
-          gui_app.push_widget(dialog)
-          try:
-            draw(dialog, 20, last_frame=lambda: snap(f"companion wifi {case}"))  # past the push animation
-            dialog._choose(decision)
-          finally:
-            gui_app.pop_widgets_to(layout, instant=True)
-        answered.assert_called_once_with("k" * 32, decision)
-    attempt(f"companion/wifi, {case}", run)
 
 
 def draw_mici_software_panel(layout, draw, attempt, snap=lambda name: None) -> None:
