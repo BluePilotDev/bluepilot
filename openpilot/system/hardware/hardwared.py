@@ -164,7 +164,8 @@ def hw_state_thread(end_event, hw_queue):
   count = 0
   prev_hw_state = None
   prev_usb_topology = set()
-  # BluePilot: keep Wi-Fi awake onroad and for parked camera grants, outside the thermal control loop
+  # BluePilot: keep Wi-Fi awake onroad with a Companion phone paired, and for parked camera grants, outside the thermal
+  # control loop
   from openpilot.common.bluepilot import is_bluepilot
   if COMMA_HARDWARE and is_bluepilot():
     from openpilot.bluepilot.system.bluetooth.wifi_awake import WifiPower, poll_wifi_power
