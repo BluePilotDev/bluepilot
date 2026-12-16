@@ -252,10 +252,11 @@ class BluePilotLayout(Widget):
     self._trailer_side_view = toggle_item(
       lambda: tr("Turn Signal Views"),
       self._vehicle_note("trailer_light", lambda: tr("While you hold the turn signal in a forward gear, the vehicle shows its " +
-                                                     "own Trailer Side View camera for that side, as it does with a trailer " +
-                                                     "light plugged in. Only turn this on if your vehicle shows Trailer Side " +
-                                                     "View with a real trailer or trailer light plugged in (from the factory " +
-                                                     "or enabled with FORScan): on other vehicles it may switch blind-spot " +
+                                                     "own camera view for that side, as it does with a trailer light plugged " +
+                                                     "in. Ford calls this view Trailer Side View on some vehicles and Turn " +
+                                                     "Signal Views on others. Only turn this on if your vehicle shows it with " +
+                                                     "a real trailer or trailer light plugged in (from the factory or enabled " +
+                                                     "with FORScan): on other vehicles it may switch blind-spot " +
                                                      "monitoring off. From the first signal until you stop, the vehicle acts as " +
                                                      "if a light is plugged in, so blind-spot monitoring stays on and the " +
                                                      "rear parking sensors pause. Applies the next time the vehicle starts. " +
