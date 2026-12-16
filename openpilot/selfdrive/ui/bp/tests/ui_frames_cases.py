@@ -141,15 +141,25 @@ def onroad_cases(family: str, theme_packs: list[str]) -> list[tuple[str, dict, d
             "!ModelRendererBP._draw_lane_lines", "!MiciHudRendererBP._draw_steering_wheel", "!long indicator drawn"]
     cases += [
       # follow distance only in the external GPU's place when there is none
-      ("dashboard", {"BPThemePack": "dashboard"}, {}, dash + ["DashboardMici._draw_follow", "!DashboardMici._draw_egpu"]),
+      ("dashboard", {"BPThemePack": "dashboard"}, {}, dash + ["DashboardMici._draw_follow", "!egpu icon drawn"]),
       ("dashboard, openpilot long", {"BPThemePack": "dashboard"}, {"op_long": True}, dash),
       ("dashboard, disengaged", {"BPThemePack": "dashboard"}, {"engaged": False}, dash),
       ("dashboard, MADS", {"BPThemePack": "dashboard"}, {"engaged": False, "mads": True}, dash),
       ("dashboard, auto seasonal", {"BPThemePack": "dashboard", "BPThemeAutoSeasonal": True}, {}, dash),
       ("dashboard, blind spot", {"BPThemePack": "dashboard", "BlindSpot": True, "ShowBlindspotOverlay": True},
        {"blind_spot": True}, dash + ["BlindspotRendererMixin._draw_blindspot_screen_edges"]),
-      ("dashboard, chestnut", {"BPThemePack": "dashboard"}, {"chestnut": True},
-       dash + ["EgpuBadgeBP.draw", "DashboardMici._draw_egpu", "!DashboardMici._draw_follow"]),
+      ("dashboard, chestnut", {"BPThemePack": "dashboard"}, {"chestnut": True, "chestnut_state": "ACTIVE"},
+       dash + ["egpu icon drawn", "!DashboardMici._draw_follow"]),
+      ("dashboard, chestnut loading", {"BPThemePack": "dashboard"}, {"chestnut": True, "chestnut_state": "LOADING"},
+       dash + ["egpu icon drawn", "!DashboardMici._draw_follow"]),
+      ("dashboard, chestnut failed", {"BPThemePack": "dashboard"}, {"chestnut": True, "chestnut_state": "FAILED"},
+       dash + ["egpu icon drawn", "!DashboardMici._draw_follow"]),
+      ("dashboard, JetLink", {"BPThemePack": "dashboard"}, {"jetlink": "active"},
+       dash + ["egpu icon drawn", "!DashboardMici._draw_follow"]),
+      ("dashboard, JetLink preparing", {"BPThemePack": "dashboard"}, {"jetlink": "preparing"},
+       dash + ["egpu icon drawn", "!DashboardMici._draw_follow"]),
+      ("dashboard, JetLink failed", {"BPThemePack": "dashboard"}, {"jetlink": "failed"},
+       dash + ["egpu icon drawn", "!DashboardMici._draw_follow"]),
       ("dashboard, not started", {"BPThemePack": "dashboard"}, {"started": False}, ["!DashboardMici._draw_long"]),
     ]
   cases += [

@@ -118,9 +118,9 @@ class TestUiFrames(unittest.TestCase):
     self._check("tici", "settings/big model log, ", 2)
 
   def test_mici_onroad(self):
-    # onroad_cases: 29 comma four-only (8 of them the Dashboard theme) + 23 shared (with the path-angle badge, on and
+    # onroad_cases: 34 comma four-only (13 of them the Dashboard theme) + 23 shared (with the path-angle badge, on and
     # steering) + 11 theme packs; main layout
-    self._check("mici", "onroad/", 32 + 23 + 11 + 1)
+    self._check("mici", "onroad/", 37 + 23 + 11 + 1)
 
   def test_mici_settings(self):
     # the Lateral page's three sunnypilot lane change rows add a press each; the Ford lateral adds four: presses on

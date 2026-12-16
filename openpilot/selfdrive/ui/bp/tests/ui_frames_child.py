@@ -116,7 +116,6 @@ COUNTED = {
     ("openpilot.selfdrive.ui.bp.mici.onroad.dashboard_mici", "DashboardMici", "_draw_long"),
     ("openpilot.selfdrive.ui.bp.mici.onroad.dashboard_mici", "DashboardMici", "_draw_wheel"),
     ("openpilot.selfdrive.ui.bp.mici.onroad.dashboard_mici", "DashboardMici", "_draw_info"),
-    ("openpilot.selfdrive.ui.bp.mici.onroad.dashboard_mici", "DashboardMici", "_draw_egpu"),
     ("openpilot.selfdrive.ui.bp.mici.onroad.dashboard_mici", "DashboardMici", "_draw_follow"),
     ("openpilot.selfdrive.ui.bp.mici.onroad.dashboard_mici", "TargetWheelAngle", "update"),
   ],

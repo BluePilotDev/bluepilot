@@ -34,7 +34,7 @@ from opendbc.car.vehicle_model import VehicleModel
 from openpilot.common.constants import CV
 from openpilot.selfdrive.ui.bp.lib.dm_icon_style import DMIconStyle
 from openpilot.selfdrive.ui.bp.onroad.driver_state_bp import DriverStateRendererBP, COMMA_4_ICON_SIZE
-from openpilot.selfdrive.ui.bp.onroad.egpu_badge_bp import EgpuBadgeBP
+from openpilot.selfdrive.ui.bp.mici.onroad.egpu_watts_icon import REASON_FONT_SIZE, REASON_GAP, EgpuWattsIcon
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.lib.application import gui_app, FontWeight
 from openpilot.system.ui.lib.text_measure import measure_text_cached
@@ -86,7 +86,7 @@ TURN_DEADBAND_DEG = 0.5
 # information panel
 CAPTION_SIZE = 17
 VALUE_SIZE = 50
-BADGE_SCALE = 0.42
+EGPU_ICON_SCALE = 0.85
 PANEL_PAD = 14
 
 
@@ -159,6 +159,17 @@ class TargetWheelAngle:
     return math.degrees(self._vm.get_steer_from_curvature(-actuators.curvature, v_ego, lp.roll)) + lp.angleOffsetDeg
 
 
+class _EgpuIconCell(EgpuWattsIcon):
+  """The eGPU icon centered in the information panel's cell, in the place of its road view corner."""
+
+  def __init__(self):
+    super().__init__(EGPU_ICON_SCALE)
+
+  def _anchor(self, rect: rl.Rectangle) -> tuple[float, float]:
+    caption = (REASON_FONT_SIZE + REASON_GAP) * EGPU_ICON_SCALE   # room for LOADING or a reason under it
+    return rect.x + rect.width / 2, rect.y + (rect.height - self._icon_h - caption) / 2
+
+
 class DashboardMici(Widget):
   def __init__(self):
     super().__init__()
@@ -166,7 +177,7 @@ class DashboardMici(Widget):
     self._font_semi = gui_app.font(FontWeight.SEMI_BOLD)
     self._target_angle = TargetWheelAngle()
     self._driver_state = DriverStateRendererBP(DMIconStyle.COMMA_4)
-    self._egpu_badge = EgpuBadgeBP(BADGE_SCALE)
+    self._egpu_icon = _EgpuIconCell()
     self._turn_sign = 1.0
     self._wheel_size = 0
     self._wheel_txt: rl.Texture | None = None
@@ -260,9 +271,8 @@ class DashboardMici(Widget):
     half = inner.width / 2
     self._draw_driver(rl.Rectangle(inner.x, inner.y, half, row_h))
     gpu_cell = rl.Rectangle(inner.x + half, inner.y, half, row_h)
-    if self._egpu_badge.update() is not None:
-      self._draw_egpu(gpu_cell)
-    else:
+    self._egpu_icon.render(gpu_cell)
+    if not self._egpu_icon.shown:
       self._draw_follow(gpu_cell)  # the stock cluster shows the gap too, so only when the GPU's place is free
     self._draw_lead_speed(rl.Rectangle(inner.x, inner.y + row_h, half, row_h))
     self._draw_lead_time(rl.Rectangle(inner.x + half, inner.y + row_h, half, row_h))
@@ -284,10 +294,6 @@ class DashboardMici(Widget):
     icon = COMMA_4_ICON_SIZE
     self._driver_state.set_should_draw(ui_state.is_onroad())
     self._driver_state.render(rl.Rectangle(cell.x + (cell.width - icon) / 2, cell.y + (bottom - cell.y - icon) / 2, icon, icon))
-
-  def _draw_egpu(self, cell: rl.Rectangle) -> None:
-    w, h = self._egpu_badge.size()
-    self._egpu_badge.draw(cell.x + (cell.width + w) / 2, cell.y + (cell.height + h) / 2)
 
   def _draw_follow(self, cell: rl.Rectangle) -> None:
     sm = ui_state.sm
