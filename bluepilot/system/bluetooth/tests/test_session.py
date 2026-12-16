@@ -214,6 +214,24 @@ class TestBluetoothSession(unittest.TestCase):
       with self.assertRaisesRegex(ValueError, "Unexpected"):
         self.connection.command(self.request(3, 4, 0, b"extra"))
 
+  def test_phone_hotspot_picker_only_works_for_a_paired_phone_while_parked(self):
+    trusted = bond.Bond(uuid4(), self.secret)
+    with (patch.object(bond, "phones", return_value=(trusted,)),
+          patch("bluepilot.system.bluetooth.phone_hotspot.nearby", return_value={"names": ["Test"]}) as nearby,
+          patch("bluepilot.system.bluetooth.phone_hotspot.request_scan", return_value={"requested": True}) as scan):
+      for argument in (2, 3):
+        with self.assertRaises(PermissionError):
+          self.connection.command(self.request(1, session.PHONE_HOTSPOT, argument))
+      self.connection = session.Session(self.secret, self.nonce, self.params, trusted=trusted)
+      with patch.object(session.pairing, "parked", return_value=False):
+        for argument in (2, 3):
+          with self.assertRaises(PermissionError):
+            self.connection.command(self.request(1, session.PHONE_HOTSPOT, argument))
+      nearby.assert_not_called()
+      scan.assert_not_called()
+      self.assertEqual(self.document(1, session.PHONE_HOTSPOT, 3)[1], {"requested": True})
+      self.assertEqual(self.document(2, session.PHONE_HOTSPOT, 2)[1], {"names": ["Test"]})
+
   def test_phone_hotspot_save_is_sealed_and_reads_back_without_the_password(self):
     with self.assertRaises(PermissionError):
       self.connection.command(self.request(1, session.PHONE_HOTSPOT, 0))
@@ -253,7 +271,7 @@ class TestBluetoothSession(unittest.TestCase):
         save({"ssid": "Truck phone"}, 40)
       sequence += 1
       _, value = self.document(sequence, session.PHONE_HOTSPOT, 0)
-      self.assertEqual(value, status)
+      self.assertEqual(value, {**status, "picker": True})
       _, value = self.document(sequence + 1, session.PHONE_HOTSPOT, 1)
       self.assertEqual(value, {"configured": False})
       forgot.assert_called_once()

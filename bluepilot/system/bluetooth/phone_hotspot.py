@@ -40,13 +40,17 @@ MAX_SSID = 32
 PASSWORD = re.compile(r"[\x20-\x7e]{8,63}|[0-9A-Fa-f]{64}")
 
 
-def validate(ssid, password):
-  if not isinstance(ssid, str) or not isinstance(password, str):
+def validate_name(ssid):
+  if not isinstance(ssid, str):
     raise ValueError("Enter the hotspot's name and password")
   encoded = ssid.encode()
   if not 0 < len(encoded) <= MAX_SSID or any(ord(character) < 0x20 or ord(character) == 0x7f for character in ssid):
     raise ValueError("The hotspot name must be 1 to 32 bytes with no control characters")
-  if not PASSWORD.fullmatch(password):
+
+
+def validate(ssid, password):
+  validate_name(ssid)
+  if not isinstance(password, str) or not PASSWORD.fullmatch(password):
     raise ValueError("The hotspot password must be 8 to 63 characters")
 
 
@@ -153,6 +157,49 @@ class NetworkManager:
         if bytes(self.get(point, f"{NM}.AccessPoint", "Ssid")) == ssid.encode():
           return True
     return False
+
+
+# Only show recently seen WPA personal networks suitable for the saved WPA-PSK profile.
+# A radio scan cannot identify which network belongs to the paired phone.
+MAX_CHOICES = 24
+KEY_MGMT_PSK = 0x100
+
+
+def request_scan(manager_factory=NetworkManager):
+  """Start a parked scan. Never wait for the radio or switch the active network."""
+  with manager_factory() as manager:
+    device = manager.device()
+    try:
+      manager.call(device, WIRELESS, "RequestScan", "a{sv}", ({},))
+    except OSError:  # NetworkManager rate-limits scans. The app can still read the last results.
+      return {"requested": False}
+  return {"requested": True}
+
+
+def nearby(manager_factory=NetworkManager):
+  """Return only public network names, strongest first. Never read or change saved profiles."""
+  strengths: dict[str, int] = {}
+  now = time.clock_gettime(getattr(time, "CLOCK_BOOTTIME", time.CLOCK_MONOTONIC))
+  with manager_factory() as manager:
+    points = manager.call(manager.device(), WIRELESS, "GetAllAccessPoints")[0]
+    for point in points[:128]:
+      try:
+        properties = dict(manager.call(point, "org.freedesktop.DBus.Properties", "GetAll", "s", (f"{NM}.AccessPoint",))[0])
+      except TimeoutError:
+        raise
+      except OSError:  # access point disappeared during the scan
+        continue
+      flags = properties.get("RsnFlags", ("u", 0))[1] | properties.get("WpaFlags", ("u", 0))[1]
+      last_seen = properties.get("LastSeen", ("i", -1))[1]
+      if not flags & KEY_MGMT_PSK or last_seen < 0 or now - last_seen > 60:
+        continue
+      try:
+        name = bytes(properties["Ssid"][1]).decode()
+        validate_name(name)
+      except (KeyError, ValueError):
+        continue
+      strengths[name] = max(strengths.get(name, 0), properties.get("Strength", ("y", 0))[1])
+  return {"names": sorted(strengths, key=lambda name: (-strengths[name], name))[:MAX_CHOICES]}
 
 
 def _ours(manager, ssid):

@@ -54,7 +54,8 @@ CAMERA_START, CAMERA_STOP = 104, 105
 # the media listener and returns where to download bundle.zip.
 WEB_BUNDLE = 106
 # The phone's own hotspot, for the comma to join while driving (phone_hotspot.py). PHONE_HOTSPOT reads its status
-# (argument 0) or forgets it (1): {"configured", "ssid", "connected"}. PHONE_HOTSPOT_SAVE starts a sealed save, its argument
+# (argument 0) or forgets it (1). A status with picker=true also supports listing recent names (2) and requesting
+# a fresh scan (3). Neither action joins a network. PHONE_HOTSPOT_SAVE starts a sealed save, its argument
 # the sealed size, and PHONE_HOTSPOT_MORE continues it, as route searches do (48 and 49): AES-GCM under PHONE_HOTSPOT_KEY,
 # its nonce the first command's sequence, over {"ssid", "password"}. The reply is the status, or {"error"}.
 PHONE_HOTSPOT, PHONE_HOTSPOT_SAVE, PHONE_HOTSPOT_MORE = 107, 108, 109
@@ -351,18 +352,22 @@ class Session:
       except (OSError, EOFError):
         return self._start_document({"error": "The comma could not save the hotspot in its Wi-Fi settings."})
 
-  def _phone_hotspot(self, forget):
+  def _phone_hotspot(self, argument):
     from bluepilot.system.bluetooth import phone_hotspot
 
     if self._trusted is None:
       raise PermissionError("Pair before reading the hotspot")
     try:
-      if forget:
+      if argument == 2:
+        return self._start_document(phone_hotspot.nearby())
+      if argument == 3:
+        return self._start_document(phone_hotspot.request_scan())
+      if argument == 1:
         with pairing.pairing_lock():
           if not self.credential_valid():
             raise PermissionError("Pair before forgetting the hotspot")
           return self._start_document(phone_hotspot.forget())
-      return self._start_document(phone_hotspot.status())
+      return self._start_document({**phone_hotspot.status(), "picker": True})
     except (OSError, EOFError):
       return self._start_document({"error": "The comma could not read its Wi-Fi settings."})
 
@@ -1341,8 +1346,8 @@ class Session:
       result = self._start_document(self._screen_grant())
     elif operation == WEB_BUNDLE and argument in (0, 1):
       result = self._start_document(self._web_bundle(download=argument == 1))
-    elif operation == PHONE_HOTSPOT and argument in (0, 1):
-      result = self._phone_hotspot(forget=argument == 1)
+    elif operation == PHONE_HOTSPOT and argument in (0, 1, 2, 3):
+      result = self._phone_hotspot(argument)
     elif operation in (PHONE_HOTSPOT_SAVE, PHONE_HOTSPOT_MORE):
       result = self._phone_hotspot_save(sequence, operation, argument, fragment)
     elif (operation == WIFI and argument in (0, 1)) or operation in (WIFI_RESULT, WIFI_CANCEL):

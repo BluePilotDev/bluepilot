@@ -15,6 +15,7 @@ hotspot is on, while a network is joining, and on a network the Companion app jo
 import threading
 import time
 
+from bluepilot.system.bluetooth.setup import network_held
 from openpilot.bluepilot.system import wifi_networks
 from openpilot.common.swaglog import cloudlog
 
@@ -85,7 +86,7 @@ class WifiFavoriteManager:
       if Params is None:
         return None
       params = Params()
-    if not params.get_bool("IsOffroad"):
+    if not params.get_bool("IsOffroad") or network_held():
       return None
     preferred = _text(params.get("WifiFavoriteSSID"))
 
@@ -108,7 +109,8 @@ class WifiFavoriteManager:
       visible = wifi_networks.in_range(manager.access_points(device))
 
     target = wifi_networks.switch_target(current, visible, saved, preferred)
-    if target is None:
+    # The phone can connect or ignition can change during the scan.
+    if target is None or not params.get_bool("IsOffroad") or network_held():
       return None
     cloudlog.info(f"BluePilot: moving from '{current}' to the better saved network '{target}' (signal {visible[target]}%)")
     self._wifi_manager.activate_connection(target, block=False)

@@ -68,6 +68,34 @@ class TestPhoneHotspot(unittest.TestCase):
     self.enterContext(patch.object(link_log, "PATH", self.log))
     self.manager = FakeManager()
 
+  def test_parked_picker_reports_only_recent_personal_network_names_in_signal_order(self):
+    points = [(b"Tablet", 42), (b"Phone", 24), (b"Phone", 89), (b"", 95), (b"\xff", 80), (b"\n", 12),
+              (b"x" * 33, 93), (b"Old", 80), (b"Unknown", 88), (b"Open", 99), (b"Enterprise", 62)]
+
+    def read(path, interface, method, signature=None, body=()):
+      if method == "GetAllAccessPoints":
+        return (list(range(len(points) + 1)),)
+      self.assertEqual((interface, method, body), ("org.freedesktop.DBus.Properties", "GetAll", (f"{phone_hotspot.NM}.AccessPoint",)))
+      if path == len(points):
+        raise OSError("Access point disappeared")
+      name, strength = points[path]
+      flags = {b"Open": 0, b"Enterprise": 512}.get(name, 256)
+      seen = {b"Old": 39, b"Unknown": -1}.get(name, 99)
+      return ({"Ssid": ("ay", name), "Strength": ("y", strength), "LastSeen": ("i", seen), "RsnFlags": ("u", flags)},)
+
+    self.manager.add("Saved", "Current")
+    with (patch.object(phone_hotspot.time, "clock_gettime", return_value=100),
+          patch.object(self.manager, "call", side_effect=read)):
+      self.assertEqual(phone_hotspot.nearby(self.manager), {"names": ["Phone", "Tablet"]})
+    self.assertFalse(phone_hotspot.STATE_FILE.exists())
+    self.assertFalse(self.log.exists())
+
+  def test_parked_scan_never_activates_or_modifies_a_network(self):
+    self.assertEqual(phone_hotspot.request_scan(self.manager), {"requested": True})
+    self.assertEqual(self.manager.calls, ["RequestScan"])
+    with patch.object(self.manager, "call", side_effect=OSError("rate limited")):
+      self.assertEqual(phone_hotspot.request_scan(self.manager), {"requested": False})
+
   def test_validate_takes_wpa_personal_passwords_only(self):
     phone_hotspot.validate("Truck phone", "eight888")
     phone_hotspot.validate("é" * 16, "a" * 63)

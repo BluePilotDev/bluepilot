@@ -292,7 +292,8 @@ class LiveSession:
       address = IPv4Address(get_wifi_ip() or "0.0.0.0")
       if not address.is_private or address.is_loopback or address.is_unspecified or address.is_link_local:
         raise OSError("No local Wi-Fi")
-      server = MediaServer((str(address), 0), self._camera_authorized, OFFER_SECONDS, camera=grant)
+      proof_key = secrets.token_bytes(32)
+      server = MediaServer((str(address), 0), self._camera_authorized, OFFER_SECONDS, proof_key=proof_key, camera=grant)
     except (OSError, ValueError, RuntimeError) as error:
       grant.close()
       self._release_cameras()
@@ -305,7 +306,8 @@ class LiveSession:
       return b'{"error":"The comma has no shared Wi-Fi connection.","code":"wifi_unavailable"}'
     self._camera_servers[name] = server
     link_log.note(f"live: {name} camera granted on {server.origin}")
-    return json.dumps({"address": server.origin, "key": grant.key.hex(), "camera": name}, separators=(",", ":")).encode()
+    return json.dumps({"address": server.origin, "key": grant.key.hex(), "proofKey": proof_key.hex(), "camera": name},
+                      separators=(",", ":")).encode()
 
   def _live_authorized(self):
     return time.monotonic() < self.expires and self.credential_valid() and setup.live_preview_enabled()

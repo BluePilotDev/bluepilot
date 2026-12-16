@@ -11,6 +11,8 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+from threading import Lock
+import time
 from urllib.parse import urlsplit
 
 logger = logging.getLogger(__name__)
@@ -138,6 +140,36 @@ def radio(action: str) -> int:
   return subprocess.run(["sudo", "-n", "systemctl", action, *units], check=False).returncode
 
 
+# The Wi-Fi picker runs in the UI process. Only the Companion service writes this boot-local heartbeat.
+# A short expiry spans GATT re-registration at ignition and also releases the network if the service dies.
+NETWORK_HOLD = Path("/run/bluepilot-companion-wifi")
+NETWORK_HOLD_SECONDS = 15
+_HOLD_LOCK = Lock()
+_hold_until = 0.0
+
+
+def network_held() -> bool:
+  try:
+    return 0 <= time.monotonic() - float(read(NETWORK_HOLD)) < NETWORK_HOLD_SECONDS
+  except ValueError:
+    return False
+
+
+def hold_network() -> None:
+  global _hold_until
+  with _HOLD_LOCK:
+    now = time.monotonic()
+    if now < _hold_until:
+      return
+    try:
+      temporary = NETWORK_HOLD.with_suffix(f".{os.getpid()}.tmp")
+      temporary.write_text(str(now))
+      temporary.replace(NETWORK_HOLD)
+      _hold_until = now + 4
+    except OSError:
+      pass
+
+
 def should_run(started, params, CP) -> bool:
   from bluepilot.system.bluetooth import bond
 
@@ -173,8 +205,6 @@ def main() -> None:
   exits while it should run. hci0 comes and goes on its own: btattach.sh power-cycles the controller to retry a failed
   firmware load, and its unit restarts on failure, so a missing radio is waited for, and started again every
   RADIO_RETRY seconds, while the process keeps running. The Companion service is started again too if it exits."""
-  import time
-
   from bluepilot.system.bluetooth import bond, pairing
 
   def available_in_phase():
