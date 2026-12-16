@@ -37,6 +37,7 @@ os.environ.setdefault("SCALE", "1")
 import numpy as np
 
 from openpilot.selfdrive.ui.bp.tests.test_ui_frames import COMPANION_BLUETOOTH_STATES, COMPANION_PHONE_COUNTS, NO_WINDOW
+from openpilot.selfdrive.ui.bp.tests import ui_frames_egpu as egpu
 from openpilot.selfdrive.ui.bp.tests.ui_frames_cases import onroad_cases
 from openpilot.selfdrive.ui.bp.tests.ui_frames_charge import draw_dc_charge_screen
 from openpilot.selfdrive.ui.bp.tests.ui_frames_companion_wifi import draw_companion_wifi_approval
@@ -252,9 +253,7 @@ def build_messages(opts: dict) -> dict:
   if opts.get("gas_override"):
     events[0].name = log.OnroadEvent.EventName.gasPressedOverride
 
-  if opts.get("chestnut_state"):  # a chestnut's telemetry, for a state ui_state is made to hold (run() below)
-    nut = msg("chestnutState")
-    nut.powerDrawW, nut.gpuUsagePercent, nut.tempC = 142, 64, 71
+  egpu.set_telemetry(opts, msg)
 
   bp = msg("controllerStateBP")
   bp.activeLateralMode = "angle"
@@ -358,7 +357,7 @@ def main() -> None:
       print("NOWINDOW raylib has no window after init")
       sys.exit(NO_WINDOW)
 
-    from openpilot.selfdrive.ui.ui_state import ui_state, ChestnutState
+    from openpilot.selfdrive.ui.ui_state import ui_state
     from openpilot.selfdrive.ui.bp.lib import theme_pack
 
     def wrap(modname: str, clsname: str | None, meth: str) -> None:
@@ -457,16 +456,7 @@ def main() -> None:
       calls["lane-center line polygon"] += 1
       return blendful_polygon(*a, **k)
     blendful.draw_polygon = lane_center_polygon  # ty: ignore[invalid-assignment]  # counts the calls
-    # the eGPU icon's _render runs every frame and draws nothing while it is faded out
-    from openpilot.bluepilot import jetlink_adapter
-    from openpilot.selfdrive.ui.bp.mici.onroad.egpu_watts_icon import EgpuWattsIcon
-    egpu_render = EgpuWattsIcon._render
-
-    def egpu_icon(self, rect):
-      egpu_render(self, rect)
-      if self._alpha_filter.x >= 1e-2:
-        calls["egpu icon drawn"] += 1
-    EgpuWattsIcon._render = egpu_icon  # counts the calls
+    egpu.count_icon_draws(calls)
     if FAMILY == "mici":  # textures the model-source (chestnut) icon really draws; the method returns early when there's none
       from openpilot.selfdrive.ui.mici.onroad.hud_renderer import HudRenderer
       draw_model_source = HudRenderer._draw_model_source
@@ -567,19 +557,11 @@ def main() -> None:
           feed(build_messages({**opts, "started": False}))
           ui_state.update()
         had_chestnut[0] = bool(opts.get("chestnut"))
-        if opts.get("chestnut_state"):  # ui_state works the state out from a model and files that a synthetic case lacks
-          ui_state._update_chestnut_state = lambda: setattr(ui_state, "chestnut_state", ChestnutState[opts["chestnut_state"]])
-        else:
-          ui_state.__dict__.pop("_update_chestnut_state", None)
+        egpu.hold_state(ui_state, opts.get("chestnut_state"))
         msgs = build_messages(opts)
         feed(msgs)
         ui_state.update_params()
-        real_link = (jetlink_adapter.status, jetlink_adapter.usb_speed, jetlink_adapter.link_on)
-        if opts.get("jetlink"):  # a JetLink host on the port, in this phase (no chestnut)
-          phase = opts["jetlink"]
-          jetlink_adapter.status = lambda *a: jetlink_status(phase, **({"active_model": None} if phase == "failed" else {}))
-          jetlink_adapter.usb_speed = lambda: "high-speed" if phase == "failed" else "super-speed"  # ty: ignore[invalid-assignment]  # a synthetic link
-          jetlink_adapter.link_on = lambda: True  # ty: ignore[invalid-assignment]  # the setting on
+        restore_link = egpu.jetlink_host(opts.get("jetlink"), jetlink_status)
         view = view_cls()
         view.show_event()
         probed: list = []
@@ -605,7 +587,7 @@ def main() -> None:
             save_png(PNG_DIR, name)
         draw(view, FRAMES, before_frame, last_frame)
         view.hide_event()
-        jetlink_adapter.status, jetlink_adapter.usb_speed, jetlink_adapter.link_on = real_link
+        restore_link()
         for r, g, b in probed:
           calls[f"right edge rgb {r},{g},{b}"] += 1
           if not (r > 30 and r > g + 20 and r > b + 20):
