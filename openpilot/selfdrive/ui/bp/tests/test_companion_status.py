@@ -44,7 +44,7 @@ class TestRemoteStatus(unittest.TestCase):
         self.assertEqual(remote.short, remote.short.lower())
     connected = status.remote(on, cases[4][1], has_login=True)
     self.assertEqual(connected.address, "100.101.102.103")
-    self.assertIn("bluepilot-x", connected.detail)
+    self.assertTrue("bluepilot-x" in connected.detail, connected.detail)
     self.assertEqual(status.remote(on, cases[2][1]).sign_in_url, "https://login.tailscale.com/a/x")
     self.assertEqual(status.remote(on, cases[5][1]).detail, "no route")
 
