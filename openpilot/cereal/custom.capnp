@@ -738,8 +738,8 @@ struct CarStateBP @0xb057204d7deadf3f {
   brakeLightStatus @2 :BrakeLightStatus;
   gps @3 :Gps;
   parkAid @4 :ParkAid;
-  illumination @5 :Illumination;
-  longitudinal @6 :Longitudinal;
+  longitudinal @5 :Longitudinal;
+  illumination @6 :Illumination;
 
   # Ford APIM GPS; ubloxd's fallback when the u-blox has no fix
   struct Gps {
