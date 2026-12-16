@@ -92,6 +92,11 @@ class MiciMainLayout(Scroller):
       from openpilot.selfdrive.ui.bp.widgets.companion_terminal import register_terminal_prompt
       register_terminal_prompt()
     # End BluePilot
+    # BluePilot: the F-150 Lightning DC charge screen covers the UI while a DC charge session runs
+    if is_bluepilot():
+      from openpilot.selfdrive.ui.bp.widgets.dc_charge_screen import register_dc_charge_screen
+      register_dc_charge_screen()
+    # End BluePilot
 
     # Start onboarding if terms or training not completed, make sure to push after self
     # BluePilot: the Companion page once, after the walkthrough's exit animation or now if it already finished

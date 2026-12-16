@@ -36,7 +36,8 @@ from openpilot.bluepilot.selfdrive.car.ford_lateral_support import OFFROAD_ONLY_
 from openpilot.selfdrive.ui.bp.lib.model_path_color_bp import PARAM_KEY as MODEL_PATH_COLOR_PARAM, model_path_color_label
 from openpilot.selfdrive.ui.bp.widgets.model_path_color_dialog_bp import ModelPathColorDialogBP
 from openpilot.selfdrive.ui.bp.lib.blendful import blendful_running
-from openpilot.selfdrive.ui.bp.lib.vehicle_support import battery_supported, blinker_hold_supported, cluster_display_supported, power_flow_supported
+from openpilot.selfdrive.ui.bp.lib.vehicle_support import (battery_supported, blinker_hold_supported, cluster_display_supported,
+                                                          dc_charge_supported, power_flow_supported)
 from openpilot.selfdrive.ui.bp.onroad.augmented_road_view_bp import GaugeStyle
 from openpilot.selfdrive.ui.bp.onroad.rendered_world import DRIVING_SCENE_RENDERED, DRIVING_SCENES_DRAWN, migrate_scenic_scene
 from openpilot.bluepilot.system.car_gps_bp import car_gps_supported
@@ -227,6 +228,22 @@ class BluePilotLayout(Widget):
       icon=bp_list_icon("gps"),
       enabled=lambda: car_gps_supported(ui_state.CP),
     )
+
+    # F-150 Lightning DC charge screen (bluepilot/selfdrive/dc_charge): off, bus 0 only, or bus 0 and the OBD-II port
+    self._dc_charge_screen = multiple_button_item(
+      lambda: tr("DC Charge Screen"),
+      self._vehicle_note("dc_charge", lambda: tr("While the truck DC fast-charges in Park, show the charge power, SOC, cell spread " +
+                                                  "and pack temperatures. CAN + OBD also shows the charge-port pin temperatures, " +
+                                                  "the station's limits and what limits the power; it needs the optional comma " +
+                                                  "power cable, and BluePilot goes offroad for the charge while it reads the " +
+                                                  "truck's charge module. F-150 Lightning only.")),
+      buttons=[lambda: tr("Off"), lambda: tr("CAN"), lambda: tr("CAN + OBD")],
+      button_width=225,
+      callback=self._set_dc_charge_mode,
+      selected_index=self._dc_charge_mode_index(self._params),
+      icon=bp_list_icon("ev_battery"),
+    )
+    self._dc_charge_screen.action_item.set_enabled(lambda: "dc_charge" not in self._unsupported)
 
     # Lane line status color toggle (issue #109: option to keep lane lines grey instead of green when engaged)
     self._disable_lane_line_status_color = toggle_item(
@@ -982,9 +999,10 @@ class BluePilotLayout(Widget):
 
     lateral_section = [lateral_header] + lateral_items + [angle_header] + angle_items + [curv_header] + curv_items
 
-    vehicle_section = _section(tr("Vehicle"), tr("Pinion yaw sensor, car GPS, 12V battery"), sp_icons + "icon_vehicle.png", [
+    vehicle_section = _section(tr("Vehicle"), tr("Pinion yaw sensor, car GPS, DC charge screen, 12V battery"), sp_icons + "icon_vehicle.png", [
       self._steer_angle_curvature,
       self._car_gps,
+      self._dc_charge_screen,
       self._vbatt_pause_charging,
       self._fw_report_btn,
     ])
@@ -1191,7 +1209,8 @@ class BluePilotLayout(Widget):
     self._unsupported = {kind for kind, supported in (("battery", battery_supported(ui_state.CP)),
                                                       ("power_flow", power_flow_supported(ui_state.CP)),
                                                       ("cluster", cluster_display_supported(ui_state.CP)),
-                                                      ("blinker_hold", blinker_hold_supported(ui_state.CP))) if not supported}
+                                                      ("blinker_hold", blinker_hold_supported(ui_state.CP)),
+                                                      ("dc_charge", dc_charge_supported(ui_state.CP))) if not supported}
 
     # Refresh toggles from params to mirror external changes (use fresh for params we just wrote)
     for key, item in self._refresh_toggles:
@@ -1491,6 +1510,19 @@ class BluePilotLayout(Widget):
   def _set_overlay_size(self, button_index: int):
     """Handle overlay size button selection."""
     self._params.put("FordPrefRadarOverlaySize", button_index)
+
+  def _set_dc_charge_mode(self, button_index: int):
+    try:
+      self._params.put("BPDcChargeMode", int(button_index))
+    except UnknownKeyName:
+      pass
+
+  def _dc_charge_mode_index(self, params) -> int:
+    try:
+      mode = int(self._safe_get(params, "BPDcChargeMode", 0) or 0)
+    except (TypeError, ValueError):
+      return 0
+    return mode if mode in (0, 1, 2) else 0
 
   def _set_overlay_style(self, button_index: int):
     try:

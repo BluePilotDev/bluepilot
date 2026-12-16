@@ -38,6 +38,7 @@ import numpy as np
 
 from openpilot.selfdrive.ui.bp.tests.test_ui_frames import COMPANION_BLUETOOTH_STATES, COMPANION_PHONE_COUNTS, NO_WINDOW
 from openpilot.selfdrive.ui.bp.tests.ui_frames_cases import onroad_cases
+from openpilot.selfdrive.ui.bp.tests.ui_frames_charge import draw_dc_charge_screen
 from openpilot.selfdrive.ui.bp.tests.ui_frames_repairs import draw_mici_repairs, draw_tici_repairs
 from openpilot.selfdrive.ui.bp.tests.ui_frames_remote_support import draw_mici_remote_support
 
@@ -772,6 +773,8 @@ def main() -> None:
       finally:
         put("Blendful", False)
     attempt("settings/lanefull locked", lanefull_locked)
+
+    draw_dc_charge_screen(draw, attempt, lambda name: save_png(PNG_DIR, name) if PNG_DIR else None)
 
   # flush: a line longer than the pipe buffer is written straight through while its newline stays buffered,
   # and raylib's close_window log (flushed C stdout) would land on the same line

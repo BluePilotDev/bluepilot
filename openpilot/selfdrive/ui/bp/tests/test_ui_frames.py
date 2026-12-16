@@ -42,6 +42,7 @@ COMPANION_BLUETOOTH_STATES = {
 # the Companion page with this many phones paired, on each device (ui_frames_child.draw_companion_phones)
 COMPANION_PHONE_COUNTS = (1, 2, 3)
 STEERING_DATABASE_STATES = 12  # the comma 3X Steering Database card's states (ui_frames_child.steering_database_states())
+DC_CHARGE_STATES = 5  # the DC charge screen's states, on each device (ui_frames_child.draw_dc_charge_screen)
 
 
 def run_family(family: str) -> tuple[int, str]:
@@ -125,9 +126,14 @@ class TestUiFrames(unittest.TestCase):
     # repairs, reset page and submodules page in each state
     # the Remote Support entry adds 7 (its press, the page, presses on its four buttons and the start slider), and its
     # page in each state
+    # the DC Charge Screen toggle on the Vehicle page adds its press: 1
     self._check("mici", "settings/", 101 + 3 + 4 + JETSON_STATS_STATES + 1 + 7 + 2 + 4 + 4 + UPDATER_STATES +
                 COMMA_UTILITY_STATES + UTILITIES_KEY_STATES + 1 + MICI_REPAIR_STATES + MICI_RESET_PHASES +
-                MICI_SUBMODULE_STATES + 7 + MICI_REMOTE_SUPPORT_STATES)
+                MICI_SUBMODULE_STATES + 7 + MICI_REMOTE_SUPPORT_STATES + 1)
+
+  def test_dc_charge_screen_drawn_in_each_state(self):
+    for family in ("tici", "mici"):
+      self._check(family, "charge/", DC_CHARGE_STATES)
 
   def test_comma_utility_drawn_in_each_download_state(self):
     for family in ("tici", "mici"):
