@@ -17,6 +17,7 @@ from openpilot.selfdrive.ui.bp.mici.onroad.complication import MiciComplication,
 from openpilot.selfdrive.ui.bp.onroad.egpu_badge_bp import EgpuBadgeBP, MICI_SCALE as EGPU_BADGE_SCALE
 from openpilot.selfdrive.ui.bp.mici.onroad.confidence_ball_bp import ConfidenceBallMiciBP
 from openpilot.selfdrive.ui.bp.mici.onroad.long_indicator_bp import LongIndicatorBP
+from openpilot.selfdrive.ui.bp.mici.onroad.battery_temp_icon import BatteryTempIcon
 from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus
 from openpilot.selfdrive.ui.bp.lib.ui_debug_logger import bp_ui_log
 # BluePilot: swipe-down shortcut to lateral debug screen
@@ -118,6 +119,8 @@ class MiciAugmentedRoadViewBP(MiciCameraViewBP, AugmentedRoadView, BlindspotRend
     # BluePilot: Add lead car complication widget
     self._complication = MiciComplication()
     self._long_indicator = LongIndicatorBP()
+    # BluePilot: HV battery temperature icon on the left edge, under the scaled long indicator
+    self._battery_temp_icon = BatteryTempIcon(0.8)
 
     # BluePilot: external GPU badge (chestnut, JetLink), right side above the torque bar (BPEgpuBadge)
     self._egpu_badge = EgpuBadgeBP(EGPU_BADGE_SCALE)
@@ -301,6 +304,8 @@ class MiciAugmentedRoadViewBP(MiciCameraViewBP, AugmentedRoadView, BlindspotRend
 
     # BluePilot: Lead car complication widget
     self._complication.render(self._content_rect)
+    self._battery_temp_icon.set_hud_busy(self._hud_renderer.drawing_top_icons())
+    self._battery_temp_icon.render(self._content_rect)
 
     if show_navigation:  # upstream: the navigation panel takes the confidence ball's place
       self._navigation.render(rl.Rectangle(self._content_rect.x + self._content_rect.width, self.rect.y, PANEL_WIDTH, self.rect.height))

@@ -133,6 +133,7 @@ class BluePilotLayout(Widget):
       ("ShowBrakeStatus", self._show_brake_status),
       ("BPHideOnroadBorder", self._hide_onroad_border),
       ("BPShowConfidenceBall", self._show_confidence_ball),
+      ("BPShowBatteryTemp", self._show_battery_temp),
       ("BPShowMadsBeam", self._show_mads_beam),
       ("BPAnimateSteeringWheel", self._animate_steering_wheel),
       ("BPUseCustomSounds", self._use_custom_sounds),
@@ -389,6 +390,14 @@ class BluePilotLayout(Widget):
       initial_state=self._safe_get_bool(self._params, "BPShowConfidenceBall"),
       callback=lambda state: self._toggle_callback(state, "BPShowConfidenceBall"),
       icon=bp_list_icon("ball")
+    )
+
+    self._show_battery_temp = toggle_item(
+      lambda: tr("Show Battery Temp"),
+      lambda: tr("Show the HV battery temperature icon with the coolant heating or cooling arrow."),
+      initial_state=self._safe_get_bool(self._params, "BPShowBatteryTemp"),
+      callback=lambda state: self._toggle_callback(state, "BPShowBatteryTemp"),
+      icon="warning.png"
     )
 
     # Show MADS beam toggle
@@ -1052,6 +1061,7 @@ class BluePilotLayout(Widget):
         self._show_brake_status,
         self._show_confidence_ball,
         self._show_mads_beam,
+        self._show_battery_temp,
         self._animate_steering_wheel,
         self._wheel_icon_style_btn,
         self._dm_icon_style_btn,

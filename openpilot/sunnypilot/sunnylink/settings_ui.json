@@ -3232,6 +3232,12 @@
           "description": "Display red overlay when a vehicle is detected in the blindspot."
         },
         {
+          "key": "BPShowBatteryTemp",
+          "widget": "toggle",
+          "title": "[Visuals] Show Battery Temp",
+          "description": "Show the battery temperature icon."
+        },
+        {
           "key": "ShowBrakeStatus",
           "widget": "toggle",
           "title": "[Visuals] Show Brake Status",
