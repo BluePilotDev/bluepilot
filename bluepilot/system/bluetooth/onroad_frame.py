@@ -112,10 +112,16 @@ def _driver(state, monitoring):
   side = state.rightDriverData if monitoring.isRHD else state.leftDriverData
   policy = monitoring.visionPolicyState
   orientation = list(side.faceOrientation) or [0., 0., 0.]
+  # The 3X projects the raw head orientation. The C4 cone uses the monitoring pose with the UI yaw convention.
+  pose = policy.pose
   return {"faceDetected": bool(side.faceProb > .5), "distracted": bool(policy.isDistracted),
           "awareness": _num(min(max(policy.awarenessPercent / 100, 0.), 1.)),
           "yawDeg": _num(math.degrees(orientation[1] if len(orientation) > 1 else 0.)),
-          "pitchDeg": _num(math.degrees(orientation[0]))}
+          "pitchDeg": _num(math.degrees(orientation[0])),
+          "rollDeg": _num(math.degrees(orientation[2] if len(orientation) > 2 else 0.), 1),
+          "visionActive": monitoring.activePolicy == "vision",
+          "poseYawDeg": _num(math.degrees(pose.yaw) * (1 if monitoring.isRHD else -1), 1),
+          "posePitchDeg": _num(math.degrees(pose.pitch), 1)}
 
 
 def _hybrid(car_bp):
@@ -134,7 +140,8 @@ def _leads(radar):
   leads = [one] if one.present else []
   if two.present and (not one.present or abs(two.dRel - one.dRel) > 3):
     leads.append(two)
-  return [{"distanceM": _num(lead.dRel), "offsetM": _num(-lead.yRel), "relSpeedMps": _num(lead.vRel)} for lead in leads]
+  return [{"distanceM": _num(lead.dRel), "offsetM": _num(-lead.yRel), "relSpeedMps": _num(lead.vRel),
+           "radar": bool(lead.radar)} for lead in leads]
 
 
 def read_settings(params):

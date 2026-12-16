@@ -40,6 +40,7 @@ def drive():
   selfdrive_msg, _ = struct("selfdriveState", enabled=True, active=True, personality="aggressive")
   radar_msg, radar = struct("radarState")
   radar.leadOne.present, radar.leadOne.dRel, radar.leadOne.yRel, radar.leadOne.vRel = True, 40., .5, -1.5
+  radar.leadOne.radar = True
   radar.leadTwo.present, radar.leadTwo.dRel = True, 41.
   controls_msg, _ = struct("controlsState", curvature=.001)
   calibration_msg, _ = struct("extrinsicsCalibration", rpyCalib=[0., .02, -.01], height=[1.25])
@@ -60,8 +61,10 @@ def drive():
   car_bp.hybridBattery.socActual = 62.5
   state_msg, state = struct("driverStateV2")
   state.rightDriverData.faceProb = .9
-  state.rightDriverData.faceOrientation = [math.radians(-5), math.radians(12), 0.]
-  monitoring_msg, monitoring = struct("driverMonitoringState", isRHD=True)
+  state.rightDriverData.faceOrientation = [math.radians(-5), math.radians(12), math.radians(-3)]
+  monitoring_msg, monitoring = struct("driverMonitoringState", isRHD=True, activePolicy="vision")
+  monitoring.visionPolicyState.pose.yaw = math.radians(9)
+  monitoring.visionPolicyState.pose.pitch = math.radians(-4)
   monitoring.visionPolicyState.isDistracted = False
   monitoring.visionPolicyState.awarenessPercent = 87.
   map_msg, _ = struct("liveMapDataSP", roadName="Main Street")
@@ -88,14 +91,15 @@ class TestOnroadFrame(unittest.TestCase):
     # Lines stay camera-relative (z down from the camera); the phone lowers them by the calibration height.
     self.assertEqual(frame["lanes"][1], {"line": {"x": [0., 10.5, 20.123], "y": [-.5] * 3, "z": [1.312] * 3}, "prob": .9})
     self.assertEqual([edge["std"] for edge in frame["edges"]], [.4, .5])
-    self.assertEqual(frame["leads"], [{"distanceM": 40., "offsetM": -.5, "relSpeedMps": -1.5}])
+    self.assertEqual(frame["leads"], [{"distanceM": 40., "offsetM": -.5, "relSpeedMps": -1.5, "radar": True}])
     self.assertEqual(frame["car"], {"speedMps": 29.5, "steeringDeg": -4.2, "steeringTorque": -.4, "accelMps2": .25,
                                     "latAccelMps2": .841, "leftBlinker": True, "rightBlinker": False, "leftBlindspot": False,
                                     "rightBlindspot": True, "brakeLights": False})
     self.assertEqual(frame["assist"], {"status": "engaged", "experimental": True, "setSpeedKph": 113., "personality": "aggressive",
                                        "lateralMode": "curvature+angle", "confidence": .4, "uiStatus": "engaged", "mads": None,
                                        "lateralOnly": False})
-    self.assertEqual(frame["driver"], {"faceDetected": True, "distracted": False, "awareness": .87, "yawDeg": 12., "pitchDeg": -5.})
+    self.assertEqual(frame["driver"], {"faceDetected": True, "distracted": False, "awareness": .87, "yawDeg": 12., "pitchDeg": -5.,
+                                       "rollDeg": -3., "visionActive": True, "poseYawDeg": 9., "posePitchDeg": -4.})
     self.assertEqual(frame["hybrid"], {"socPct": 62.5, "demandPct": 31., "evThresholdPct": None, "mode": "EV"})
     self.assertEqual(frame["speedLimitMps"], 29.058)
     self.assertEqual((frame["alert"], frame["laneChange"], frame["roadName"]), (None, None, "Main Street"))
@@ -130,6 +134,13 @@ class TestOnroadFrame(unittest.TestCase):
     self.assertEqual(alert(state="overriding")["assist"]["status"], "override")
     self.assertEqual(alert(enabled=False, alertSize="mid", alertText1="x", alertStatus="critical")["assist"]["status"], "disengaged")
 
+  def test_driver_pose_uses_the_comma_display_yaw_convention(self):
+    msgs = with_change(drive(), "driverMonitoringState", lambda dm: (setattr(dm, "isRHD", False), setattr(dm, "activePolicy", "wheeltouch")))
+    driver = build_frame(msgs)["driver"]
+    self.assertFalse(driver["visionActive"])
+    self.assertEqual(driver["poseYawDeg"], -9.)
+    self.assertEqual(driver["rollDeg"], 0.)
+
   def test_optional_inputs(self):
     msgs = drive()
     self.assertIsNone(build_frame(with_change(msgs, "carStateBP", lambda c: setattr(c.hybridDrive, "dataAvailable", False)))["hybrid"])
@@ -140,6 +151,7 @@ class TestOnroadFrame(unittest.TestCase):
     self.assertEqual(build_frame(with_change(msgs, "controllerStateBP",
                                              lambda c: setattr(c.lateral, "pathAngleEnabled", False)))["assist"]["lateralMode"], "curvature")
     far = build_frame(with_change(msgs, "radarState", lambda r: setattr(r.leadTwo, "dRel", 70.)))
+    self.assertEqual([lead["radar"] for lead in far["leads"]], [True, False])
     self.assertEqual([lead["distanceM"] for lead in far["leads"]], [40., 70.])
     self.assertFalse(build_frame(with_change(msgs, "longitudinalPlan",
                                              lambda p: setattr(p, "longitudinalPlanSource", "lead0")))["assist"]["experimental"])
