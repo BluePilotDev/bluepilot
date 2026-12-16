@@ -59,7 +59,7 @@ class CompanionPanel(Widget):
     self._grant: pairing.Grant | None = None
     self._phones: list[bond.Phone] = []
     self._pair_qr: QRCode | None = None
-    self._bluetooth = toggle_item(tr("Bluetooth"), tr("The app connects over Bluetooth while the car is off."),
+    self._bluetooth = toggle_item(tr("Bluetooth"), tr("Pair with the car off. Paired phones can reconnect while driving."),
                                   initial_state=setup.enabled(), callback=self._toggle)
     self._pair_phone = button_item(tr("Pair phone"), lambda: tr("New code") if self._grant else tr("Show code"),
                                    self._pair_description, callback=self._show_pairing)
@@ -69,7 +69,7 @@ class CompanionPanel(Widget):
     for row in self._phone_rows:
       row.set_visible(False)
     self._live = toggle_item(tr("Live view while driving"),
-                             tr("Keeps Bluetooth on while driving for the phone's live view. Read-only; change it with the car off."),
+                             tr("Allows driving data, screen mirroring and onroad settings on a paired phone. Change with the car off."),
                              initial_state=setup.live_preview_enabled(), callback=self._toggle_live)
     self._camera = toggle_item(tr("Cameras in live view"),
                                tr("Adds the cameras to the phone's live view while driving, over Wi-Fi."),

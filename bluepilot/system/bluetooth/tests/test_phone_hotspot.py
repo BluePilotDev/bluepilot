@@ -44,7 +44,7 @@ class FakeManager:
       del self.saved[path]
     elif method == "AddConnection":
       settings = body[0]
-      self.add(settings["connection"]["id"][1], bytes(settings["802-11-wireless"]["ssid"][1]).decode(), settings)
+      return (self.add(settings["connection"]["id"][1], bytes(settings["802-11-wireless"]["ssid"][1]).decode(), settings),)
     elif method == "ActivateConnection":
       if self.activate_joins:
         self.active = self.saved[body[0]][0]
@@ -94,6 +94,26 @@ class TestPhoneHotspot(unittest.TestCase):
     self.assertNotIn("correct horse", self.log.read_text())
     self.assertNotIn("Truck phone", self.log.read_text())
 
+  def test_rejected_save_preserves_all_profiles_and_previous_name(self):
+    phone_hotspot.save("Old", "test-pass", self.manager)
+    self.manager.add("Existing", "New")
+    before = self.manager.saved.copy()
+    original = self.manager.call
+
+    def reject(path, interface, method, *args):
+      if method == "AddConnection":
+        raise OSError("Rejected")
+      return original(path, interface, method, *args)
+
+    with patch.object(self.manager, "call", side_effect=reject), self.assertRaises(OSError):
+      phone_hotspot.save("New", "test-pass", self.manager)
+    self.assertEqual(self.manager.saved, before)
+    self.assertEqual(phone_hotspot.saved_name(), "Old")
+    with patch.object(phone_hotspot, "_write_name", side_effect=OSError()), self.assertRaises(OSError):
+      phone_hotspot.save("New", "test-pass", self.manager)
+    self.assertEqual(self.manager.saved, before)
+    self.assertEqual(phone_hotspot.saved_name(), "Old")
+
   def test_forget_deletes_only_the_saved_hotspot(self):
     phone_hotspot.save("Truck phone", "correct horse", self.manager)
     self.manager.add("sunnypilot connection Home", "Home")
@@ -127,7 +147,7 @@ class TestPhoneHotspot(unittest.TestCase):
       self.assertIn("not in range", self.log.read_text())
 
       self.manager.visible_ssids.add("Truck phone")
-      joiner._started -= phone_hotspot.RETRY_SECONDS
+      joiner._finished -= phone_hotspot.RETRY_SECONDS
       self.assertEqual(joiner.request(), {"state": "joining"})
       self.wait(joiner)
       self.assertEqual(joiner.request(), {"state": "connected", "address": "172.20.10.2"})
@@ -138,15 +158,54 @@ class TestPhoneHotspot(unittest.TestCase):
       self.assertEqual(joiner.request()["code"], "wifi_busy")
       lease.release()
 
+  def test_missing_profile_and_lost_session_do_not_activate(self):
+    phone_hotspot.save("Test", "test-pass", self.manager)
+    joiner = phone_hotspot.Joiner(self.manager, lambda: None, Lock())
+    self.manager.visible_ssids.add("Test")
+    joiner.request(authorized=lambda: False)
+    self.wait(joiner)
+    self.assertNotIn("ActivateConnection", self.manager.calls)
+    self.manager.saved.clear()
+    joiner.request()
+    self.wait(joiner)
+    self.assertEqual(joiner.request()["code"], "no_phone_hotspot")
+    self.assertTrue(joiner.missing())
+
   def test_join_that_never_activates_fails(self):
     phone_hotspot.save("Truck phone", "correct horse", self.manager)
     self.manager.visible_ssids.add("Truck phone")
     self.manager.activate_joins = False
     joiner = phone_hotspot.Joiner(self.manager, lambda: None, Lock())
-    with patch.object(phone_hotspot, "ACTIVATE_SECONDS", .05):
+    with patch.object(phone_hotspot, "time") as clock:
+      clock.monotonic.return_value = 100.
+
+      def advance(seconds):
+        clock.monotonic.return_value += seconds
+
+      clock.sleep.side_effect = advance
       joiner.request()
       self.wait(joiner)
-    self.assertEqual(joiner.request(), {"state": "failed"})
+      self.assertGreaterEqual(clock.monotonic() - 100., phone_hotspot.ACTIVATE_SECONDS)
+      self.assertEqual(joiner.request(), {"state": "failed"})
+      advance(phone_hotspot.RETRY_SECONDS - 1)
+      self.assertEqual(joiner.request(), {"state": "failed"})
+      advance(1)
+      self.assertEqual(joiner.request(), {"state": "joining"})
+      self.wait(joiner)
+
+  def test_automatic_association_during_scan_is_not_restarted(self):
+    phone_hotspot.save("Test", "test-pass", self.manager)
+    joiner = phone_hotspot.Joiner(self.manager, lambda: "172.20.10.3", Lock())
+
+    def autoconnect(device, ssid):
+      self.manager.active = phone_hotspot.CONNECTION_ID
+      return True
+
+    with patch.object(self.manager, "visible", side_effect=autoconnect):
+      joiner.request()
+      self.wait(joiner)
+    self.assertNotIn("ActivateConnection", self.manager.calls)
+    self.assertEqual(joiner.request(), {"state": "connected", "address": "172.20.10.3"})
 
 
 class TestLinkLog(unittest.TestCase):

@@ -1,17 +1,12 @@
-"""Wi-Fi power save off while the phone is about to connect to a camera or is watching one.
+"""Keep WLAN awake throughout a drive and for parked Companion cameras.
 
-AGNOS's NetworkManager turns 802.11 power save on for every Wi-Fi connection (wifi.powersave = 3): the radio sleeps
-between beacons, and a packet for the comma waits for the next one, up to about 100 ms. That is what the phone's camera
-offer and its stream would wait on. While a camera grant is open (from the grant over Bluetooth, through the phone's
-offer, to the end of its stream, or the grant's expiry unused) power save is off; once none is, it is on again, as
-NetworkManager had it.
-
-It is switched through wpa_supplicant's control socket: SET ps 0 or 1, which wpa_supplicant's nl80211 driver passes to
-the kernel as the interface's power save. Nothing reconnects, unlike a change to NetworkManager's connection, which has
-to be activated again. Off is said again every REASSERT_SECONDS while held, as joining a network (the phone's hotspot)
-puts NetworkManager's setting back. A worker that dies while it holds leaves power save off until the next connection.
+NetworkManager reapplies Wi-Fi power save on association. hardwared's noncritical hardware poll owns the
+policy independently of Bluetooth, pairing and preview permissions. It reasserts the setting without cycling
+the interface, and is the only process that restores power save. The Companion worker signals a camera hold
+in memory, separate from the BP view display marker. The hold expires even if the worker dies.
 """
 import os
+from pathlib import Path
 import shutil
 import socket
 import sys
@@ -19,12 +14,16 @@ import tempfile
 import time
 from threading import Lock, Thread
 
+from bluepilot.system.bluetooth.bpview_streaming import StreamingBeat, bp_view_streaming
+
+CAMERA_HOLD = "/dev/shm/bp_wifi_camera"
+OFFROAD = Path("/data/params/d/IsOffroad")
 WPA_SOCKET = "/run/wpa_supplicant/wlan0"
 CHECK_SECONDS = 1.
-REASSERT_SECONDS = 10.
+REASSERT_SECONDS = 2.
 
 
-def wpa_command(command, path=WPA_SOCKET, timeout=1.) -> bool:
+def wpa_command(command, path=WPA_SOCKET, timeout=.2) -> bool:
   """One command to wpa_supplicant; True when it answers OK."""
   folder = None
   try:
@@ -38,10 +37,13 @@ def wpa_command(command, path=WPA_SOCKET, timeout=1.) -> bool:
         sock.bind(os.path.join(folder, "client"))
       sock.connect(path)
       sock.send(command.encode())
-      while True:
+      deadline = time.monotonic() + timeout
+      while time.monotonic() < deadline:
+        sock.settimeout(max(.001, deadline - time.monotonic()))
         reply = sock.recv(4096).decode("utf-8", "replace")
         if not reply.startswith("<"):  # "<n>" lines are unsolicited events
           return reply.strip() == "OK"
+      return False
   except OSError:
     return False
   finally:
@@ -56,18 +58,57 @@ def _active(holder) -> bool:
     return False
 
 
-class WifiAwake:
-  """hold(active) for each camera grant: power save stays off while any holder's active() is true."""
+class WifiPower:
+  """Called on the noncritical hardware thread. No Bluetooth or camera session is needed onroad."""
 
-  def __init__(self, send=wpa_command, clock=time.monotonic, note=None, background=True):
+  def __init__(self, send=wpa_command, clock=time.monotonic, note=None):
     self._send = send
     self._clock = clock
     self._note = note
+    self._said_off_at = None
+    self._restore = False
+    self._failed = False
+
+  def update(self, onroad: bool, camera: bool) -> None:
+    now = self._clock()
+    if onroad or camera:
+      if self._said_off_at is not None and now - self._said_off_at < REASSERT_SECONDS:
+        return
+      if self._send("SET ps 0"):
+        if not self._restore or self._failed:
+          self._log("Wi-Fi power save off onroad" if onroad else "Wi-Fi power save off for the camera")
+        self._restore = True
+        self._failed = False
+        self._said_off_at = now
+      elif not self._failed:
+        self._failed = True
+        self._log("Could not disable Wi-Fi power save, retrying")
+    else:
+      self._said_off_at = None
+      if self._restore:
+        if self._send("SET ps 1"):
+          self._restore = False
+          self._log("Wi-Fi power save back on")
+        elif not self._failed:
+          self._failed = True
+          self._log("Could not restore Wi-Fi power save, retrying")
+          return
+      if not self._restore:
+        self._failed = False
+
+  def _log(self, text):
+    if self._note is not None:
+      self._note(text)
+
+
+class CameraHolds:
+  """Collect concurrent camera grants in the Companion worker, reporting one hold for all of them."""
+
+  def __init__(self, report, background=True):
+    self._report = report
     self._background = background
     self._holders = []
     self._lock = Lock()
-    self._said_off_at = None
-    self._off = False
     self._thread = None
 
   def hold(self, active) -> None:
@@ -81,29 +122,12 @@ class WifiAwake:
       start.start()
 
   def check(self) -> bool:
-    """Switches power save to what the holders want; True while any holds."""
+    """Refresh the hold while at least one camera grant remains valid."""
     with self._lock:
       self._holders = [holder for holder in self._holders if _active(holder)]
       held = bool(self._holders)
-      now = self._clock()
-      if held and (self._said_off_at is None or now - self._said_off_at >= REASSERT_SECONDS):
-        self._said_off_at = now  # a refusal is tried again at the next reassert
-        if self._send("SET ps 0") and not self._off:
-          self._off = True
-          self._log("Wi-Fi power save off for the camera")
-      elif not held and self._said_off_at is not None:
-        self._said_off_at = None
-        if self._off:
-          self._off = False
-          self._log("Wi-Fi power save back on" if self._send("SET ps 1") else "Wi-Fi power save could not be put back on")
+      self._report(held)
       return held
-
-  def _log(self, text):
-    note = self._note
-    if note is None:
-      from bluepilot.system.bluetooth import link_log
-      note = link_log.note
-    note(text)
 
   def _run(self):
     while True:
@@ -116,10 +140,20 @@ class WifiAwake:
           return
 
 
-WIFI_AWAKE = WifiAwake()
+_beat = StreamingBeat(CAMERA_HOLD)
+_camera_holds = CameraHolds(lambda held: _beat.beat() if held else _beat.end())
 
 
 def hold_for_camera(active) -> None:
-  """Called for each camera grant. Only on a comma: elsewhere (tests, a computer) there is no wpa_supplicant socket."""
-  if os.path.exists(WPA_SOCKET):
-    WIFI_AWAKE.hold(active)
+  if sys.platform.startswith("linux") and os.path.isdir("/dev/shm"):
+    _camera_holds.hold(active)
+
+
+def poll_wifi_power(power: WifiPower) -> None:
+  # IsOffroad is published by manager, even when Companion is disabled or no phone has ever paired.
+  try:
+    phase = OFFROAD.read_bytes().strip()
+  except OSError:
+    return
+  if phase in (b"0", b"1"):
+    power.update(phase == b"0", bp_view_streaming(CAMERA_HOLD))

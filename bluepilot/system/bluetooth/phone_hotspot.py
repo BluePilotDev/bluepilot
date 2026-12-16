@@ -164,10 +164,17 @@ def save(ssid, password, manager_factory=NetworkManager):
   validate(ssid, password)
   previous = saved_name()
   with manager_factory() as manager:
-    for path in _ours(manager, ssid):
+    old = _ours(manager, ssid)
+    # Add with a fresh UUID first. A rejected save must leave every usable profile intact.
+    new_path, = manager.call(SETTINGS_PATH, SETTINGS, "AddConnection", "a{sa{sv}}", (_settings(ssid, password),))
+    try:
+      _write_name(ssid)
+    except OSError:
+      manager.call(new_path, CONNECTION, "Delete")
+      raise
+    JOINER.reset()
+    for path in old:
       manager.call(path, CONNECTION, "Delete")
-    manager.call(SETTINGS_PATH, SETTINGS, "AddConnection", "a{sa{sv}}", (_settings(ssid, password),))
-  _write_name(ssid)
   link_log.note("phone hotspot saved" + (" (replaced the earlier one)" if previous else ""))
   return status(manager_factory)
 
@@ -180,13 +187,14 @@ def forget(manager_factory=NetworkManager):
         manager.call(path, CONNECTION, "Delete")
   with suppress(FileNotFoundError):
     STATE_FILE.unlink()
+  JOINER.reset()
   if ssid:
     link_log.note("phone hotspot forgotten")
   return status(manager_factory)
 
 
 def configured():
-  return saved_name() is not None
+  return saved_name() is not None and not JOINER.missing()
 
 
 def status(manager_factory=NetworkManager):
@@ -196,7 +204,7 @@ def status(manager_factory=NetworkManager):
     return {"configured": False, "ssid": None, "connected": False}
   try:
     with manager_factory() as manager:
-      present = any(identifier == CONNECTION_ID for _, identifier, _ in manager.connections())
+      present = any(identifier == CONNECTION_ID and name == ssid for _, identifier, name in manager.connections())
       connected = present and manager.active_id(manager.device()) == CONNECTION_ID
   except (OSError, EOFError, ValueError):
     return {"configured": True, "ssid": ssid, "connected": False}
@@ -222,8 +230,20 @@ class Joiner:
     self._lease = lease
     self._lock = Lock()
     self._thread = None
-    self._started = -float("inf")
+    self._finished = -float("inf")
     self._outcome = None
+    self._ip = None
+    self._generation = 0
+
+  def reset(self):
+    with self._lock:
+      self._generation += 1
+      self._outcome = None
+      self._ip = None
+
+  def missing(self):
+    with self._lock:
+      return self._outcome == "missing"
 
   def _wifi_lease(self):
     if self._lease is not None:
@@ -232,71 +252,82 @@ class Joiner:
 
     return WIFI_LEASE
 
-  def request(self, reason="phone"):
+  def request(self, reason="phone", authorized=None):
     """{"state": "connected", "address"}, {"state": "joining"}, {"state": "not_found"} (the last attempt could not see the
     hotspot), {"state": "failed"}, or {"error", "code": "no_phone_hotspot" | "wifi_busy"}."""
     ssid = saved_name()
     if ssid is None:
       return {"error": "Set up this phone's hotspot on the comma while parked.", "code": "no_phone_hotspot"}
     with self._lock:
-      running = self._thread is not None and self._thread.is_alive()
-      if not running:
-        try:
-          with self._factory() as manager:
-            joined = manager.active_id(manager.device()) == CONNECTION_ID
-        except (OSError, EOFError, ValueError):
-          joined = False
-        if joined and (address := self._address()):
-          return {"state": "connected", "address": address}
-        if self._wifi_lease().locked():
-          return {"error": "The comma is using its Wi-Fi for its own hotspot.", "code": "wifi_busy"}
-        if self._outcome in (None, "connected") or time.monotonic() - self._started >= RETRY_SECONDS:
-          self._started = time.monotonic()
-          self._outcome = None
-          self._thread = Thread(target=self._join, args=(ssid, reason), name="companion-phone-hotspot", daemon=True)
-          self._thread.start()
-          running = True
-      if running:
+      if self._thread is not None and self._thread.is_alive():
         return {"state": "joining"}
-      return {"state": self._outcome}
+      if self._wifi_lease().locked():
+        return {"error": "The comma is using its Wi-Fi for its own hotspot.", "code": "wifi_busy"}
+      # The cooldown starts when an attempt *finishes*. Even a long activation timeout must be observable.
+      age = time.monotonic() - self._finished
+      if self._outcome == "connected" and age < 4:
+        return {"state": "connected", "address": self._ip}
+      if self._outcome == "missing" and age < RETRY_SECONDS:
+        return {"code": "no_phone_hotspot", "error": "Save this phone's hotspot again while parked."}
+      if self._outcome in ("not_found", "failed") and age < RETRY_SECONDS:
+        return {"state": self._outcome}
+      self._thread = Thread(target=self._run, args=(ssid, reason, self._generation, authorized),
+                            name="companion-phone-hotspot", daemon=True)
+      self._thread.start()
+      return {"state": "joining"}
 
-  def _join(self, ssid, reason):
-    # The Wi-Fi lease is only checked, not held: a camera grant asked for meanwhile would read a held lease as the
-    # comma restoring its Wi-Fi, and the comma's own hotspot is refused while a phone hotspot is saved (live.py).
+  def _run(self, ssid, reason, generation, authorized):
+    outcome, address = self._join(ssid, reason, generation, authorized)
+    with self._lock:
+      if generation == self._generation:
+        self._outcome, self._ip = outcome, address
+        self._finished = time.monotonic()
+
+  def _join(self, ssid, reason, generation, authorized):
+    # All NetworkManager calls, even checking the current association, run off the BLE event loop.
     started = time.monotonic()
     try:
       with self._factory() as manager:
         device = manager.device()
-        path = next((path for path, identifier, _ in manager.connections() if identifier == CONNECTION_ID), None)
+        if manager.active_id(device) == CONNECTION_ID and (address := self._address()):
+          return "connected", address
+        path = next((path for path, identifier, name in manager.connections() if identifier == CONNECTION_ID and name == ssid), None)
         if path is None:
-          self._outcome = "failed"
           link_log.note(f"phone hotspot join ({reason}): the saved connection is gone; set the hotspot up again")
-          return
-        with suppress(OSError):  # NetworkManager refuses a scan right after another: the last results stand
-          manager.call(device, WIRELESS, "RequestScan", "a{sv}", ({},))
-        deadline = time.monotonic() + SCAN_SECONDS
-        seen = manager.visible(device, ssid)
-        while not seen and time.monotonic() < deadline:
-          time.sleep(.5)
+          return "missing", None
+        if manager.active_id(device) != CONNECTION_ID:
+          with suppress(OSError):  # NetworkManager refuses a scan right after another: the last results stand
+            manager.call(device, WIRELESS, "RequestScan", "a{sv}", ({},))
+          deadline = time.monotonic() + SCAN_SECONDS
           seen = manager.visible(device, ssid)
-        if not seen:
-          self._outcome = "not_found"
-          link_log.note(f"phone hotspot join ({reason}): not in range after {time.monotonic() - started:.1f}s; " +
-                        "the phone's hotspot is off or not broadcasting")
-          return
-        manager.call(NM_PATH, NM, "ActivateConnection", "ooo", (path, device, "/"))
+          while not seen and time.monotonic() < deadline:
+            time.sleep(.5)
+            seen = manager.visible(device, ssid)
+          if not seen:
+            link_log.note(f"phone hotspot join ({reason}): not in range after {time.monotonic() - started:.1f}s; " +
+                          "the phone's hotspot is off or not broadcasting")
+            return "not_found", None
+          # NetworkManager may have autoconnected during the scan. Never restart an active association.
+          if manager.active_id(device) != CONNECTION_ID:
+            lease = self._wifi_lease()
+            if not lease.acquire(blocking=False):
+              return None, None
+            try:
+              if generation != self._generation or (authorized and not authorized()):
+                return None, None
+              manager.call(NM_PATH, NM, "ActivateConnection", "ooo", (path, device, "/"))
+            finally:
+              lease.release()
         deadline = time.monotonic() + ACTIVATE_SECONDS
         while time.monotonic() < deadline:
           if manager.active_id(device) == CONNECTION_ID and (address := self._address()):
-            self._outcome = "connected"
             link_log.note(f"phone hotspot join ({reason}): joined as {address} in {time.monotonic() - started:.1f}s")
-            return
+            return "connected", address
           time.sleep(.25)
-        self._outcome = "failed"
         link_log.note(f"phone hotspot join ({reason}): seen but not joined within {ACTIVATE_SECONDS}s")
     except (OSError, EOFError, ValueError, ImportError) as error:
-      self._outcome = "failed"
-      link_log.note(f"phone hotspot join ({reason}): {type(error).__name__}: {error}")
+      link_log.note(f"phone hotspot join ({reason}): {type(error).__name__}")
+    return "failed", None
 
 
 JOINER = Joiner()

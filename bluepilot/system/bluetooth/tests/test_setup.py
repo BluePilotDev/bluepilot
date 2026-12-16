@@ -19,7 +19,8 @@ class TestBluetoothSetup(unittest.TestCase):
       self.assertFalse(setup.should_run(True, None, None))
       saved.touch()
       camera.write_text("1")
-      self.assertFalse(setup.should_run(True, None, None))
+      self.assertTrue(setup.should_run(True, None, None))
+      self.assertFalse(setup.live_preview_enabled())
       self.assertFalse(setup.camera_preview_enabled())
       preview.write_text("1")
       self.assertTrue(setup.should_run(True, None, None))
@@ -120,7 +121,7 @@ class TestBluetoothSetup(unittest.TestCase):
         offroad.write_text("0")
         self.assertEqual(setup.status(), "Off while the car is on. Pair a phone with the car off.")
         (root / "bond.json").write_text("{}")
-        self.assertEqual(setup.status(), "Off while the car is on. Turn on Live View to keep it on.")
+        self.assertEqual(setup.status(), "Starting Bluetooth")
         setup.LIVE_PREVIEW.write_text("1")
         self.assertEqual(setup.status(), "Starting Bluetooth")  # the radio runs for the phone; hci0 is coming up
         (root / "bond.json").unlink()

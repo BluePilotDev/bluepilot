@@ -81,7 +81,7 @@ openpilot/sunnypilot/system/params_migration.py                                 
 openpilot/system/athena/athenad.py                                                     # keeps vehicle RPCs working with an unreadable cache
 openpilot/system/athena/registration.py                                                # dongle ID per connect backend
 openpilot/system/hardware/fan_controller.py                                            # fan setpoint 77C
-openpilot/system/hardware/hardwared.py                                                 # JetLink's host powers off before the comma does; Companion full-power hold; offroad while a DC charge OBD session (dcChargeBP) reads the OBD-II port
+openpilot/system/hardware/hardwared.py                                                 # JetLink's host powers off before the comma does; Companion full-power hold and onroad Wi-Fi power save; offroad while a DC charge OBD session (dcChargeBP) reads the OBD-II port
 openpilot/system/loggerd/deleter.py                                                    # apply Companion recording priority and coordinate recording mutations
 openpilot/system/manager/manager.py                                                    # crash reporting; Companion process restart and stop
 openpilot/system/manager/process.py                                                    # crash reporting

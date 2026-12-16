@@ -1727,18 +1727,18 @@ def draw_companion_wifi_approval(layout, draw, attempt, snap=lambda name: None) 
   """The prompt a phone's Wi-Fi change puts on the comma's screen (companion_wifi.py), for each kind of change, from a
   named phone and from one the comma cannot name; Allow and Decline answer the request they were drawn for."""
   from unittest import mock
-  from openpilot.bluepilot.system.bluetooth import bond, wifi
+  from openpilot.bluepilot.system.bluetooth import wifi
   from openpilot.selfdrive.ui.bp.widgets import companion_wifi
   from openpilot.selfdrive.ui.ui_state import ui_state
   from openpilot.system.ui.lib.application import gui_app
 
-  phone = bond.Phone("a" * 16, "Sam's iPhone", 1.0)
+  phone = wifi.bond.Phone("a" * 16, "Sam's iPhone", 1.0)
   for case, action, ssid, named in COMPANION_WIFI_PROMPTS:
     def run(case=case, action=action, ssid=ssid, named=named):
       request = {"key": "k" * 32, "action": action, "ssid": ssid, "count": 3 if action == "order" else 0,
                  "phone": phone.id if named else "f" * 16}
       decision = "deny" if action == "forget" else "allow"
-      with (mock.patch.object(bond, "listing", return_value=[phone]), mock.patch.object(ui_state, "is_offroad", return_value=True),
+      with (mock.patch.object(wifi.bond, "listing", return_value=[phone]), mock.patch.object(ui_state, "is_offroad", return_value=True),
             mock.patch.object(wifi, "answer", return_value=True) as answered):
         title = companion_wifi.question(request)
         if (phone.name in title) != named or (ssid and ssid not in title):

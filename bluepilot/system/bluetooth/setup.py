@@ -4,7 +4,7 @@ The radio is AGNOS's own. sunnypilot's AGNOS (20.8-sunnypilot.1 and later) has t
 btattach.service, which attaches the Qualcomm controller with a per-device address; bluetooth.service then runs
 bluetoothd on the system D-Bus and keeps its pairings in /data/bluetooth. An AGNOS without them has no Companion
 Bluetooth. AGNOS's own switch (the BluetoothEnabled param watcher) is not used: BluePilot starts and stops the two units
-itself, parked, or driving with live view on and a phone paired.
+itself while parked or driving with a paired phone. Live data and cameras have separate opt-ins.
 """
 import logging
 import os
@@ -91,19 +91,15 @@ def status() -> str:
   if enabled():
     from bluepilot.system.bluetooth import bond, pairing
 
-    # With the car on the radio runs only for a paired phone's Live View (should_run): otherwise it is off on purpose
-    if read(pairing.PARAMS / "IsOffroad") == "0":
-      if not bond.paired():
-        return "Off while the car is on. Pair a phone with the car off."
-      if not live_preview_enabled():
-        return "Off while the car is on. Turn on Live View to keep it on."
+    # With the car on the radio runs only for a paired phone (should_run).
+    if read(pairing.PARAMS / "IsOffroad") == "0" and not bond.paired():
+      return "Off while the car is on. Pair a phone with the car off."
     return "Starting Bluetooth"
   return "Off"
 
 
 def set_live_preview(enabled_value: bool, parked: bool) -> None:
-  """The comma screen's switch for Live View while driving. Bluetooth then keeps running on road for the paired
-  phone, read-only; the road camera preview is a second switch under it, and turning this off clears both."""
+  """Allow live data and driving settings. Turning this off clears the separate camera opt-in too."""
   if not parked:
     return
   if enabled_value:
@@ -145,7 +141,7 @@ def radio(action: str) -> int:
 def should_run(started, params, CP) -> bool:
   from bluepilot.system.bluetooth import bond
 
-  return enabled() and available() and (not started or (live_preview_enabled() and bond.paired()))
+  return enabled() and available() and (not started or bond.paired())
 
 
 def fail(message: str) -> None:
@@ -182,7 +178,9 @@ def main() -> None:
   from bluepilot.system.bluetooth import bond, pairing
 
   def available_in_phase():
-    return pairing.parked() or (pairing.onroad() and bond.paired())
+    # Reading the phase twice can miss the transition back to parked and stop the supervisor even
+    # though manager still wants it running. GATT checks the phase separately before every operation.
+    return pairing.parked() or (enabled() and bond.paired())
 
   if not available():
     return
