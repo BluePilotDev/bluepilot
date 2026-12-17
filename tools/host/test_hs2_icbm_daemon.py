@@ -1761,6 +1761,30 @@ class TestAuditHardening(unittest.TestCase):
             os.close(r_fd)
             link.fd = None
 
+    def test_slcan_poll_handles_real_pty_vmin0_without_false_eof(self):
+        import pty
+        import termios
+        master_fd, slave_fd = pty.openpty()
+        os.set_blocking(slave_fd, False)
+        attrs = termios.tcgetattr(slave_fd)
+        attrs[3] = 0
+        attrs[6][termios.VMIN] = 0
+        attrs[6][termios.VTIME] = 0
+        termios.tcsetattr(slave_fd, termios.TCSANOW, attrs)
+        link = d.SlcanHs2Link("/dev/null", dry_run=True)
+        link.fd = slave_fd
+        try:
+            idle = bytes.fromhex("00e0000002980000")
+            os.write(master_fd, d.format_slcan_tx(d.ADDR_083, idle))
+            hits = link.poll(timeout_s=0.1)
+            self.assertEqual(hits, [])
+            self.assertEqual(link.rx_083_count, 1)
+            self.assertEqual(link.last_083, idle)
+        finally:
+            os.close(master_fd)
+            os.close(slave_fd)
+            link.fd = None
+
     def test_stat_v_target_formatter_never_prints_570_when_unset(self):
         self.assertEqual(d._fmt_v_target(True, 255.0), "1/-")
         self.assertEqual(d._fmt_v_target(False, 255.0), "0/-")

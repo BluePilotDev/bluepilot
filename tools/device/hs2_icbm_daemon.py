@@ -156,7 +156,7 @@ class SlcanHs2Link:
         attrs[3] = 0
         attrs[4] = termios.B115200
         attrs[5] = termios.B115200
-        attrs[6][termios.VMIN] = 0
+        attrs[6][termios.VMIN] = 1
         attrs[6][termios.VTIME] = 0
         termios.tcsetattr(self.fd, termios.TCSANOW, attrs)
         termios.tcflush(self.fd, termios.TCIOFLUSH)
@@ -183,13 +183,18 @@ class SlcanHs2Link:
     def poll(self, timeout_s: float = 0.01) -> list[str]:
         """Drain incoming slcan frames; return any physical cruise/gap buttons seen on 0x083.
 
-        Raises SlcanDisconnectedError on serial EOF (USB unplug/reset) or non-EAGAIN read error so
-        the daemon exits cleanly and lets the supervisor wait for the port to re-enumerate.
+        Raises SlcanDisconnectedError on serial hangup/EOF (USB unplug/reset) or non-EAGAIN read
+        error so the daemon exits cleanly and lets the supervisor wait for the port to re-enumerate.
         """
         if self.fd is None:
             return []
-        r, _, _ = select.select([self.fd], [], [], max(0.0, timeout_s))
-        if r:
+        poller = select.poll()
+        poller.register(self.fd, select.POLLIN | select.POLLERR | select.POLLHUP | select.POLLNVAL)
+        events = poller.poll(max(0, int(timeout_s * 1000)))
+        if events:
+            _, ev_mask = events[0]
+            if ev_mask & (select.POLLERR | select.POLLNVAL):
+                raise SlcanDisconnectedError(f"serial poll error mask=0x{ev_mask:x}")
             read_total = 0
             while read_total < SLCAN_MAX_POLL_BYTES:
                 try:
@@ -201,9 +206,19 @@ class SlcanHs2Link:
                         break
                     raise SlcanDisconnectedError(f"serial read error: {exc}") from exc
                 if not chunk:
-                    raise SlcanDisconnectedError("EOF on serial port")
+                    if read_total == 0:
+                        raise SlcanDisconnectedError("EOF on serial port")
+                    # On Linux TTYs with VMIN=0, a subsequent read on an empty buffer returns b""
+                    # rather than EAGAIN; only treat 0 bytes on the first read (or POLLHUP) as EOF.
+                    break
                 self._buf.extend(chunk)
                 read_total += len(chunk)
+                # Only loop for another read if more bytes are immediately ready.
+                more = poller.poll(0)
+                if not more or not (more[0][1] & select.POLLIN):
+                    break
+            if (ev_mask & select.POLLHUP) and read_total == 0:
+                raise SlcanDisconnectedError("HUP on serial port")
 
         physical_hits: list[str] = []
         now = time.monotonic()
