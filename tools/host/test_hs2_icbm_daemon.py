@@ -7,10 +7,13 @@ Run:
 
 from __future__ import annotations
 
+import io
 import json
+import os
 import pathlib
 import sys
 import unittest
+from contextlib import redirect_stdout
 from types import SimpleNamespace
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -1578,6 +1581,190 @@ class TestCliFlagsAndDebug(unittest.TestCase):
         gc = d.DynamicGapController(d.DaemonConfig(enable_dynamic_gap=True))
         gc.step(make_snap(now=1.0, v_mph=65, cluster_mph=65, gap_bars=2, wiper_stat=5))
         self.assertEqual(gc.debug_snapshot(1.0, 2), (2, 3, 3, True, False, False))
+
+
+class TestAuditHardening(unittest.TestCase):
+    """Boundary, I/O, rollback, staleness, and safety-interlock regressions."""
+
+    @staticmethod
+    def _fake_cereal():
+        cs = SimpleNamespace(
+            vEgo=60.0 * d.MPH_TO_MS,
+            standstill=False,
+            gasPressed=False,
+            brakePressed=False,
+            leftBlinker=False,
+            rightBlinker=False,
+            cruiseState=SimpleNamespace(enabled=True, available=True, standstill=False, speedCluster=60.0 * d.MPH_TO_MS),
+        )
+        cc = SimpleNamespace(cruiseControl=SimpleNamespace(resume=True))
+        lp_sp = SimpleNamespace(
+            smartCruiseControl=SimpleNamespace(
+                map=SimpleNamespace(enabled=True, active=True, vTarget=45.0 * d.MPH_TO_MS),
+                vision=SimpleNamespace(enabled=True, active=True, vTarget=40.0 * d.MPH_TO_MS, currentLateralAccel=1.1),
+            )
+        )
+        rs = SimpleNamespace(leadOne=SimpleNamespace(present=True, dRel=25.0, vLead=20.0 * d.MPH_TO_MS))
+        return cs, cc, lp_sp, rs
+
+    def test_cereal_staleness_tolerates_tx_block_and_fails_safe_on_timeout(self):
+        cs, cc, lp_sp, rs = self._fake_cereal()
+        fr = d.CerealFreshness()
+        for svc in ("carState", "carControl", "longitudinalPlanSP", "radarState", "gap_18a"):
+            fr.mark_updated(svc, 10.0)
+
+        # 200 ms later (worst-case synchronous send_button block ~180 ms): still fresh -> no false reset!
+        snap_ok = d.build_snapshot_from_cereal(10.20, cs, cc, lp_sp, rs, fr, 60, 2, False, 0, ())
+        self.assertTrue(snap_ok.cruise_enabled)
+        self.assertTrue(snap_ok.lead_status)
+        self.assertTrue(snap_ok.scc_vision_enabled)
+        self.assertEqual(snap_ok.gap_bars, 2)
+
+        # Keep carState fresh at t=11.2, let radar/planner/gap go stale (> 1.0 s)
+        fr.mark_updated("carState", 11.2)
+        snap_stale_aux = d.build_snapshot_from_cereal(11.2, cs, cc, lp_sp, rs, fr, 60, 2, False, 0, ())
+        self.assertTrue(snap_stale_aux.cruise_enabled)
+        self.assertFalse(snap_stale_aux.cc_resume)
+        self.assertFalse(snap_stale_aux.lead_status)
+        self.assertEqual(snap_stale_aux.lead_d_rel_m, 255.0)
+        self.assertFalse(snap_stale_aux.scc_vision_enabled)
+        self.assertEqual(snap_stale_aux.scc_vision_v_target_ms, 255.0)
+        self.assertEqual(snap_stale_aux.gap_bars, 0)
+
+        # carState goes stale (> 0.5 s): fails safe to disengaged so transport resets cleanly
+        snap_stale_cs = d.build_snapshot_from_cereal(11.8, cs, cc, lp_sp, rs, fr, 60, 2, False, 0, ())
+        self.assertFalse(snap_stale_cs.cruise_enabled)
+        self.assertEqual(snap_stale_cs.cluster_mph, 0)
+
+    def test_cutin_cannot_bypass_gap_max_presses_failure_cooldown(self):
+        gc = d.DynamicGapController(d.DaemonConfig(enable_dynamic_gap=True))
+        presses = 0
+        t = 0.0
+        # Truck ignores every gap_toggle press during a continuous 16 s close highway cut-in.
+        while t < 16.0:
+            cmd = gc.step(make_snap(
+                now=t, v_mph=65.0, cluster_mph=65, gap_bars=3,
+                lead_status=True, lead_d_rel_m=16.0, lead_v_ms=65.0 * d.MPH_TO_MS,
+            ))
+            if cmd is not None:
+                presses += 1
+            t = round(t + 0.05, 2)
+        self.assertEqual(presses, gc.cfg.gap_max_presses_per_change)
+
+    def test_dry_run_conflicts_with_live_tx_and_rejects_unconfirmed_live(self):
+        p = d.build_arg_parser()
+        self.assertTrue(d.resolve_tx_mode(p.parse_args([])))
+        self.assertTrue(d.resolve_tx_mode(p.parse_args(["--dry-run"])))
+        self.assertFalse(d.resolve_tx_mode(p.parse_args(["--live-tx", "--confirm-tx"])))
+        with self.assertRaises(SystemExit):
+            d.resolve_tx_mode(p.parse_args(["--live-tx", "--confirm-tx", "--dry-run"]))
+        with self.assertRaises(SystemExit):
+            d.resolve_tx_mode(p.parse_args(["--live-tx"]))
+
+    def test_dashcam_lock_fails_closed_in_live_tx_and_warns_in_dry_run(self):
+        def boom(_name: str) -> str | None:
+            raise RuntimeError("Params unavailable")
+
+        with self.assertRaises(SystemExit):
+            d.resolve_dashcam_param(True, "OpenpilotEnabledToggle", dry_run=False, resolver=boom)
+        with self.assertRaises(SystemExit):
+            d.resolve_dashcam_param(True, "", dry_run=False, resolver=lambda _x: None)
+
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            self.assertIsNone(d.resolve_dashcam_param(True, "OpenpilotEnabledToggle", dry_run=True, resolver=boom))
+        self.assertIn("INACTIVE", buf.getvalue())
+
+        # Explicitly disabled via --no-dashcam-lock -> returns None even in live-TX
+        self.assertIsNone(d.resolve_dashcam_param(False, "OpenpilotEnabledToggle", dry_run=False, resolver=boom))
+
+    def test_tx_rollback_preserves_prior_timestamps_and_abort_runs_full_physical_rx(self):
+        cfg = d.DaemonConfig(enable_mtsc=True, enable_saved_restore=True, enable_dynamic_gap=True)
+        tr = d.BoundedButtonTransport(cfg)
+        tr.step(make_snap(now=1.0, v_mph=45, cluster_mph=45))
+        # First real Set- establishes a valid _last_auto_dec_t = 1.25
+        for t in (1.05, 1.15, 1.25):
+            cmd = tr.step(make_snap(now=t, v_mph=45, cluster_mph=45, scc_map_enabled=True,
+                                    scc_map_active=True, scc_map_v_target_ms=35.0 * d.MPH_TO_MS))
+        self.assertEqual(cmd.button, "set_dec")
+        first_dec_t = tr._last_auto_dec_t
+        self.assertAlmostEqual(first_dec_t, 1.25)
+
+        # Second Set- at t=1.50 fails in send_button -> rollback restores prior _last_auto_dec_t (not -1e9!)
+        tp_prev = tr.tx_rollback_state()
+        cmd2 = tr.step(make_snap(now=1.50, v_mph=45, cluster_mph=45, scc_map_enabled=True,
+                                 scc_map_active=True, scc_map_v_target_ms=35.0 * d.MPH_TO_MS))
+        self.assertEqual(cmd2.button, "set_dec")
+        self.assertEqual(tr.pending_dec, 2)
+        tr.rollback_tx("set_dec", tp_prev)
+        self.assertEqual(tr.pending_dec, 1)
+        self.assertAlmostEqual(tr._last_auto_dec_t, first_dec_t)
+        self.assertIsNotNone(tr.oldest_pending_t)
+
+        # Now physical cancel arrives inside send_button() -> on_physical_rx clears ALL credits, saved, and memory
+        tr._mem_mph = 45
+        tr.on_physical_rx(["cancel"], 1.55, True, 45)
+        self.assertEqual(tr.pending_dec, 0)
+        self.assertIsNone(tr.v_cruise_saved_mph)
+        self.assertIsNone(tr._mem_mph)
+
+        # DynamicGapController rollback restores previous _last_press_t and press count
+        gc = d.DynamicGapController(cfg)
+        cmd_g1 = gc.step(make_snap(now=2.0, v_mph=25, cluster_mph=25, gap_bars=3))
+        self.assertIsNotNone(cmd_g1)
+        gap_prev = gc.tx_rollback_state()
+        cmd_g2 = gc.step(make_snap(now=2.6, v_mph=25, cluster_mph=25, gap_bars=3))
+        self.assertIsNotNone(cmd_g2)
+        self.assertEqual(gc._presses_in_transition, 2)
+        gc.rollback_tx(gap_prev)
+        self.assertEqual(gc._presses_in_transition, 1)
+        self.assertAlmostEqual(gc._last_press_t, 2.0)
+
+    def test_unexplained_positive_delta_with_pending_inc_still_sets_override(self):
+        tr = d.BoundedButtonTransport(d.DaemonConfig(enable_mtsc=True))
+        tr.step(make_snap(now=1.0, v_mph=45, cluster_mph=45))
+        tr.hold_target_mph = 35
+        tr.last_cluster_mph = 35
+        tr.pending_inc = 1
+        # Cluster jumped +2 (1 acked + 1 unexplained driver tap above hold_target_mph)
+        tr._reconcile_cluster_ack(37, 2.0)
+        self.assertTrue(tr.override_slowdown_event)
+        self.assertEqual(tr.pending_inc, 0)
+
+    def test_slcan_poll_drains_frames_caps_buffer_and_raises_on_eof(self):
+        r_fd, w_fd = os.pipe()
+        os.set_blocking(r_fd, False)
+        link = d.SlcanHs2Link("/dev/null", dry_run=True)
+        link.fd = r_fd
+        try:
+            idle = bytes.fromhex("00e0000002980000")
+            set_inc = d.build_083_tx_payload(idle, "set_inc")
+            os.write(w_fd, d.format_slcan_tx(d.ADDR_083, idle) + d.format_slcan_tx(d.ADDR_083, set_inc))
+            hits = link.poll(timeout_s=0.05)
+            self.assertEqual(link.rx_083_count, 2)
+            self.assertEqual(link.last_083, idle)
+            self.assertEqual(hits, ["set_inc"])
+
+            # Unbounded garbage without CR/LF is capped at SLCAN_MAX_BUF_BYTES
+            os.write(w_fd, b"X" * (d.SLCAN_MAX_BUF_BYTES + 4096))
+            link.poll(timeout_s=0.05)
+            self.assertLessEqual(len(link._buf), d.SLCAN_MAX_BUF_BYTES)
+
+            # Writer closes -> EOF raises SlcanDisconnectedError instead of busy-spinning
+            os.close(w_fd)
+            w_fd = -1
+            with self.assertRaises(d.SlcanDisconnectedError):
+                link.poll(timeout_s=0.05)
+        finally:
+            if w_fd != -1:
+                os.close(w_fd)
+            os.close(r_fd)
+            link.fd = None
+
+    def test_stat_v_target_formatter_never_prints_570_when_unset(self):
+        self.assertEqual(d._fmt_v_target(True, 255.0), "1/-")
+        self.assertEqual(d._fmt_v_target(False, 255.0), "0/-")
+        self.assertEqual(d._fmt_v_target(True, 35.0 * d.MPH_TO_MS), "1/35")
 
 
 if __name__ == "__main__":

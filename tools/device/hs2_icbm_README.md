@@ -76,10 +76,11 @@ Idle frame is `00e0000002980000`, 10.0 Hz, 100 ms median period.
 2. Curve slowdowns are capped to a 30% drop of the saved speed, so noise cannot command 15 mph.
 3. A curve entry must exceed a minimum drop (2 mph), persist (0.15 s), and tolerate a short flicker gap (0.25 s);
    a debounced downward ratchet (0.5 s) keeps one speed through the bend.
-4. Recovery is blocked while lateral acceleration is above `0.75 m/s²`, at standstill, while a lead
-   is limiting, or while closing on a lead inside 25 s TTC (pre-braking starts at 18 s, so the
-   two never meet), and for 3 s after the daemon's last `Set−` or closing-lead reading. While a slower lead
-   is closing, recovery climbs only to the lead's speed + 3 mph. None of this ever delays a `Set−`.
+4. Recovery is blocked while lateral acceleration is above `0.75 m/s²`, at standstill, and for 3 s after
+   the daemon's last `Set−`. When `--lead-prebrake` is enabled, recovery is also held while a lead is limiting
+   or closing inside 25 s TTC (pre-braking starts at 18 s, so the two never meet), for 3 s after the last
+   closing-lead reading inside 25 s TTC, and capped at a closing lead's speed + 3 mph. None of this ever
+   delays a `Set−`.
 5. Every physical steering-wheel button press seen on the bus wins instantly: TX is yielded for 2 s.
 
 ## Transport: why a click is not just a frame

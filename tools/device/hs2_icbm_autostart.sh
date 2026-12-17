@@ -28,7 +28,7 @@ JSONL=${HS2_ICBM_JSONL:-/data/hs2_icbm_live.jsonl}
 ARCHIVE=${HS2_ICBM_ARCHIVE:-/data/hs2_icbm_logs}
 SUPLOG=${HS2_ICBM_SUPLOG:-/data/hs2_icbm_supervisor.log}
 KEEP=${HS2_ICBM_KEEP:-30}
-HS2_ICBM_FLAGS="--live-tx --confirm-tx --vtsc --no-mtsc --lead-prebrake --antisurge --auto-resume --saved-restore --dynamic-gap --dashcam-lock --status-interval-s 5"
+FLAGS=${HS2_ICBM_FLAGS:-"--live-tx --confirm-tx --vtsc --no-mtsc --lead-prebrake --antisurge --auto-resume --saved-restore --dynamic-gap --dashcam-lock --status-interval-s 5"}
 
 say() { echo "$(date -u +%FT%TZ) up=$(cut -d' ' -f1 /proc/uptime)s $*" >> "$SUPLOG"; }
 
@@ -36,12 +36,13 @@ archive_logs() {
   # Boot clock can read an older date until time sync, so archives are numbered, not dated.
   [ -s "$LOG" ] || [ -s "$JSONL" ] || return 0
   mkdir -p "$ARCHIVE"
-  local n
-  n=$(( $(ls "$ARCHIVE" 2>/dev/null | sed -n 's/^\([0-9]\{1,\}\)\..*/\1/p' | sort -n | tail -1) + 1 ))
+  local last n
+  last=$(ls "$ARCHIVE" 2>/dev/null | sed -n 's/^\([0-9]\{1,\}\)\..*/\1/p' | sort -n | tail -1)
+  n=$(( 10#${last:-0} + 1 ))
   [ -e "$LOG" ] && mv "$LOG" "$ARCHIVE/$n.log"
   [ -e "$JSONL" ] && mv "$JSONL" "$ARCHIVE/$n.jsonl"
   say "archived previous logs as $ARCHIVE/$n.*"
-  ls "$ARCHIVE" | sed -n 's/^\([0-9]\{1,\}\)\..*/\1/p' | sort -un | head -n -"$KEEP" | while read -r old; do
+  ls "$ARCHIVE" | sed -n 's/^\([0-9]\{1,\}\)\..*/\1/p' | sort -un | awk -v keep="$KEEP" '{a[NR]=$0} END {for (i=1; i<=NR-keep; i++) print a[i]}' | while read -r old; do
     rm -f "$ARCHIVE/$old.log" "$ARCHIVE/$old.jsonl"
   done
 }
@@ -59,12 +60,12 @@ supervise() {
       sleep 5; continue
     fi
     port_wait_logged=0
-    local flags="$HS2_ICBM_FLAGS"
+    local flags="$FLAGS"
     [ -e "$DEBUG_FILE" ] && flags="$flags --debug"
     local started=$SECONDS
-    say "daemon start: $(md5sum "$DAEMON" | cut -c1-8) $flags"
+    say "daemon start: $(md5sum "$DAEMON" | cut -c1-8) --port $PORT $flags"
     # shellcheck disable=SC2086
-    "$PY" -u "$DAEMON" $flags --log-jsonl "$JSONL" 2>&1 | tee -a "$LOG"
+    "$PY" -u "$DAEMON" --port "$PORT" $flags --log-jsonl "$JSONL" 2>&1 | tee -a "$LOG"
     local rc=${PIPESTATUS[0]}
     say "daemon exit rc=$rc after $(( SECONDS - started )) s"
     if (( SECONDS - started > 60 )); then backoff=5; else backoff=$(( backoff * 2 > 60 ? 60 : backoff * 2 )); fi
@@ -78,11 +79,11 @@ if [ "${1:-}" = "--supervise" ]; then
 fi
 
 [ -e "$DISABLE" ] && exit 0
-tmux has-session -t "$SESSION" 2>/dev/null && exit 0
+tmux has-session -t "=$SESSION" 2>/dev/null && exit 0
 SELF=$(readlink -f "$0")
 # tmux is already running openpilot's session, so pass every resolved path explicitly.
 ENVS=""
-for k in DAEMON PY PORT SESSION DISABLE DEBUG_FILE LOG JSONL ARCHIVE SUPLOG KEEP; do
+for k in DAEMON PY PORT SESSION DISABLE DEBUG_FILE LOG JSONL ARCHIVE SUPLOG KEEP FLAGS; do
   ENVS+="HS2_ICBM_$k=$(printf %q "${!k}") "
 done
 tmux new-session -d -s "$SESSION" "env $ENVS /bin/bash $(printf %q "$SELF") --supervise"
