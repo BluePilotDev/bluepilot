@@ -191,5 +191,5 @@ Not seen:
 - **The build and the panda.** The restart's build of an earlier commit, pandad's reflash, and `GitCommit` being written
   after the build on that commit's manager are read from the code.
 - **Large files.** The LFS pre-download (`lfs.py pull` on a temporary index) never ran: no LFS file differs between the
-  commits tested, nor between Dec 13 and the branch tip.
+  commits tested.
 - **The Companion service as root** reading git through `_as_owner`, and a phone against a comma.
