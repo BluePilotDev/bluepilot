@@ -328,6 +328,10 @@ class UpdaterTest(OpenpilotTestCase):
     self.params = Params()
     self.params.put("UpdaterTargetBranch", self.r.branch)
     self.writer = ub.start(self.params)
+    hooks = installed_hooks()
+    stock_run = hooks.stock_run
+    # upstream fetches the tinygrad_repo submodule by name; these repositories have none
+    hooks.stock_run = lambda cmd, cwd=None: "" if cmd[-1] == "tinygrad_repo" else stock_run(cmd, cwd)
     self.phases: list[str] = []
     stock_update = self.writer.update
 
