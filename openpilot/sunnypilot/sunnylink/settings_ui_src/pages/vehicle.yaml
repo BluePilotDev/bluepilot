@@ -435,7 +435,9 @@ sections:
       plugged in (from the factory or enabled with FORScan): on other vehicles it may switch blind-spot monitoring off.
       Offered on the 2021-23 F-150, F-150 Lightning and Ranger with an automatic, the Fords whose logs show the
       messages it needs; on other Fords it does nothing. From the first signal until you stop, the vehicle acts as if
-      a light is plugged in, so blind-spot monitoring stays on and the rear parking sensors pause. Offroad only: it
+      a light is plugged in, so blind-spot monitoring stays on and the rear parking sensors pause. Because it emulates
+      a trailer, the dashboard may show messages about a connected trailer, such as "Rear parking sensors disabled.
+      Trailer connected." when the front parking sensors activate. Offroad only: it
       applies the next time the vehicle starts. Driven on an F-150 Lightning and a 2021-23 F-150.'
     visibility:
     - {type: capability, field: brand, equals: ford}
