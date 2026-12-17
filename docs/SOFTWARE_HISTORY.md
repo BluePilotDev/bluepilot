@@ -14,7 +14,7 @@ This page is the design and the Companion protocol. "Not verified" at the end li
 | Jobs | `bluepilot/system/software_history.py` (`python -m bluepilot.system.software_history ACTION [COMMIT]`) | `refresh`, `checkout`, `return`; one at a time, as the checkout's owner, in its own session so leaving the page doesn't stop one |
 | Boot guard | `bluepilot/system/history_guard.py`, copied to `/data/bp_history/guard.py` and run from `/data/continue.sh` | Counts starts of an earlier commit, takes the comma back after failed starts, or when updates are turned back on |
 | Companion | `bluepilot/system/bluetooth/history.py`, commands 120 to 123 | The listing as a document, refresh, arm and confirm |
-| UI | `openpilot/selfdrive/ui/bp/...` (comma 3X) and `openpilot/selfdrive/ui/bp/mici/...` (comma four) | Software > History |
+| UI | `openpilot/selfdrive/ui/bp/layouts/settings/history_dialog.py` (comma 3X), `openpilot/selfdrive/ui/bp/mici/layouts/settings/history_mici.py` (comma four), both reading through `openpilot/selfdrive/ui/bp/lib/history_reader.py` | Software > History. On the comma 3X the updater's own history row is now Update log |
 
 ## The checkout
 
@@ -172,4 +172,24 @@ running.
 
 ## Not verified
 
-Filled in when the work lands.
+Nothing here has run on a comma. Checked on a Mac: unit tests against temporary repositories with submodules (the
+checkout, its rollback on failure, return with and without origin, every guard case, the guard's line in a `set -e`
+script), the Companion handler and session suites, ruff and ty, and the app's parsers fed the documents this code
+produces. The Companion screen was checked in the app's browser demo.
+
+Not seen:
+
+- **The comma's pages.** Neither the comma 3X nor the comma four page has been drawn: raylib's `init_window` segfaults
+  on the Mac used, the stock `ui_frames` harness included, so there are no frames, and the comma four test that
+  imports its widgets didn't run. Layout, text fit and touch targets are unchecked.
+- **AGNOS and `/data/continue.sh`.** The guard's line assumes `continue.sh` ends in an `exec` line, runs as the
+  checkout's owner and has `timeout` on its path; the interpreter is the job's own `sys.executable`. Not looked at on a
+  device: the comma was away while this was written.
+- **The updater around a real checkout.** That `DisableUpdates` keeps an earlier commit's manager from starting the
+  updater, that `sudo -n` removes `/data/safe_staging`, and that the launcher skips a staged update after the checkout
+  writes `.git`, are read from the code, not observed.
+- **The build and the panda.** The restart's build of an earlier commit, pandad's reflash, and `GitCommit` being written
+  after the build on that commit's manager are read from the code.
+- **Large files.** The LFS pre-download (`lfs.py pull` on a temporary index) never ran: no LFS file differs between the
+  commits tested, nor between Dec 13 and the branch tip.
+- **The Companion service as root** reading git through `_as_owner`, and a phone against a comma.
