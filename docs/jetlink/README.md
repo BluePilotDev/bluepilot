@@ -82,7 +82,11 @@ as no chestnut is fitted. The model that runs when you have not picked one is Je
 
 ### Good to know
 
-- **ADB over USB is unavailable while JetLink holds the port.** The Companion app over Bluetooth and Wi-Fi still works.
+- **Turning the link on (USB or iOS) turns ADB off.** JetLink and ADB both need the USB port. Picking USB or iOS
+  with ADB on asks first; turned on another way (sunnylink, SSH, a settings restore), the comma turns ADB off by itself.
+  While the link holds the port the Enable ADB toggle stays off and locked. ADB is one switch for USB and the network,
+  so ADB over Wi-Fi is off too; SSH and the Companion app still work. Turning the link off leaves ADB off: turn it back
+  on if you want it.
 - **Big models read lanes narrower, which reduces angle-mode lane centering.** On the same road a big model places
   the lane lines closer to the car than the small model does (about 2.85 m against 3.4 m on one highway lane). The
   car's position in the lane reads the same. Angle-mode lane centering does less as the lane reads narrower: it

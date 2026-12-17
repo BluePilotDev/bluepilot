@@ -142,6 +142,77 @@ class TestJetlinkLinkSelectMici(OpenpilotTestCase):
     _tap(self._options(self._open_list(layout))["Off"])  # Off is a real choice from an unoffered value
     self.assertEqual([w for w in self.writes if w[0] == LINK], [(LINK, 0)])
 
+  def _confirm_adb_off(self, layout, choice):
+    """Choose `choice` with ADB on: the list goes back and the ADB question is pushed. Returns its Yes: the slider the
+    page's button opens, with the page's dismiss animation patched out."""
+    Params().put_bool(jetlink_adapter.ADB, True, block=True)
+    _tap(self._options(self._open_list(layout))[choice])
+    page = self.pushed[-1]
+    self.assertTrue(jetlink_settings.ADB_PROMPT in [getattr(w, "value", None) for w in page._scroller.items])
+    page.dismiss = lambda callback: callback()
+    _tap(page._scroller.items[-1])
+    return self.pushed[-1]._confirm_callback
+
+  def test_usb_or_ios_with_adb_on_asks_first_and_yes_turns_adb_off(self):
+    # #584: JetLink will not take the USB port while ADB has it
+    for choice, value in (("USB", 1), ("iOS", 2)):
+      with self.subTest(choice=choice):
+        self._store(0)
+        self.pushed.clear()
+        layout = self._layout()
+        yes = self._confirm_adb_off(layout, choice)
+        self.assertEqual(Params().get(LINK), 0)  # nothing written before Yes
+        self.assertTrue(Params().get_bool(jetlink_adapter.ADB))
+        yes()
+        self.assertEqual(Params().get(LINK), value)
+        self.assertFalse(Params().get_bool(jetlink_adapter.ADB))
+        self.assertEqual(layout.link.value, choice)
+
+  def test_no_leaves_adb_and_the_link_as_they_were(self):
+    self._store(0)
+    layout = self._layout()
+    self._confirm_adb_off(layout, "USB")  # never confirmed: back is No
+    self.assertEqual(Params().get(LINK), 0)
+    self.assertTrue(Params().get_bool(jetlink_adapter.ADB))
+    self.assertEqual(layout.link.value, "Off")
+
+  def test_off_with_adb_on_does_not_ask(self):
+    self._store(1)
+    Params().put_bool(jetlink_adapter.ADB, True, block=True)
+    layout = self._layout()
+    _tap(self._options(self._open_list(layout))["Off"])
+    self.assertEqual(len(self.pushed), 1)  # the list only
+    self.assertEqual(Params().get(LINK), 0)
+    self.assertTrue(Params().get_bool(jetlink_adapter.ADB))
+
+  def test_adb_toggle_is_locked_with_the_reason_while_the_link_holds_the_port(self):
+    # the developer panel's hook (#584); the link off again unlocks it
+    from openpilot.selfdrive.ui.bp.mici.layouts.settings.jetlink_mici import lock_adb
+    from openpilot.selfdrive.ui.mici.widgets.button import GreyBigButton
+    from openpilot.system.ui.widgets.scroller import NavScroller
+    shown: list[bool] = []
+
+    class Toggle(GreyBigButton):  # a stand-in with the real toggle's set_checked
+      def set_checked(self, checked: bool):
+        shown.append(checked)
+
+    page, adb, ssh = NavScroller(), Toggle("adb", ""), GreyBigButton("ssh", "")
+    page._scroller.add_widgets([adb, ssh])
+    lock_adb(page._scroller, adb)
+    items = page._scroller.items
+    self.assertEqual((items[0], items[2]), (adb, ssh))
+    self.assertEqual(getattr(items[1], "value", None), jetlink_settings.ADB_LOCKED)
+    for link, locked in ((0, False), (1, True), (2, True), (3, False), (0, False)):
+      with self.subTest(link=link):
+        self._store(link)
+        Params().put_bool(jetlink_adapter.ADB, True, block=True)
+        del shown[:]
+        self.assertEqual(adb.enabled, not locked)
+        # locked: shown off, and ADB is turned off even where jetlinkd's guard is not running
+        self.assertEqual(shown, [False] if locked else [])
+        self.assertEqual(Params().get_bool(jetlink_adapter.ADB), not locked)
+        self.assertEqual(items[1].is_visible, locked)
+
   def test_status_card_never_asks_for_a_reboot(self):
     from openpilot.selfdrive.ui.bp.lib import jetlink_status
     self._store(0)

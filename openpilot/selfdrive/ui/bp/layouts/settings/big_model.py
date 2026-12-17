@@ -362,8 +362,16 @@ class BigModelLayout(Widget):
         action()
         return
 
-  def _set_link(self, index: int) -> None:
-    if index != self._link and jetlink_settings.write_link(self._params, index, self._parked()):
+  def _set_link(self, index: int, adb_off: bool = False) -> None:
+    if index == self._link:
+      return
+    if not adb_off and jetlink_settings.asks_adb_off(self._params, index):
+      def on_result(result: DialogResult) -> None:
+        if result == DialogResult.CONFIRM:
+          self._set_link(index, adb_off=True)
+
+      gui_app.push_widget(ConfirmDialog(tr(jetlink_settings.ADB_PROMPT), tr("Turn off ADB"), callback=on_result))
+    elif jetlink_settings.write_link(self._params, index, self._parked(), adb_off):
       self._link = index
 
   def _set_charge(self, on: bool) -> None:
