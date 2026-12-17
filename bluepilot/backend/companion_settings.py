@@ -198,6 +198,8 @@ BP_ITEMS: tuple[tuple[str, str, str, tuple[dict, ...]], ...] = (
         options=((0, "Off"), (1, "Lead car speed"), (2, "Speed"), (3, "Lead car distance"), (4, "Time to lead car")),
         visibility=[C4_ONLY]),
     _bp("BpShowLateralControl", "toggle", "Steering mode readout", "Show which lateral control mode is in use."),
+    _bp("BPShowSteerAtLimit", "toggle", "Steering at limit note",
+        "Show a silent note when the steering module is at its limit in a curve the car still makes."),
   )),
   ("visuals", "bp_theme", "Theme", (
     _bp("BPThemeAutoSeasonal", "toggle", "Automatic seasonal theme", "Apply seasonal colors during supported holiday weeks."),
