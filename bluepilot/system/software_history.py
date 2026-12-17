@@ -81,16 +81,78 @@ class Device(sr.Device):
 
 # -- git -----------------------------------------------------------------------------------------------------------
 
-_git = sr._git  # raises RepairError, with the updater's words for a network failure
+GIT_TIMEOUT = 120
+
+
+def _run(base: Path, args: tuple, env: dict | None = None, timeout: float = GIT_TIMEOUT) -> subprocess.CompletedProcess:
+  """git as the checkout's owner: the Companion service reads as root, and git refuses a repository root doesn't own.
+  --no-optional-locks: a read must not rewrite an index (see submodules._git)."""
+  options = sm._as_owner(base)
+  if options:
+    options["env"] = {**(env or os.environ), "HOME": options["env"]["HOME"], "USER": options["env"]["USER"]}
+  elif env is not None:
+    options = {"env": env}
+  return subprocess.run(["git", "--no-optional-locks", *args], cwd=base, capture_output=True, text=True, timeout=timeout,
+                        check=False, **options)
+
+
+def _git(base: Path, *args: str, env: dict | None = None, timeout: float = GIT_TIMEOUT) -> str:
+  """Raises HistoryError, with the updater's words for a network failure."""
+  try:
+    result = _run(base, args, env, timeout)
+  except subprocess.TimeoutExpired:
+    raise HistoryError(f"git {args[0]} took longer than {int(timeout)} s") from None
+  if result.returncode:
+    from openpilot.bluepilot.system.updated.updated_bp import failure_reason
+
+    raise HistoryError(failure_reason(result.stderr or result.stdout) or f"git {args[0]} failed")
+  return result.stdout.strip()
 
 
 def _ok(base: Path, *args: str) -> bool:
-  return subprocess.run(["git", "--no-optional-locks", *args], cwd=base, stdout=subprocess.DEVNULL,
-                        stderr=subprocess.DEVNULL, check=False).returncode == 0
+  try:
+    return _run(base, args).returncode == 0
+  except subprocess.TimeoutExpired:
+    return False
 
 
 def _rev(base: Path, ref: str) -> str:
-  return hg.rev(base, ref)
+  try:
+    result = _run(base, ("rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"))
+  except subprocess.TimeoutExpired:
+    return ""
+  return result.stdout.strip() if result.returncode == 0 else ""
+
+
+def _head(base: Path) -> str:
+  return _rev(base, "HEAD")
+
+
+def _pins_list(repo: Path, commit: str) -> list[tuple[str, str]]:
+  """(path, commit) for each submodule `commit` pins."""
+  pins = []
+  for line in _git(repo, "ls-tree", "-r", commit).splitlines():
+    meta, _, path = line.partition("\t")
+    mode, kind, pinned = meta.split(" ")
+    if mode == "160000" and kind == "commit":
+      pins.append((path, pinned))
+  return pins
+
+
+def _urls(repo: Path, commit: str) -> dict[str, str]:
+  """path: url for each submodule in `commit`'s .gitmodules; relative URLs left out (they follow the remote)."""
+  result = _run(repo, ("config", "--blob", f"{commit}:.gitmodules", "--get-regexp", r"^submodule\..*\.(path|url)$"))
+  paths: dict[str, str] = {}
+  urls: dict[str, str] = {}
+  for line in result.stdout.splitlines() if result.returncode == 0 else []:
+    key, _, value = line.partition(" ")
+    name, field = key.removeprefix("submodule.").rsplit(".", 1)
+    (paths if field == "path" else urls)[name] = value
+  return {path: urls[name] for name, path in paths.items() if name in urls and not urls[name].startswith(("./", "../"))}
+
+
+def _lfs_changed(base: Path, a: str, b: str) -> list[str]:
+  return [line for line in _git(base, "diff", "--name-only", a, b, "--", ":(attr:filter=lfs)").splitlines() if line]
 
 
 def _have(base: Path, commit: str) -> bool:
@@ -107,7 +169,7 @@ def branch_of(base: Path, record: dict | None) -> str:
     return record["branch"]
   try:
     return _git(base, "symbolic-ref", "--quiet", "--short", "HEAD")
-  except sr.RepairError:
+  except HistoryError:
     return ""
 
 
@@ -168,7 +230,7 @@ def page(base: Path, tip: str, offset: int = 0, limit: int = PAGE) -> tuple[list
 
 
 def _pins(base: Path, commit: str) -> dict[str, str]:
-  return dict(sr._pins(base, commit))
+  return dict(_pins_list(base, commit))
 
 
 def agnos_version(base: Path, commit: str) -> str:
@@ -194,12 +256,12 @@ def local_changes(base: Path) -> list[str]:
 def submodule_problems(base: Path, commit: str = "HEAD", prefix: str = "") -> list[str]:
   """Submodules (nested ones too) that aren't on the commit `commit` pins, or have changes."""
   problems = []
-  for path, pinned in sr._pins(base, commit):
+  for path, pinned in _pins_list(base, commit):
     sub = base / path
     name = f"{prefix}{path}"
     if not (sub / ".git").exists():
       continue  # not cloned: the update clones it, nothing is lost
-    if hg.head(sub) != pinned:
+    if _head(sub) != pinned:
       problems.append(f"{name} isn't on the commit the checkout pins")
       continue
     try:
@@ -215,14 +277,14 @@ def submodule_problems(base: Path, commit: str = "HEAD", prefix: str = "") -> li
 
 def missing_submodules(base: Path, commit: str) -> list[str]:
   """Submodules `commit` pins that this checkout has never cloned."""
-  return [path for path, _ in sr._pins(base, commit) if not (base / path / ".git").exists()]
+  return [path for path, _ in _pins_list(base, commit) if not (base / path / ".git").exists()]
 
 
 def fetch_pins(repo: Path, commit: str, env: dict, prefix: str = "") -> None:
   """Every submodule pin of `commit`, nested ones too, fetched into that submodule if it isn't there, from the URL
   `commit`'s .gitmodules gives it. A pin that can't be had stops here: nothing has changed yet."""
-  urls = sr._urls(repo, commit)
-  for path, pinned in sr._pins(repo, commit):
+  urls = _urls(repo, commit)
+  for path, pinned in _pins_list(repo, commit):
     sub = repo / path
     name = f"{prefix}{path}"
     if not (sub / ".git").exists():
@@ -238,7 +300,7 @@ def fetch_pins(repo: Path, commit: str, env: dict, prefix: str = "") -> None:
 
 
 def _pins_present(repo: Path, commit: str) -> bool:
-  for path, pinned in sr._pins(repo, commit):
+  for path, pinned in _pins_list(repo, commit):
     sub = repo / path
     if not (sub / ".git").exists() or not _have(sub, pinned) or not _pins_present(sub, pinned):
       return False
@@ -253,7 +315,7 @@ def lfs_missing(base: Path, running: str, target: str) -> list[str]:
   """The target's large files that differ from the running commit's and aren't in the local LFS store."""
   store = _lfs_store(base)
   missing = []
-  for path in hg.lfs_paths_changed(base, running, target):
+  for path in _lfs_changed(base, running, target):
     try:
       m = LFS_POINTER.match(_git(base, "cat-file", "blob", f"{target}:{path}") + "\n")
     except sr.RepairError:
@@ -364,7 +426,7 @@ def snapshot(base: Path | None = None, device: Device | None = None, offset: int
   base, device = base or sm._basedir(), device or Device()
   record = hg.read_record(device.home)
   branch = branch_of(base, record)
-  running = hg.head(base)
+  running = _head(base)
   tip = tip_of(base, branch)
   limit = max(1, min(limit, MAX_PAGE))
   try:
@@ -442,7 +504,7 @@ def plan(target: str, base: Path | None = None, device: Device | None = None) ->
   _require(base, device, branch)
   if busy(base):
     raise HistoryError(BUSY)
-  running = hg.head(base)
+  running = _head(base)
   if target == running:
     raise HistoryError("The comma runs that commit already.")
   if not _have(base, target):
@@ -472,7 +534,7 @@ def return_plan(base: Path | None = None, device: Device | None = None) -> dict:
   _require(base, device, branch, guard=False)
   if busy(base):
     raise HistoryError(BUSY)
-  running = hg.head(base)
+  running = _head(base)
   previous = record["previous"] if record else _rev(base, f"refs/heads/{branch}")
   if not record and running == previous:
     raise HistoryError("The comma runs the branch already.")
@@ -537,7 +599,7 @@ class Job:
     hg.install_hook(hg.hook_line(home, self.device.python()), self.device.continue_sh)
 
   def _lfs(self, running: str, target: str) -> None:
-    changed = hg.lfs_paths_changed(self.base, running, target)
+    changed = _lfs_changed(self.base, running, target)
     if changed and lfs_pointers_left(self.base, changed):
       self.step("Writing the large files")
       hg.lfs_pull(self.base, LFS_TIMEOUT)
@@ -596,7 +658,7 @@ class Job:
     self.state["target"] = target
     self.phase(FETCHING, f"Checking {hg.short(target)}")
     _require(self.base, self.device, branch)
-    running = hg.head(self.base)
+    running = _head(self.base)
     if target == running:
       raise HistoryError("The comma runs that commit already.")
     if record and target == record["previous"] and _rev(self.base, f"refs/heads/{branch}") == target:
@@ -645,7 +707,7 @@ class Job:
     record = hg.read_record(home)
     branch = branch_of(self.base, record)
     _require(self.base, self.device, branch, guard=False)
-    running = hg.head(self.base)
+    running = _head(self.base)
     previous = record["previous"] if record else _rev(self.base, f"refs/heads/{branch}")
     if not record and running == previous:
       raise HistoryError("The comma runs the branch already.")
