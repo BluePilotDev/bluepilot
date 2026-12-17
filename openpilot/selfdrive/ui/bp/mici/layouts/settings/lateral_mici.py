@@ -102,6 +102,7 @@ class LateralLayoutMici(NavScroller):
       "Minimum Speed to Pause Lane Change", "BlinkerMinLateralControlSpeed", min=5, max=50, step=5,
     )
     self.show_lateral_control = BigParamControlBP("Show Lateral Control Mode", "BpShowLateralControl")
+    self.show_steer_at_limit = BigParamControlBP("Show Steering at Limit", "BPShowSteerAtLimit")
     # sunnypilot's lane change settings (lane_change_settings.py on the comma 3X): the same params, so either device
     # sets them
     self.auto_lane_change = AutoLaneChangeControl()
@@ -163,6 +164,7 @@ class LateralLayoutMici(NavScroller):
       self.pc_blend_ratio_low_C,
       self.lc_pid_gain,
       self.show_lateral_control,
+      self.show_steer_at_limit,
       self.disable_BP_lat,
     ])
 
@@ -177,6 +179,7 @@ class LateralLayoutMici(NavScroller):
       ("enable_lane_full_mode_ang", self.enable_lane_full_mode_ang),
       ("FordPrefFirmwareLateral", self.firmware_lateral),
       ("BpShowLateralControl", self.show_lateral_control),
+      ("BPShowSteerAtLimit", self.show_steer_at_limit),
       ("AutoLaneChangeBsmDelay", self.lane_change_bsm_delay),
       ("RoadEdgeLaneChangeEnabled", self.lane_change_road_edge),
     )

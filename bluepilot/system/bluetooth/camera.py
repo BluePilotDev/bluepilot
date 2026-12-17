@@ -1,5 +1,6 @@
 """One authenticated, local WebRTC viewer of the existing road encoder."""
 import asyncio
+from collections import deque
 from concurrent.futures import Future
 import hmac
 from ipaddress import IPv4Address
@@ -13,6 +14,8 @@ import time
 
 ROAD_TOPIC = "qNarrowRoadEncodeData"
 HD_ATTRIBUTE = "a=x-bp-road:hd"
+# The phone can draw on the wide road camera too: with HD, the video follows the comma's own choice of road camera.
+WIDE_ATTRIBUTE = "a=x-bp-road:wide"
 OFFER_SECONDS = 25
 MAX_SIGNAL_BYTES = 16 * 1024
 MAX_FRAME_AGE_NS = 500_000_000
@@ -21,6 +24,10 @@ SIGNAL_DOMAIN = b"BluePilot Companion camera v1 "
 OVERLAY_LABEL = "overlay"
 MAX_OVERLAY_QUEUED = 4  # about 20 KB of frames waiting (one is about 5 KB)
 OVERLAY_RETRY_SECONDS = 1.
+FRAMES_KEPT = 40  # two seconds of sent video frames, at 20 a second
+MATCH_NS = 25_000_000  # half a frame at 20 Hz; the road and wide cameras' frames of one moment are much closer
+HOLD_SECONDS = .25  # how long a model frame's data waits for its video frame to go out
+WAITING = object()  # VideoFrames.frame_for: the frame may still go out
 
 
 def signal_proof(key, label, nonce, sdp):
@@ -91,6 +98,8 @@ class RoadFrames:
   runs as the comma user, could then never publish to it: so the subscription waits for the encoder's own file.
   """
 
+  camera = "road"
+
   def __init__(self, topic=ROAD_TOPIC):
     from openpilot.cereal import messaging
 
@@ -124,24 +133,49 @@ class RoadFrames:
 
 
 class PreferredRoadFrames:
-  """Keep qcamera flowing during encoder startup. Switch only on a newer keyframe on the same camera clock."""
+  """Keep qcamera flowing during encoder startup. Switch only on a newer keyframe on the same camera clock.
 
-  def __init__(self):
+  With wide (the phone draws on the wide road camera too), the HD video follows `wide`, which the caller sets: the
+  livestream wide encode while it is set, the narrow one otherwise, each switch made on a newer keyframe of the camera
+  switched to, so the phone's decoder never gets a frame that refers to the other camera's. There is no wide qcamera
+  encode: before HD starts and after it falls back, the video is the road camera's. `camera` names the camera of the
+  frame returned last, "road" or "wide"."""
+
+  def __init__(self, wide=False):
     from bluepilot.system.bluetooth import parked_cameras
 
     self._request = parked_cameras.request
     self._standard = RoadFrames()
     self._hd = RoadFrames(parked_cameras.TOPICS["road"])
+    self._wide = RoadFrames(parked_cameras.TOPICS["wide"]) if wide else None
+    self._showing = None  # the HD encode going out, once one is
+    self.wide = False
+    self.camera = "road"
     self._ask_at = 0.
     self._deadline = time.monotonic() + 8.
     self._last = -1
     self._pause_until = 0.
+    self._hold_until = 0.
+
+  def _next(self, frames, frame):
+    """Whether a frame may go out: newer than the last sent, and of a later moment when it is the other camera's, so
+    no moment is sent twice and the RTP clock never steps back."""
+    camera = "wide" if frames is self._wide else "road"
+    return frame[0] > self._last + (MATCH_NS if camera != self.camera else 0)
+
+  def _send(self, frames, frame, now):
+    self._showing = frames
+    self.camera = "wide" if frames is self._wide else "road"
+    self._standard = None
+    self._deadline = now + 1.2
+    self._last = frame[0]
+    return frame
 
   def latest(self):
     now = time.monotonic()
     if self._hd is not None:
       if now >= self._deadline:
-        self._hd = None  # stop refreshing the shared encoder lease, leave other viewers alone
+        self._hd = self._wide = self._showing = None  # stop refreshing the shared encoder lease, leave other viewers alone
         if self._standard is None:
           self._standard = RoadFrames()  # require a fresh standard keyframe on fallback
       else:
@@ -151,15 +185,28 @@ class PreferredRoadFrames:
             self._request(limited=False)
           except OSError:
             pass  # optional encoder unavailable
-        frame = self._hd.latest()
-        if frame and frame[0] > self._last:
-          self._standard = None
-          self._deadline = now + 1.2
-          self._last = frame[0]
-          return frame
+        wanted = self._wide if self.wide and self._wide is not None else self._hd
+        frames = wanted
+        if self._showing is not None and wanted is not self._showing:
+          # Until the wanted camera has a newer keyframe, the one going out keeps going.
+          frame = wanted.latest()
+          if frame and self._next(wanted, frame):
+            self._showing.require_keyframe()
+            return self._send(wanted, frame, now)
+          if frame:
+            # A keyframe of a moment already sent: the encoder finished it after the other camera's frame. Hold the
+            # camera going out for one GOP, so that the next keyframe is the newer.
+            wanted.require_keyframe()
+            self._hold_until = now + .35
+          if now < self._hold_until:
+            return None
+          frames = self._showing
+        frame = frames.latest()
+        if frame and self._next(frames, frame):
+          return self._send(frames, frame, now)
         if frame:
           # A delayed IDR must not be followed by a P frame from a different encode.
-          self._hd.require_keyframe()
+          frames.require_keyframe()
           # The higher bitrate encoder may trail qcamera. Leave one GOP for a newer HD keyframe.
           self._pause_until = now + .35
           if self._standard is not None:
@@ -168,15 +215,64 @@ class PreferredRoadFrames:
       frame = self._standard.latest()
       if frame and frame[0] > self._last:
         self._last = frame[0]
+        self.camera = "road"
         return frame
       if frame:
         self._standard.require_keyframe()
     return None
 
 
+class VideoFrames:
+  """The video's RTP clock and the frames lately sent on it, so that each onroad message names the video frame it
+  belongs to. With cameras (the video can be the wide road camera's), the RTP timestamp's lowest bit says which camera
+  a frame came from, 0 the road camera and 1 the wide: one 90 kHz tick, and the phone knows the camera of the picture on
+  its screen even before that frame's message comes."""
+
+  def __init__(self, start, clock, cameras=False):
+    self.start = start
+    self.clock = clock
+    self.cameras = cameras
+    self.first = None
+    self.camera = "road"  # of the frame sent last
+    self.switches = 0
+    self._sent = deque(maxlen=FRAMES_KEPT)  # (camera time, rtp, camera)
+
+  def rtp(self, timestamp, camera="road"):
+    """The RTP timestamp of camera time `timestamp` (ns) on this video, or None before its first frame."""
+    if self.first is None:
+      return None
+    rtp = (self.start + (timestamp - self.first) * self.clock // 1_000_000_000) & 0xFFFFFFFF
+    return rtp & ~1 | (camera == "wide") if self.cameras else rtp
+
+  def send(self, timestamp, camera="road"):
+    """Notes a frame going out; returns its RTP timestamp."""
+    if self.first is None:
+      self.first = timestamp
+    elif camera != self.camera:
+      self.switches += 1
+    self.camera = camera
+    rtp = self.rtp(timestamp, camera)
+    self._sent.append((timestamp, rtp, camera))
+    return rtp
+
+  def frame_for(self, camera_time):
+    """The (rtp, camera) of the frame sent for the moment `camera_time` (the road and wide cameras' frames of one moment
+    differ by a little); None if the video went on past that moment without one; WAITING while it may still go out."""
+    near = min(self._sent, key=lambda sent: abs(sent[0] - camera_time), default=None)
+    if near is not None and abs(near[0] - camera_time) <= MATCH_NS:
+      return near[1], near[2]
+    if self._sent and self._sent[-1][0] > camera_time:
+      return None
+    return WAITING
+
+
 class OnroadSender:
   """BP view's onroad data on the data channel the phone opened, one message per new model frame, keyed to the video
   frame's RTP timestamp. Display only: nothing comes back from the phone.
+
+  With cameras, a model frame's message waits (up to HOLD_SECONDS) for its video frame to go out, then takes that
+  frame's RTP timestamp and names its camera: the wide camera's frame of a moment has its own camera time, a little off
+  the road camera's that the model frame carries.
 
   A data fault stops the data for this stream and never the video. This binding's buffered_amount() crashes the
   process, and a Python callback on the channel can deadlock against send(), so backpressure comes from send() itself:
@@ -190,12 +286,25 @@ class OnroadSender:
     self.retry_at = 0.
     self.stopped = False
     self.sent_at = None
+    self._waiting = None  # (camera time, give up at) of a model frame waiting for its video frame
 
   def fresh(self, now):
     # This is sender health, not proof of presentation on the remote display.
     return not self.stopped and not self.queued and self.sent_at is not None and 0 <= now - self.sent_at < 1.
 
-  def tick(self, first_timestamp, start_timestamp, clock):
+  def wide_road(self, wide):
+    """Whether the video should be the wide road camera's now, by the comma's own rule (onroad_frame.wide_road), given
+    whether it is meant to be. The road camera's once the data has stopped: without it the phone can't tell them apart."""
+    if self.stopped or self.source is None:
+      return False
+    try:
+      return bool(self.source.wide_road(wide))
+    except Exception as exc:  # the video must outlive any data fault
+      self.stopped = True
+      print(f"companion camera: onroad data stopped: {exc!r}", file=sys.stderr)
+      return False
+
+  def tick(self, video):
     if self.stopped:
       return
     try:
@@ -208,16 +317,23 @@ class OnroadSender:
         from bluepilot.system.bluetooth.onroad_frame import OnroadSource
 
         self.source = OnroadSource()
-      camera_time = self.source.poll()
-      if camera_time is None:
+      if self._waiting is None:
+        camera_time = self.source.poll()
+        if camera_time is None:
+          return
+        self._waiting = (camera_time, now + HOLD_SECONDS)
+      camera_time, give_up = self._waiting
+      sent = video.frame_for(camera_time) if video.cameras else None
+      if sent is WAITING and now < give_up:
         return
+      self._waiting = None
       if not self.channel.is_open():
         self.sent_at = None
         return
-      rtp = None
-      if first_timestamp is not None:
-        rtp = (start_timestamp + (camera_time - first_timestamp) * clock // 1_000_000_000) & 0xFFFFFFFF
-      message = self.source.message(rtp)
+      if sent is None or sent is WAITING:
+        sent = video.rtp(camera_time, video.camera), video.camera
+      rtp, camera = sent
+      message = self.source.message(rtp, camera) if video.cameras else self.source.message(rtp)
       if message is None:
         return
       if self.channel.send(json.dumps(message, separators=(",", ":"))):
@@ -235,6 +351,11 @@ def wants_high_res(offer, topic):
   return topic == ROAD_TOPIC and HD_ATTRIBUTE in offer.splitlines() and "m=application " in offer
 
 
+def wants_cameras(offer, topic):
+  """The phone can draw on the wide road camera too. Only the HD stream can switch: there is no wide qcamera encode."""
+  return wants_high_res(offer, topic) and WIDE_ATTRIBUTE in offer.splitlines()
+
+
 async def stream_road(offer, payload, profile, address, authorized, answer, topic=ROAD_TOPIC, first_frame_seconds=12, tick=None,
                       replay=None):
   from libdatachannel import (Configuration, Description, FrameInfo, H264RtpPacketizer, NalUnit, PeerConnection,
@@ -242,8 +363,9 @@ async def stream_road(offer, payload, profile, address, authorized, answer, topi
 
   # The authenticated SDP extension belongs only to the onroad road grant. Parked and other cameras keep their topic.
   high_res = wants_high_res(offer, topic)
+  cameras = wants_cameras(offer, topic)
   if high_res:
-    offer = offer.replace(HD_ATTRIBUTE + "\r\n", "")
+    offer = offer.replace(HD_ATTRIBUTE + "\r\n", "").replace(WIDE_ATTRIBUTE + "\r\n", "")
 
   config = Configuration()
   config.bind_address = address
@@ -315,7 +437,7 @@ async def stream_road(offer, payload, profile, address, authorized, answer, topi
       return
 
     source = None
-    first_timestamp = None
+    video = VideoFrames(rtp.start_timestamp, clock, cameras)
     deadline = time.monotonic() + first_frame_seconds
     recheck = 0.
     closed = {PeerConnection.State.Closed, PeerConnection.State.Failed, PeerConnection.State.Disconnected}
@@ -328,15 +450,15 @@ async def stream_road(offer, payload, profile, address, authorized, answer, topi
         recheck = now + .1
       if track.is_open():
         if source is None:
-          source = PreferredRoadFrames() if high_res else RoadFrames(topic)
+          source = PreferredRoadFrames(cameras) if high_res else RoadFrames(topic)
         if overlay:
-          overlay[0].tick(first_timestamp, rtp.start_timestamp, clock)
+          overlay[0].tick(video)
+          if cameras and isinstance(source, PreferredRoadFrames):
+            # The comma's choice of road camera, made here so that the phone's picture switches with the comma's view.
+            source.wide = overlay[0].wide_road(source.wide)
         if frame := source.latest():
           timestamp, data = frame
-          if first_timestamp is None:
-            first_timestamp = timestamp
-          pts = (timestamp - first_timestamp) * clock // 1_000_000_000
-          track.send_frame(data, FrameInfo((rtp.start_timestamp + pts) & 0xFFFFFFFF))
+          track.send_frame(data, FrameInfo(video.send(timestamp, source.camera)))
           sent += 1
           if overlay and overlay[0].fresh(time.monotonic()):
             showing.beat()
@@ -358,8 +480,9 @@ async def stream_road(offer, payload, profile, address, authorized, answer, topi
     except Exception:  # a binding fault must not hide the stream's end
       state, track_open = "unknown", False
     track_state = "open" if track_open else "never opened" if not sent else "closed"
+    switches = f", {video.switches} road/wide camera switches" if "video" in locals() and video.cameras else ""
     link_log.note(f"camera stream ended after {time.monotonic() - started:.1f}s: {ending}; peer {state}, " +
-                  f"track {track_state}, {sent} frames sent")
+                  f"track {track_state}, {sent} frames sent{switches}")
     peer.close()
 
 

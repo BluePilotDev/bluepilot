@@ -20,6 +20,8 @@ Op 11 asks the comma to join the phone's own hotspot now (phone_hotspot.py), whe
 phone_hotspot.Joiner.request's reply and never waits on the radio. With a phone hotspot saved, op 4 is refused: the comma
 starting its own hotspot would drop the phone's, and a phone whose Wi-Fi radio serves wireless CarPlay cannot join it. Apps
 learn the comma has op 11 from the live ping or the parked hello (session.PHONE_HOTSPOT_CAPABILITY).
+
+Op 12 is BP view's bookmark button (BOOKMARK); apps learn the comma has it from the live ping's "bookmark".
 """
 import hmac
 from ipaddress import IPv4Address
@@ -31,7 +33,7 @@ import time
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from bluepilot.system.bluetooth import bond, link_log, pairing, phone_hotspot, setup
+from bluepilot.system.bluetooth import bond, link_log, pairing, phone_bookmark, phone_hotspot, setup
 
 DOMAIN = b"BluePilot Companion live v1"
 CHALLENGE_VERSION = 1
@@ -40,11 +42,14 @@ SETTINGS_LIST, SETTINGS_WRITE, SETTINGS_PAGE, SETTINGS_WRITE_CONFIRMED = 5, 6, 7
 SETTINGS_WRITES = (SETTINGS_WRITE, SETTINGS_WRITE_CONFIRMED)
 SCREEN_START, SCREEN_STOP = 9, 10
 PHONE_HOTSPOT_JOIN = 11
+# BP view's bookmark button: the comma's UI bookmarks this moment of the drive (phone_bookmark.py). Changes nothing the
+# car does. Returns {"ok": true}, or {"error", "code"} when one came in the last phone_bookmark.MIN_GAP_SECONDS.
+BOOKMARK = 12
 CAMERA_START, CAMERA_STOP, CAMERA_HOTSPOT = 2, 3, 4
 LIVE_CAMERAS = ("road", "wide", "driver")
 ALL_CAMERAS = 255
 OPERATIONS = (0, 1, 2, 3, 4, SETTINGS_LIST, SETTINGS_WRITE, SETTINGS_PAGE, SETTINGS_WRITE_CONFIRMED, SCREEN_START, SCREEN_STOP,
-              PHONE_HOTSPOT_JOIN)
+              PHONE_HOTSPOT_JOIN, BOOKMARK)
 MAX_REPLY = 496  # one Bluetooth reply, less the AES-GCM tag
 DOCUMENT_LIMIT = 60_000  # the 2-byte length in front of a document
 WRITE_INTERVAL = .25
@@ -130,6 +135,7 @@ class LiveSession:
     self._document = b""
     self._last_write = -math.inf
     self._last_join_state = None
+    self._last_bookmark = -math.inf
     self.expires = time.monotonic() + IDLE_SECONDS
 
   def credential_valid(self):
@@ -156,12 +162,13 @@ class LiveSession:
     result = b""
     if operation == 0:
       enabled = setup.live_preview_enabled()
-      profile = {"v": 1, "livePreview": enabled, "cameraPreview": enabled and setup.camera_preview_enabled(), "phoneHotspot": enabled}
+      profile = {"v": 1, "livePreview": enabled, "cameraPreview": enabled and setup.camera_preview_enabled(), "phoneHotspot": enabled,
+                 "bookmark": enabled}
       if enabled:
         # BP view gets video and overlays together, without the road model's separate telemetry poll.
         profile["metric"] = setup.read(pairing.PARAMS / "IsMetric") == "1"
       result = json.dumps(profile, separators=(",", ":")).encode()
-    elif operation in (1, SCREEN_START, PHONE_HOTSPOT_JOIN) and not setup.live_preview_enabled():
+    elif operation in (1, SCREEN_START, PHONE_HOTSPOT_JOIN, BOOKMARK) and not setup.live_preview_enabled():
       self._streams = None
       result = b'{"error":"Live view while driving is off on this comma.","code":"live_disabled"}'
     elif operation in (SETTINGS_LIST, SETTINGS_PAGE, *SETTINGS_WRITES) and not setup.live_preview_enabled():
@@ -193,6 +200,8 @@ class LiveSession:
       result = self._poll_camera_hotspot()
     elif operation == PHONE_HOTSPOT_JOIN:
       result = self._join_phone_hotspot()
+    elif operation == BOOKMARK:
+      result = self._bookmark(now)
     elif operation == SCREEN_START:
       result = self._start_screen()
     elif operation == SCREEN_STOP:
@@ -211,6 +220,15 @@ class LiveSession:
     self._sequence = sequence
     self.expires = now + IDLE_SECONDS
     return self._reply(result)
+
+  def _bookmark(self, now):
+    if now - self._last_bookmark < phone_bookmark.MIN_GAP_SECONDS:
+      return b'{"error":"Bookmarked a moment ago.","code":"too_soon"}'
+    if not phone_bookmark.request():
+      return b'{"error":"The comma could not bookmark.","code":"failed"}'
+    self._last_bookmark = now
+    link_log.note("live: bookmark from BP view")
+    return b'{"ok":true}'
 
   def _catalog(self):
     from openpilot.common.params import Params

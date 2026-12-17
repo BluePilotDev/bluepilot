@@ -1,6 +1,6 @@
 """
 BluePilot: the onroad external GPU badge, for a chestnut or a JetLink host, on both screens
-(selfdrive/ui/bp/onroad/egpu_badge_bp.py draws it).
+(selfdrive/ui/bp/onroad/egpu_badge_bp.py draws it, or mici/onroad/egpu_watts_icon.py in the icon style).
 
 The badge's color says which model drives: GOOD the big model, WARN the big model but degraded (hot, a USB 2 link),
 FAULT the big model lost or never started so the small model drives, READY the big model waits for a re-engage, IDLE
@@ -24,6 +24,7 @@ from openpilot.selfdrive.ui.ui_state import ui_state
 
 MODE_PARAM = "BPEgpuBadge"
 BAR_PARAM = "BPEgpuBadgeBar"
+STYLE_PARAM = "BPEgpuBadgeStyle"
 
 
 class BadgeMode(IntEnum):
@@ -33,6 +34,14 @@ class BadgeMode(IntEnum):
 
 
 MODE_LABELS = {BadgeMode.off: "Off", BadgeMode.always: "Always", BadgeMode.warnings: "Warnings"}
+
+
+class BadgeStyle(IntEnum):
+  badge = 0  # the colored badge with the power draw and one word under it (egpu_badge_bp.py)
+  icon = 1   # the eGPU logo with the power draw, a load bar and the temperature (egpu_watts_icon.py)
+
+
+STYLE_LABELS = {BadgeStyle.badge: "Badge", BadgeStyle.icon: "Icon"}
 
 
 class Level(IntEnum):
@@ -165,6 +174,13 @@ def read_mode(params: Params) -> BadgeMode:
     return BadgeMode.always
 
 
+def read_style(params: Params) -> BadgeStyle:
+  try:
+    return BadgeStyle(params.get(STYLE_PARAM, return_default=True))
+  except (ValueError, TypeError, UnknownKeyName):
+    return BadgeStyle.badge
+
+
 def read_faults(params: Params) -> ChestnutFaults:
   """The chestnut's faults, from the offroad alerts hardwared raises: four params reads."""
   def alert(key: str):
@@ -195,12 +211,14 @@ class BadgeReader:
     self._slow_at = -float('inf')
     self.mode = BadgeMode.always
     self.bar = False
+    self.style = BadgeStyle.badge  # which widget draws it: each draws only its own style
     self._faults = ChestnutFaults()
     self._link_on = False
     self._jetlink = jetlink_status.StatusReader(clock=clock, speed=True)
     self._sm = None
     self._telemetry = ChestnutTelemetry()
     self.badge: Badge | None = None
+    self.jetlink = False  # the badge on show is JetLink's
 
   def _refresh_slow(self, state: str) -> None:
     now = self._clock()
@@ -209,6 +227,7 @@ class BadgeReader:
     self._slow_at = now
     self.mode = read_mode(self._params)
     self.bar = self._params.get_bool(BAR_PARAM)
+    self.style = read_style(self._params)
     if self.mode == BadgeMode.off:
       return
     # read with no chestnut in ui_state too: one that left the port this drive reads as disconnected, and is NO USB
@@ -237,6 +256,7 @@ class BadgeReader:
     self._refresh_slow(state)
     chestnut = state != 'disconnected' or self._faults.not_detected
     badge = None
+    self.jetlink = False
     if self.mode != BadgeMode.off:
       if chestnut:
         badge = chestnut_badge(state, self._read_telemetry(), self._faults, self.bar)
@@ -244,5 +264,6 @@ class BadgeReader:
         self._sm, self._telemetry = None, ChestnutTelemetry()
         if self._link_on:
           badge = jetlink_badge(self._jetlink.get(), self._jetlink.speed())
+          self.jetlink = badge is not None
     self.badge = badge if visible(badge, self.mode) else None
     return self.badge

@@ -154,6 +154,7 @@ class BluePilotLayout(Widget):
       ("disable_BP_long_UI", self._disable_BP_long),
       ("disable_downhill_comp_UI", self._disable_dowhill_comp),
       ("BpShowLateralControl", self._show_lateral_control),
+      ("BPShowSteerAtLimit", self._show_steer_at_limit),
       ("BPUIDebugLog", self._ui_debug_log),
     )
 
@@ -920,6 +921,17 @@ class BluePilotLayout(Widget):
       icon=bp_list_icon("wheel_mode")
     )
 
+    # the quiet note at the steering module's limit (#658)
+    self._show_steer_at_limit = toggle_item(
+      lambda: tr("Show Steering at Limit"),
+      lambda: tr("Show a small, silent \"Steering at Limit\" note when the steering module is at its torque limit in a " +
+                 "curve but the car is still making the turn. Some modules reach the limit in most curves. Turn Exceeds " +
+                 "Steering Limit still sounds when the car runs wide."),
+      initial_state=self._safe_get_bool(self._params, "BPShowSteerAtLimit"),
+      callback=lambda state: self._toggle_callback(state, "BPShowSteerAtLimit"),
+      icon=bp_list_icon("steering_support")
+    )
+
     # Preferred WiFi Network selector
     self._preferred_network_action = ButtonAction(lambda: tr("SELECT"))
     self._preferred_network_action.set_value(lambda: self._get_preferred_network_display())
@@ -1018,6 +1030,7 @@ class BluePilotLayout(Widget):
       self._disable_lane_change_under_speed,
       self._blinker_min_speed,
       self._show_lateral_control,
+      self._show_steer_at_limit,
     ]
     lateral_header = CollapsibleSectionHeader(tr("Lateral Tuning"), subtitle=tr("Steering support, Database Tuning, lane changes"),
                                               icon=sp_icons + "icon_lateral.png")
