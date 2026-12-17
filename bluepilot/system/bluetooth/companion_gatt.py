@@ -91,8 +91,10 @@ class SettingCharacteristic(ServiceInterface):
       raise DBusError("org.bluez.Error.NotPermitted", "Open a new pairing window")
     try:
       if self.session is not None and peer.value == self.peer:
-        # Cereal subscriptions stay on this event loop's thread.
-        inline = self.onroad or (len(value) > 4 and value[4] == session.ACCELERATOR_OVERVIEW)
+        # Cereal subscriptions stay on this event loop's thread. A log read while driving is file work: off it, so the
+        # loop goes on answering the rest. The write lock keeps it from overlapping another command.
+        operation = value[4] if len(value) > 4 else None
+        inline = (self.onroad and operation not in live.LOG_READS) or operation == session.ACCELERATOR_OVERVIEW
         self.reply = self.session.command(value) if inline else await asyncio.to_thread(self.session.command, value)
         self.reply_until = self.session.expires
         self.read_until = time.monotonic() + live.STALE_MS / 1000 if self.onroad else self.reply_until
