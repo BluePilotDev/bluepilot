@@ -606,6 +606,10 @@ sections:
     widget: toggle
     title: '[Visuals] Show Lateral Control Mode'
     description: Display the lateral control mode overlay on the steering wheel icon.
+  - key: BPShowSteerAtLimit
+    widget: toggle
+    title: '[Visuals] Show Steering at Limit'
+    description: 'Show a small, silent "Steering at Limit" note when the steering module is at its torque limit in a curve but the car is still making the turn. Some modules reach the limit in most curves. Turn Exceeds Steering Limit still sounds when the car runs wide.'
   - key: mici_complication
     widget: multiple_button
     title: '[Visuals] Lower Right Display (C4)'

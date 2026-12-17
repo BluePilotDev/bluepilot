@@ -593,7 +593,8 @@ struct OnroadEventBP @0x9ccdc8676701b412 {
   enum EventName {
     bigModelAvailable @0;  # JetLink: the big model is ready while engaged; re-engage to switch to it
     bigModelLinkLost @1;   # JetLink: the big model's link fell while engaged; the small model drives on
-    blindSpotMonitoringOff @2;  # Turn Signal Views: the truck's blind-spot monitoring is off; lane changes held
+    steerAtLimit @2;       # a Ford's steering module is at its torque limit in a turn the car is still making (#658)
+    blindSpotMonitoringOff @3;  # Turn Signal Views: the truck's blind-spot monitoring is off; lane changes held
   }
 }
 # End BluePilot

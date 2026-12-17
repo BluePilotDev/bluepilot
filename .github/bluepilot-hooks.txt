@@ -37,7 +37,7 @@ openpilot/selfdrive/modeld/modeld.py                                            
 openpilot/selfdrive/pandad/pandad.cc                                                   # ELM327 with OBD multiplexing (the OBD-II port) while a DC charge OBD session (dcChargeBP) holds the device offroad
 openpilot/selfdrive/selfdrived/alerts_offroad.json                                     # JetLink's offroad alert; the Ford lateral support notice
 openpilot/selfdrive/selfdrived/events.py                                               # personality alert shows YOLO in capitals (#572)
-openpilot/selfdrive/selfdrived/selfdrived.py                                           # commIssue debounce; the Ford steering module's limit raises steerSaturated; distance button cycles five personalities (#572)
+openpilot/selfdrive/selfdrived/selfdrived.py                                           # commIssue debounce; steerSaturated when the Ford steering module is at its limit and the car runs wide; distance button cycles five personalities (#572)
 openpilot/selfdrive/test/process_replay/test_processes.py                              # a replay difference fails the step, not only an error
 openpilot/selfdrive/ui/layouts/main.py                                                 # BluePilot sidebar (debug, network, BluePilot settings buttons), home, onroad view, debug panel; Driving Models card opens Models; Companion terminal and Wi-Fi approval prompts; DC charge screen
 openpilot/selfdrive/ui/layouts/settings/toggles.py                                     # five driving personalities, closest first (#572)
@@ -50,7 +50,7 @@ openpilot/selfdrive/ui/sunnypilot/layouts/settings/settings.py                  
 openpilot/selfdrive/ui/sunnypilot/layouts/settings/vehicle/__init__.py                 # BluePilot platform selector
 openpilot/selfdrive/ui/sunnypilot/mici/layouts/settings.py                             # BluePilot settings button; Models panel shared with the Driving Models page, BluePilot's with Camera Offset (comma four)
 openpilot/selfdrive/ui/sunnypilot/model_info.py                                        # JetLink's default big model in the pickers
-openpilot/selfdrive/ui/sunnypilot/ui_state.py                                          # subscribes to controllerStateBP; skips an unreadable vehicle cache; a mirroring phone may turn the screen off onroad
+openpilot/selfdrive/ui/sunnypilot/ui_state.py                                          # subscribes to controllerStateBP and chestnutState; skips an unreadable vehicle cache; a mirroring phone may turn the screen off onroad
 openpilot/selfdrive/ui/ui_state.py                                                     # subscribes to carStateBP; a JetLink host on the port is not a chestnut nor an unknown USB device; skips an unreadable vehicle cache; a Ford's screen follows the dash brightness at night
 openpilot/selfdrive/ui/ui.py                                                           # hands frames to a phone mirroring the screen
 openpilot/selfdrive/ui/widgets/pairing_dialog.py                                       # pairing on the selected connect backend

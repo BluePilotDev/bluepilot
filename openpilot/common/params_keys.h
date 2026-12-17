@@ -418,12 +418,14 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"BPUseCustomSounds", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"BPCustSoundsSelection", {PERSISTENT | BACKUP, INT, "0"}},  // 0=Comma 4, 1=Comma 3x, 2=Tesla
     {"BpShowLateralControl", {PERSISTENT | BACKUP, BOOL, "0"}},
+    {"BPShowSteerAtLimit", {PERSISTENT | BACKUP, BOOL, "0"}},  // the quiet "Steering at Limit" note: a Ford's steering module at its limit in a turn the car still makes (#658)
     {"BPLaneChangeBlinkerHold", {PERSISTENT | BACKUP, BOOL, "0"}},  // BluePilot: TRON holds the blinker through openpilot's lane change; off by default
     {"BPLaneChangeOnTap", {PERSISTENT | BACKUP, BOOL, "0"}},  // BluePilot: with the hold, a tap changes lanes once the blind spot clears
     {"BPDisableLaneLineStatusColor", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"BPUIDebugLog", {PERSISTENT, BOOL, "0"}},
     {"BPEgpuBadge", {PERSISTENT | BACKUP, INT, "1"}},  // onroad external GPU badge (chestnut, JetLink): 0=off, 1=always, 2=warnings only
     {"BPEgpuBadgeBar", {PERSISTENT | BACKUP, BOOL, "0"}},  // the badge's heat bar: the chestnut GPU's headroom to its limit
+    {"BPEgpuBadgeStyle", {PERSISTENT | BACKUP, INT, "0"}},  // the badge's look: 0=badge, 1=icon (the eGPU logo with power, load and temperature)
     // BluePilot: register the legacy model-path color setting with core Params validation
     {"CustomModelPathColor", {PERSISTENT | BACKUP, STRING, "Stock"}},
     // End BluePilot

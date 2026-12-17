@@ -7,7 +7,7 @@ import raylib_nb as rl
 from openpilot.selfdrive.ui.bp.onroad.rendered_world import (
   PATH_END_STEPS, SURE_STD, UNSURE_REACH, UNSURE_STD, end_fade, road_reach,
   forward_path, path_leaves_road, round_far_end,
-  CAM_HEIGHT, FOG_MAX, NEAR_X, XS, ChaseCamera, RenderedWorld, SceneModel, SceneSmoother, dashed_lines,
+  CAM_HEIGHT, FOG_MAX, NEAR_X, XS, ChaseCamera, MapRoad, RenderedWorld, SceneModel, SceneSmoother, dashed_lines,
   edge_bounds, fog_t, lane_center, repeating, road_bounds,
 )
 import itertools
@@ -269,6 +269,70 @@ class TestSceneSmoother(unittest.TestCase):
     model = three_lane_model()
     model.road_edges = []
     self.assertIsNone(edge_bounds(SceneSmoother().smooth(model, 0.05), XS))
+
+  def test_clear_lane_survives_one_uncertain_road_edge(self):
+    model = three_lane_model()
+    model.lane_line_probs[:] = [0.0, 0.985, 0.971, 0.0]
+    model.edge_std = 50.83
+    model.has_both_edge_stds = True
+    drawn = SceneSmoother().smooth(model, 0.05, map_enabled=False)
+    self.assertEqual(drawn.max_x, 150.0)
+    left, right = drawn.road_edges
+    np.testing.assert_allclose(left[:, 1], -6.0)
+    np.testing.assert_allclose(right[:, 1], 6.0)
+
+    self.assertEqual(SceneSmoother().smooth(model, 0.05).max_x, 150.0)
+    model.lane_line_probs[2] = 0.2
+    self.assertEqual(SceneSmoother().smooth(model, 0.05).max_x, UNSURE_REACH)
+
+  def test_extending_the_road_preserves_the_lane_markings_and_shoulder_positions(self):
+    model = three_lane_model()
+    model.road_edges = [straight(-9.0), straight(9.0)]  # another lane beyond each outer line
+    model.edge_std = 50.83
+    model.has_both_edge_stds = True
+    for maps in (False, True):
+      with self.subTest(maps=maps):
+        drawn = SceneSmoother().smooth(model, 0.05, map_enabled=maps)
+        self.assertEqual(drawn.max_x, 150.0)
+        self.assertEqual(dashed_lines(drawn), [True, True, True, True])
+        np.testing.assert_allclose(drawn.road_edges[0][:, 1], -9.0)
+        np.testing.assert_allclose(drawn.road_edges[1][:, 1], 9.0)
+
+  def test_a_short_map_road_keeps_its_own_reach_until_maps_are_turned_off(self):
+    model = three_lane_model()
+    model.path = straight(0.0)
+    model.edge_std = 4.0
+    model.has_both_edge_stds = True
+    road = MapRoad(np.array([[0.0, 0.0], [40.0, 0.0], [60.0, 2.0]]), 9.0)
+    smoother = SceneSmoother()
+    for _ in range(100):
+      drawn = smoother.smooth(model, 0.05, road)
+      self.assertLessEqual(drawn.max_x, 60.0)  # even while the map fades in
+    self.assertAlmostEqual(drawn.max_x, 60.0, delta=0.1)
+    self.assertAlmostEqual(smoother.smooth(model, 0.05, road, map_enabled=False).max_x, 150.0)
+
+  def test_lane_support_is_limited_to_the_visible_road(self):
+    model = three_lane_model()
+    model.edge_std = 4.0
+    model.has_both_edge_stds = True
+    model.lane_lines[2][-1, 1] = 5.0  # a split beyond the visible road
+    self.assertEqual(SceneSmoother().smooth(model, 0.05).max_x, 150.0)
+    model.lane_lines[2] = straight(1.8, length=20.0)
+    self.assertEqual(SceneSmoother().smooth(model, 0.05).max_x, UNSURE_REACH)
+    model.lane_lines[2] = straight(-2.0)
+    self.assertEqual(SceneSmoother().smooth(model, 0.05).max_x, UNSURE_REACH)
+
+  def test_a_lane_split_eases_the_road_back_instead_of_flashing(self):
+    model = three_lane_model()
+    model.edge_std = 4.0
+    model.has_both_edge_stds = True
+    smoother = SceneSmoother()
+    self.assertEqual(smoother.smooth(model, 0.05).max_x, 150.0)
+    model.lane_lines[2] = straight(3.3)
+    self.assertGreater(smoother.smooth(model, 0.05).max_x, 125.0)
+    for _ in range(100):
+      drawn = smoother.smooth(model, 0.05)
+    self.assertAlmostEqual(drawn.max_x, UNSURE_REACH, delta=1.0)
 
   def test_unreliable_model_edges_shorten_the_road_with_maps_off(self):
     model = three_lane_model()

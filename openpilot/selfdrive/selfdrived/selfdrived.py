@@ -150,11 +150,11 @@ class SelfdriveD:
     # BluePilot: debounce counter for the generic commIssue catch-all, see update_events
     self.comm_issue_counter = 0
     # End BluePilot
-    # BluePilot: on a Ford with Database Tuning on (read at start, like the car), the steering module's own word that
-    # it is at its torque limit, for steerSaturated. Off: openpilot's own check alone, as before
+    # BluePilot: on a Ford, steerSaturated also when the steering module is at its torque limit and the car turns
+    # measurably less than asked (#658), beside openpilot's own check
     self.steer_limit_bp = None
     from openpilot.common.bluepilot import is_bluepilot
-    if is_bluepilot() and self.CP.brand == 'ford' and self.params.get_bool("FordPrefFirmwareLateral"):
+    if is_bluepilot() and self.CP.brand == 'ford':
       from openpilot.bluepilot.selfdrive.selfdrived.steer_limit_bp import SteerLimitBP
       self.steer_limit_bp = SteerLimitBP()
     # End BluePilot
@@ -565,12 +565,21 @@ class SelfdriveD:
       desired_lateral_accel = self.sm['modelV2'].action.desiredCurvature * (clipped_speed**2)
       undershooting = abs(desired_lateral_accel) / abs(1e-3 + actual_lateral_accel) > 1.2
       turning = abs(desired_lateral_accel) > 1.0
+      # BluePilot: the Ford steering module at its torque limit and the car running wide (by the IMU, or at the outer
+      # lane line). Run on every frame in this gate, so a frame where openpilot's own check fires isn't a gap to it
+      steer_limit_bp = self.steer_limit_bp is not None and self.steer_limit_bp.saturated(
+        self.sm.frame, desired_lateral_accel, clipped_speed,
+        self.calibrated_pose.angular_velocity.yaw if self.calibrated_pose is not None else None, self.sm['modelV2'])
+      # End BluePilot
       # TODO: lac.saturated includes speed and other checks, should be pulled out
       if undershooting and turning and lac.saturated:
         self.events.add(EventName.steerSaturated)
-      # BluePilot: or the Ford steering module reports its torque limit, where openpilot's undershoot test can miss it
-      elif self.steer_limit_bp is not None and self.steer_limit_bp.saturated(turning):
+      # BluePilot: or the Ford helper's
+      elif steer_limit_bp:
         self.events.add(EventName.steerSaturated)
+      # and at its limit but still making the turn: a quiet note on screen, no chime, with Show Steering at Limit on
+      elif self.steer_limit_bp is not None and self.steer_limit_bp.note:
+        self.events_bp.add(EventNameBP.steerAtLimit)
       # End BluePilot
 
     # Check for FCW

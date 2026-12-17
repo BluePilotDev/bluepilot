@@ -94,8 +94,13 @@ class VisualsLayoutMici(NavScroller):
     self.egpu_badge = BigMultiParamToggleBP(
       "External GPU Badge", egpu_badge.MODE_PARAM, [label.lower() for label in egpu_badge.MODE_LABELS.values()],
     )
+    self.egpu_badge_style = BigMultiParamToggleBP(
+      "External GPU Badge Style", egpu_badge.STYLE_PARAM, [label.lower() for label in egpu_badge.STYLE_LABELS.values()],
+    )
+    self.egpu_badge_style.set_enabled(lambda: self.egpu_badge.value != "off")
     self.egpu_badge_bar = BigParamControlBP("External GPU Heat Bar", egpu_badge.BAR_PARAM)
-    self.egpu_badge_bar.set_enabled(lambda: self.egpu_badge.value != "off")
+    # the heat bar is the badge style's: the icon shows the temperature itself
+    self.egpu_badge_bar.set_enabled(lambda: self.egpu_badge.value != "off" and self.egpu_badge_style.value == "badge")
 
     self._scroller.add_widgets([
       self.show_lead_vehicle,
@@ -119,6 +124,7 @@ class VisualsLayoutMici(NavScroller):
       self.show_hybrid_power_flow,
       self.hybrid_power_flow_style,
       self.egpu_badge,
+      self.egpu_badge_style,
       self.egpu_badge_bar,
     ])
 
@@ -170,6 +176,7 @@ class VisualsLayoutMici(NavScroller):
     dm_style = get_dm_icon_style(ui_state.params, DMIconStyle.COMMA_4)
     self.dm_icon_style.set_value(self.dm_icon_style._options[int(dm_style)])
     self.egpu_badge._load_value()
+    self.egpu_badge_style._load_value()
 
   def _show_model_path_color_dialog(self):
     gui_app.push_widget(ModelPathColorDialogBP(on_saved=lambda _: self._update_model_path_color()))
