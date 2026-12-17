@@ -1,0 +1,1869 @@
+#!/usr/bin/env python3
+"""Zero-patch standalone HS2 CAN (/dev/ttyACM0) ICBM daemon for 2025 Ford Maverick TRON.
+
+Runs alongside stock BluePilot bp-7.1-tron (zero /data/openpilot edits) on comma four:
+  - Subscribes to Cereal (carState, carControl, longitudinalPlanSP, radarState; + can if --dynamic-gap)
+  - Reads live SCCM 0x083 frames on /dev/ttyACM0 (CANable 2.0 / RH02 PRO slcan)
+  - Drives stock Ford ACC set speed via post-RX phase-locked 0x083 pulses down to 15 mph
+    while keeping stock Ford ACC + AEB 100% ON and preserving instant physical driver priority.
+
+Safety defaults:
+  - Runs in --dry-run (hardware listen-only M1+O, zero TX possible) unless BOTH
+    --live-tx and --confirm-tx are explicitly passed.
+  - Any physical steering-wheel cruise/gap button observed on /dev/ttyACM0 RX
+    immediately yields TX for 2.0 s.
+  - Conserved pulse-credit transport clears owed Set+/Set- debt ONLY on real
+    carState.cruiseState.speedCluster ACK (never forgiven on timeout).
+  - Dashcam lock (--dashcam-lock, default ON) polls BluePilot's OpenpilotEnabledToggle
+    param and suppresses all HS2 TX while sunnypilot is turned off.
+
+Usage:
+  # Dry-run listen-only smoke test (zero TX possible):
+  /usr/local/venv/bin/python /data/hs2_icbm_daemon.py --dry-run --debug
+
+  # Live run with every feature toggled explicitly:
+  /usr/local/venv/bin/python /data/hs2_icbm_daemon.py --live-tx --confirm-tx \\
+      --vtsc --no-mtsc --lead-prebrake --antisurge --auto-resume --saved-restore --dynamic-gap
+"""
+
+from __future__ import annotations
+
+import argparse
+import dataclasses
+import glob
+import json
+import math
+import os
+import select
+import signal
+import sys
+import termios
+import time
+from typing import Any
+
+ADDR_083 = 0x083
+ADDR_18A = 0x18A
+MS_TO_MPH = 2.2369362920544
+MPH_TO_MS = 1.0 / MS_TO_MPH
+V_UNSET_MS = 90.0  # > ~201 mph; sunnypilot V_CRUISE_UNSET is 255.0
+
+# Verified in ford_lincoln_base_pt.dbc BO_ 131 Steering_Data_FD1 (WiprFront_D_Stat, byte 0 bits 3..0 [C][V]):
+# 4=MAN_INT_ON, 5=MAN_LOW, 6=MAN_HIGH, 9=AUTO_LOW, 10=AUTO_HIGH (ignores 0..3 off, 7 mist, 8 wash, 15 nodata)
+ACTIVE_RAIN_WIPER_STATES = frozenset({4, 5, 6, 9, 10})
+
+# Verified live on 2025 Maverick XLT Hybrid HS2 CAN (SCCM C226A, 2026-12-12 [V]):
+BUTTON_BITS: dict[str, tuple[int, int]] = {
+    "cancel":     (1, 0x01),  # CcAslButtnCnclPress
+    "res":        (3, 0x02),  # CcAsllButtnResPress
+    "set_inc":    (3, 0x08),  # CcAslButtnSetIncPress
+    "set_dec":    (3, 0x10),  # CcAslButtnSetDecPress
+    "gap_toggle": (4, 0x01),  # AccButtnGapTogglePress
+    "btn_on_off": (4, 0x40),  # CcButtnOnOffPress
+    "tja_toggle": (5, 0x01),  # TjaButtnOnOffPress
+}
+
+# Physical cruise/gap/lane button abort mask per byte in SCCM 0x083 RX
+PHYSICAL_ABORT_MASK: dict[int, int] = {
+    1: 0x1F,
+    2: 0x3F,
+    3: 0xFF,
+    4: 0xE1,
+    5: 0x01,
+}
+
+OP_ENABLED_PARAM = "OpenpilotEnabledToggle"
+DASHCAM_POLL_S = 1.0
+
+
+def detect_physical_buttons(data: bytes) -> list[str]:
+    """Return active physical cruise/gap/lane button names in an 8-byte SCCM 0x083 frame."""
+    if len(data) != 8:
+        return []
+    hits: list[str] = []
+    for name, (bi, mask) in BUTTON_BITS.items():
+        if data[bi] & mask:
+            hits.append(name)
+    if not hits:
+        for bi, mask in PHYSICAL_ABORT_MASK.items():
+            if data[bi] & mask:
+                hits.append(f"raw_b{bi}_0x{data[bi] & mask:02x}")
+    return hits
+
+
+def build_083_tx_payload(base_data: bytes, button: str) -> bytes:
+    """Mirror live 8-byte SCCM 0x083 frame and set exactly one requested button bit."""
+    if len(base_data) != 8:
+        raise ValueError(f"Expected 8-byte 0x083 base frame, got {len(base_data)}")
+    if button not in BUTTON_BITS:
+        raise ValueError(f"Unknown button {button!r}")
+    bi, mask = BUTTON_BITS[button]
+    out = bytearray(base_data)
+    out[bi] |= mask
+    return bytes(out)
+
+
+def format_slcan_tx(arb_id: int, payload: bytes) -> bytes:
+    return f"t{arb_id:03X}{len(payload)}{payload.hex().upper()}\r".encode("ascii")
+
+
+def parse_slcan_line(line: bytes) -> tuple[int, bytes] | None:
+    if not line or line[0:1] != b"t" or len(line) < 5:
+        return None
+    try:
+        arb_id = int(line[1:4], 16)
+        dlc = int(line[4:5], 16)
+        if dlc > 8 or len(line) < 5 + 2 * dlc:
+            return None
+        return arb_id, bytes.fromhex(line[5:5 + 2 * dlc].decode("ascii"))
+    except ValueError:
+        return None
+
+
+class SlcanHs2Link:
+    """Non-blocking CANable 2.0 (canable2-fw) 500 kbps slcan link on /dev/ttyACM0.
+
+    Uses M1+O (silent/listen-only) in dry_run mode and M0+O (normal) in live mode.
+    """
+
+    def __init__(self, port: str, dry_run: bool = True, delay_ms: float = 12.0):
+        self.port = port
+        self.dry_run = dry_run
+        self.delay_ms = delay_ms
+        self.fd: int | None = None
+        self._buf = bytearray()
+        self.last_083: bytes | None = None
+        self.last_083_time: float = 0.0
+        self.last_wiper_stat: int = 0
+        self.rx_083_count: int = 0
+        self.tx_count: int = 0
+
+    def open(self) -> None:
+        self.fd = os.open(self.port, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
+        attrs = termios.tcgetattr(self.fd)
+        attrs[0] = 0
+        attrs[1] = 0
+        attrs[2] = termios.CS8 | termios.CREAD | termios.CLOCAL
+        attrs[3] = 0
+        attrs[4] = termios.B115200
+        attrs[5] = termios.B115200
+        attrs[6][termios.VMIN] = 0
+        attrs[6][termios.VTIME] = 0
+        termios.tcsetattr(self.fd, termios.TCSANOW, attrs)
+        termios.tcflush(self.fd, termios.TCIOFLUSH)
+
+        # CANable 2.0 (normaldotcom/canable2-fw): M1=silent, M0=normal, then O=open
+        for cmd in (b"C\r", b"S6\r", b"M1\r" if self.dry_run else b"M0\r", b"O\r"):
+            os.write(self.fd, cmd)
+            time.sleep(0.05)
+        termios.tcflush(self.fd, termios.TCIFLUSH)
+
+    def close(self) -> None:
+        if self.fd is not None:
+            try:
+                os.write(self.fd, b"C\r")
+                time.sleep(0.02)
+            except OSError:
+                pass
+            try:
+                os.close(self.fd)
+            except OSError:
+                pass
+            self.fd = None
+
+    def poll(self, timeout_s: float = 0.01) -> list[str]:
+        """Drain incoming slcan frames; return any physical cruise/gap buttons seen on 0x083."""
+        if self.fd is None:
+            return []
+        r, _, _ = select.select([self.fd], [], [], max(0.0, timeout_s))
+        if r:
+            try:
+                chunk = os.read(self.fd, 8192)
+                if chunk:
+                    self._buf.extend(chunk)
+            except BlockingIOError:
+                pass
+
+        physical_hits: list[str] = []
+        now = time.monotonic()
+        while True:
+            idx_r = self._buf.find(b"\r")
+            idx_n = self._buf.find(b"\n")
+            idxs = [i for i in (idx_r, idx_n) if i != -1]
+            if not idxs:
+                break
+            cut = min(idxs)
+            line = bytes(self._buf[:cut])
+            del self._buf[:cut + 1]
+            parsed = parse_slcan_line(line)
+            if parsed and parsed[0] == ADDR_083 and len(parsed[1]) == 8:
+                data = parsed[1]
+                self.rx_083_count += 1
+                self.last_083_time = now
+                self.last_wiper_stat = data[0] & 0x0F
+                hits = detect_physical_buttons(data)
+                if hits:
+                    physical_hits.extend(hits)
+                else:
+                    self.last_083 = data
+        return physical_hits
+
+    def send_button(
+        self,
+        button: str,
+        now: float,
+        dual_hold: bool = False,
+        max_since_rx_ms: float = 35.0,
+    ) -> tuple[bool, str, list[str]]:
+        """Transmit one phase-locked post-RX 0x083 pulse (or log-only if dry_run).
+
+        Measured on 2025 Maverick (route 00000056 [V]): 36/36 pulses with >=39 ms
+        before the next 100 ms SCCM idle frame ACKed cleanly, while 9/9 dropped
+        pulses landed <=32 ms before SCCM idle. Waiting for a fresh SCCM RX when
+        since_rx_ms > max_since_rx_ms guarantees >=65 ms clean pulse width.
+        """
+        if self.last_083 is None or (now - self.last_083_time) > 0.25:
+            return False, "stale_or_missing_083", []
+        if self.dry_run:
+            tx_payload = build_083_tx_payload(self.last_083, button)
+            self.tx_count += 1
+            return True, f"dry_run:{tx_payload.hex()}", []
+        if self.fd is None:
+            return False, "port_closed", []
+
+        # Phase-lock to [delay_ms, max_since_rx_ms] after a fresh SCCM 0x083 RX
+        cur = time.monotonic()
+        since_rx_ms = (cur - self.last_083_time) * 1000.0
+        if since_rx_ms > max_since_rx_ms:
+            prev_rx_count = self.rx_083_count
+            deadline = cur + 0.13
+            while time.monotonic() < deadline:
+                hits = self.poll(timeout_s=0.005)
+                if hits:
+                    return False, f"aborted_physical_rx:{','.join(hits)}", hits
+                if self.rx_083_count != prev_rx_count:
+                    break
+            cur = time.monotonic()
+            since_rx_ms = (cur - self.last_083_time) * 1000.0
+            if since_rx_ms > max_since_rx_ms:
+                return False, "missed_sccm_rx_window", []
+
+        if since_rx_ms < self.delay_ms:
+            time.sleep((self.delay_ms - since_rx_ms) / 1000.0)
+            # Re-check RX right before firing so we never collide with a physical press
+            hits = self.poll(timeout_s=0.0)
+            if hits:
+                return False, f"aborted_physical_rx:{','.join(hits)}", hits
+
+        tx_offset_ms = (time.monotonic() - self.last_083_time) * 1000.0
+        tx_payload = build_083_tx_payload(self.last_083, button)
+        wire = format_slcan_tx(ADDR_083, tx_payload)
+        os.write(self.fd, wire)
+        if dual_hold:
+            # Second frame at +38 ms stays well inside the same 100 ms SCCM slot (~50 ms margin)
+            time.sleep(0.038)
+            os.write(self.fd, wire)
+        self.tx_count += 1
+        return True, f"tx:{tx_payload.hex()}@{tx_offset_ms:.1f}ms", []
+
+
+@dataclasses.dataclass
+class VehicleSnapshot:
+    """Clean, Cereal-independent snapshot fed into TargetArbitrator & BoundedButtonTransport."""
+    now: float
+    v_ego_ms: float
+    cluster_mph: int
+    cruise_enabled: bool
+    cruise_available: bool
+    standstill: bool
+    gas_pressed: bool
+    brake_pressed: bool
+    left_blinker: bool
+    right_blinker: bool
+    cruise_standstill: bool = False
+    cc_resume: bool = False
+    lat_accel_ms2: float = 0.0
+    # BluePilot longitudinalPlanSP curve targets (m/s, >= V_UNSET_MS when inactive)
+    scc_map_enabled: bool = False
+    scc_map_active: bool = False
+    scc_map_v_target_ms: float = 255.0
+    scc_vision_enabled: bool = False
+    scc_vision_active: bool = False
+    scc_vision_v_target_ms: float = 255.0
+    # Lead inputs (radarState.leadOne)
+    lead_status: bool = False
+    lead_d_rel_m: float = 255.0
+    lead_v_ms: float = 0.0
+    # Dynamic follow-gap inputs (0x18A ACCDATA_3 + 0x083 wiper stat)
+    gap_bars: int = 0  # 1..4 live bar setting (0 = unknown)
+    gap_popup_open: bool = False
+    wiper_stat: int = 0
+    # Physical steering-wheel buttons observed on /dev/ttyACM0 RX this tick
+    physical_rx_buttons: tuple[str, ...] = ()
+
+
+@dataclasses.dataclass
+class DaemonConfig:
+    floor_mph: int = 15
+    curve_max_drop_frac: float = 0.30
+    curve_min_drop_mph: int = 2
+    curve_entry_persist_s: float = 0.15
+    curve_entry_gap_tol_s: float = 0.25
+    max_burst: int = 3
+    set_minus_interval_s: float = 0.20
+    set_plus_interval_s: float = 0.38
+    ack_timeout_s: float = 1.2
+    max_ack_timeout_retries: int = 3
+    driver_yield_s: float = 2.0
+    recovery_max_lat_accel_ms2: float = 0.75
+    # C1 (hysteresis): pre-brake fires at <= 18 s TTC; recovery waits until > 25 s TTC.
+    recovery_hold_lead_ttc_s: float = 25.0
+    # C2 (dwell): wait 3 s after last Set- or closing-lead inside recovery_hold_lead_ttc_s before Set+.
+    recovery_dwell_s: float = 3.0
+    # C3 (lead-speed cap): while a slower lead is closing, cap recovery to lead speed + margin.
+    recovery_cap_to_closing_lead: bool = True
+    hold_release_delay_s: float = 1.8
+    curve_hold_release_delay_s: float = 3.0
+    # B1: debounce downward ratchet before retaining as recovery hold (clicks are never delayed).
+    hold_latch_persist_s: float = 0.5
+    hold_latch_gap_tol_s: float = 0.4
+    # Feature toggles (all switchable via uniform --<feat> / --no-<feat> CLI flags)
+    enable_vtsc: bool = True
+    enable_mtsc: bool = False
+    enable_lead_prebrake: bool = False
+    enable_antisurge: bool = False
+    enable_auto_resume: bool = False
+    enable_saved_restore: bool = False
+    enable_dynamic_gap: bool = False
+    # B4 saved-speed restore tuning
+    saved_restore_min_gap_mph: int = 2
+    saved_restore_expiry_s: float = 180.0
+    saved_restore_res_window_s: float = 1.0
+    saved_restore_cluster_tol_mph: int = 1
+    # Lead pre-brake & traffic-speed recovery cap tuning
+    lead_prebrake_max_d_m: float = 145.0
+    lead_prebrake_max_ttc_s: float = 18.0
+    lead_prebrake_min_v_rel_ms: float = 3.0
+    lead_prebrake_a_req_thresh: float = 0.95
+    lead_prebrake_comfort_decel: float = 0.95
+    lead_prebrake_persist_s: float = 0.20
+    lead_follow_cap_max_d_m: float = 70.0
+    lead_follow_cap_margin_mph: int = 3
+    # Anti-surge tuning
+    antisurge_min_gap_mph: float = 3.5
+    antisurge_ramp_interval_s: float = 1.0
+    antisurge_lead_max_d_m: float = 100.0
+    antisurge_lead_jump_m: float = 8.0
+    antisurge_lead_left_persist_s: float = 0.25
+    # Auto-resume tuning
+    auto_resume_standstill_s: float = 2.5
+    auto_resume_lead_v_ms: float = 0.7
+    auto_resume_lead_d_open_m: float = 1.0
+    auto_resume_cooldown_s: float = 1.5
+    # Dynamic follow-gap tuning
+    gap_band_edges_mph: tuple[float, float] = (35.0, 55.0)
+    gap_band_bars: tuple[int, int, int] = (1, 2, 2)
+    gap_hysteresis_mph: float = 5.0
+    gap_min_change_mph: float = 15.0
+    gap_min_change_hyst_mph: float = 3.0
+    gap_band_persist_s: float = 8.0
+    gap_change_cooldown_s: float = 10.0
+    gap_press_interval_s: float = 0.45
+    gap_max_presses_per_change: int = 6
+    gap_fail_cooldown_s: float = 30.0
+    gap_driver_yield_s: float = 60.0
+    gap_rain_hold_s: float = 45.0
+    gap_cutin_min_v_mph: float = 50.0
+    gap_cutin_max_d_m: float = 22.0
+    gap_cutin_max_dv_mph: float = 3.0
+    gap_cutin_hold_s: float = 8.0
+
+
+@dataclasses.dataclass
+class TargetDecision:
+    target_mph: int
+    source: str
+    reduction_active: bool
+    reason: str = ""
+    v_rel_ms: float = 0.0
+    ttc_s: float = 0.0
+    candidate: dict[str, Any] | None = None
+
+
+class TargetArbitrator:
+    """Computes desired ACC cluster setpoint from VTSC / MTSC / LeadPrebrake / AntiSurge."""
+
+    def __init__(self, cfg: DaemonConfig):
+        self.cfg = cfg
+        self._curve_start_t: float | None = None
+        self._curve_last_seen_t: float = -1e9
+        self._curve_active: bool = False
+        self._lead_prebrake_start_t: float | None = None
+        self._antisurge_active: bool = False
+        self._antisurge_cap_mph: float = 255.0
+        self._antisurge_last_step_t: float = 0.0
+        self._prev_lead_limited: bool = False
+        self._prev_lead_d_m: float = 0.0
+        self._antisurge_saved_mph: int = 0
+        self._limit_ref_t: float = -1e9
+        self._lead_left_since: float | None = None
+
+    def reset(self) -> None:
+        self._curve_start_t = None
+        self._curve_last_seen_t = -1e9
+        self._curve_active = False
+        self._lead_prebrake_start_t = None
+        self._antisurge_active = False
+        self._antisurge_cap_mph = 255.0
+        self._antisurge_last_step_t = 0.0
+        self._prev_lead_limited = False
+        self._prev_lead_d_m = 0.0
+        self._antisurge_saved_mph = 0
+        self._limit_ref_t = -1e9
+        self._lead_left_since = None
+
+    def compute(self, snap: VehicleSnapshot, saved_mph: int) -> TargetDecision:
+        v_ego_mph = snap.v_ego_ms * MS_TO_MPH
+        candidates: list[tuple[int, str, str]] = [(saved_mph, "cruise", "saved")]
+
+        # 1. Curve slowdowns (MTSC / VTSC): 15 mph floor, 30% max drop cap, min drop + persistence entry
+        curve_min_mph = max(self.cfg.floor_mph, int(round(saved_mph * (1.0 - self.cfg.curve_max_drop_frac))))
+        curve_raw: list[tuple[int, str, str]] = []
+
+        if self.cfg.enable_mtsc and snap.scc_map_enabled and snap.scc_map_v_target_ms < V_UNSET_MS:
+            tgt = max(curve_min_mph, int(round(snap.scc_map_v_target_ms * MS_TO_MPH)))
+            if tgt < saved_mph:
+                curve_raw.append((tgt, "sccMap", f"mtsc={tgt}mph"))
+
+        if self.cfg.enable_vtsc and snap.scc_vision_enabled and snap.scc_vision_v_target_ms < V_UNSET_MS:
+            tgt = max(curve_min_mph, int(round(snap.scc_vision_v_target_ms * MS_TO_MPH)))
+            if tgt < saved_mph:
+                curve_raw.append((tgt, "sccVision", f"vtsc={tgt}mph"))
+
+        if curve_raw:
+            c_tgt, c_src, c_rsn = min(curve_raw, key=lambda item: item[0])
+            drop_mph = saved_mph - c_tgt
+            if self._curve_active:
+                self._curve_last_seen_t = snap.now
+                candidates.append((c_tgt, c_src, c_rsn))
+            elif drop_mph >= self.cfg.curve_min_drop_mph:
+                if self._curve_start_t is None:
+                    self._curve_start_t = snap.now
+                self._curve_last_seen_t = snap.now
+                if (snap.now - self._curve_start_t) >= self.cfg.curve_entry_persist_s:
+                    self._curve_active = True
+                    candidates.append((c_tgt, c_src, c_rsn))
+            elif (snap.now - self._curve_last_seen_t) > self.cfg.curve_entry_gap_tol_s:
+                self._curve_start_t = None
+        elif (snap.now - self._curve_last_seen_t) > self.cfg.curve_entry_gap_tol_s:
+            self._curve_start_t = None
+            self._curve_active = False
+
+        # 2. Smooth lead pre-braking (only for real slowdowns/stops; hands-off in steady car-following)
+        lead_probe: dict[str, Any] | None = None
+        lead_ttc_s: float = 0.0
+        lead_v_rel_ms: float = 0.0
+        if self.cfg.enable_lead_prebrake and snap.lead_status and 0.5 < snap.lead_d_rel_m < self.cfg.lead_prebrake_max_d_m:
+            v_lead_clamped = max(0.0, snap.lead_v_ms)
+            v_lead_mph = v_lead_clamped * MS_TO_MPH
+            v_rel_closing = snap.v_ego_ms - v_lead_clamped
+            stop_dist = max(snap.lead_d_rel_m - 8.0, 4.0)
+            a_req = (snap.v_ego_ms * snap.v_ego_ms - v_lead_clamped * v_lead_clamped) / (2.0 * stop_dist) if v_rel_closing > 0 else 0.0
+            closing_fast_raw = v_rel_closing >= self.cfg.lead_prebrake_min_v_rel_ms and a_req >= self.cfg.lead_prebrake_a_req_thresh
+            close_slowing_raw = (
+                snap.lead_d_rel_m < 45.0
+                and v_rel_closing >= 2.5
+                and a_req >= self.cfg.lead_prebrake_a_req_thresh
+                and (saved_mph - v_lead_mph) >= 6.0
+            )
+            ttc_s = snap.lead_d_rel_m / v_rel_closing if v_rel_closing > 0.5 else 1e9
+            lead_v_rel_ms = max(0.0, v_rel_closing)
+            lead_ttc_s = ttc_s if ttc_s < 1e8 else 0.0
+            ttc_ok = bool(lead_ttc_s) and lead_ttc_s <= self.cfg.lead_prebrake_max_ttc_s
+            closing_fast = closing_fast_raw and ttc_ok
+            close_slowing_lead = close_slowing_raw and ttc_ok
+
+            v_safe_probe_mph = math.sqrt(max(0.0, v_lead_clamped * v_lead_clamped + 2.0 * self.cfg.lead_prebrake_comfort_decel * max(0.0, stop_dist - 10.0))) * MS_TO_MPH
+            if close_slowing_raw:
+                v_safe_probe_mph = min(v_safe_probe_mph, v_lead_mph)
+            if (
+                (closing_fast_raw or close_slowing_raw)
+                and snap.v_ego_ms > self.cfg.floor_mph * MPH_TO_MS
+                and v_safe_probe_mph <= v_ego_mph + 1.0
+            ):
+                lead_probe = {
+                    "d_m": round(snap.lead_d_rel_m, 1),
+                    "a_req": round(a_req, 2),
+                    "v_ego_mph": round(v_ego_mph, 1),
+                    "v_lead_mph": round(v_lead_mph, 1),
+                    "v_rel_ms": round(lead_v_rel_ms, 2),
+                    "ttc_s": round(lead_ttc_s, 1) if lead_ttc_s else None,
+                    "suppressed": None if ttc_ok else "ttc_gate",
+                }
+            if snap.v_ego_ms > self.cfg.floor_mph * MPH_TO_MS and (closing_fast or close_slowing_lead):
+                if self._lead_prebrake_start_t is None:
+                    self._lead_prebrake_start_t = snap.now
+                if (snap.now - self._lead_prebrake_start_t) >= self.cfg.lead_prebrake_persist_s:
+                    v_safe_sq = v_lead_clamped * v_lead_clamped + 2.0 * self.cfg.lead_prebrake_comfort_decel * max(0.0, stop_dist - 10.0)
+                    v_safe_mph = math.sqrt(max(0.0, v_safe_sq)) * MS_TO_MPH
+                    if close_slowing_lead:
+                        v_safe_mph = min(v_safe_mph, v_lead_mph)
+                    lead_floor_mph = max(self.cfg.floor_mph, int(round(v_lead_mph)))
+                    if v_safe_mph <= v_ego_mph + 1.0:
+                        tgt = max(lead_floor_mph, int(math.floor(v_safe_mph)))
+                        if tgt < saved_mph:
+                            candidates.append((tgt, "leadPrebrake", f"d={snap.lead_d_rel_m:.0f}m a_req={a_req:.2f}"))
+            else:
+                self._lead_prebrake_start_t = None
+        else:
+            self._lead_prebrake_start_t = None
+
+        # 3. Lane-change / lead-clear anti-surge ramp
+        if self.cfg.enable_antisurge:
+            lead_limited = (
+                snap.lead_status
+                and snap.lead_d_rel_m < self.cfg.antisurge_lead_max_d_m
+                and (saved_mph - v_ego_mph) >= self.cfg.antisurge_min_gap_mph
+            )
+            blinker = snap.left_blinker or snap.right_blinker
+            left_now = (snap.now - self._limit_ref_t) <= 1.0 + self.cfg.antisurge_lead_left_persist_s and (
+                (not snap.lead_status)
+                or (snap.lead_d_rel_m - self._prev_lead_d_m) >= self.cfg.antisurge_lead_jump_m
+            )
+            if left_now:
+                if self._lead_left_since is None:
+                    self._lead_left_since = snap.now
+            else:
+                self._lead_left_since = None
+                if lead_limited:
+                    self._limit_ref_t = snap.now
+                    self._prev_lead_d_m = snap.lead_d_rel_m
+            lead_left = (
+                self._lead_left_since is not None
+                and (snap.now - self._lead_left_since) >= self.cfg.antisurge_lead_left_persist_s
+            )
+            if (blinker and lead_limited) or lead_left:
+                if not self._antisurge_active:
+                    self._antisurge_active = True
+                    self._antisurge_cap_mph = max(self.cfg.floor_mph, math.ceil(v_ego_mph) + 2)
+                    if snap.cluster_mph < saved_mph:
+                        self._antisurge_cap_mph = max(self._antisurge_cap_mph, float(snap.cluster_mph + 1))
+                    self._antisurge_last_step_t = snap.now
+                    self._antisurge_saved_mph = saved_mph
+            self._prev_lead_limited = lead_limited
+            if self._antisurge_active and saved_mph != self._antisurge_saved_mph:
+                self._antisurge_active = False
+
+            if self._antisurge_active:
+                catching = (
+                    snap.lead_status
+                    and snap.lead_d_rel_m < self.cfg.lead_follow_cap_max_d_m
+                    and self._antisurge_cap_mph
+                    >= max(0.0, snap.lead_v_ms) * MS_TO_MPH + self.cfg.lead_follow_cap_margin_mph
+                )
+                if blinker or catching:
+                    self._antisurge_last_step_t = snap.now
+                elif self._antisurge_cap_mph > snap.cluster_mph:
+                    self._antisurge_last_step_t = snap.now
+                elif (snap.now - self._antisurge_last_step_t) >= self.cfg.antisurge_ramp_interval_s:
+                    self._antisurge_cap_mph += 1.0
+                    self._antisurge_last_step_t = snap.now
+                cap_int = int(self._antisurge_cap_mph)
+                if cap_int >= saved_mph:
+                    self._antisurge_active = False
+                else:
+                    candidates.append((max(self.cfg.floor_mph, cap_int), "antiSurge", f"ramp={cap_int}mph"))
+
+        best_mph, best_src, best_reason = min(candidates, key=lambda item: item[0])
+        best_mph = max(self.cfg.floor_mph, min(saved_mph, best_mph))
+        return TargetDecision(
+            target_mph=best_mph,
+            source=best_src,
+            reduction_active=(best_src != "cruise" and best_mph < saved_mph),
+            reason=best_reason,
+            v_rel_ms=lead_v_rel_ms,
+            ttc_s=lead_ttc_s,
+            candidate=lead_probe,
+        )
+
+
+@dataclasses.dataclass
+class ActionCommand:
+    button: str | None  # "set_dec" | "set_inc" | "res" | "gap_toggle" | None
+    dual_hold: bool = False
+    reason: str = ""
+    target_mph: int = 0
+    saved_mph: int = 0
+    source: str = "cruise"
+    pending_dec: int = 0
+    pending_inc: int = 0
+
+
+class BoundedButtonTransport:
+    """Conserved pulse-credit / cluster-ACK cruise button scheduler with instant driver yield."""
+
+    def __init__(self, cfg: DaemonConfig, arbitrator: TargetArbitrator | None = None):
+        self.cfg = cfg
+        self.arbitrator = arbitrator or TargetArbitrator(cfg)
+        self.v_cruise_saved_mph: int | None = None
+        self.last_cluster_mph: int | None = None
+        self.pending_dec: int = 0
+        self.pending_inc: int = 0
+        self.last_tx_t: float = -1e9
+        self.oldest_pending_t: float | None = None
+        self.driver_yield_until: float = -1e9
+        self.override_slowdown_event: bool = False
+        self.hold_target_mph: int | None = None
+        self.hold_source: str = ""
+        self._lower_candidate_target: int | None = None
+        self._lower_candidate_since: float = 0.0
+        self._lower_candidate_last_t: float = -1e9
+        self.last_reduction_t: float = -1e9
+        self.ack_stalled: bool = False
+        self.consecutive_ack_timeouts: int = 0
+        self._sync_saved_mode: str | None = None
+        self._standstill_since: float | None = None
+        self._standstill_lead_d_m: float | None = None
+        self._last_resume_t: float = -1e9
+        # C2 dwell timers survive reset() so a quick re-engage after a slowdown still waits.
+        self._last_auto_dec_t: float = -1e9
+        self._last_hold_band_t: float = -1e9
+        self.last_decision: TargetDecision | None = None
+        self._saved_src: str = "none"
+        # B4 speed memory survives reset() between a brake capture and the next engage.
+        self._mem_mph: int | None = None
+        self._mem_cluster_mph: int | None = None
+        self._mem_t: float = -1e9
+        self._last_res_rx_t: float = -1e9
+        self.events: list[dict[str, Any]] = []
+        self.debug_events: list[dict[str, Any]] = []
+
+    def _clear_credits(self) -> None:
+        self.pending_dec = 0
+        self.pending_inc = 0
+        self.oldest_pending_t = None
+        self.ack_stalled = False
+        self.consecutive_ack_timeouts = 0
+
+    def reset(self) -> None:
+        self.v_cruise_saved_mph = None
+        self._saved_src = "none"
+        self.last_cluster_mph = None
+        self._clear_credits()
+        self.override_slowdown_event = False
+        self.hold_target_mph = None
+        self.hold_source = ""
+        self._lower_candidate_target = None
+        self._lower_candidate_since = 0.0
+        self._lower_candidate_last_t = -1e9
+        self._sync_saved_mode = None
+        self._standstill_since = None
+        self._standstill_lead_d_m = None
+        self.arbitrator.reset()
+
+    def _clear_memory(self, reason: str) -> None:
+        if self._mem_mph is not None:
+            self.events.append({"event": "saved_memory_cleared", "reason": reason, "mem_mph": self._mem_mph})
+        self._mem_mph = None
+        self._mem_cluster_mph = None
+        self._mem_t = -1e9
+
+    def _maybe_capture_memory(self, snap: VehicleSnapshot) -> None:
+        """On brake while engaged: remember driver speed if daemon had lowered cluster speed."""
+        if not self.cfg.enable_saved_restore or not snap.brake_pressed or self.v_cruise_saved_mph is None:
+            return
+        if self.v_cruise_saved_mph - snap.cluster_mph < self.cfg.saved_restore_min_gap_mph:
+            return
+        if (self._mem_mph, self._mem_cluster_mph) == (self.v_cruise_saved_mph, snap.cluster_mph):
+            return
+        self._mem_mph = self.v_cruise_saved_mph
+        self._mem_cluster_mph = snap.cluster_mph
+        self._mem_t = snap.now
+        self.events.append({
+            "event": "saved_capture", "mem_mph": self._mem_mph,
+            "cluster_mph": snap.cluster_mph, "v_mph": round(snap.v_ego_ms * MS_TO_MPH, 1),
+        })
+
+    def _consume_memory_on_engage(self, snap: VehicleSnapshot) -> None:
+        """First engaged tick after capture: restore only on a Res engage that landed where expected."""
+        mem, mem_cluster = self._mem_mph, self._mem_cluster_mph
+        res_engage = (snap.now - self._last_res_rx_t) <= self.cfg.saved_restore_res_window_s
+        landed = mem_cluster is not None and abs(snap.cluster_mph - mem_cluster) <= self.cfg.saved_restore_cluster_tol_mph
+        worth_it = mem is not None and mem >= snap.cluster_mph + self.cfg.saved_restore_min_gap_mph
+        if res_engage and landed and worth_it:
+            self.v_cruise_saved_mph = mem
+            self._saved_src = "memory"
+            self.last_cluster_mph = snap.cluster_mph
+            self.events.append({
+                "event": "saved_restore", "mem_mph": mem,
+                "cluster_mph": snap.cluster_mph, "engage_button": "res",
+            })
+            self._mem_mph = None
+            self._mem_cluster_mph = None
+            self._mem_t = -1e9
+            return
+        why = "set_engage" if not res_engage else ("res_landed_elsewhere" if not landed else "nothing_to_restore")
+        self._clear_memory(f"engage_without_restore:{why}")
+
+    def _reduction_pending(self, now: float) -> bool:
+        """True while a slowdown is active or inside the ratchet debounce window."""
+        return self.hold_target_mph is not None or (
+            now - self.last_reduction_t
+        ) <= (self.cfg.hold_latch_persist_s + self.cfg.hold_latch_gap_tol_s)
+
+    def _reconcile_cluster_ack(self, cluster_mph: int, now: float) -> None:
+        """Clear owed credits ONLY on observed cluster speed movement."""
+        if self.last_cluster_mph is None:
+            self.last_cluster_mph = cluster_mph
+            return
+        prev = self.last_cluster_mph
+        delta = cluster_mph - prev
+        if delta == 0:
+            return
+        self.last_cluster_mph = cluster_mph
+        acked = 0
+        unexplained = abs(delta)
+
+        if delta < 0:
+            steps = -delta
+            if self.pending_dec > 0:
+                acked = min(self.pending_dec, steps)
+                self.pending_dec -= acked
+                self.consecutive_ack_timeouts = 0
+                unexplained = steps - acked
+                if self.pending_dec == 0 and self.pending_inc == 0:
+                    self.oldest_pending_t = None
+                    self.ack_stalled = False
+                if unexplained > 0:
+                    self.v_cruise_saved_mph = cluster_mph
+                    self._saved_src = "driver"
+                    self._clear_credits()
+                    self.driver_yield_until = max(self.driver_yield_until, now + self.cfg.driver_yield_s)
+            else:
+                self.v_cruise_saved_mph = cluster_mph
+                self._saved_src = "driver"
+                self._clear_credits()
+                self.driver_yield_until = max(self.driver_yield_until, now + self.cfg.driver_yield_s)
+        elif delta > 0:
+            steps = delta
+            if self.pending_inc > 0:
+                acked = min(self.pending_inc, steps)
+                self.pending_inc -= acked
+                self.consecutive_ack_timeouts = 0
+                unexplained = steps - acked
+                if self.pending_dec == 0 and self.pending_inc == 0:
+                    self.oldest_pending_t = None
+                    self.ack_stalled = False
+                if unexplained > 0:
+                    self.v_cruise_saved_mph = max(self.v_cruise_saved_mph or cluster_mph, cluster_mph)
+                    self._saved_src = "driver"
+                    self._clear_credits()
+                    self.driver_yield_until = max(self.driver_yield_until, now + self.cfg.driver_yield_s)
+            else:
+                self.v_cruise_saved_mph = max(self.v_cruise_saved_mph or cluster_mph, cluster_mph)
+                self._saved_src = "driver"
+                if self.hold_target_mph is not None and cluster_mph > self.hold_target_mph:
+                    self.override_slowdown_event = True
+                self._clear_credits()
+                self.driver_yield_until = max(self.driver_yield_until, now + self.cfg.driver_yield_s)
+
+        self.debug_events.append({
+            "event": "cluster_ack", "prev_mph": prev, "cluster_mph": cluster_mph,
+            "delta": delta, "acked": acked, "unexplained": unexplained,
+            "saved_mph": self.v_cruise_saved_mph, "saved_src": self._saved_src,
+            "pending_dec": self.pending_dec, "pending_inc": self.pending_inc,
+        })
+
+    def step(self, snap: VehicleSnapshot) -> ActionCommand:
+        self.last_decision = None
+        self.events = []
+        self.debug_events = []
+        if self._mem_mph is not None and (snap.now - self._mem_t) > self.cfg.saved_restore_expiry_s:
+            self._clear_memory("expired")
+
+        # 0. Hardware-clean physical steering-wheel button override on /dev/ttyACM0 RX
+        if snap.physical_rx_buttons:
+            self._clear_credits()
+            self.driver_yield_until = max(self.driver_yield_until, snap.now + self.cfg.driver_yield_s)
+            if "set_inc" in snap.physical_rx_buttons:
+                if self._reduction_pending(snap.now):
+                    self.override_slowdown_event = True
+                self._sync_saved_mode = "inc"
+                if snap.cruise_enabled and snap.cluster_mph >= self.cfg.floor_mph:
+                    self.v_cruise_saved_mph = max(self.v_cruise_saved_mph or snap.cluster_mph, snap.cluster_mph)
+                    self._saved_src = "driver"
+            elif "set_dec" in snap.physical_rx_buttons:
+                self._sync_saved_mode = "dec"
+                if snap.cruise_enabled and snap.cluster_mph >= self.cfg.floor_mph:
+                    self.v_cruise_saved_mph = snap.cluster_mph
+                    self._saved_src = "driver"
+            elif "cancel" in snap.physical_rx_buttons or "btn_on_off" in snap.physical_rx_buttons:
+                self._clear_memory("cancel" if "cancel" in snap.physical_rx_buttons else "cruise_off")
+                self.reset()
+            if "res" in snap.physical_rx_buttons:
+                self._last_res_rx_t = snap.now
+            return ActionCommand(
+                button=None,
+                reason=f"physical_rx_yield:{','.join(snap.physical_rx_buttons)}",
+                target_mph=snap.cluster_mph,
+                saved_mph=self.v_cruise_saved_mph or snap.cluster_mph,
+            )
+
+        # 1. Disengaged or invalid cluster speed -> reset cleanly
+        if not snap.cruise_enabled or snap.cluster_mph < self.cfg.floor_mph:
+            if snap.cruise_enabled is False and self.v_cruise_saved_mph is not None:
+                self._maybe_capture_memory(snap)
+            elif self._mem_mph is not None and snap.cluster_mph >= self.cfg.floor_mph:
+                self._mem_cluster_mph = snap.cluster_mph
+            self.reset()
+            return ActionCommand(button=None, reason="cruise_not_engaged", target_mph=snap.cluster_mph)
+
+        # 2. Brake or gas pedal override -> immediate driver priority
+        if snap.brake_pressed or snap.gas_pressed:
+            self._maybe_capture_memory(snap)
+            self._clear_credits()
+            self.driver_yield_until = max(self.driver_yield_until, snap.now + self.cfg.driver_yield_s)
+            if snap.gas_pressed and self._reduction_pending(snap.now):
+                self.override_slowdown_event = True
+                self.hold_target_mph = None
+                self._lower_candidate_target = None
+                self._lower_candidate_since = 0.0
+            self.last_cluster_mph = snap.cluster_mph
+            return ActionCommand(
+                button=None,
+                reason="pedal_override",
+                target_mph=snap.cluster_mph,
+                saved_mph=self.v_cruise_saved_mph or snap.cluster_mph,
+            )
+
+        # 3. Latch initial saved speed on fresh engage
+        if self._mem_mph is not None:
+            if self.v_cruise_saved_mph is None:
+                self.v_cruise_saved_mph = snap.cluster_mph
+                self._saved_src = "cluster"
+                self.last_cluster_mph = snap.cluster_mph
+            self._consume_memory_on_engage(snap)
+        if self.v_cruise_saved_mph is None:
+            self.v_cruise_saved_mph = snap.cluster_mph
+            self._saved_src = "cluster"
+            self.last_cluster_mph = snap.cluster_mph
+
+        # 4. Reconcile cluster ACKs BEFORE computing new TX
+        self._reconcile_cluster_ack(snap.cluster_mph, snap.now)
+
+        if self._sync_saved_mode is not None:
+            if self._sync_saved_mode == "inc":
+                self.v_cruise_saved_mph = max(self.v_cruise_saved_mph, snap.cluster_mph)
+                self._saved_src = "driver"
+            elif self._sync_saved_mode == "dec":
+                self.v_cruise_saved_mph = snap.cluster_mph
+                self._saved_src = "driver"
+            if snap.now >= self.driver_yield_until:
+                self._sync_saved_mode = None
+
+        # 5. Standstill Res+ auto-resume
+        if self.cfg.enable_auto_resume:
+            if snap.standstill:
+                if self._standstill_since is None:
+                    self._standstill_since = snap.now
+                if snap.lead_status and snap.lead_d_rel_m < 30.0:
+                    if self._standstill_lead_d_m is None:
+                        self._standstill_lead_d_m = snap.lead_d_rel_m
+                    else:
+                        self._standstill_lead_d_m = min(self._standstill_lead_d_m, snap.lead_d_rel_m)
+
+                hold_engaged = snap.cruise_standstill or (snap.now - self._standstill_since) >= self.cfg.auto_resume_standstill_s
+                lead_d_opened = (
+                    snap.lead_status
+                    and self._standstill_lead_d_m is not None
+                    and (snap.lead_d_rel_m - self._standstill_lead_d_m) >= self.cfg.auto_resume_lead_d_open_m
+                    and snap.lead_v_ms >= 0.3
+                )
+                lead_moving = snap.lead_status and (snap.lead_v_ms >= self.cfg.auto_resume_lead_v_ms or lead_d_opened)
+                trigger_resume = snap.cc_resume or (hold_engaged and lead_moving)
+                if (
+                    trigger_resume
+                    and (snap.now - self._last_resume_t) >= self.cfg.auto_resume_cooldown_s
+                    and snap.now >= self.driver_yield_until
+                ):
+                    self._last_resume_t = snap.now
+                    src_rsn = "cc_resume" if snap.cc_resume else "lead_departed"
+                    return ActionCommand(
+                        button="res",
+                        dual_hold=True,
+                        reason=f"standstill_auto_resume:{src_rsn}",
+                        target_mph=snap.cluster_mph,
+                        saved_mph=self.v_cruise_saved_mph,
+                        source="autoResume",
+                    )
+            else:
+                self._standstill_since = None
+                self._standstill_lead_d_m = None
+
+        # 6. Respect driver yield cooldown
+        if snap.now < self.driver_yield_until:
+            return ActionCommand(
+                button=None,
+                reason="driver_yield_cooldown",
+                target_mph=snap.cluster_mph,
+                saved_mph=self.v_cruise_saved_mph,
+            )
+
+        # 7. Arbitrate target speed with debounced downward ratchet
+        decision = self.arbitrator.compute(snap, self.v_cruise_saved_mph)
+        self.last_decision = decision
+        if 0.0 < decision.ttc_s <= self.cfg.recovery_hold_lead_ttc_s:
+            self._last_hold_band_t = snap.now
+        if decision.reduction_active and decision.source == "antiSurge" and self.hold_source in ("", "antiSurge"):
+            self.last_reduction_t = snap.now
+            self.hold_target_mph = decision.target_mph
+            self.hold_source = "antiSurge"
+            self._lower_candidate_target = None
+            self._lower_candidate_since = 0.0
+        elif decision.reduction_active:
+            self.last_reduction_t = snap.now
+            below = self.hold_target_mph is None or decision.target_mph < self.hold_target_mph
+            if below:
+                if self._lower_candidate_target is None:
+                    self._lower_candidate_target = decision.target_mph
+                    self._lower_candidate_since = snap.now
+                elif decision.target_mph < self._lower_candidate_target:
+                    self._lower_candidate_target = decision.target_mph
+                elif decision.target_mph > self._lower_candidate_target:
+                    self._lower_candidate_target = decision.target_mph
+                    self._lower_candidate_since = snap.now
+                self._lower_candidate_last_t = snap.now
+                if (snap.now - self._lower_candidate_since) >= self.cfg.hold_latch_persist_s:
+                    self.hold_target_mph = self._lower_candidate_target
+                    self.hold_source = decision.source
+                    self._lower_candidate_target = self.hold_target_mph
+                    self._lower_candidate_since = snap.now
+            else:
+                self._lower_candidate_target = None
+                self._lower_candidate_since = 0.0
+                if self.hold_target_mph is not None and decision.target_mph >= self.hold_target_mph + 6 and (snap.now - self.last_tx_t) >= 2.0:
+                    self.hold_target_mph = decision.target_mph
+        else:
+            self.override_slowdown_event = False
+            if (snap.now - self._lower_candidate_last_t) > self.cfg.hold_latch_gap_tol_s:
+                self._lower_candidate_target = None
+                self._lower_candidate_since = 0.0
+            release_delay = (
+                self.cfg.curve_hold_release_delay_s
+                if self.hold_source in ("sccMap", "sccVision")
+                else self.cfg.hold_release_delay_s
+            )
+            if self.hold_target_mph is not None and (snap.now - self.last_reduction_t) >= release_delay:
+                self.hold_target_mph = None
+                self.hold_source = ""
+
+        if self.override_slowdown_event:
+            effective_target = self.v_cruise_saved_mph
+            if snap.cluster_mph >= self.v_cruise_saved_mph and self.pending_inc == 0:
+                return ActionCommand(
+                    button=None,
+                    reason="driver_overrode_slowdown",
+                    target_mph=self.v_cruise_saved_mph,
+                    saved_mph=self.v_cruise_saved_mph,
+                    source=decision.source,
+                    pending_dec=self.pending_dec,
+                    pending_inc=self.pending_inc,
+                )
+        else:
+            effective_target = decision.target_mph
+            if self.hold_target_mph is not None:
+                effective_target = min(effective_target, self.hold_target_mph)
+
+        # 8. Conserved credit safety check with bounded self-healing on transient drop
+        if self.ack_stalled:
+            return ActionCommand(
+                button=None,
+                reason="ack_timeout_stalled",
+                target_mph=effective_target,
+                saved_mph=self.v_cruise_saved_mph,
+                source=decision.source,
+                pending_dec=self.pending_dec,
+                pending_inc=self.pending_inc,
+            )
+        if self.oldest_pending_t is not None and (snap.now - self.oldest_pending_t) > self.cfg.ack_timeout_s:
+            self.consecutive_ack_timeouts += 1
+            if self.consecutive_ack_timeouts >= self.cfg.max_ack_timeout_retries:
+                self.ack_stalled = True
+                return ActionCommand(
+                    button=None,
+                    reason="ack_timeout_stalled",
+                    target_mph=effective_target,
+                    saved_mph=self.v_cruise_saved_mph,
+                    source=decision.source,
+                    pending_dec=self.pending_dec,
+                    pending_inc=self.pending_inc,
+                )
+            self.pending_dec = 0
+            self.pending_inc = 0
+            self.oldest_pending_t = None
+            self.last_tx_t = snap.now
+            return ActionCommand(
+                button=None,
+                reason=f"ack_timeout_retry_{self.consecutive_ack_timeouts}",
+                target_mph=effective_target,
+                saved_mph=self.v_cruise_saved_mph,
+                source=decision.source,
+            )
+
+        # Never step cluster speed up while stopped at standstill
+        if snap.standstill and effective_target > snap.cluster_mph:
+            return ActionCommand(
+                button=None,
+                reason="hold_at_standstill",
+                target_mph=snap.cluster_mph,
+                saved_mph=self.v_cruise_saved_mph,
+                source=decision.source,
+                pending_dec=self.pending_dec,
+                pending_inc=self.pending_inc,
+            )
+
+        # Cap Set+ recovery while lead-limited or crawling below floor_mph
+        v_ego_mph = snap.v_ego_ms * MS_TO_MPH
+        lead_limiting = (
+            self.cfg.enable_lead_prebrake
+            and snap.lead_status
+            and snap.lead_d_rel_m < self.cfg.lead_follow_cap_max_d_m
+            and (v_ego_mph < self.v_cruise_saved_mph - 3.0 or snap.lead_v_ms * MS_TO_MPH < self.v_cruise_saved_mph - 3.0)
+        )
+        if effective_target > snap.cluster_mph and (lead_limiting or v_ego_mph < self.cfg.floor_mph):
+            traffic_cap_mph = max(self.cfg.floor_mph, int(math.floor(v_ego_mph)) + self.cfg.lead_follow_cap_margin_mph)
+            if snap.lead_status and snap.lead_d_rel_m < self.cfg.lead_follow_cap_max_d_m:
+                lead_cap_mph = max(self.cfg.floor_mph, int(math.ceil(max(0.0, snap.lead_v_ms) * MS_TO_MPH)) + self.cfg.lead_follow_cap_margin_mph)
+                closing = (snap.v_ego_ms - max(0.0, snap.lead_v_ms)) > 0.5
+                if self.cfg.recovery_cap_to_closing_lead and closing:
+                    traffic_cap_mph = lead_cap_mph
+                else:
+                    traffic_cap_mph = max(traffic_cap_mph, lead_cap_mph)
+            if v_ego_mph < self.cfg.floor_mph and snap.lead_status and snap.lead_v_ms < 2.0:
+                traffic_cap_mph = self.cfg.floor_mph
+            capped = min(effective_target, max(snap.cluster_mph, traffic_cap_mph))
+            if capped <= snap.cluster_mph:
+                return ActionCommand(
+                    button=None,
+                    reason="recovery_capped_to_traffic",
+                    target_mph=capped,
+                    saved_mph=self.v_cruise_saved_mph,
+                    source=decision.source,
+                    pending_dec=self.pending_dec,
+                    pending_inc=self.pending_inc,
+                )
+            effective_target = capped
+
+        # Effective cluster speed including already-in-flight conserved credits
+        projected_mph = snap.cluster_mph - self.pending_dec + self.pending_inc
+        err = effective_target - projected_mph
+
+        if err < 0:
+            if self.pending_inc > 0:
+                return ActionCommand(
+                    button=None, reason="wait_inc_ack_before_dec", target_mph=effective_target,
+                    saved_mph=self.v_cruise_saved_mph, source=decision.source,
+                    pending_dec=self.pending_dec, pending_inc=self.pending_inc,
+                )
+            if self.pending_dec >= self.cfg.max_burst:
+                return ActionCommand(
+                    button=None, reason="dec_burst_full", target_mph=effective_target,
+                    saved_mph=self.v_cruise_saved_mph, source=decision.source,
+                    pending_dec=self.pending_dec, pending_inc=self.pending_inc,
+                )
+            if (snap.now - self.last_tx_t) < self.cfg.set_minus_interval_s:
+                return ActionCommand(
+                    button=None, reason="dec_pacing", target_mph=effective_target,
+                    saved_mph=self.v_cruise_saved_mph, source=decision.source,
+                    pending_dec=self.pending_dec, pending_inc=self.pending_inc,
+                )
+            self.pending_dec += 1
+            self.last_tx_t = snap.now
+            self._last_auto_dec_t = snap.now
+            if self.oldest_pending_t is None:
+                self.oldest_pending_t = snap.now
+            return ActionCommand(
+                button="set_dec",
+                reason=decision.reason or "step_down",
+                target_mph=effective_target,
+                saved_mph=self.v_cruise_saved_mph,
+                source=decision.source,
+                pending_dec=self.pending_dec,
+                pending_inc=self.pending_inc,
+            )
+
+        if err > 0:
+            if abs(snap.lat_accel_ms2) > self.cfg.recovery_max_lat_accel_ms2:
+                return ActionCommand(
+                    button=None, reason="recovery_gated_lat_accel", target_mph=effective_target,
+                    saved_mph=self.v_cruise_saved_mph, source=decision.source,
+                    pending_dec=self.pending_dec, pending_inc=self.pending_inc,
+                )
+            if 0.0 < decision.ttc_s <= self.cfg.recovery_hold_lead_ttc_s:
+                return ActionCommand(
+                    button=None, reason="recovery_held_closing_lead", target_mph=effective_target,
+                    saved_mph=self.v_cruise_saved_mph, source=decision.source,
+                    pending_dec=self.pending_dec, pending_inc=self.pending_inc,
+                )
+            if self.cfg.recovery_dwell_s > 0.0 and (
+                snap.now - max(self._last_auto_dec_t, self._last_hold_band_t)
+            ) < self.cfg.recovery_dwell_s:
+                return ActionCommand(
+                    button=None, reason="recovery_dwell", target_mph=effective_target,
+                    saved_mph=self.v_cruise_saved_mph, source=decision.source,
+                    pending_dec=self.pending_dec, pending_inc=self.pending_inc,
+                )
+            if self.pending_dec > 0:
+                return ActionCommand(
+                    button=None, reason="wait_dec_ack_before_inc", target_mph=effective_target,
+                    saved_mph=self.v_cruise_saved_mph, source=decision.source,
+                    pending_dec=self.pending_dec, pending_inc=self.pending_inc,
+                )
+            if self.pending_inc >= self.cfg.max_burst:
+                return ActionCommand(
+                    button=None, reason="inc_burst_full", target_mph=effective_target,
+                    saved_mph=self.v_cruise_saved_mph, source=decision.source,
+                    pending_dec=self.pending_dec, pending_inc=self.pending_inc,
+                )
+            if (snap.now - self.last_tx_t) < self.cfg.set_plus_interval_s:
+                return ActionCommand(
+                    button=None, reason="inc_pacing", target_mph=effective_target,
+                    saved_mph=self.v_cruise_saved_mph, source=decision.source,
+                    pending_dec=self.pending_dec, pending_inc=self.pending_inc,
+                )
+            self.pending_inc += 1
+            self.last_tx_t = snap.now
+            if self.oldest_pending_t is None:
+                self.oldest_pending_t = snap.now
+            return ActionCommand(
+                button="set_inc",
+                reason="recover_to_saved",
+                target_mph=effective_target,
+                saved_mph=self.v_cruise_saved_mph,
+                source=decision.source,
+                pending_dec=self.pending_dec,
+                pending_inc=self.pending_inc,
+            )
+
+        return ActionCommand(
+            button=None,
+            reason="on_target",
+            target_mph=effective_target,
+            saved_mph=self.v_cruise_saved_mph,
+            source=decision.source,
+            pending_dec=self.pending_dec,
+            pending_inc=self.pending_inc,
+        )
+
+
+def decode_18a_gap(data: bytes) -> tuple[bool, int]:
+    """Decode (AccTGap_B_Dsply popup_open, AccTGap_D_Dsply bars 1..4) from 0x18A ACCDATA_3."""
+    if len(data) < 5:
+        return False, 0
+    b4 = data[4]
+    popup_open = bool((b4 >> 3) & 0x01)
+    bars = b4 & 0x07
+    return popup_open, (bars if 1 <= bars <= 4 else 0)
+
+
+def validate_gap_bands(edges: tuple[float, ...], bars: tuple[int, ...], hysteresis_mph: float) -> None:
+    """Raise ValueError unless (edges, bars) is a table the two-edge band machine can run."""
+    if len(edges) != 2:
+        raise ValueError(f"gap band edges: need exactly 2, got {len(edges)}")
+    if len(bars) != 3:
+        raise ValueError(f"gap band bars: need exactly 3, got {len(bars)}")
+    if not all(1 <= int(b) <= 4 and int(b) == b for b in bars):
+        raise ValueError(f"gap band bars must be integers 1..4, got {bars}")
+    lo, hi = edges
+    if not 0.0 < lo < hi:
+        raise ValueError(f"gap band edges must be positive and ascending, got {edges}")
+    if hi - lo < 2.0 * hysteresis_mph:
+        raise ValueError(f"gap band edges {edges} must be >= 2 x hysteresis ({hysteresis_mph:g} mph) apart")
+
+
+def parse_gap_band_arg(text: str, kind: type) -> tuple:
+    try:
+        return tuple(kind(x) for x in text.split(","))
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"expected comma-separated {kind.__name__}s, got {text!r}") from exc
+
+
+class DynamicGapController:
+    """Closed-loop dynamic ACC follow-gap controller via 0x083 gap_toggle + 0x18A readout.
+
+    - Three speed bands split at `gap_band_edges_mph` (default 35 / 55 mph), each mapped to a bar by
+      `gap_band_bars` (default city 1, suburban 2, highway 2) with +-5 mph hysteresis and 8 s persistence.
+    - Rain (active front wipers): +1 bar (capped at Bar 4), held for 45 s between wipes.
+    - Highway same-speed close cut-in (>=50 mph, d<22 m, |vEgo-vLead|<=3 mph):
+      temporarily drops to Bar 1 for 8 s to avoid gap-rebuilding brake checks.
+    - Any physical steering-wheel gap_toggle press pauses automatic changes for 60 s.
+    """
+
+    def __init__(self, cfg: DaemonConfig):
+        validate_gap_bands(cfg.gap_band_edges_mph, cfg.gap_band_bars, cfg.gap_hysteresis_mph)
+        self.cfg = cfg
+        self.speed_band: int | None = None
+        self.desired_bar: int | None = None
+        self._pending_band: int | None = None
+        self._pending_band_since: float | None = None
+        self._rain_until: float = -1e9
+        self._cutin_until: float = -1e9
+        self._driver_pause_until: float = -1e9
+        self._next_change_allowed_t: float = -1e9
+        self._active_target_bar: int | None = None
+        self._presses_in_transition: int = 0
+        self._last_press_t: float = -1e9
+        self._below_gap_floor: bool = False
+
+    def reset(self) -> None:
+        self.speed_band = None
+        self.desired_bar = None
+        self._pending_band = None
+        self._pending_band_since = None
+        self._cutin_until = -1e9
+        self._driver_pause_until = -1e9
+        self._active_target_bar = None
+        self._presses_in_transition = 0
+        self._below_gap_floor = False
+
+    def debug_snapshot(self, now: float, bars: int) -> tuple[Any, ...]:
+        return (
+            bars, self.desired_bar, self.speed_band,
+            now < self._rain_until, now < self._cutin_until, self._below_gap_floor,
+        )
+
+    def _update_speed_band(self, v_mph: float, now: float) -> int:
+        c_max, h_min = self.cfg.gap_band_edges_mph
+        hyst = self.cfg.gap_hysteresis_mph
+
+        if self.speed_band is None:
+            if v_mph <= c_max:
+                self.speed_band = 1
+            elif v_mph >= h_min:
+                self.speed_band = 3
+            else:
+                self.speed_band = 2
+            return self.speed_band
+
+        cand = self.speed_band
+        if self.speed_band == 1:
+            if v_mph >= h_min + hyst:
+                cand = 3
+            elif v_mph >= c_max + hyst:
+                cand = 2
+        elif self.speed_band == 2:
+            if v_mph <= c_max - hyst:
+                cand = 1
+            elif v_mph >= h_min + hyst:
+                cand = 3
+        elif self.speed_band == 3:
+            if v_mph <= c_max - hyst:
+                cand = 1
+            elif v_mph <= h_min - hyst:
+                cand = 2
+
+        if cand != self.speed_band:
+            if self._pending_band != cand:
+                self._pending_band = cand
+                self._pending_band_since = now
+            elif self._pending_band_since is not None and (now - self._pending_band_since) >= self.cfg.gap_band_persist_s:
+                self.speed_band = cand
+                self._pending_band = None
+                self._pending_band_since = None
+        else:
+            self._pending_band = None
+            self._pending_band_since = None
+        return self.speed_band
+
+    def step(self, snap: VehicleSnapshot, busy_with_speed: bool = False) -> ActionCommand | None:
+        if not self.cfg.enable_dynamic_gap:
+            return None
+
+        if snap.wiper_stat in ACTIVE_RAIN_WIPER_STATES:
+            self._rain_until = max(self._rain_until, snap.now + self.cfg.gap_rain_hold_s)
+
+        if "gap_toggle" in snap.physical_rx_buttons:
+            self._driver_pause_until = max(self._driver_pause_until, snap.now + self.cfg.gap_driver_yield_s)
+            self._active_target_bar = None
+            self._presses_in_transition = 0
+            return None
+
+        if not snap.cruise_enabled:
+            self.reset()
+            return None
+
+        if snap.brake_pressed or snap.gas_pressed or snap.standstill:
+            self._active_target_bar = None
+            self._presses_in_transition = 0
+            return None
+
+        if snap.gap_bars not in (1, 2, 3, 4):
+            return None
+
+        v_mph = snap.v_ego_ms * MS_TO_MPH
+        band = self._update_speed_band(v_mph, snap.now)
+        rain_active = snap.now < self._rain_until
+
+        if v_mph < self.cfg.gap_min_change_mph:
+            self._below_gap_floor = True
+        elif v_mph >= self.cfg.gap_min_change_mph + self.cfg.gap_min_change_hyst_mph:
+            self._below_gap_floor = False
+        if self._below_gap_floor:
+            if self._presses_in_transition > 0:
+                self._next_change_allowed_t = max(
+                    self._next_change_allowed_t, snap.now + self.cfg.gap_change_cooldown_s
+                )
+            self._active_target_bar = None
+            self._presses_in_transition = 0
+            self.desired_bar = None
+            return None
+
+        band_bar = self.cfg.gap_band_bars[band - 1]
+        base_target = min(4, band_bar + (1 if rain_active else 0))
+
+        lead_mph = snap.lead_v_ms * MS_TO_MPH
+        cutin_now = (
+            v_mph >= self.cfg.gap_cutin_min_v_mph
+            and snap.lead_status
+            and 1.0 < snap.lead_d_rel_m < self.cfg.gap_cutin_max_d_m
+            and abs(v_mph - lead_mph) <= self.cfg.gap_cutin_max_dv_mph
+        )
+        if cutin_now and snap.gap_bars > 1:
+            self._cutin_until = max(self._cutin_until, snap.now + self.cfg.gap_cutin_hold_s)
+
+        cutin_active = snap.now < self._cutin_until
+        desired = 1 if cutin_active else base_target
+        self.desired_bar = desired
+
+        if snap.now < self._driver_pause_until:
+            self._active_target_bar = None
+            self._presses_in_transition = 0
+            return None
+
+        if snap.gap_bars == desired:
+            if self._active_target_bar is not None:
+                self._active_target_bar = None
+                self._presses_in_transition = 0
+                self._next_change_allowed_t = snap.now + self.cfg.gap_change_cooldown_s
+            return None
+
+        if busy_with_speed:
+            return None
+
+        if self._active_target_bar != desired:
+            if not cutin_active and snap.now < self._next_change_allowed_t:
+                return None
+            self._active_target_bar = desired
+            self._presses_in_transition = 0
+
+        if self._presses_in_transition >= self.cfg.gap_max_presses_per_change:
+            self._active_target_bar = None
+            self._presses_in_transition = 0
+            self._next_change_allowed_t = snap.now + self.cfg.gap_fail_cooldown_s
+            return None
+
+        if (snap.now - self._last_press_t) < self.cfg.gap_press_interval_s:
+            return None
+
+        self._last_press_t = snap.now
+        self._presses_in_transition += 1
+        why = "cutin_drop" if cutin_active else ("rain_boost" if rain_active else f"band_{band}_bar_{band_bar}")
+        return ActionCommand(
+            button="gap_toggle",
+            reason=f"gap_{snap.gap_bars}_to_{desired}:{why}",
+            target_mph=snap.cluster_mph,
+            saved_mph=snap.cluster_mph,
+            source="dynamicGap",
+        )
+
+
+def resolve_param_path(name_or_path: str) -> str | None:
+    """A param name -> its file, as openpilot's Params reports it; a value with '/' is a path."""
+    if not name_or_path:
+        return None
+    if "/" in name_or_path:
+        return name_or_path
+    from openpilot.common.params import Params  # device only; sys.path is set up by run_daemon
+    return str(Params().get_param_path(name_or_path))
+
+
+class DashcamLock:
+    """Obeys BluePilot's 'enable sunnypilot' switch (OpenpilotEnabledToggle).
+
+    While the param reads '0', the daemon sends nothing at all. Changes take effect only with
+    cruise off or at a standstill so toggling mid-drive never drops state abruptly. A missing param
+    counts as ON (openpilot's default); transient I/O errors keep the last value.
+    """
+
+    def __init__(
+        self,
+        transport: BoundedButtonTransport,
+        gap_ctrl: DynamicGapController | None = None,
+        op_param_path: str | None = None,
+    ):
+        self.transport = transport
+        self.gap_ctrl = gap_ctrl
+        self.op_param_path = op_param_path
+        self.op_switch_on = self._read_op_switch(True)
+        self.dashcam = not self.op_switch_on
+        self._next_poll_t = -1e9
+        self.errors = 0
+
+    @staticmethod
+    def can_apply(snap: VehicleSnapshot) -> bool:
+        return (not snap.cruise_enabled) or snap.standstill
+
+    @property
+    def waiting(self) -> bool:
+        return self.dashcam == self.op_switch_on
+
+    def _read_op_switch(self, default: bool) -> bool:
+        if not self.op_param_path:
+            return True
+        try:
+            with open(self.op_param_path, "rb") as fp:
+                raw = fp.read().strip()
+        except FileNotFoundError:
+            return True
+        except OSError:
+            return default
+        return raw != b"0"
+
+    def poll(self, snap: VehicleSnapshot) -> list[dict[str, Any]]:
+        if snap.now < self._next_poll_t or not self.op_param_path:
+            return []
+        self._next_poll_t = snap.now + DASHCAM_POLL_S
+        try:
+            self.op_switch_on = self._read_op_switch(self.op_switch_on)
+            want_dashcam = not self.op_switch_on
+            if want_dashcam == self.dashcam or not self.can_apply(snap):
+                return []
+            self.dashcam = want_dashcam
+            self.transport.reset()
+            self.transport._clear_memory("dashcam")
+            if self.gap_ctrl is not None:
+                self.gap_ctrl.reset()
+            return [{
+                "event": "dashcam", "on": self.dashcam, "cruise": snap.cruise_enabled,
+                "standstill": snap.standstill, "v_mph": round(snap.v_ego_ms * MS_TO_MPH, 1),
+            }]
+        except Exception:  # noqa: BLE001 -- param poll must never stop control
+            self.errors += 1
+            return []
+
+    def step(self, snap: VehicleSnapshot) -> ActionCommand:
+        if self.dashcam:
+            self.transport.events = []
+            self.transport.debug_events = []
+            self.transport.last_decision = None
+            return ActionCommand(
+                button=None,
+                reason="dashcam",
+                target_mph=snap.cluster_mph,
+                saved_mph=self.transport.v_cruise_saved_mph or snap.cluster_mph,
+            )
+        return self.transport.step(snap)
+
+
+def format_debug_transition(
+    elapsed_s: float,
+    prev_reason: str,
+    cmd: ActionCommand,
+    snap: VehicleSnapshot,
+    dec: TargetDecision | None,
+    transport: BoundedButtonTransport,
+    gap_desired: int | None,
+) -> str:
+    """Format a compact diagnostic line for --debug state/reason transitions."""
+    lead_s = f"{snap.lead_d_rel_m:.0f}m/{snap.lead_v_ms * MS_TO_MPH:.0f}mph" if snap.lead_status else "none"
+    ttc_s = f"{dec.ttc_s:.1f}s" if (dec and dec.ttc_s > 0) else "-"
+    hold_s = f"{transport.hold_target_mph}({transport.hold_source})" if transport.hold_target_mph is not None else "-"
+    return (
+        f"[DBG t={elapsed_s:6.1f}s] STATE {prev_reason or 'init'}->{cmd.reason} | "
+        f"v={snap.v_ego_ms * MS_TO_MPH:4.1f} clus={snap.cluster_mph} "
+        f"saved={cmd.saved_mph}({transport._saved_src}) tgt={cmd.target_mph}({cmd.source}) "
+        f"hold={hold_s} lead={lead_s} ttc={ttc_s} lat={snap.lat_accel_ms2:+.2f} "
+        f"gap={snap.gap_bars}->{gap_desired or '-'} debt=-{transport.pending_dec}/+{transport.pending_inc}"
+    )
+
+
+def autodetect_acm_port() -> str:
+    candidates = sorted(glob.glob("/dev/ttyACM*")) + sorted(glob.glob("/dev/cu.usbmodem*"))
+    if not candidates:
+        raise SystemExit("No /dev/ttyACM* or /dev/cu.usbmodem* adapter found. Check RH02 PRO USB-C connection.")
+    return candidates[0]
+
+
+def run_daemon(args: argparse.Namespace) -> int:
+    sys.path[:0] = ["/data/openpilot", "/data/openpilot/openpilot"]
+    import cereal.messaging as messaging
+
+    dry_run = not (args.live_tx and args.confirm_tx)
+    if args.live_tx and not args.confirm_tx:
+        raise SystemExit("Refusing live TX without BOTH --live-tx and --confirm-tx.")
+
+    debug = bool(args.debug)
+    port = args.port or autodetect_acm_port()
+    cfg = DaemonConfig(
+        floor_mph=args.floor_mph,
+        enable_vtsc=args.vtsc,
+        enable_mtsc=args.mtsc,
+        enable_lead_prebrake=args.lead_prebrake,
+        enable_antisurge=args.antisurge,
+        enable_auto_resume=args.auto_resume,
+        enable_saved_restore=args.saved_restore,
+        enable_dynamic_gap=args.dynamic_gap,
+        gap_band_edges_mph=args.gap_band_edges,
+        gap_band_bars=args.gap_band_bars,
+    )
+    transport = BoundedButtonTransport(cfg)
+    try:
+        gap_ctrl = DynamicGapController(cfg)
+    except ValueError as exc:
+        raise SystemExit(f"Refusing to start: {exc}")
+    link = SlcanHs2Link(port=port, dry_run=dry_run, delay_ms=args.delay_ms)
+
+    running = True
+
+    def _stop(_sig, _frame):
+        nonlocal running
+        running = False
+
+    signal.signal(signal.SIGINT, _stop)
+    signal.signal(signal.SIGTERM, _stop)
+
+    mode_str = "DRY-RUN (M1+O listen-only, ZERO TX)" if dry_run else "LIVE-TX (M0+O active HS2 injection)"
+    print(f"[HS2-ICBM] Starting on {port} | {mode_str} | floor={cfg.floor_mph} mph | debug={debug}", flush=True)
+    print(
+        f"[HS2-ICBM] Features: vtsc={cfg.enable_vtsc} mtsc={cfg.enable_mtsc} "
+        f"leadPrebrake={cfg.enable_lead_prebrake} antiSurge={cfg.enable_antisurge} "
+        f"autoResume={cfg.enable_auto_resume} savedRestore={cfg.enable_saved_restore} "
+        f"dynamicGap={cfg.enable_dynamic_gap} dashcamLock={args.dashcam_lock}",
+        flush=True,
+    )
+
+    services = ["carState", "carControl", "longitudinalPlanSP", "radarState"]
+    if cfg.enable_dynamic_gap:
+        services.append("can")
+    sm = messaging.SubMaster(services)
+    log_fp = open(args.log_jsonl, "a", encoding="utf-8") if args.log_jsonl else None
+
+    op_param_path: str | None = None
+    if args.dashcam_lock:
+        try:
+            op_param_path = resolve_param_path(args.op_enabled_param or "")
+        except Exception as e:  # noqa: BLE001
+            print(f"[HS2-ICBM] WARNING: dashcam lock unavailable, cannot locate param: {e}", flush=True)
+    dashcam_lock = DashcamLock(transport, gap_ctrl, op_param_path)
+    if dashcam_lock.dashcam:
+        print("[HS2-ICBM] DASHCAM lock ON -- sending nothing", flush=True)
+    if debug:
+        print(
+            f"[DBG] config: services={services} delay_ms={args.delay_ms} "
+            f"gap_edges={cfg.gap_band_edges_mph} gap_bars={cfg.gap_band_bars} "
+            f"op_param={op_param_path} log_jsonl={args.log_jsonl}",
+            flush=True,
+        )
+
+    link.open()
+    t_start = time.monotonic()
+    last_status_t = t_start
+    last_reason = ""
+    last_dbg_reason = ""
+    last_dbg_phys: tuple[str, ...] = ()
+    last_dbg_phys_t = -1e9
+    last_dbg_probe_t = -1e9
+    last_dbg_gap_snap: tuple[Any, ...] | None = None
+    last_dbg_dashcam_waiting = False
+    sim_cluster_mph: int | None = None
+    last_real_cluster_mph: int | None = None
+    live_gap_bars: int = 0
+    live_gap_popup: bool = False
+    sim_gap_bars: int = 0
+    sim_gap_popup: bool = False
+
+    try:
+        while running:
+            now = time.monotonic()
+            elapsed = now - t_start
+            if args.seconds > 0 and elapsed >= args.seconds:
+                break
+
+            phys_hits = link.poll(timeout_s=0.02)
+            sm.update(0)
+
+            if cfg.enable_dynamic_gap and sm.updated["can"]:
+                for frame in sm["can"]:
+                    if frame.src == 2 and frame.address == ADDR_18A and len(frame.dat) >= 5:
+                        live_gap_popup, live_gap_bars = decode_18a_gap(bytes(frame.dat))
+                        if dry_run and sim_gap_bars == 0 and live_gap_bars > 0:
+                            sim_gap_bars = live_gap_bars
+                            sim_gap_popup = live_gap_popup
+
+            cs = sm["carState"]
+            cc = sm["carControl"]
+            lp_sp = sm["longitudinalPlanSP"]
+            rs = sm["radarState"]
+
+            scc_map = lp_sp.smartCruiseControl.map
+            scc_vis = lp_sp.smartCruiseControl.vision
+
+            real_cluster_mph = int(round(cs.cruiseState.speedCluster * MS_TO_MPH)) if cs.cruiseState.speedCluster > 0 else 0
+            if dry_run:
+                if not cs.cruiseState.enabled or real_cluster_mph != last_real_cluster_mph or sim_cluster_mph is None:
+                    sim_cluster_mph = real_cluster_mph
+                    last_real_cluster_mph = real_cluster_mph
+                cluster_mph = sim_cluster_mph
+            else:
+                cluster_mph = real_cluster_mph
+
+            snap = VehicleSnapshot(
+                now=now,
+                v_ego_ms=float(cs.vEgo),
+                cluster_mph=cluster_mph,
+                cruise_enabled=bool(cs.cruiseState.enabled),
+                cruise_available=bool(cs.cruiseState.available),
+                standstill=bool(cs.standstill),
+                cruise_standstill=bool(cs.cruiseState.standstill),
+                cc_resume=bool(cc.cruiseControl.resume),
+                gas_pressed=bool(cs.gasPressed),
+                brake_pressed=bool(cs.brakePressed),
+                left_blinker=bool(cs.leftBlinker),
+                right_blinker=bool(cs.rightBlinker),
+                lat_accel_ms2=float(scc_vis.currentLateralAccel),
+                scc_map_enabled=bool(scc_map.enabled),
+                scc_map_active=bool(scc_map.active),
+                scc_map_v_target_ms=float(scc_map.vTarget) if scc_map.vTarget > 0 else 255.0,
+                scc_vision_enabled=bool(scc_vis.enabled),
+                scc_vision_active=bool(scc_vis.active),
+                scc_vision_v_target_ms=float(scc_vis.vTarget) if scc_vis.vTarget > 0 else 255.0,
+                lead_status=bool(rs.leadOne.present),
+                lead_d_rel_m=float(rs.leadOne.dRel) if rs.leadOne.present else 255.0,
+                lead_v_ms=float(rs.leadOne.vLead) if rs.leadOne.present else 0.0,
+                gap_bars=sim_gap_bars if (dry_run and sim_gap_bars > 0) else live_gap_bars,
+                gap_popup_open=sim_gap_popup if (dry_run and sim_gap_bars > 0) else live_gap_popup,
+                wiper_stat=link.last_wiper_stat,
+                physical_rx_buttons=tuple(phys_hits),
+            )
+
+            if debug and snap.physical_rx_buttons and (
+                snap.physical_rx_buttons != last_dbg_phys or (now - last_dbg_phys_t) >= 0.5
+            ):
+                last_dbg_phys = snap.physical_rx_buttons
+                last_dbg_phys_t = now
+                print(
+                    f"[DBG t={elapsed:6.1f}s] PHYS_RX buttons={','.join(snap.physical_rx_buttons)} "
+                    f"acc={int(snap.cruise_enabled)} clus={snap.cluster_mph}",
+                    flush=True,
+                )
+            elif not snap.physical_rx_buttons:
+                last_dbg_phys = ()
+
+            dc_events = dashcam_lock.poll(snap)
+            if dc_events:
+                for ev in dc_events:
+                    print(f"[HS2-ICBM] DASHCAM lock {'ON -- sending nothing' if ev['on'] else 'off'}", flush=True)
+                    if log_fp:
+                        log_fp.write(json.dumps({"t": round(elapsed, 3), **ev}) + "\n")
+                if log_fp:
+                    log_fp.flush()
+            if debug:
+                if dashcam_lock.waiting and not last_dbg_dashcam_waiting:
+                    print(f"[DBG t={elapsed:6.1f}s] DASHCAM switch flipped, waiting for cruise off or standstill", flush=True)
+                last_dbg_dashcam_waiting = dashcam_lock.waiting
+
+            cmd = dashcam_lock.step(snap)
+            dec = transport.last_decision
+
+            if transport.events:
+                for ev in transport.events:
+                    if debug:
+                        print(f"[DBG t={elapsed:6.1f}s] EVENT {json.dumps(ev)}", flush=True)
+                    if log_fp:
+                        log_fp.write(json.dumps({"t": round(elapsed, 3), **ev}) + "\n")
+                if log_fp:
+                    log_fp.flush()
+
+            if debug and transport.debug_events:
+                for ev in transport.debug_events:
+                    print(
+                        f"[DBG t={elapsed:6.1f}s] ACK clus {ev['prev_mph']}->{ev['cluster_mph']} "
+                        f"(delta={ev['delta']:+d} acked={ev['acked']} unexp={ev['unexplained']}) "
+                        f"saved={ev['saved_mph']}({ev['saved_src']}) debt=-{ev['pending_dec']}/+{ev['pending_inc']}",
+                        flush=True,
+                    )
+                    if log_fp:
+                        log_fp.write(json.dumps({"t": round(elapsed, 3), **ev}) + "\n")
+                if log_fp:
+                    log_fp.flush()
+
+            if debug and dec is not None and dec.candidate is not None:
+                if log_fp:
+                    cand = {"t": round(elapsed, 3), "event": "prebrake_candidate", "saved_mph": transport.v_cruise_saved_mph}
+                    cand.update(dec.candidate)
+                    log_fp.write(json.dumps(cand) + "\n")
+                    log_fp.flush()
+                if (now - last_dbg_probe_t) >= 1.0:
+                    last_dbg_probe_t = now
+                    c = dec.candidate
+                    print(
+                        f"[DBG t={elapsed:6.1f}s] PREBRAKE_PROBE d={c['d_m']}m a_req={c['a_req']} "
+                        f"v={c['v_ego_mph']}/{c['v_lead_mph']}mph v_rel={c['v_rel_ms']}m/s "
+                        f"ttc={c['ttc_s']}s suppressed={c['suppressed']}",
+                        flush=True,
+                    )
+
+            busy_speed = (
+                cmd.button is not None
+                or transport.pending_dec > 0
+                or transport.pending_inc > 0
+                or now < transport.driver_yield_until
+            )
+            gap_cmd = None if dashcam_lock.dashcam else gap_ctrl.step(snap, busy_with_speed=busy_speed)
+            if debug and cfg.enable_dynamic_gap:
+                gap_snap = gap_ctrl.debug_snapshot(now, snap.gap_bars)
+                if gap_snap != last_dbg_gap_snap:
+                    last_dbg_gap_snap = gap_snap
+                    bars, des, band, rain_on, cutin_on, below_fl = gap_snap
+                    print(
+                        f"[DBG t={elapsed:6.1f}s] GAP bars={bars} desired={des or '-'} band={band or '-'} "
+                        f"rain={int(rain_on)} cutin={int(cutin_on)} below_floor={int(below_fl)} wiper={snap.wiper_stat}",
+                        flush=True,
+                    )
+
+            if cmd.button is None and gap_cmd is not None:
+                cmd = gap_cmd
+
+            if cmd.button is not None:
+                ok, tx_info, abort_hits = link.send_button(cmd.button, now, dual_hold=cmd.dual_hold)
+                if ok and dry_run:
+                    if sim_cluster_mph is not None:
+                        if cmd.button == "set_dec":
+                            sim_cluster_mph = max(cfg.floor_mph, sim_cluster_mph - 1)
+                        elif cmd.button == "set_inc":
+                            sim_cluster_mph += 1
+                    if cmd.button == "gap_toggle" and sim_gap_bars in (1, 2, 3, 4):
+                        if not sim_gap_popup:
+                            sim_gap_popup = True
+                        else:
+                            sim_gap_bars = 4 if sim_gap_bars == 1 else (sim_gap_bars - 1)
+                if not ok:
+                    if cmd.button == "set_dec" and transport.pending_dec > 0:
+                        transport.pending_dec -= 1
+                    elif cmd.button == "set_inc" and transport.pending_inc > 0:
+                        transport.pending_inc -= 1
+                    if transport.pending_dec == 0 and transport.pending_inc == 0:
+                        transport.oldest_pending_t = None
+                    if abort_hits:
+                        transport.driver_yield_until = max(transport.driver_yield_until, time.monotonic() + cfg.driver_yield_s)
+                        if "gap_toggle" in abort_hits:
+                            gap_ctrl._driver_pause_until = max(gap_ctrl._driver_pause_until, time.monotonic() + cfg.gap_driver_yield_s)
+                print(
+                    f"[t={elapsed:6.1f}s] {cmd.button.upper():10s} ({tx_info}) | "
+                    f"v={snap.v_ego_ms * MS_TO_MPH:4.1f} clus={snap.cluster_mph} saved={cmd.saved_mph} "
+                    f"tgt={cmd.target_mph} src={cmd.source} ({cmd.reason}) "
+                    f"debt=-{transport.pending_dec}/+{transport.pending_inc}",
+                    flush=True,
+                )
+                if log_fp:
+                    log_fp.write(json.dumps({
+                        "t": round(elapsed, 3), "event": "tx", "button": cmd.button,
+                        "tx_info": tx_info, "v_mph": round(snap.v_ego_ms * MS_TO_MPH, 1),
+                        "cluster_mph": snap.cluster_mph, "saved_mph": cmd.saved_mph,
+                        "target_mph": cmd.target_mph, "source": cmd.source, "reason": cmd.reason,
+                        "pending_dec": transport.pending_dec, "pending_inc": transport.pending_inc,
+                        "decision_target_mph": dec.target_mph if dec else None,
+                        "v_rel_ms": dec.v_rel_ms if dec else None,
+                        "ttc_s": dec.ttc_s if dec else None,
+                        "hold_target_mph": transport.hold_target_mph,
+                        "hold_source": transport.hold_source,
+                        "saved_src": transport._saved_src,
+                    }) + "\n")
+                    log_fp.flush()
+            else:
+                if debug and cmd.reason != last_dbg_reason:
+                    print(
+                        format_debug_transition(elapsed, last_dbg_reason, cmd, snap, dec, transport, gap_ctrl.desired_bar),
+                        flush=True,
+                    )
+                    last_dbg_reason = cmd.reason
+                if cmd.reason != last_reason and cmd.reason not in ("dec_pacing", "inc_pacing", "on_target"):
+                    last_reason = cmd.reason
+                    if log_fp:
+                        log_fp.write(json.dumps({
+                            "t": round(elapsed, 3), "event": "state", "reason": cmd.reason,
+                            "v_mph": round(snap.v_ego_ms * MS_TO_MPH, 1), "cluster_mph": snap.cluster_mph,
+                            "saved_mph": cmd.saved_mph, "target_mph": cmd.target_mph, "source": cmd.source,
+                            "decision_target_mph": dec.target_mph if dec else None,
+                            "v_rel_ms": dec.v_rel_ms if dec else None,
+                            "ttc_s": dec.ttc_s if dec else None,
+                            "hold_target_mph": transport.hold_target_mph,
+                            "hold_source": transport.hold_source,
+                            "saved_src": transport._saved_src,
+                        }) + "\n")
+                        log_fp.flush()
+
+            if (now - last_status_t) >= args.status_interval_s:
+                last_status_t = now
+                gap_str = f" gap={snap.gap_bars}->{gap_ctrl.desired_bar or '-'}(w={snap.wiper_stat})" if cfg.enable_dynamic_gap else ""
+                mtsc_str = f" mtsc={int(snap.scc_map_enabled)}/{snap.scc_map_v_target_ms * MS_TO_MPH:.0f}" if cfg.enable_mtsc else ""
+                print(
+                    f"[STAT t={elapsed:6.1f}s] 0x083_rx={link.rx_083_count} tx={link.tx_count} "
+                    f"acc={int(snap.cruise_enabled)} v={snap.v_ego_ms * MS_TO_MPH:4.1f}mph "
+                    f"clus={snap.cluster_mph} saved={cmd.saved_mph} tgt={cmd.target_mph}({cmd.source})"
+                    f"{mtsc_str} vtsc={int(snap.scc_vision_enabled)}/{snap.scc_vision_v_target_ms * MS_TO_MPH:.0f}"
+                    f"{gap_str} reason={cmd.reason}",
+                    flush=True,
+                )
+    finally:
+        link.close()
+        if log_fp:
+            log_fp.close()
+        print(f"[HS2-ICBM] Stopped cleanly. 0x083_rx={link.rx_083_count}, tx={link.tx_count}", flush=True)
+    return 0
+
+
+def build_arg_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(description="Standalone zero-patch HS2 CAN ICBM daemon for 2025 Maverick")
+    p.add_argument("--port", default=None, help="Serial device path (default: auto-detect /dev/ttyACM*)")
+    p.add_argument("--dry-run", action="store_true", help="Listen-only M1+O (default when --live-tx not set)")
+    p.add_argument("--live-tx", action="store_true", help="Enable active HS2 CAN TX (requires --confirm-tx)")
+    p.add_argument("--confirm-tx", action="store_true", help="Required safety confirmation with --live-tx")
+    p.add_argument("--floor-mph", type=int, default=15, help="Minimum ACC set speed in mph (default: 15)")
+    p.add_argument("--delay-ms", type=float, default=12.0, help="Post-RX TX delay in ms (default: 12)")
+    p.add_argument("--seconds", type=float, default=0.0, help="Run for N seconds then exit (0 = indefinite)")
+    p.add_argument("--status-interval-s", type=float, default=5.0, help="Heartbeat status print interval (s)")
+    p.add_argument("--log-jsonl", default="/tmp/hs2_icbm.jsonl", help="JSONL event log path (empty string disables)")
+    p.add_argument("--debug", action=argparse.BooleanOptionalAction, default=False,
+                   help="Enhanced diagnostic logging (state transitions, ACKs, physical RX, gap/prebrake probes)")
+
+    # Uniform on/off feature flags
+    p.add_argument("--vtsc", action=argparse.BooleanOptionalAction, default=True,
+                   help="BluePilot Vision Turn Speed Control curve slowdown (default: on)")
+    p.add_argument("--mtsc", action=argparse.BooleanOptionalAction, default=False,
+                   help="BluePilot Map Turn Speed Control curve slowdown (default: off)")
+    p.add_argument("--lead-prebrake", action=argparse.BooleanOptionalAction, default=False,
+                   help="Smooth lead pre-braking + C1-C3 recovery hysteresis + traffic cap (default: off)")
+    p.add_argument("--antisurge", action=argparse.BooleanOptionalAction, default=False,
+                   help="Lane-change / lead-clear anti-surge ramp (default: off)")
+    p.add_argument("--auto-resume", action=argparse.BooleanOptionalAction, default=False,
+                   help="Standstill Res+ auto-resume on lead departure (default: off)")
+    p.add_argument("--saved-restore", action=argparse.BooleanOptionalAction, default=False,
+                   help="Restore pre-slowdown speed on Res after braking (default: off)")
+    p.add_argument("--dynamic-gap", action=argparse.BooleanOptionalAction, default=False,
+                   help="Dynamic ACC follow-gap switching via 0x18A + wipers + cut-in (default: off)")
+    p.add_argument("--dashcam-lock", action=argparse.BooleanOptionalAction, default=True,
+                   help="Obey BluePilot OpenpilotEnabledToggle dashcam switch (default: on)")
+    p.add_argument("--op-enabled-param", default=OP_ENABLED_PARAM,
+                   help="Param name or file path for --dashcam-lock (default: OpenpilotEnabledToggle)")
+
+    p.add_argument("--gap-band-edges", type=lambda s: parse_gap_band_arg(s, float),
+                   default=DaemonConfig.gap_band_edges_mph,
+                   help="city|suburban and suburban|highway edges in mph (default: 35,55)")
+    p.add_argument("--gap-band-bars", type=lambda s: parse_gap_band_arg(s, int),
+                   default=DaemonConfig.gap_band_bars,
+                   help="follow-gap bar for city,suburban,highway, each 1..4 (default: 1,2,2)")
+    return p
+
+
+if __name__ == "__main__":
+    raise SystemExit(run_daemon(build_arg_parser().parse_args()))

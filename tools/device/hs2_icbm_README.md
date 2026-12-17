@@ -1,0 +1,160 @@
+# Standalone HS2 CAN ICBM — 2025 Ford Maverick on BluePilot `bp-7.1-tron`
+
+A standalone implementation of intelligent cruise-button management (ICBM) for a 2025 Maverick
+XLT running BluePilot `bp-7.1-tron`. The truck ships ACC with no curve slow-down and no automated
+follow-distance change. This daemon adds both without touching Ford longitudinal CAN or panda
+firmware: it presses the steering column's own cruise buttons on the HS2 CAN bus, so stock Ford
+ACC and AEB stay 100% in control of the throttle and brakes.
+
+Nothing here is endorsed by, affiliated with, or supported by BluePilot, sunnypilot, or comma.ai.
+It transmits frames on a safety-relevant bus. Read the whole page before running it live.
+
+## What it does
+
+Every driving feature has its own `--<feature>` / `--no-<feature>` CLI toggle:
+
+| feature | CLI flag | mechanism |
+|---|---|---|
+| Vision curve slow-down (VTSC) | `--vtsc` / `--no-vtsc` (default: on) | reads `longitudinalPlanSP.smartCruiseControl.vision.vTarget`, converts a target below the saved set speed into `Set−` clicks |
+| Map curve slow-down (MTSC) | `--mtsc` / `--no-mtsc` (default: off) | reads `longitudinalPlanSP.smartCruiseControl.map.vTarget` through the same curve pipeline |
+| Lead pre-braking | `--lead-prebrake` / `--no-lead-prebrake` (default: off) | `radarState.leadOne` closing-rate + 18 s TTC gate → early `Set−` steps, plus 25 s TTC recovery hold, 3 s dwell, and closing-lead recovery cap |
+| Anti-surge | `--antisurge` / `--no-antisurge` (default: off) | when signalling or after a slower limiting lead clears, caps set speed near ego speed and ramps `+1 mph/s` back to saved |
+| Standstill auto-resume | `--auto-resume` / `--no-auto-resume` (default: off) | forwards `carControl.cruiseControl.resume` or lead departure at standstill onto the `Res+` button (`dual_hold`) |
+| Saved-speed restore after brake | `--saved-restore` / `--no-saved-restore` (default: off) | if you brake while the daemon has lowered the set speed, a `Res` within 180 s climbs back to your pre-slowdown speed (`Set+` engage still sets current speed) |
+| Dynamic follow gap | `--dynamic-gap` / `--no-dynamic-gap` (default: off) | cycles `Gap` from 3 speed bands (`--gap-band-edges` `35,55`, `--gap-band-bars` `1,2,2`) + rain wiper `+1` bar + highway same-speed close cut-in drop to Bar 1; no presses below 15 mph |
+| Dashcam lock | `--dashcam-lock` / `--no-dashcam-lock` (default: on) | polls BluePilot's `OpenpilotEnabledToggle` switch once/s; sends nothing while off (changes apply only with cruise off or at standstill) |
+| Enhanced logging | `--debug` / `--no-debug` (default: off) | logs state transitions, cluster ACK deltas, physical RX buttons, dynamic-gap state changes, and pre-brake candidate probes |
+
+## Hardware
+
+* Tap **SCCM `C226A` pins 5/6** (`VDB25 GN-OG` / `VDB26 GY-BU`) — HS2 CAN, 500 kbps. Back-probe or
+  Posi-Tap; the connector sits behind the lower steering-column shroud and contains no airbag wiring.
+* Any **isolated `slcan` USB-CAN adapter** (CANable 2.0 class) with the 120 Ω terminator switch OFF.
+* On AGNOS 19.9 the adapter enumerates as `/dev/ttyACM0` via `cdc_acm`; the `comma` user is in
+  `dialout`, so no `sudo` is needed.
+* `0x083` `Steering_Data_FD1` is received at a stable 10.0 Hz — the daemon phase-locks its
+  transmissions to that cadence.
+
+## Params required
+
+The planners only publish a target speed when these are enabled. On a comma four (mici UI) they are toggles in
+**Settings → BluePilot → long. tuning**; enable **Intelligent Cruise Button Management (ICBM)** first, then
+**Smart Cruise Control - Vision** (and **Smart Cruise Control - Map** if using `--mtsc`):
+
+| param | value | why |
+|---|---|---|
+| `IntelligentCruiseButtonManagement` | `1` | enables the in-tree ICBM gate (also sets `pcmCruiseSpeed = False`) |
+| `SmartCruiseControlVision` | `1` | camera/VTSC curve targets |
+| `SmartCruiseControlMap` | `1` | optional map-based curve targets (only used with `--mtsc`) |
+
+Also set these once after a fresh install:
+
+* **Vehicle:** **Settings → BluePilot → vehicle → select vehicle → Ford → Ford Maverick 2025-26** (writes `CarPlatformBundle`).
+* **Auto updates:** **Settings → BluePilot → disable auto updates** (`DisableUpdates = true`) keeps the branch pinned.
+* **Dashcam lock:** **Settings → Toggles → enable sunnypilot** (`OpenpilotEnabledToggle`, on by default) must stay on;
+  while it is off the daemon sends nothing.
+
+The daemon itself needs no other param and writes none.
+
+## `0x083` button bit map (2025 Maverick SCCM)
+
+Idle frame is `00e0000002980000`, 10.0 Hz, 100 ms median period.
+
+| button | byte | mask | notes |
+|---|---|---|---|
+| Cruise On/Off | 4 | `0x40` | `CcButtnOnOffPress` |
+| Set+ | 3 | `0x08` | `CcAslButtnSetIncPress` |
+| Set− | 3 | `0x10` | `CcAslButtnSetDecPress` |
+| Res+ | 3 | `0x02` | `CcAsllButtnResPress` (not `res_inc`) |
+| Cancel | 1 | `0x01` | `CcAslButtnCnclPress` |
+| Follow Gap | 4 | `0x01` | `AccButtnGapTogglePress`, single button that cycles 4→3→2→1 |
+| Lane Centering | 5 | `0x01` | `TjaButtnOnOffPress` |
+
+## Decision pipeline
+
+1. `Set+`/`Set−` are the only speed actuators; target = `min(saved speed, active vTarget)`, floored at 15 mph.
+2. Curve slowdowns are capped to a 30% drop of the saved speed, so noise cannot command 15 mph.
+3. A curve entry must exceed a minimum drop (2 mph), persist (0.15 s), and tolerate a short flicker gap (0.25 s);
+   a debounced downward ratchet (0.5 s) keeps one speed through the bend.
+4. Recovery is blocked while lateral acceleration is above `0.75 m/s²`, at standstill, while a lead
+   is limiting, or while closing on a lead inside 25 s TTC (pre-braking starts at 18 s, so the
+   two never meet), and for 3 s after the daemon's last `Set−` or closing-lead reading. While a slower lead
+   is closing, recovery climbs only to the lead's speed + 3 mph. None of this ever delays a `Set−`.
+5. Every physical steering-wheel button press seen on the bus wins instantly: TX is yielded for 2 s.
+
+## Transport: why a click is not just a frame
+
+The SCCM re-sends its own `0x083` every 100 ms and stomps a synthetic frame that lands too close to
+its idle slot. The daemon therefore waits for a fresh SCCM frame and transmits in the `[12 ms, 35 ms]`
+window after it, guaranteeing ~65–88 ms of clean hold. Measured: frames with ≥39 ms until the next
+idle were acknowledged 36/36; frames within 32 ms of it were dropped 9/9.
+
+Clicks are counted, not assumed: a `Set−`/`Set+` stays owed until `carState.cruiseState.speedCluster`
+actually moves. Timeouts retry up to 3 times, and a dead bus latches stalled instead of silently spinning.
+
+## Safety properties
+
+* `--dry-run` is the default: the adapter is put in hardware listen-only mode (`M1+O`), so TX is impossible.
+* Live TX requires **both** `--live-tx` and `--confirm-tx`.
+* Any physical steering-wheel button on the bus aborts TX immediately.
+* Brake or gas pedal, disengagement, or a cluster speed below 15 mph resets state.
+* Dashcam lock (`--dashcam-lock`, default on) obeys BluePilot's **enable sunnypilot** switch (`OpenpilotEnabledToggle`),
+  applying changes only with cruise off or at standstill.
+* The daemon never touches throttle, brakes, steering, or the panda firmware.
+
+## Known limits
+
+* It can only move the **ACC set speed** (and follow-gap bars). It cannot brake; a real deceleration
+  still has to come from stock ACC reacting to a lead vehicle.
+* 15 mph floor. Below that the set-speed buttons do nothing useful.
+* Requires ACC engaged and a saved set speed; `cruiseState` must be valid.
+* Follow-gap changes are visible on the cluster; each press pops the gap menu.
+* Not validated on any vehicle other than a 2025 Maverick XLT Hybrid.
+
+## Install and run
+
+This branch is upstream BluePilot `bp-7.1-tron` plus the standalone ICBM daemon, its supervisor script,
+host unit tests, this README, and a 1-line autostart hook in `launch_openpilot.sh`.
+
+1. On the comma four setup screen choose **Custom Software (Advanced)** and enter `<owner>/bp-7.1-tron-icbm-camcdono`.
+2. Let openpilot finish installing and boot.
+3. Pick the vehicle and enable the cruise params (see **Params required** above).
+4. Wire the adapter (see **Hardware**) and plug it in. At boot `launch_openpilot.sh` calls
+   `tools/device/hs2_icbm_autostart.sh`, which starts the supervisor in tmux session `hs2_icbm` and runs:
+   ```
+   --live-tx --confirm-tx --vtsc --no-mtsc --lead-prebrake --antisurge --auto-resume --saved-restore --dynamic-gap --dashcam-lock --status-interval-s 5
+   ```
+   It waits for `/dev/ttyACM0` and restarts the daemon if it exits. **It sends live frames as soon as the adapter
+   is present**; touch `/data/hs2_icbm_autostart.disabled` before plugging in if you want to run only the
+   listen-only smoke test first.
+
+```bash
+# off switch (checked at boot and before every restart)
+touch /data/hs2_icbm_autostart.disabled
+# enable enhanced --debug logging on next daemon start (remove file to turn off)
+touch /data/hs2_icbm.debug
+# stop / restart supervisor (reboot re-arms unless .disabled exists)
+tmux kill-session -t hs2_icbm
+bash /data/openpilot/tools/device/hs2_icbm_autostart.sh
+
+# logs
+#   /data/hs2_icbm_live.log  /data/hs2_icbm_live.jsonl  /data/hs2_icbm_supervisor.log
+#   /data/hs2_icbm_logs/   (previous runs, last 30 kept)
+
+# listen-only smoke test with enhanced logging, zero TX possible (stop supervisor first):
+touch /data/hs2_icbm_autostart.disabled
+tmux kill-session -t hs2_icbm
+/usr/local/venv/bin/python /data/openpilot/tools/device/hs2_icbm_daemon.py --dry-run --debug --seconds 30
+```
+
+Host unit tests (no device needed):
+
+```bash
+python3 -m unittest tools/host/test_hs2_icbm_daemon.py -v
+```
+
+## License
+
+Provided as-is, no warranty, for research use on your own vehicle. The surrounding repo is MIT;
+treat this file the same way. Ford module programming, airbag wiring, and any change to the ACC
+radar or IPMA are out of scope and were never attempted.
