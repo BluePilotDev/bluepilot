@@ -150,6 +150,21 @@ class TestDiagnosticTools(unittest.TestCase):
     self.connection.close()
     self.assertEqual(diagnostic_tools._granted(grant["token"]), None, "closing the Bluetooth session ends the grant")
 
+  def test_a_wifi_read_the_session_closes_under_is_refused_not_failed(self):
+    with patch("bluepilot.backend.network.utils.get_wifi_ip", return_value="127.0.0.1"):
+      grant = self.document(diagnostic_tools.WIFI_GRANT)
+    tools = diagnostic_tools._granted(grant["token"])
+    read = tools._read
+
+    def closing(*args):
+      # The phone's next session closes this one on the session's thread while the read is going
+      result = read(*args)
+      self.connection.close()
+      return result
+
+    with patch.object(tools, "_read", side_effect=closing), self.assertRaises(PermissionError):
+      tools.wifi_read(diagnostic_tools.LOG_SOURCES, 0)
+
 
 if __name__ == "__main__":
   unittest.main()
