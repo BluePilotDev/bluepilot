@@ -289,7 +289,8 @@ class TestDriveJoin(unittest.TestCase):
     self.assertIsNone(drive.update(True))
     self.assertIsNone(drive.update(True))
     self.assertEqual(len(joiner.requests), 1)
-    self.assertIn("not joined in the drive's first minutes", self.log.read_text())
+    log = self.log.read_text()
+    self.assertTrue("not joined in the drive's first minutes" in log, log)
     self.assertIsNone(drive.update(None))  # a gap in manager's phase is not a new drive
     self.assertIsNone(drive.update(True))
     self.assertEqual(len(joiner.requests), 1)
@@ -376,7 +377,8 @@ class TestTrial(unittest.TestCase):
     self.assertTrue(self.timers[0].cancelled)
     self.assertEqual(self.joiner.resets, 1)
     self.assertEqual(self.trial.end(), {"restored": False})
-    self.assertIn("back on the earlier Wi-Fi", self.log.read_text())
+    log = self.log.read_text()
+    self.assertTrue("back on the earlier Wi-Fi" in log, log)
 
   def test_ends_by_itself_after_the_app_stops_asking(self):
     self.trial.step()
@@ -400,7 +402,8 @@ class TestTrial(unittest.TestCase):
     self.now += phone_hotspot.TRIAL_SECONDS
     self.timers[0].fire()
     self.assertEqual(self.manager.active, phone_hotspot.CONNECTION_ID)
-    self.assertIn("Wi-Fi left as it is", self.log.read_text())
+    log = self.log.read_text()
+    self.assertTrue("Wi-Fi left as it is" in log, log)
 
   def test_an_earlier_trials_timer_cannot_end_the_next(self):
     self.trial.step()
