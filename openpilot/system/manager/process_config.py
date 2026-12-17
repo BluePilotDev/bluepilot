@@ -240,6 +240,14 @@ if is_bluepilot():
                   remote_support.should_run),
   ]
 
+  # BluePilot: Companion remote access, parked only, while the owner has it on (bluepilot/system/companion_tailnet).
+  # Its node runs in userspace mode, apart from remote support's.
+  from openpilot.bluepilot.system.companion_tailnet import tailnet as companion_tailnet
+  procs += [
+    RestartingPythonProcess(companion_tailnet.PROCESS, "openpilot.bluepilot.system.companion_tailnet.tailnetd",
+                            companion_tailnet.should_run),
+  ]
+
   # BluePilot: the F-150 Lightning DC charge screen: watches for a DC charge in Park, then reads the charge module over
   # the OBD-II port while the device is offroad (bluepilot/selfdrive/dc_charge). Off by default
   from openpilot.bluepilot.selfdrive.dc_charge import gate as dc_charge_gate

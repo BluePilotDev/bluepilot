@@ -14,7 +14,8 @@ from typing import TYPE_CHECKING, Any
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from bluepilot.system.bluetooth import bond, diagnostic_tools, mount_level, pairing, repairs, setup, terminal
+from bluepilot.system.bluetooth import bond, diagnostic_tools, history, links, mount_level, pairing, repairs, setup, terminal
+from bluepilot.system.companion_tailnet import tailnet
 
 if TYPE_CHECKING:
   from bluepilot.backend.recording_removal import RemovalReview, RemovalResult
@@ -69,7 +70,37 @@ WIFI, WIFI_CHANGE, WIFI_MORE, WIFI_RESULT, WIFI_CANCEL = 110, 111, 112, 113, 114
 REPLAY_START, REPLAY_SEEK, REPLAY_CONTROL = 115, 116, 117
 # Read fresh parked tilt (0) or release it (1). Two signed big-endian centidegrees, or a one-byte status.
 MOUNT_LEVEL = 118
+# Remote access over the owner's tailnet (bluepilot/system/companion_tailnet): read its status (0), turn it on (1),
+# turn it off (2), or turn it off and sign the comma out of the tailnet (3). The reply is tailnet.document(), whose
+# signInUrl adds the comma to whichever tailnet opens it first. Paired and parked.
+TAILNET = 119
 PARKED_CAMERAS = ("road", "wide", "driver")
+# What a remote access session (Session.tailnet_host) may send: reading the comma, its drives, clips, exports and logs,
+# and managing which drives it keeps. Everything else needs the phone beside the car, and a command added later stays
+# that way until it is listed here: changes to what the comma or the car does next (settings, models, maps, software,
+# repairs, device actions), a shell, the comma's radios, cameras and sensors, touching its screen, and forgetting the
+# pairing, which only the comma's QR code undoes. The app grays these out on a remote session (bluepilot-companion).
+REMOTE_COMMANDS = frozenset({
+  4, 8, 9, 10, 11, 12,                                  # drive pages, device status, clips, document pages, display preferences
+  14, 15, 16, 32, 54,                                   # clip downloads, trims and camera previews
+  34, 35, 36, 37, 38, 39, 40, 41, 42, ONROAD_EXPORT,    # spans and exports
+  43, 44, 45, 46, 56,                                   # the export list, export downloads and receipts
+  17, 61,                                               # the settings catalog and values, read only
+  19, 21, 22, 52, 53, MAPS, SUBMODULES, history.HISTORY,  # software, model, accelerator, support, map, submodule status, history
+  28, 33, 72, 48, 49, 62, 63, 64, 65,                   # thumbnails, timing, search, logs and storage of a drive
+  50, 51, 66, 67,                                       # keeping drives, and removing one through its review
+  *diagnostic_tools.READ_COMMANDS, diagnostic_tools.WIFI_GRANT,  # logs, health and params, read only, and their listener
+  SCREEN_GRANT, PHONE_NAME, CAMERA_STOP, WEB_BUNDLE, TAILNET,     # look-only screen, phone name, stop cameras, web bundle
+})
+# Commands a remote access session may send only with these arguments
+REMOTE_ARGUMENTS = {
+  0: (0,),                # display settings, read
+  24: (0,),               # model status
+  27: (0, 1),             # end the session, release the hotspot
+  55: (0, 1),             # storage report, clear cached previews
+  PHONE_HOTSPOT: (0, 2),  # phone hotspot status and its recent names
+  WIFI: (0,),             # the comma's Wi-Fi, read
+}
 MAX_PAYLOAD = 496
 DOCUMENT_LIMIT = 65_535
 MEDIA_LEASE_SECONDS = 120
@@ -93,7 +124,9 @@ PHONE_HOTSPOT_CAPABILITY = 128  # PHONE_HOTSPOT, PHONE_HOTSPOT_SAVE and PHONE_HO
 # The second capability byte is full too; this third one is read only by apps that know it.
 WIFI_CAPABILITY = 1  # WIFI to WIFI_CANCEL
 MOUNT_LEVEL_CAPABILITY = 2
-MORE_CAPABILITIES = WIFI_CAPABILITY | MOUNT_LEVEL_CAPABILITY
+TAILNET_CAPABILITY = 4  # TAILNET
+HISTORY_CAPABILITY = 8  # Software History: history.HISTORY to history.HISTORY_CONFIRM
+MORE_CAPABILITIES = WIFI_CAPABILITY | MOUNT_LEVEL_CAPABILITY | TAILNET_CAPABILITY | HISTORY_CAPABILITY
 EXTENDED_CAPABILITIES = (MAPS_CAPABILITY | REPAIRS_CAPABILITY | SCREEN_CAPABILITY | PARKED_CAMERAS_CAPABILITY |
                          LIVE_CAMERAS_CAPABILITY | WEB_BUNDLE_CAPABILITY | RETIRE_CAPABILITY | PHONE_HOTSPOT_CAPABILITY)
 PARKED_CAPABILITIES = (HOTSPOT_POLL_CAPABILITY | STORAGE_CAPABILITY | ROUTE_REFRESH_CAPABILITY | DIAGNOSTICS_CAPABILITY |
@@ -108,8 +141,11 @@ SETTINGS_RESTORE = 74
 SETTINGS_COLOR = 75
 SETTINGS_TEXT = 76
 SETTINGS_WRITES = (SETTINGS_WRITE, SETTINGS_RESTORE, SETTINGS_COLOR, SETTINGS_TEXT)
+# What a remote access session may also send while the comma's Companion page allows settings changes from afar
+# (tailnet.REMOTE_SETTINGS): the display settings, the display preferences, and the settings catalog's armed writes.
+REMOTE_SETTINGS_COMMANDS = frozenset({*range(1, len(SETTINGS) + 1), 13, 60, *SETTINGS_WRITES})
 FRAGMENT_OPERATIONS = (6, 48, 49, 70, PHONE_NAME, MAPS_SELECT, *SETTINGS_WRITES, PHONE_HOTSPOT_SAVE, PHONE_HOTSPOT_MORE, WIFI_CHANGE,
-                       WIFI_MORE)
+                       WIFI_MORE, history.HISTORY_ARM)
 CAMERAS = ("lq", "front", "wide", "driver")
 SPAN_CAMERAS = {34: "lq", 37: "front", 38: "wide", 39: "driver"}
 MODEL_COMMANDS = (22, 23, 24, 25)
@@ -192,9 +228,19 @@ def reconnect(candidates, challenge, request):
   return connection, connection.hello()
 
 
+def remote_allowed(operation: int, argument: int) -> bool:
+  """Whether a remote access session may send this command."""
+  if operation in REMOTE_ARGUMENTS:
+    return argument in REMOTE_ARGUMENTS[operation]
+  return operation in REMOTE_COMMANDS
+
+
 class Session:
-  # Set on sessions the local Wi-Fi network carries (lan.py): they cannot change the comma's Wi-Fi.
+  # Set on sessions a network carries (lan.py), the local Wi-Fi or the tailnet: they cannot change the comma's Wi-Fi.
   over_wifi = False
+  # Set on remote access sessions (lan.py): the comma's tailnet address. Their media listeners bind loopback, where
+  # tailscaled's userspace mode hands the phone's connections, and they get neither hotspot nor live cameras.
+  tailnet_host: str | None = None
 
   def __init__(self, secret, nonce, params, enrollment=None, trusted=None):
     self._params = params
@@ -206,6 +252,7 @@ class Session:
     self._wifi_cipher = AESGCM(hmac.digest(secret, WIFI_KEY + nonce, "sha256"))
     self._wifi_request = None
     self._sequence = 0
+    self._closed = False
     self._routes = None
     self._route_search = None
     self._route_request = None
@@ -227,6 +274,7 @@ class Session:
     self._terminal = None
     self._diagnostics = None
     self._repairs = None
+    self._history = None
     self._screen = None
     self._level = mount_level.MountLevel()
     self._parked_cameras: dict[str, Any] = {}
@@ -780,6 +828,8 @@ class Session:
         pending.future.cancel()
 
   def close(self):
+    self._closed = True
+    links.drop(id(self))
     self.close_terminal()
     if self._diagnostics is not None:
       self._diagnostics.close()
@@ -840,6 +890,8 @@ class Session:
 
     if not self._media_authorized():
       raise PermissionError("Pair before starting the hotspot")
+    if self.tailnet_host is not None:
+      return b'{"error":"The comma\'s hotspot is for a phone beside it.","code":"remote_access"}'
     self.close_expired_networks()
     previous = self._hotspot
     if previous is not None:
@@ -858,26 +910,47 @@ class Session:
     from bluepilot.system.bluetooth.media import MediaServer
 
     self.close_expired_networks()
-    if self._hotspot is not None and not self._hotspot.finished:
-      origin = self._hotspot.origin
-      return origin, self._hotspot.proof_key if origin else None
-    if WIFI_LEASE.locked():
-      return None, None
-    address = get_wifi_ip()
-    if address and not ip_address(address).is_private:
-      address = None
+    host = self.tailnet_host
+    if host is not None:
+      # Remote access: the phone reaches loopback at the comma's tailnet address (bluepilot/system/companion_tailnet)
+      address = "127.0.0.1"
+    else:
+      if self._hotspot is not None and not self._hotspot.finished:
+        origin = self._hotspot.origin
+        return origin, self._hotspot.proof_key if origin else None
+      if WIFI_LEASE.locked():
+        return None, None
+      address = get_wifi_ip()
+      if address and not ip_address(address).is_private:
+        address = None
     if self._lan_media is not None and self._lan_media.server_address[0] != address:
       self._close_lan_media()
     if not address:
       return None, None
     if self._lan_media is None:
       try:
-        self._lan_media = MediaServer((address, 0), self._media_authorized, MEDIA_LEASE_SECONDS, secrets.token_bytes(32))
+        self._lan_media = MediaServer((address, 0), self._media_authorized, MEDIA_LEASE_SECONDS, secrets.token_bytes(32),
+                                      host=host)
       except (OSError, RuntimeError):
         return None, None
     else:
       self._lan_media.renew(MEDIA_LEASE_SECONDS)
     return self._lan_media.origin, self._lan_media.proof_key
+
+  def _tailnet(self, argument):
+    if self._trusted is None or not self._params.get_bool("IsOffroad"):
+      raise PermissionError("Pair and park the comma to set up remote access")
+    if argument == 1:
+      self._params.put_bool(tailnet.PARAM, True)
+    elif argument in (2, 3):
+      # Turning it off over remote access ends this session once the node stops.
+      self._params.put_bool(tailnet.PARAM, False)
+      if argument == 3:
+        self._params.put_bool(tailnet.SIGN_OUT, True)
+    from bluepilot.backend.companion_settings import REMOTE_REFUSED_KEYS, handle_for
+
+    # The settings a remote session may never change, by handle, for the app to gray out
+    return {**tailnet.document(self._params), "remoteRefused": sorted(handle_for(key) for key in REMOTE_REFUSED_KEYS)}
 
   def _screen_grant(self):
     from bluepilot.system.bluetooth.screen import ScreenGrant
@@ -888,8 +961,9 @@ class Session:
     if origin is None or proof_key is None:
       return {"address": None}
     if self._screen is None:
-      # Parked, the phone may touch the screen too (screen_touch.py); _media_authorized holds only while parked.
-      self._screen = ScreenGrant(self._media_authorized, touch=self._media_authorized)
+      # Parked, the phone may touch the screen too (screen_touch.py); _media_authorized holds only while parked. A remote
+      # access session only watches, as a driving one does.
+      self._screen = ScreenGrant(self._media_authorized, touch=self._media_authorized if self.tailnet_host is None else None)
     return {"address": origin, "proofKey": proof_key.hex(), **self._screen.credentials()}
 
   def _web_bundle(self, download):
@@ -928,6 +1002,9 @@ class Session:
 
     if not self._media_authorized():
       raise PermissionError("Pair before watching the cameras")
+    if self.tailnet_host is not None:
+      # WebRTC: the comma would send UDP to the phone's tailnet address, which only a kernel-mode node routes
+      return {"error": "Live video needs the phone on the comma's Wi-Fi or hotspot.", "code": "remote_access"}
     self._stop_parked_cameras(name, release=False)
     self.close_expired_networks()
     if self._hotspot is not None and not self._hotspot.finished and self._hotspot.origin:
@@ -1008,6 +1085,8 @@ class Session:
         catalog = companion_settings.build(self._params, model)
         if argument not in catalog.items:
           raise PermissionError(companion_settings.UNAVAILABLE)
+        if self.tailnet_host is not None and catalog.items[argument].key in companion_settings.REMOTE_REFUSED_KEYS:
+          raise PermissionError("Only with the phone near the comma")
         expected = self._settings_values.get(argument)
         # Stale when the setting changed since this session read it, or another session (another phone's) wrote any
         # setting since: the app reads the settings again before the driver chooses.
@@ -1078,6 +1157,8 @@ class Session:
     if not hmac.compare_digest(tag, expected) or sequence <= self._sequence:
       raise PermissionError("Invalid Bluetooth command")
     argument = int.from_bytes(body[5:8], "big")
+    if self.tailnet_host is not None and not self._remote_allowed(operation, argument):
+      raise PermissionError("Only with the phone near the comma")
     fragment = body[8:]
     if fragment and operation not in FRAGMENT_OPERATIONS:
       raise ValueError("Unexpected Bluetooth command data")
@@ -1318,6 +1399,14 @@ class Session:
       if self._repairs is None:
         self._repairs = repairs.Repairs(self._params, self._media_authorized)
       result = self._repairs.command(operation, argument, self._start_document)
+    elif operation in history.COMMANDS:
+      if self._trusted is None:
+        raise PermissionError("Pair before using History")
+      if self._history is None:
+        self._history = history.History(self._params, self._media_authorized)
+      result = self._history.command(operation, argument, fragment, self._start_document)
+    elif operation == TAILNET and argument in (0, 1, 2, 3):
+      result = self._start_document(self._tailnet(argument))
     elif operation == MOUNT_LEVEL and argument in (0, 1):
       if self._trusted is None or not self._params.get_bool("IsOffroad"):
         raise PermissionError("Pair and park the comma to use the mounting level")
@@ -1395,4 +1484,11 @@ class Session:
       raise PermissionError("Bluetooth session unavailable")
     self._sequence = sequence
     self.expires = time.monotonic() + (3 if operation == 7 else IDLE_SECONDS)
+    if isinstance(phone := getattr(self._trusted, "id", None), str) and phone and not self._revoked and not self._closed:
+      links.note(id(self), phone, links.TAILSCALE if self.tailnet_host else links.WIFI if self.over_wifi else links.BLUETOOTH)
     return self.reply(result)
+
+  def _remote_allowed(self, operation, argument):
+    if remote_allowed(operation, argument):
+      return True
+    return operation in REMOTE_SETTINGS_COMMANDS and self._params.get_bool(tailnet.REMOTE_SETTINGS)

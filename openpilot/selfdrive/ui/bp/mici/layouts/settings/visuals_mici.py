@@ -74,6 +74,7 @@ class VisualsLayoutMici(NavScroller):
     self.show_brake_status = BigParamControlBP("Show Brake Status", "ShowBrakeStatus")
     self.show_battery_temp = BigParamControlBP("Show Battery Temp", "BPShowBatteryTemp")
     self.animate_steering_wheel = BigParamControlBP("Animate Steering Wheel", "BPAnimateSteeringWheel")
+    self.show_wheel_hand = BigParamControlBP("Show Hand While You Steer", "BPShowWheelHand")
     ensure_steering_wheel_icon_style_initialized(Params(), SteeringWheelIconStyle.COMMA_4)
     self.wheel_icon_style = BigMultiParamToggleBP(
       "Wheel Icon Style", "BPSteeringWheelIconStyle", ["Comma 4", "Comma 3x"],
@@ -93,8 +94,13 @@ class VisualsLayoutMici(NavScroller):
     self.egpu_badge = BigMultiParamToggleBP(
       "External GPU Badge", egpu_badge.MODE_PARAM, [label.lower() for label in egpu_badge.MODE_LABELS.values()],
     )
+    self.egpu_badge_style = BigMultiParamToggleBP(
+      "External GPU Badge Style", egpu_badge.STYLE_PARAM, [label.lower() for label in egpu_badge.STYLE_LABELS.values()],
+    )
+    self.egpu_badge_style.set_enabled(lambda: self.egpu_badge.value != "off")
     self.egpu_badge_bar = BigParamControlBP("External GPU Heat Bar", egpu_badge.BAR_PARAM)
-    self.egpu_badge_bar.set_enabled(lambda: self.egpu_badge.value != "off")
+    # the heat bar is the badge style's: the icon shows the temperature itself
+    self.egpu_badge_bar.set_enabled(lambda: self.egpu_badge.value != "off" and self.egpu_badge_style.value == "badge")
 
     self._scroller.add_widgets([
       self.show_lead_vehicle,
@@ -112,11 +118,13 @@ class VisualsLayoutMici(NavScroller):
       self.show_brake_status,
       self.show_battery_temp,
       self.animate_steering_wheel,
+      self.show_wheel_hand,
       self.wheel_icon_style,
       self.dm_icon_style,
       self.show_hybrid_power_flow,
       self.hybrid_power_flow_style,
       self.egpu_badge,
+      self.egpu_badge_style,
       self.egpu_badge_bar,
     ])
 
@@ -133,6 +141,7 @@ class VisualsLayoutMici(NavScroller):
       ("ShowBrakeStatus", self.show_brake_status),
       ("BPShowBatteryTemp", self.show_battery_temp),
       ("BPAnimateSteeringWheel", self.animate_steering_wheel),
+      ("BPShowWheelHand", self.show_wheel_hand),
       ("FordPrefHybridPowerFlow", self.show_hybrid_power_flow),
       (egpu_badge.BAR_PARAM, self.egpu_badge_bar),
     )
@@ -167,6 +176,7 @@ class VisualsLayoutMici(NavScroller):
     dm_style = get_dm_icon_style(ui_state.params, DMIconStyle.COMMA_4)
     self.dm_icon_style.set_value(self.dm_icon_style._options[int(dm_style)])
     self.egpu_badge._load_value()
+    self.egpu_badge_style._load_value()
 
   def _show_model_path_color_dialog(self):
     gui_app.push_widget(ModelPathColorDialogBP(on_saved=lambda _: self._update_model_path_color()))

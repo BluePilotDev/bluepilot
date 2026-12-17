@@ -25,6 +25,7 @@ from openpilot.selfdrive.ui.bp.lib import home_cards as hc
 from openpilot.selfdrive.ui.bp.lib import software_cards as sc
 from openpilot.selfdrive.ui.bp.lib import software_icons as icons
 from openpilot.selfdrive.ui.bp.lib import updater_view as uv
+from openpilot.selfdrive.ui.bp.layouts.settings.history_dialog import HistoryDialog
 from openpilot.selfdrive.ui.bp.layouts.settings.submodules_dialog import SubmodulesDialog
 from openpilot.selfdrive.ui.bp.layouts.settings.updater_history import UpdaterHistoryDialog
 from openpilot.selfdrive.ui.bp.layouts.settings.utilities_dialog import UtilitiesDialog
@@ -75,7 +76,7 @@ UPDATED_TIMEOUT = 10.0      # as upstream's panel: how long a press waits for up
 STOCK_TITLE = "openpilot.system.updated.updated"
 
 BRANCH, NOTES, UNINSTALL, UPDATES = "branch", "notes", "uninstall", "updates"
-CHECK, HISTORY = "check", "history"
+CHECK, HISTORY, COMMITS = "check", "history", "commits"
 UTILITIES = "utilities"
 SUBMODULES = "submodules"
 
@@ -216,6 +217,9 @@ class SoftwareLayoutBP(SoftwareLayoutSP):
   def _submodules(self) -> None:
     gui_app.push_widget(SubmodulesDialog())
 
+  def _commits(self) -> None:
+    gui_app.push_widget(HistoryDialog())
+
   def _utilities(self) -> None:
     gui_app.push_widget(UtilitiesDialog())
 
@@ -247,9 +251,10 @@ class SoftwareLayoutBP(SoftwareLayoutSP):
       rows.append(Row(NOTES, icons.NOTES, tr("What's New"), tr("Release notes"), hc.IDLE, self._notes, True))
     if v.history:
       latest = v.history[0]
-      rows.append(Row(HISTORY, icons.HISTORY, tr("History"), f"{tr(latest.title)}, {latest.when}", hc.IDLE, self._history, True))
+      rows.append(Row(HISTORY, icons.HISTORY, tr("Update log"), f"{tr(latest.title)}, {latest.when}", hc.IDLE, self._history, True))
     else:
-      rows.append(Row(HISTORY, icons.HISTORY, tr("History"), tr("Nothing yet"), hc.IDLE, self._history, False))
+      rows.append(Row(HISTORY, icons.HISTORY, tr("Update log"), tr("Nothing yet"), hc.IDLE, self._history, False))
+    rows.append(Row(COMMITS, icons.BRANCH, tr("History"), tr("Check out an earlier commit"), hc.IDLE, self._commits, True))
     text, tone = sc.submodule_summary(self._repairs.data.modules)
     rows.append(Row(SUBMODULES, icons.SUBMODULES, tr("Submodules"), text, tone, self._submodules, offroad))
     status = sc.repair_status(self._repairs.data.repair_job, st.wall_time())

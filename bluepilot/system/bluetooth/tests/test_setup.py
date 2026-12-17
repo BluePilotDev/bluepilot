@@ -1,5 +1,7 @@
 import subprocess
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import call, patch
@@ -34,7 +36,11 @@ class TestBluetoothSetup(unittest.TestCase):
       self.assertFalse(setup.network_held())
       setup.hold_network()
       self.assertTrue(setup.network_held())
-      with patch.object(setup.time, "monotonic", return_value=float(setup.NETWORK_HOLD.read_text()) + setup.NETWORK_HOLD_SECONDS):
+      # time.monotonic is patched for the whole process: a thread another test left running that calls hold_network
+      # would read the expired time, write it as a fresh hold and keep the network held. Only this thread jumps ahead.
+      main_thread, real_monotonic = threading.get_ident(), time.monotonic
+      expired = float(setup.NETWORK_HOLD.read_text()) + setup.NETWORK_HOLD_SECONDS
+      with patch.object(setup.time, "monotonic", side_effect=lambda: expired if threading.get_ident() == main_thread else real_monotonic()):
         self.assertFalse(setup.network_held())
 
   def test_live_view_switches_change_only_while_parked_and_off_clears_the_camera(self):
@@ -181,8 +187,14 @@ class TestBluetoothSetup(unittest.TestCase):
       adapter = root / "hci0"
       ticks = iter(range(100))
       present = {*range(3), *range(70, 73)}
+      # time.sleep is patched for the whole process: a thread another test left running sleeps for real instead of
+      # taking main's ticks
+      main_thread, real_sleep = threading.get_ident(), time.sleep
 
-      def tick(_):
+      def tick(seconds):
+        if threading.get_ident() != main_thread:
+          real_sleep(seconds)
+          return
         if next(ticks) + 1 in present:
           adapter.touch()
         else:

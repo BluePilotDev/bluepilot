@@ -25,7 +25,7 @@ from dbus_next.errors import InterfaceNotFoundError
 from dbus_next.service import ServiceInterface, dbus_property, method
 
 from bluepilot.backend.companion_preview_cache import PREVIEWS
-from bluepilot.system.bluetooth import bond, lan, live, pairing, session, setup
+from bluepilot.system.bluetooth import bond, heap, lan, live, pairing, session, setup
 
 logger = logging.getLogger(__name__)
 
@@ -91,8 +91,10 @@ class SettingCharacteristic(ServiceInterface):
       raise DBusError("org.bluez.Error.NotPermitted", "Open a new pairing window")
     try:
       if self.session is not None and peer.value == self.peer:
-        # Cereal subscriptions stay on this event loop's thread.
-        inline = self.onroad or (len(value) > 4 and value[4] == session.ACCELERATOR_OVERVIEW)
+        # Cereal subscriptions stay on this event loop's thread. A log read while driving is file work: off it, so the
+        # loop goes on answering the rest. The write lock keeps it from overlapping another command.
+        operation = value[4] if len(value) > 4 else None
+        inline = (self.onroad and operation not in live.LOG_READS) or operation == session.ACCELERATOR_OVERVIEW
         self.reply = self.session.command(value) if inline else await asyncio.to_thread(self.session.command, value)
         self.reply_until = self.session.expires
         self.read_until = time.monotonic() + live.STALE_MS / 1000 if self.onroad else self.reply_until
@@ -267,6 +269,8 @@ async def announce_on_wifi(stopped: asyncio.Event) -> None:
       except Exception:
         logger.exception("Companion Wi-Fi session unavailable")
         await asyncio.to_thread(announcer.stop)
+      # Whatever else freed memory (sessions, downloads, logs): keep it from piling up against the 128 MiB cap
+      await asyncio.to_thread(heap.release_now_and_then)
       with suppress(TimeoutError):
         await asyncio.wait_for(stopped.wait(), 1)
   finally:

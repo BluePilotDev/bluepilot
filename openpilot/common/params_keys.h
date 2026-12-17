@@ -409,17 +409,20 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"BPShowConfidenceBall", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"BPShowMadsBeam", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"BPAnimateSteeringWheel", {PERSISTENT | BACKUP, BOOL, "1"}},
+    {"BPShowWheelHand", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"BPSteeringWheelIconStyle", {PERSISTENT | BACKUP, INT}},
     {"BPDMStylingChoice", {PERSISTENT | BACKUP, INT}},
     {"BPUseCustomSounds", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"BPCustSoundsSelection", {PERSISTENT | BACKUP, INT, "0"}},  // 0=Comma 4, 1=Comma 3x, 2=Tesla
     {"BpShowLateralControl", {PERSISTENT | BACKUP, BOOL, "0"}},
+    {"BPShowSteerAtLimit", {PERSISTENT | BACKUP, BOOL, "0"}},  // the quiet "Steering at Limit" note: a Ford's steering module at its limit in a turn the car still makes (#658)
     {"BPLaneChangeBlinkerHold", {PERSISTENT | BACKUP, BOOL, "0"}},  // BluePilot: TRON holds the blinker through openpilot's lane change; off by default
     {"BPLaneChangeOnTap", {PERSISTENT | BACKUP, BOOL, "0"}},  // BluePilot: with the hold, a tap changes lanes once the blind spot clears
     {"BPDisableLaneLineStatusColor", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"BPUIDebugLog", {PERSISTENT, BOOL, "0"}},
     {"BPEgpuBadge", {PERSISTENT | BACKUP, INT, "1"}},  // onroad external GPU badge (chestnut, JetLink): 0=off, 1=always, 2=warnings only
     {"BPEgpuBadgeBar", {PERSISTENT | BACKUP, BOOL, "0"}},  // the badge's heat bar: the chestnut GPU's headroom to its limit
+    {"BPEgpuBadgeStyle", {PERSISTENT | BACKUP, INT, "0"}},  // the badge's look: 0=badge, 1=icon (the eGPU logo with power, load and temperature)
     // BluePilot: register the legacy model-path color setting with core Params validation
     {"CustomModelPathColor", {PERSISTENT | BACKUP, STRING, "Stock"}},
     // End BluePilot
@@ -452,5 +455,13 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     // A reboot or a drive clears the request, which ends the session.
     {"BPRemoteSupport", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, BOOL}},
     {"Offroad_BPRemoteSupport", {CLEAR_ON_MANAGER_START, JSON}},
+    // End BluePilot
+
+    // BluePilot: Companion remote access, the comma's own node on the owner's tailnet while parked
+    // (bluepilot/system/companion_tailnet). SignOut asks it to log out and forget its state at the next park.
+    {"BPCompanionTailnet", {PERSISTENT, BOOL, "0"}},
+    {"BPCompanionTailnetSignOut", {PERSISTENT, BOOL, "0"}},
+    // BluePilot: a phone on the tailnet may change settings, not only read them. Set on the comma's Companion page only.
+    {"BPCompanionRemoteSettings", {PERSISTENT, BOOL, "0"}},
     // End BluePilot
 };

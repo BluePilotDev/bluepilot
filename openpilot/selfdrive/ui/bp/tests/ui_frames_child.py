@@ -37,11 +37,13 @@ os.environ.setdefault("SCALE", "1")
 import numpy as np
 
 from openpilot.selfdrive.ui.bp.tests.test_ui_frames import COMPANION_BLUETOOTH_STATES, COMPANION_PHONE_COUNTS, NO_WINDOW
+from openpilot.selfdrive.ui.bp.tests import ui_frames_egpu as egpu
 from openpilot.selfdrive.ui.bp.tests.ui_frames_cases import onroad_cases
 from openpilot.selfdrive.ui.bp.tests.ui_frames_charge import draw_dc_charge_screen
 from openpilot.selfdrive.ui.bp.tests.ui_frames_companion_wifi import draw_companion_wifi_approval
 from openpilot.selfdrive.ui.bp.tests.ui_frames_repairs import draw_mici_repairs, draw_tici_repairs
 from openpilot.selfdrive.ui.bp.tests.ui_frames_remote_support import draw_mici_remote_support
+from openpilot.selfdrive.ui.bp.tests.ui_frames_settings_shortcut import draw_settings_shortcut
 
 try:
   import raylib_nb as rl
@@ -145,7 +147,7 @@ DISPLAY_PARAMS = ("FordPrefShowRadarLeadOverlay", "FordPrefRadarOverlayStyle", "
                   "ShowBlindspotOverlay", "ShowBrakeStatus", "BPRainbowLines", "BPHideCameraView", "BPHideOnroadBorder",
                   "mici_hide_onroad_fade", "FordPrefHybridBatteryStatus", "FordPrefHybridPowerFlow", "FordPrefGaugeStyle", "RainbowMode",
                   "NavigationEnabled", "NavDestination", "CustomModelPathColor", "BPShowMadsBeam", "TorqueBar",
-                  "FordPrefHybridPowerFlowAlternate", "DevUIInfo", "BPEgpuBadge", "BPEgpuBadgeBar", "BPDrivingScene", "BPSceneRoadMotion",
+                  "FordPrefHybridPowerFlowAlternate", "DevUIInfo", "BPEgpuBadge", "BPEgpuBadgeBar", "BPEgpuBadgeStyle", "BPDrivingScene", "BPSceneRoadMotion",
                   "BPSceneDashedLines", "BPSceneLeadVehicle", "BPSceneScenery", "BPSceneGround", "BPSceneSky",
                   "BPSceneMapRoads", "BPLaneChangeAnimation", "BPParkSensors",
                   "BPShowConfidenceBall")
@@ -192,6 +194,7 @@ def build_messages(opts: dict) -> dict:
     cs.gearShifter = car.CarState.GearShifter.reverse
   cs.rightBlindspot = bool(opts.get("blind_spot") or opts.get("right_blind_spot"))
   cs.brakePressed = bool(opts.get("brakes"))
+  cs.steeringPressed = bool(opts.get("steering_pressed"))
 
   cc = msg("carControl")
   cc.latActive = engaged or bool(opts.get("mads"))
@@ -251,6 +254,8 @@ def build_messages(opts: dict) -> dict:
   events = msg("onroadEvents", 1 if opts.get("gas_override") else 0)  # built every case: a case's events stay otherwise
   if opts.get("gas_override"):
     events[0].name = log.OnroadEvent.EventName.gasPressedOverride
+
+  egpu.set_telemetry(opts, msg)
 
   bp = msg("controllerStateBP")
   bp.activeLateralMode = "angle"
@@ -453,6 +458,7 @@ def main() -> None:
       calls["lane-center line polygon"] += 1
       return blendful_polygon(*a, **k)
     blendful.draw_polygon = lane_center_polygon  # ty: ignore[invalid-assignment]  # counts the calls
+    egpu.count_icon_draws(calls)
     if FAMILY == "mici":  # textures the model-source (chestnut) icon really draws; the method returns early when there's none
       from openpilot.selfdrive.ui.mici.onroad.hud_renderer import HudRenderer
       draw_model_source = HudRenderer._draw_model_source
@@ -553,9 +559,11 @@ def main() -> None:
           feed(build_messages({**opts, "started": False}))
           ui_state.update()
         had_chestnut[0] = bool(opts.get("chestnut"))
+        egpu.hold_state(ui_state, opts.get("chestnut_state"))
         msgs = build_messages(opts)
         feed(msgs)
         ui_state.update_params()
+        restore_link = egpu.jetlink_host(opts.get("jetlink"), jetlink_status)
         view = view_cls()
         view.show_event()
         probed: list = []
@@ -581,6 +589,7 @@ def main() -> None:
             save_png(PNG_DIR, name)
         draw(view, FRAMES, before_frame, last_frame)
         view.hide_event()
+        restore_link()
         for r, g, b in probed:
           calls[f"right edge rgb {r},{g},{b}"] += 1
           if not (r > 30 and r > g + 20 and r > b + 20):
@@ -726,7 +735,9 @@ def main() -> None:
       draw_tici_settings(layout, draw, attempt, calls)
       draw_big_model_panel(layout, draw, attempt)
       draw_big_model_log(layout, draw, attempt)
-      draw_big_model_shortcut(layout, draw, attempt)
+      draw_settings_shortcut(layout, draw, attempt, "_big_model_btn", "BIG_MODEL", "settings/big model, shortcut")
+      draw_settings_shortcut(layout, draw, attempt, "_companion_btn", "COMPANION", "settings/companion shortcut")
+      draw_settings_shortcut(layout, draw, attempt, "_bluepilot_btn", "BLUEPILOT", "settings/bluepilot shortcut")
       draw_steering_database(layout, draw, attempt)
     else:
       draw_mici_settings(layout, draw, attempt)
@@ -1683,7 +1694,7 @@ def draw_companion_phones(layout, draw, attempt, snap=lambda name: None) -> None
   """The Companion page with one to bond.MAX_PHONES phones paired: a row with its own Forget for each, named or
   numbered, and Pair phone off once the comma keeps no more."""
   from unittest import mock
-  from openpilot.bluepilot.system.bluetooth import bond, setup
+  from openpilot.bluepilot.system.bluetooth import bond, links, setup
   from openpilot.selfdrive.ui.ui_state import ui_state
   from openpilot.system.ui.lib.application import gui_app
 
@@ -1694,6 +1705,8 @@ def draw_companion_phones(layout, draw, attempt, snap=lambda name: None) -> None
       with (mock.patch.object(setup, "status", return_value="Bluetooth is on"), mock.patch.object(setup, "enabled", return_value=True),
             mock.patch.object(setup, "available", return_value=True), mock.patch.object(setup, "pairing_available", return_value=True),
             mock.patch.object(bond, "listing", return_value=phones), mock.patch.object(bond, "paired", return_value=True),
+            # no phone connected: the real links file can name these ids (another test's, or one left on the machine)
+            mock.patch.object(links, "read", return_value=[]),
             mock.patch.object(ui_state, "is_offroad", return_value=True)):
         if FAMILY == "tici":
           from openpilot.selfdrive.ui.bp.layouts.settings.companion_panel import CompanionPanel
@@ -2190,29 +2203,6 @@ def big_model_panel_states() -> dict:
     "chestnut not detected": nut('disconnected', faults=ChestnutFaults(not_detected=True), chestnut=None),
     "nothing": bmp.Inputs(models=dm.view(small)),
   }
-
-
-def draw_big_model_shortcut(layout, draw, attempt) -> None:
-  from openpilot.selfdrive.ui.layouts.main import MainState, PanelType
-  from openpilot.system.ui.lib.application import MousePos
-
-  def tap_shortcut():
-    settings = layout._layouts[MainState.SETTINGS]
-    big_model = PanelType["BIG_MODEL"]
-    layout._set_mode_for_state()
-    layout._sidebar._big_model_btn._handle_mouse_release(MousePos(0, 0))
-    draw(layout, 1)
-
-    assert layout._current_mode == MainState.SETTINGS and settings._current_panel == big_model, "shortcut did not open Big Model"
-    nav = settings._sidebar_scroller
-    row = settings._panels[big_model].button_rect
-    assert nav.rect.y <= row.y and row.y + row.height <= nav.rect.y + nav.rect.height, "selected row is clipped"
-
-    nav.scroll_panel.set_offset(0)
-    draw(layout, 1)
-    assert nav.scroll_panel.offset == 0, "the menu jumped back after scrolling away"
-
-  attempt("settings/big model, shortcut reveals selected row", tap_shortcut)
 
 
 def big_model_panel_view(inputs):

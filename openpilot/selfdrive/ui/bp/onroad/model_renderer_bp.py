@@ -352,6 +352,7 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
       path=self._path.raw_points,
       path_max_x=float(np.clip(path_x_array[-1], MIN_DRAW_DISTANCE, MAX_DRAW_DISTANCE)),
       edge_std=float(np.max(self._road_edge_stds)) if len(self._road_edge_stds) else 0.0,
+      has_both_edge_stds=len(self._road_edge_stds) == 2,
     )
 
   def _get_path_half_width(self) -> float:

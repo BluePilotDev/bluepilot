@@ -64,6 +64,100 @@ class TestCompanionCamera(unittest.TestCase):
     for topic in parked_cameras.TOPICS.values():
       self.assertFalse(camera.wants_high_res(offer, topic))
 
+  def test_wide_road_camera_only_with_hd_on_the_road_grant(self):
+    from bluepilot.system.bluetooth import parked_cameras
+
+    both = OFFER.replace("m=video", f"{camera.HD_ATTRIBUTE}\r\n{camera.WIDE_ATTRIBUTE}\r\nm=video")
+    offer, _, _ = camera.prepare_offer(both + DATA, "192.168.1.12")
+    self.assertTrue(camera.wants_cameras(offer, camera.ROAD_TOPIC))
+    wide_only, _, _ = camera.prepare_offer(OFFER.replace("m=video", camera.WIDE_ATTRIBUTE + "\r\nm=video") + DATA, "192.168.1.12")
+    self.assertFalse(camera.wants_cameras(wide_only, camera.ROAD_TOPIC))  # no wide qcamera encode to switch to
+    hd, _, _ = camera.prepare_offer(OFFER.replace("m=video", camera.HD_ATTRIBUTE + "\r\nm=video") + DATA, "192.168.1.12")
+    self.assertFalse(camera.wants_cameras(hd, camera.ROAD_TOPIC))
+    for topic in parked_cameras.TOPICS.values():
+      self.assertFalse(camera.wants_cameras(offer, topic))
+
+  def test_hd_follows_the_wanted_camera_on_a_newer_keyframe(self):
+    from bluepilot.system.bluetooth import parked_cameras
+
+    ms = 1_000_000
+    with (patch.object(parked_cameras, "request"), patch.object(camera.time, "monotonic", return_value=10.) as now,
+          patch.object(camera, "RoadFrames", autospec=True) as frames):
+      standard, road, wide = Mock(), Mock(), Mock()
+      frames.side_effect = [standard, road, wide]
+      stream = camera.PreferredRoadFrames(wide=True)
+      self.assertEqual([call.args for call in frames.call_args_list][1:],
+                       [(parked_cameras.TOPICS["road"],), (parked_cameras.TOPICS["wide"],)])
+      standard.latest.return_value = None
+      road.latest.return_value = (100 * ms, b"road")
+      wide.latest.return_value = None
+      self.assertEqual((stream.latest(), stream.camera), ((100 * ms, b"road"), "road"))
+      # Wanted, the wide camera goes out from its first newer keyframe; until then the road camera keeps going.
+      stream.wide = True
+      road.latest.return_value = (150 * ms, b"road")
+      self.assertEqual((stream.latest(), stream.camera), ((150 * ms, b"road"), "road"))
+      wide.latest.return_value = (200 * ms, b"wide key")
+      self.assertEqual((stream.latest(), stream.camera), ((200 * ms, b"wide key"), "wide"))
+      road.require_keyframe.assert_called_once()  # its next frame back must be a keyframe
+      # A keyframe of a moment already sent (the road camera's frame of it went first) waits one GOP, with the camera
+      # going out held, so that the next keyframe is the newer.
+      stream.wide = False
+      road.latest.return_value = None
+      wide.latest.return_value = (250 * ms, b"wide")
+      self.assertEqual((stream.latest(), stream.camera), ((250 * ms, b"wide"), "wide"))
+      road.latest.return_value = (250 * ms + 400_000, b"road key, same moment")
+      self.assertIsNone(stream.latest())
+      self.assertEqual(road.require_keyframe.call_count, 2)
+      now.return_value = 10.2
+      road.latest.return_value = None
+      self.assertIsNone(stream.latest())  # held
+      now.return_value = 10.25
+      road.latest.return_value = (450 * ms, b"road key")
+      self.assertEqual((stream.latest(), stream.camera), ((450 * ms, b"road key"), "road"))
+      wide.require_keyframe.assert_called_once()
+
+  def test_a_stalled_hd_stream_falls_back_to_the_road_camera(self):
+    from bluepilot.system.bluetooth import parked_cameras
+
+    with (patch.object(parked_cameras, "request"), patch.object(camera.time, "monotonic", return_value=10.) as now,
+          patch.object(camera, "RoadFrames", autospec=True) as frames):
+      standard, road, wide, fallback = Mock(), Mock(), Mock(), Mock()
+      frames.side_effect = [standard, road, wide, fallback]
+      stream = camera.PreferredRoadFrames(wide=True)
+      stream.wide = True
+      s = 1_000_000_000
+      standard.latest.return_value = (100 * s, b"sd")
+      road.latest.return_value = (100 * s, b"road")
+      wide.latest.return_value = None
+      self.assertEqual((stream.latest(), stream.camera), ((100 * s, b"sd"), "road"))  # wide warms up on qcamera
+      wide.latest.return_value = (100 * s + 300_000, b"wide, same moment")
+      self.assertIsNone(stream.latest())
+      wide.require_keyframe.assert_called_once()
+      now.return_value = 10.4
+      wide.latest.return_value = (101 * s, b"wide key")
+      self.assertEqual((stream.latest(), stream.camera), ((101 * s, b"wide key"), "wide"))
+      now.return_value = 11.7
+      fallback.latest.return_value = (102 * s, b"sd")
+      self.assertEqual((stream.latest(), stream.camera), ((102 * s, b"sd"), "road"))
+      self.assertTrue(stream.wide)  # still wanted, but there is no wide qcamera
+
+  def test_video_frames_mark_the_camera_in_the_rtp_time_and_match_model_frames(self):
+    video = camera.VideoFrames(0xFFFFFFF0, 90_000, cameras=True)
+    self.assertIsNone(video.rtp(5))
+    self.assertIs(video.frame_for(1_000_000_000), camera.WAITING)
+    self.assertEqual(video.send(1_000_000_000), 0xFFFFFFF0)
+    self.assertEqual(video.send(1_050_000_000), 0x1184)  # 4500 ticks on, wrapped, even: the road camera
+    wide = video.send(1_100_400_000, "wide")  # the wide camera's frame of the moment 1_100_000_000
+    self.assertEqual((wide, wide & 1, video.camera, video.switches), (0x233D, 1, "wide", 1))
+    self.assertEqual(video.frame_for(1_050_000_000), (0x1184, "road"))
+    self.assertEqual(video.frame_for(1_100_000_000), (0x233D, "wide"))
+    self.assertIsNone(video.frame_for(1_075_000_001))  # no frame of that moment went out, and none will
+    self.assertIs(video.frame_for(1_150_000_000), camera.WAITING)
+    self.assertEqual(video.rtp(1_150_000_000, "wide") & 1, 1)
+    plain = camera.VideoFrames(7, 90_000)
+    plain.send(1_000_000_000, "wide")
+    self.assertEqual(plain.send(1_000_011_111, "wide"), 7)  # without cameras the RTP time is left as it was
+
   def test_hd_warms_up_on_standard_and_falls_back_on_stall(self):
     from bluepilot.system.bluetooth import parked_cameras
 

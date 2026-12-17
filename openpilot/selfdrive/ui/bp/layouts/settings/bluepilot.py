@@ -137,6 +137,7 @@ class BluePilotLayout(Widget):
       ("BPShowBatteryTemp", self._show_battery_temp),
       ("BPShowMadsBeam", self._show_mads_beam),
       ("BPAnimateSteeringWheel", self._animate_steering_wheel),
+      ("BPShowWheelHand", self._show_wheel_hand),
       ("BPUseCustomSounds", self._use_custom_sounds),
       ("FordPrefShowRadarLeadOverlay", self._show_ford_radar_overlay),
       ("FordPrefHybridBatteryStatus", self._show_hybrid_battery_status),
@@ -153,6 +154,7 @@ class BluePilotLayout(Widget):
       ("disable_BP_long_UI", self._disable_BP_long),
       ("disable_downhill_comp_UI", self._disable_dowhill_comp),
       ("BpShowLateralControl", self._show_lateral_control),
+      ("BPShowSteerAtLimit", self._show_steer_at_limit),
       ("BPUIDebugLog", self._ui_debug_log),
     )
 
@@ -427,6 +429,14 @@ class BluePilotLayout(Widget):
       lambda: tr("Rotate the steering wheel icon to match the current steering angle."),
       initial_state=self._safe_get_bool(self._params, "BPAnimateSteeringWheel"),
       callback=lambda state: self._toggle_callback(state, "BPAnimateSteeringWheel"),
+      icon=bp_list_icon("animate_wheel")
+    )
+
+    self._show_wheel_hand = toggle_item(
+      lambda: tr("Show Hand While You Steer"),
+      lambda: tr("Draw a hand on the steering wheel icon while you turn the wheel yourself. Hands only resting on the wheel don't show it."),
+      initial_state=self._safe_get_bool(self._params, "BPShowWheelHand"),
+      callback=lambda state: self._toggle_callback(state, "BPShowWheelHand"),
       icon=bp_list_icon("animate_wheel")
     )
 
@@ -911,6 +921,17 @@ class BluePilotLayout(Widget):
       icon=bp_list_icon("wheel_mode")
     )
 
+    # the quiet note at the steering module's limit (#658)
+    self._show_steer_at_limit = toggle_item(
+      lambda: tr("Show Steering at Limit"),
+      lambda: tr("Show a small, silent \"Steering at Limit\" note when the steering module is at its torque limit in a " +
+                 "curve but the car is still making the turn. Some modules reach the limit in most curves. Turn Exceeds " +
+                 "Steering Limit still sounds when the car runs wide."),
+      initial_state=self._safe_get_bool(self._params, "BPShowSteerAtLimit"),
+      callback=lambda state: self._toggle_callback(state, "BPShowSteerAtLimit"),
+      icon=bp_list_icon("steering_support")
+    )
+
     # Preferred WiFi Network selector
     self._preferred_network_action = ButtonAction(lambda: tr("SELECT"))
     self._preferred_network_action.set_value(lambda: self._get_preferred_network_display())
@@ -1009,6 +1030,7 @@ class BluePilotLayout(Widget):
       self._disable_lane_change_under_speed,
       self._blinker_min_speed,
       self._show_lateral_control,
+      self._show_steer_at_limit,
     ]
     lateral_header = CollapsibleSectionHeader(tr("Lateral Tuning"), subtitle=tr("Steering support, Database Tuning, lane changes"),
                                               icon=sp_icons + "icon_lateral.png")
@@ -1077,6 +1099,7 @@ class BluePilotLayout(Widget):
         self._show_mads_beam,
         self._show_battery_temp,
         self._animate_steering_wheel,
+        self._show_wheel_hand,
         self._wheel_icon_style_btn,
         self._dm_icon_style_btn,
         self._show_ford_radar_overlay,

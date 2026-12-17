@@ -8,7 +8,7 @@ from openpilot.selfdrive.ui.onroad.augmented_road_view import AugmentedRoadView
 from openpilot.selfdrive.ui.bp.onroad.cameraview_bp import CameraViewBP
 from openpilot.selfdrive.ui.bp.onroad.blindspot_renderer import BlindspotRendererMixin
 from openpilot.selfdrive.ui.bp.onroad.hud_renderer_bp import HudRendererBP
-from openpilot.selfdrive.ui.bp.onroad.status_icons_bp import BatteryTempIconTiciBP
+from openpilot.selfdrive.ui.bp.onroad.status_icons_bp import BatteryTempIconTiciBP, EgpuWattsIconTiciBP
 from openpilot.selfdrive.ui.bp.onroad.alert_renderer_bp import AlertRendererBP
 from openpilot.selfdrive.ui.onroad.alert_renderer import get_alert
 from openpilot.selfdrive.ui.bp.onroad.model_renderer_bp import ModelRendererBP
@@ -119,8 +119,10 @@ class AugmentedRoadViewBP(CameraViewBP, AugmentedRoadView, BlindspotRendererMixi
     self._battery_temp_icon = BatteryTempIconTiciBP()
     self._gauge_panel: rl.Rectangle | None = None
 
-    # BluePilot: external GPU badge (chestnut, JetLink), lower right (BPEgpuBadge)
+    # BluePilot: external GPU state (chestnut, JetLink) in the style BPEgpuBadgeStyle picks: the badge, lower right,
+    # or the eGPU icon under the steering wheel; each draws only in its own style
     self._egpu_badge = EgpuBadgeBP(EGPU_BADGE_SCALE)
+    self._egpu_icon = EgpuWattsIconTiciBP()
 
     # BluePilot: BP view on the Companion phone (bpview_streaming.py), checked every ON_PHONE_CHECK_FRAMES
     self._on_phone = False
@@ -264,8 +266,9 @@ class AugmentedRoadViewBP(CameraViewBP, AugmentedRoadView, BlindspotRendererMixi
         torque_rect = rl.Rectangle(ui_rect.x, ui_rect.y, ui_rect.width, ui_rect.height - get_bottom_dev_ui_offset())
       self._torque_bar.render(torque_rect, gauge_height_offset=gauge_height_offset)
 
-    # BluePilot: the external GPU badge and the battery temperature, under alerts
+    # BluePilot: the external GPU badge or eGPU icon and the battery temperature, under alerts
     self._render_egpu_badge(ui_rect)
+    self._egpu_icon.render(ui_rect)
     self._battery_temp_icon.place(self._content_rect, self._gauge_panel, self._get_dm_center_y(self._content_rect))
     self._battery_temp_icon.render(ui_rect)
     # BluePilot: park sensor zones while the sensors are on and something is near, under alerts (in Reverse, over
@@ -335,8 +338,9 @@ class AugmentedRoadViewBP(CameraViewBP, AugmentedRoadView, BlindspotRendererMixi
     # Driver monitor floats bottom-left of the road view, just above the gauge cluster
     self.driver_state_renderer.render(self._rad_racer_theme.driver_monitor_rect(content_rect))
 
-    # BluePilot: the external GPU badge, under alerts, above the gauge cluster like the driver monitor
+    # BluePilot: the external GPU badge (above the gauge cluster like the driver monitor) or the eGPU icon, under alerts
     self._render_egpu_badge(self._rad_racer_theme.driver_monitor_rect(content_rect))
+    self._egpu_icon.render(content_rect)
 
     # Alerts always on top
     self.alert_renderer.render(content_rect)

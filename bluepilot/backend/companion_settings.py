@@ -90,6 +90,9 @@ PARKED_ONLY_KEYS = {
   "EnableCopyparty", "EnableGithubRunner", "SunnylinkEnabled", "EnableSunnylinkUploader", "BPUseKonik", "GsmApn",
   "GsmMetered", "GsmRoaming", "NetworkMetered", "WifiFavoriteSSID", "CarPlatformBundle", "ModelManager_Favs",
 }
+# Never changed from a remote access session (bluetooth/session.py), even where the comma's Companion page allows
+# settings from afar: each lets someone else onto the comma, and its SSH port answers on the tailnet.
+REMOTE_REFUSED_KEYS = {"SshEnabled", "GithubUsername", "EnableCopyparty", "EnableGithubRunner"}
 # Changed while driving only after the driver confirms it in Companion (the live link's confirmed write, op 8): every
 # driving setting above (steering and its tuning, cruise and speed limits, lane changes, disengagement), every setting
 # the catalog marks as driving, and the display settings that decide whether the driver sees or hears an alert.
@@ -195,6 +198,8 @@ BP_ITEMS: tuple[tuple[str, str, str, tuple[dict, ...]], ...] = (
         options=((0, "Off"), (1, "Lead car speed"), (2, "Speed"), (3, "Lead car distance"), (4, "Time to lead car")),
         visibility=[C4_ONLY]),
     _bp("BpShowLateralControl", "toggle", "Steering mode readout", "Show which lateral control mode is in use."),
+    _bp("BPShowSteerAtLimit", "toggle", "Steering at limit note",
+        "Show a silent note when the steering module is at its limit in a curve the car still makes."),
   )),
   ("visuals", "bp_theme", "Theme", (
     _bp("BPThemeAutoSeasonal", "toggle", "Automatic seasonal theme", "Apply seasonal colors during supported holiday weeks."),
@@ -248,8 +253,11 @@ BP_ITEMS: tuple[tuple[str, str, str, tuple[dict, ...]], ...] = (
   ("visuals", "bp_accelerator", "Accelerator", (
     _bp("BPEgpuBadge", "multiple_button", "External GPU badge", "Choose when the accelerator badge appears.",
         options=((0, "Off"), (1, "Always"), (2, "Warnings"))),
+    _bp("BPEgpuBadgeStyle", "multiple_button", "External GPU badge style",
+        "The colored badge, or the eGPU icon with the GPU's power draw, load and temperature.",
+        options=((0, "Badge"), (1, "Icon")), enablement=[{"type": "not", "condition": _param("BPEgpuBadge", 0)}]),
     _bp("BPEgpuBadgeBar", "toggle", "GPU heat bar", "Show thermal headroom on the external GPU badge.",
-        enablement=[{"type": "not", "condition": _param("BPEgpuBadge", 0)}]),
+        enablement=[{"type": "not", "condition": _param("BPEgpuBadge", 0)}, _param("BPEgpuBadgeStyle", 0)]),
   )),
   ("device", "bp_audio", "Audio", (
     _bp("BPUseCustomSounds", "toggle", "Custom engage and disengage sounds",

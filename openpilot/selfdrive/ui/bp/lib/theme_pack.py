@@ -5,6 +5,7 @@ A theme pack is a directory of plain assets — no code:
   <pack>/colors/colors.json        RGBA entries: Path, PathEdge, LaneLines, LeadMarker
   <pack>/sounds/<name>.wav         overrides for matching alert sounds (engage.wav, disengage.wav, ...)
   <pack>/steering_wheel/wheel.png  steering wheel icon override
+  <pack>/steering_wheel/hand.png   the hand drawn on that wheel while the driver steers (see wheel_hand.py)
 
 Packs are discovered in BUNDLED_DIR (shipped with the repo) and USER_DIR (device-local,
 drop packs in over SSH). Selection is the BPThemePack string param holding the pack's
@@ -46,6 +47,7 @@ class ThemePack:
     self.colors: dict[str, tuple[int, int, int, int]] = {}
     self._rl_colors: dict | None = None
     self._wheel_textures: dict[int, object] = {}
+    self._hand_textures: dict[int, object] = {}
 
     colors_path = os.path.join(root, "colors", "colors.json")
     if os.path.isfile(colors_path):
@@ -73,22 +75,34 @@ class ThemePack:
       self._rl_colors = {k: rl.Color(*v) for k, v in self.colors.items()}
     return self._rl_colors
 
+  @property
+  def hand_png(self) -> str | None:
+    p = os.path.join(self.root, "steering_wheel", "hand.png")
+    return p if os.path.isfile(p) else None
+
   def wheel_texture(self, size: int):
     """Steering wheel icon as a texture resized to size x size, or None. UI processes only."""
+    return self._texture(self.wheel_png, size, self._wheel_textures)
+
+  def hand_texture(self, size: int):
+    """The hand drawn on the pack's wheel, resized to size x size, or None. UI processes only."""
+    return self._texture(self.hand_png, size, self._hand_textures)
+
+  @staticmethod
+  def _texture(path: str | None, size: int, cache: dict):
     size = int(size)
-    if size not in self._wheel_textures:
-      self._wheel_textures[size] = None
-      if self.wheel_png is not None:
+    if size not in cache:
+      cache[size] = None
+      if path is not None:
         import raylib_nb as rl
-        img = rl.load_image(self.wheel_png)
+        img = rl.load_image(path)
         if img.width > 0:
           rl.image_resize(img, size, size)
           tex = rl.load_texture_from_image(img)
           rl.set_texture_filter(tex, rl.TextureFilter.TEXTURE_FILTER_BILINEAR)
-          self._wheel_textures[size] = tex
+          cache[size] = tex
         rl.unload_image(img)
-    return self._wheel_textures[size]
-
+    return cache[size]
 
 def list_packs() -> list[str]:
   """Names of all discoverable packs, bundled first, then user packs, each sorted."""

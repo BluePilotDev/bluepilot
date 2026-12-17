@@ -80,6 +80,91 @@ class TestSidebarChestnut(OpenpilotTestCase):
         self.assertEqual(self._frame(ChestnutState.READY, started=started)[1], self._frame(ChestnutState.DISCONNECTED, started=started)[1])
 
 
+class TestSidebarLinks(OpenpilotTestCase):
+  """The icons under the fan for each link a paired phone is connected over (bluetooth/links.py)."""
+
+  def setUp(self):
+    from openpilot.selfdrive.ui.ui_state import ui_state
+    self.ui_state = ui_state
+    self.textures: dict[str, rl.Texture] = {}
+
+    def texture(path, width=0, height=0, *args, **kwargs):
+      return self.textures.setdefault(path, rl.Texture(0, width, height, 1, 7))
+
+    for patch in (mock.patch.object(gui_app, "texture", side_effect=texture),
+                  mock.patch.object(gui_app, "font", return_value=rl.Font())):
+      patch.start()
+      self.addCleanup(patch.stop)
+
+  def _sidebar(self):
+    from bluepilot.ui.widgets.sidebar import SidebarBP
+    sidebar = SidebarBP()
+    for name in CHILDREN:
+      setattr(sidebar, name, mock.Mock())
+    return sidebar
+
+  def _frame(self, sidebar, connected, started=False, now=100.0):
+    """One frame with `connected` as links.read()'s answer; returns the link icons drawn as (name, x, y, size)."""
+    from bluepilot.ui.widgets import sidebar as module
+    from openpilot.selfdrive.ui.ui_state import ChestnutState
+    with (mock.patch.object(module.links, "read", return_value=connected) as read,
+          mock.patch.object(module.time, "monotonic", return_value=now),
+          mock.patch.object(self.ui_state, "chestnut_state", ChestnutState.DISCONNECTED),
+          mock.patch.object(self.ui_state, "started", started), mock.patch.object(rl, "draw_rectangle_rec"),
+          mock.patch.object(rl, "draw_line"), mock.patch.object(rl, "draw_texture_ex") as draw):
+      sidebar._render(RECT)
+    names = {id(tex): path.rsplit("icon_link_", 1)[1].removesuffix(".png") for path, tex in self.textures.items() if "icon_link_" in path}
+    drawn = [(names[id(c.args[0])], c.args[1].x, c.args[1].y, c.args[0].width * c.args[3]) for c in draw.call_args_list
+             if id(c.args[0]) in names]
+    return drawn, read.call_count
+
+  def test_an_icon_for_each_link_in_a_fixed_order(self):
+    connected = [{"phone": "b", "via": "tailscale"}, {"phone": "a", "via": "wifi"}, {"phone": "a", "via": "bluetooth"},
+                 {"phone": "b", "via": "bluetooth"}]
+    drawn, _ = self._frame(self._sidebar(), connected)
+    self.assertEqual([name for name, *_ in drawn], ["bluetooth", "wifi", "tailscale"])
+    self.assertEqual({size for *_, size in drawn}, {40})
+
+  def test_none_without_a_phone(self):
+    drawn, _ = self._frame(self._sidebar(), [])
+    self.assertEqual(drawn, [])
+
+  def test_row_sits_under_the_fan_clear_of_the_cards(self):
+    for count, vias in ((1, ["wifi"]), (3, ["bluetooth", "wifi", "tailscale"])):
+      with self.subTest(count=count):
+        drawn, _ = self._frame(self._sidebar(), [{"phone": "a", "via": via} for via in vias])
+        xs = [x for _, x, _, _ in drawn]
+        fan_center = 335 + 90 / 2  # the fan: x 335, 90 px wide, at y 10
+        self.assertAlmostEqual((xs[0] + xs[-1] + 40) / 2, fan_center, places=3)
+        self.assertGreater(xs[0], 30 + 280)  # right of the cards (x 30, 280 wide)
+        self.assertLess(xs[-1] + 40, 460)
+        self.assertEqual({y for _, _, y, _ in drawn}, {10 + 135})
+        self.assertLess(10 + 135 + 40, 235)  # above the highest button onroad without a big model
+
+  def test_read_once_a_second(self):
+    sidebar = self._sidebar()
+    _, first = self._frame(sidebar, [{"phone": "a", "via": "wifi"}], now=100.0)
+    drawn, again = self._frame(sidebar, [], now=100.5)
+    self.assertEqual((first, again), (1, 0))
+    self.assertEqual([name for name, *_ in drawn], ["wifi"])
+    drawn, later = self._frame(sidebar, [], now=101.0)
+    self.assertEqual((later, drawn), (1, []))
+
+  def test_a_bad_read_shows_nothing(self):
+    from bluepilot.ui.widgets import sidebar as module
+    sidebar = self._sidebar()
+    with mock.patch.object(module.links, "read", side_effect=OSError):
+      self.assertEqual(sidebar._active_links(), ())
+
+  def test_links_move_nothing_else(self):
+    def rects(connected):
+      sidebar = self._sidebar()
+      self._frame(sidebar, connected)
+      return {name: tuple((r.x, r.y, r.width, r.height) for (r,), _ in getattr(sidebar, name).render.call_args_list)
+              for name in CHILDREN}
+    self.assertEqual(rects([{"phone": "a", "via": "bluetooth"}]), rects([]))
+
+
 class TestActiveSsid(unittest.TestCase):
   """The network card's SSID, read from `nmcli -t -f active,ssid dev wifi list` (AGNOS 20.6 has no iwgetid)."""
 

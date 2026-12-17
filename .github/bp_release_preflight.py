@@ -13,12 +13,11 @@ import sys
 from dataclasses import dataclass
 
 from bp_release import SECTIONS, VERSION, Config, Refused, parse_tag, push_not_green, version_branch
-from bpx_sync import HOLD_LABEL, REPO, Git, job_branch
+from bpx_sync import HOLD_LABEL, MIRROR, REPO, RESOLVE_PREFIX, Git
 
 CFG = Config()
 UPSTREAM = "ford-op/bp-sunnypilot"
 Line = tuple[str, str, str]  # (ok | FAIL | info, the check's name, a short plain reason)
-SYNC_PREFIX = job_branch("")  # bpx-sync/: the job's branches and the hand-made resolves of a sync
 
 
 @dataclass(frozen=True)
@@ -66,16 +65,16 @@ def check_green(branch: str, tip: str | None, red: list[str]) -> Line:
 
 
 def sync_prs(prs: list[dict]) -> list[dict]:
-  """Open PRs into bp-dev that block a release: any bpx-sync/ branch in this repo (the job's own, or a hand-made resolve
-  that carries a whole sync; never a fork's), and any PR the job held."""
+  """Open PRs into bp-dev that block a release: the sync PR (from the bp-sunnypilot mirror) and any resolve PR, from this
+  repo's own branches (never a fork's), and any PR the job held."""
   return [{"number": p["number"], "held": HOLD_LABEL in [label["name"] for label in p["labels"]]} for p in prs
-          if (p["headRefName"].startswith(SYNC_PREFIX) and not p["isCrossRepository"])
+          if ((p["headRefName"] == MIRROR or p["headRefName"].startswith(RESOLVE_PREFIX)) and not p["isCrossRepository"])
           or HOLD_LABEL in [label["name"] for label in p["labels"]]]
 
 
 def upstream_sync_prs(prs: list[dict]) -> list[int]:
   """ford-op/bp-sunnypilot's open sync PR (from sunnypilot-clean) and resolve PRs (sync/resolve-*)."""
-  return [p["number"] for p in prs if p["headRefName"] == "sunnypilot-clean" or p["headRefName"].startswith("sync/resolve-")]
+  return [p["number"] for p in prs if p["headRefName"] == "sunnypilot-clean" or p["headRefName"].startswith(RESOLVE_PREFIX)]
 
 
 def check_ours(ours: list[dict]) -> Line:
