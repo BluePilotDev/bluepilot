@@ -92,7 +92,7 @@ class TestCompanionSettingsCatalog(unittest.TestCase):
     _walk_all_items(ford, visit)
     # Hidden by a fixed capability: comma four only, or not on a development branch
     hidden = {"mici_hide_onroad_fade", "mici_complication", "FordPrefHybridPowerFlowAlternate",
-              "NavigationEnabled", "QuickBootToggle"}
+              "NavigationEnabled", "QuickBootToggle", "BPRoadCameraColor"}
     self.assertEqual(expected - listed, hidden)
     self.assertEqual(len(listed), len(catalog.items))
     self.assertIn("Blendful", listed)
