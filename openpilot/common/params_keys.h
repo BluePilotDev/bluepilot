@@ -398,6 +398,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"BPSceneScenery", {PERSISTENT | BACKUP, BOOL, "0"}},  // rendered world: grass, hills, trees and a sky that follows the sun
     {"BPSceneSky", {PERSISTENT | BACKUP, INT, "0"}},  // rendered world scenery sky: 0=auto (follows the sun), 1=day, 2=dusk, 3=night
     {"BPHideCameraView", {PERSISTENT | BACKUP, BOOL, "0"}},
+    {"BPRoadCameraColor", {PERSISTENT | BACKUP, INT, "0"}},  // comma four: road camera saturation while engaged, 0..4 = 20/40/60/80/100% (0 is stock)
     {"BPSceneMapRoads", {PERSISTENT | BACKUP, BOOL, "0"}},  // rendered world: side roads from the downloaded maps (runs bp_map_ahead)
     {"BPParkSensors", {PERSISTENT | BACKUP, BOOL, "0"}},  // comma 3X: the Ford park sensor zones onroad while something is near
     {"BPLaneChangeAnimation", {PERSISTENT | BACKUP, BOOL, "0"}},  // comma 3X: highlight the lane you are changing into

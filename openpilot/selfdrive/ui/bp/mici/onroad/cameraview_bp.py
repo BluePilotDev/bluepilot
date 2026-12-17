@@ -1,11 +1,15 @@
+import numpy as np
 import raylib_nb as rl
 
 from openpilot.cereal.visionipc import VisionStreamType
 from openpilot.common.params import Params
 from openpilot.selfdrive.ui.mici.onroad.cameraview import CameraView as MiciCameraView
-from openpilot.selfdrive.ui.ui_state import ui_state
+from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus
 # BluePilot: unified theme selector (BPThemePack param)
 from openpilot.selfdrive.ui.bp.lib import theme_pack
+
+# BPRoadCameraColor index -> road camera saturation while engaged (index 0 is stock)
+ROAD_SATURATIONS = (0.2, 0.4, 0.6, 0.8, 1.0)
 
 
 class MiciCameraViewBP(MiciCameraView):
@@ -19,6 +23,7 @@ class MiciCameraViewBP(MiciCameraView):
     self._bp_rad_racer_theme = theme_pack.rad_racer_active(self._bp_camera_params)
     # BluePilot: the Dashboard theme draws an instrument panel instead of the camera
     self._bp_dashboard_theme = theme_pack.dashboard_active(self._bp_camera_params)
+    self._bp_road_saturation = self._read_road_saturation()
     self._bp_camera_param_counter = 0
 
   def _update_state(self):
@@ -33,6 +38,17 @@ class MiciCameraViewBP(MiciCameraView):
     self._bp_hide_camera_view = self._bp_camera_params.get_bool("BPHideCameraView")
     self._bp_rad_racer_theme = theme_pack.rad_racer_active(self._bp_camera_params)
     self._bp_dashboard_theme = theme_pack.dashboard_active(self._bp_camera_params)
+    self._bp_road_saturation = self._read_road_saturation()
+
+  def _read_road_saturation(self) -> float:
+    index = self._bp_camera_params.get("BPRoadCameraColor") or 0
+    return ROAD_SATURATIONS[min(max(index, 0), len(ROAD_SATURATIONS) - 1)]
+
+  def _frame_color(self) -> tuple[np.ndarray, float]:
+    curve, saturation = super()._frame_color()
+    if self._stream_type != VisionStreamType.VISION_STREAM_CABIN and ui_state.status != UIStatus.DISENGAGED:
+      saturation = self._bp_road_saturation
+    return curve, saturation
 
   def _should_hide_camera_view(self) -> bool:
     return (

@@ -69,6 +69,7 @@ class VisualsLayoutMici(NavScroller):
     # the beam is drawn in the ball's strip: nothing to show with the ball hidden
     self.show_mads_beam.set_enabled(lambda: self.show_confidence_ball._checked)
     self.hide_camera_view = BigParamControlBP("Minimal Driving View", "BPHideCameraView")
+    self.road_camera_color = BigMultiParamToggleBP("Road Camera Color", "BPRoadCameraColor", ["20%", "40%", "60%", "80%", "100%"])
     self.rainbow_lane_lines = BigParamControlBP("Rainbow Lane Lines", "BPRainbowLines")
     self.show_blindspot_ui = BigParamControlBP("Show Blindspot Overlay", "ShowBlindspotOverlay")
     self.show_brake_status = BigParamControlBP("Show Brake Status", "ShowBrakeStatus")
@@ -113,6 +114,7 @@ class VisualsLayoutMici(NavScroller):
       self.show_confidence_ball,
       self.show_mads_beam,
       self.hide_camera_view,
+      self.road_camera_color,
       self.rainbow_lane_lines,
       self.show_blindspot_ui,
       self.show_brake_status,
