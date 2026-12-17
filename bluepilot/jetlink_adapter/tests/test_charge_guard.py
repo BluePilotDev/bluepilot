@@ -139,14 +139,21 @@ class TestOwnerStart(unittest.TestCase):
   def _main(self, agnos):
     order = []
     owner = types.SimpleNamespace(main=lambda: order.append('owner'))
+
+    def thread(target, name, daemon):
+      self.assertIs(target, jetlink_adapter.adb_guard)
+      self.assertTrue(daemon)
+      return types.SimpleNamespace(start=lambda: order.append(name))
     with mock.patch.object(jetlink_adapter, '_AGNOS', agnos), \
          mock.patch.object(jetlink_adapter, '_adapter_class', lambda: owner), \
+         mock.patch.object(jetlink_adapter.threading, 'Thread', thread), \
          mock.patch.object(cg, 'run', lambda: order.append('guard')):
       jetlink_adapter.main()
     return order
 
-  def test_the_guard_runs_before_the_owner_on_a_comma(self):
-    self.assertEqual(self._main(True), ['guard', 'owner'])
+  def test_the_guards_run_before_the_owner_on_a_comma(self):
+    # the ADB guard (#584) is a thread: JetLink's owner never returns
+    self.assertEqual(self._main(True), ['guard', 'adb_guard', 'owner'])
     self.assertEqual(self._main(False), ['owner'])
 
   def test_a_failing_guard_does_not_stop_the_owner(self):
