@@ -520,6 +520,23 @@ class TestReviewPrompt(unittest.TestCase):
 class TestPost(unittest.TestCase):
   REVIEW = {"on": "5", "head": "a" * 40, "integration": "b" * 40}
 
+  def bot(self, text: str, i: int) -> dict:
+    return {"user": {"login": bp_sync.BOT_LOGIN}, "body": f"{bp_sync.marker('a' * 40, 'b' * 40)}\n{text}", "id": i}
+
+  def test_the_new_review_is_a_new_comment_and_the_earlier_ones_stay(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      Path(tmp, "review.md").write_text("✅ Good to merge: fine.\n")
+      fake = FakeGh(comments={"5": [self.bot("old", 11)]})
+      with mock.patch.object(bp_sync, "gh", fake), mock.patch.dict(os.environ, {"REVIEW": json.dumps(self.REVIEW)}):
+        bp_sync.post(os.path.join(tmp, "review.md"))
+    self.assertTrue(fake.did("pr", "comment", "5"))
+    self.assertFalse(fake.did("api", "-X", "DELETE"))
+
+  def test_the_newest_review_of_a_head_and_base_is_the_one_that_counts(self):
+    fake = FakeGh(comments={"5": [self.bot("⚠️ Needs a look: old.", 1), self.bot("✅ Good to merge: new.", 2)]})
+    with mock.patch.object(bp_sync, "gh", fake):
+      self.assertRegex(bp_sync.review_of("5", "a" * 40, "b" * 40), "new")
+
   def post(self, incomplete: list[str] | None) -> str:
     """The comment post() writes for a review whose prompt left out the given files (None: no flag file at all)."""
     with tempfile.TemporaryDirectory() as tmp:
