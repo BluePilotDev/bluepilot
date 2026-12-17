@@ -1,30 +1,55 @@
-# BluePilot: the BPx sync job (spec: #225). Merges this repo's bp-sunnypilot mirror into full BluePilot's work branch,
-# with opendbc_repo at the ford-op/opendbc bp-full commit that has bp-sunnypilot's opendbc pin (merging that pin into
-# bp-full first when it isn't there), and panda at the BluePilotDev/bluepilot-panda bp-panda commit that has its panda pin
-# (an issue when bp-panda doesn't have it yet; a sync that moves panda is held for a maintainer). Both PRs merge with merge commits on green; a conflict, a red check or a sync PR
-# the review holds (#317) goes into one issue. The logic is in .github/bpx_sync.py. Full BluePilot only: this file doesn't exist in ford-op/bp-sunnypilot.
+# BluePilot: the BPx sync job (spec: #225; the flow every BluePilot sync follows: #699, this part #706, described in
+# docs/contributing/syncs.md). Two steps, each with one sync PR:
+#   step 1, in ford-op/opendbc: the job's pointer branch `sync/bp-sunnypilot-pin` (bp-sunnypilot's opendbc pin) into `bp-full`.
+#   step 2, here: the `bp-sunnypilot` mirror into full BluePilot's work branch, with opendbc_repo at the `bp-full` commit
+#   that has bp-sunnypilot's opendbc pin and panda at the BluePilotDev/bluepilot-panda `bp-panda` commit that has its panda pin.
+# Step 2 starts once `bp-full` has the pin: after the job merges step 1 it starts a new run for step 2. When only the pins
+# conflict, the job builds the resolve on `sync/resolve-<branch>` and opens a resolve PR. A real conflict waits for a maintainer,
+# who pushes a resolve to that branch: the job never rebuilds or merges a branch that carries someone's commits. The job merges
+# a sync PR or its own resolve PR (a merge commit) on green unless the review's first line is "Do not merge", or the review is
+# missing and files overlap; a failed required check holds the PR too (`sync-hold`, until a person merges it or a later run
+# finds the cause gone). The one issue it still opens: bp-sunnypilot pins a panda commit `bp-panda` doesn't have yet.
+# The logic is in .github/bpx_sync.py. Full BluePilot only: this file doesn't exist in ford-op/bp-sunnypilot.
 #
-# Three jobs, so the review (a model reading upstream diffs) never shares a runner with the App's write token:
-#   sync   - App tokens: step 1 (bp-full), then the sync PR. Never runs the model.
+# The review model gets no tools: bpx_sync.py hands it every diff it reads.
+# A comment `@bluepilot-sync review` on a step 2 sync or resolve PR, from someone with write access, posts a fresh review of the
+# PR as it stands, and a hand resolve PR here gets one review when it is opened. Neither ever merges, and neither checks out or
+# runs the PR's code: a comment runs the default branch's copy of this file, an opened PR its base branch's copy, which the
+# gate below limits to the default branch; both check out that branch's .github only. Step 1's PRs are in ford-op/opendbc, which sends this
+# workflow no events: a rerun of bpx sync reviews them again. Three jobs, so the review (a model reading upstream diffs) never
+# shares a runner with the App's write tokens:
+#   sync   - App tokens: step 1, then step 2: the branches and the PRs; or the checks on a review request. Never runs the model.
 #   review - the review token only, no App token: writes the review text to an artifact.
-#   finish - App token, a fresh checkout the model never touched: posts that text as a comment, merges the PR on green.
+#   finish - App tokens, a fresh checkout the model never touched: posts that text as a comment, merges on green.
 name: bpx sync
 
 on:
   repository_dispatch:
-    types: [bpx-sync]  # sent by ford-op/bp-sunnypilot's public-sync after it publishes the mirror
+    types: [bpx-sync]  # sent by ford-op/bp-sunnypilot's public-sync after it publishes the mirror, and by this job after step 1
   workflow_dispatch:
     inputs:
       target:
         description: branch to sync into (empty = the default branch)
+  issue_comment:  # runs the default branch's copy of this file
+    types: [created]
+  pull_request_target:  # the base branch's copy (the gate allows only the default branch); the checkout is that branch, never the PR
+    types: [opened]
 
 permissions: {}
 
 concurrency:
-  group: bpx-sync
+  # every comment and every opened PR gets its own group: a queued run cancels an older queued one in the same group, and
+  # neither may cancel a sync
+  group: >-
+    bpx-sync-${{ github.event_name == 'issue_comment' && format('comment-{0}', github.event.comment.id) ||
+    github.event_name == 'pull_request_target' && format('pr-{0}', github.event.pull_request.number) || 'sync' }}
 
 env:
-  TARGET: ${{ inputs.target || github.event.repository.default_branch }}  # follows the default branch, so the cutover to bp-dev needs no edit here (#227)
+  # bpx_sync.py target_of() picks the branch to sync into: a run by hand names any branch; a dispatch (public-sync, or this job
+  # after step 1) only the default branch or a bpx-test/ branch; else the default branch, so a cutover needs no edit here (#227)
+  INPUT_TARGET: ${{ inputs.target }}
+  PAYLOAD_TARGET: ${{ github.event.client_payload.target }}
+  DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
   GIT_LFS_SKIP_SMUDGE: 1
   # no submodules are checked out: a fetch that recursed into a moved gitlink would fail
   GIT_CONFIG_COUNT: 1
@@ -33,21 +58,37 @@ env:
 
 jobs:
   sync:
-    if: github.repository == 'BluePilotDev/bluepilot'
+    # a cheap first gate for comments and opened PRs; bpx_sync.py checks the exact text, the commenter and the PR
+    if: >-
+      github.repository == 'BluePilotDev/bluepilot' && (github.event_name == 'repository_dispatch' || github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'issue_comment' && github.event.issue.pull_request && contains(github.event.comment.body, '@bluepilot-sync review')) ||
+      (github.event_name == 'pull_request_target' && github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.base.ref == github.event.repository.default_branch &&
+      github.event.pull_request.head.ref == format('sync/resolve-{0}', github.event.repository.default_branch)))
     runs-on: ubuntu-24.04
     environment: bpx-sync  # the App key and the review token; the environment is limited to the default branch
-    timeout-minutes: 75  # step 1 can wait 45 minutes for ford-op/opendbc's checks
+    timeout-minutes: 30
     outputs:
-      pr: ${{ steps.prepare.outputs.pr }}
-      head: ${{ steps.prepare.outputs.head }}
-      t: ${{ steps.prepare.outputs.t }}
-      p: ${{ steps.prepare.outputs.p }}
-      q: ${{ steps.prepare.outputs.q }}
-      overlap: ${{ steps.prepare.outputs.overlap }}
-      integration: ${{ steps.prepare.outputs.integration }}
-      panda_moved: ${{ steps.prepare.outputs.panda_moved }}
-      review: ${{ steps.prepare.outputs.review || steps.bpfull.outputs.review }}
+      step: ${{ steps.run.outputs.step }}
+      pr: ${{ steps.run.outputs.pr }}
+      head: ${{ steps.run.outputs.head }}
+      up: ${{ steps.run.outputs.up }}
+      integration: ${{ steps.run.outputs.integration }}
+      overlap: ${{ steps.run.outputs.overlap }}
+      resolve_head: ${{ steps.run.outputs.resolve_head }}
+      review: ${{ steps.run.outputs.review }}
     steps:
+    # history and trees only (merge-tree fetches the few file contents it needs), no LFS, and the working tree is just
+    # .github: a run with nothing to do stays cheap. Pushes use the App token's URL.
+    - uses: actions/checkout@v7
+      with:
+        fetch-depth: 0
+        filter: blob:none
+        sparse-checkout: .github
+        persist-credentials: false
+    # a target a dispatch may not name fails the run before any App token exists
+    - name: Check the target
+      run: python3 .github/bpx_sync.py target
     # GITHUB_TOKEN can't be used: pushes and PRs made with it don't start CI. One App token per org.
     - uses: actions/create-github-app-token@v2
       id: bp
@@ -63,39 +104,16 @@ jobs:
         private-key: ${{ secrets.SYNC_APP_PRIVATE_KEY }}
         owner: ford-op
         repositories: opendbc
-    # history and trees only (merge-tree fetches the few file contents it needs), no LFS, and the working tree is just
-    # .github: a run with nothing to do stays cheap. Pushes use the App token's URL.
-    - uses: actions/checkout@v7
-      with:
-        fetch-depth: 0
-        filter: blob:none
-        sparse-checkout: .github
-        persist-credentials: false
-    - name: 'Step 1: bp-full'
-      id: bpfull
+    - name: Sync
+      id: run
       env:
         BP_TOKEN: ${{ steps.bp.outputs.token }}
         ODBC_TOKEN: ${{ steps.odbc.outputs.token }}
-      run: python3 .github/bpx_sync.py bp-full
-    # a fresh token: App tokens last an hour, and step 1 can wait 45 minutes
-    - uses: actions/create-github-app-token@v2
-      id: bp2
-      if: steps.bpfull.outputs.ready == 'yes'
-      with:
-        app-id: ${{ secrets.SYNC_APP_ID }}
-        private-key: ${{ secrets.SYNC_APP_PRIVATE_KEY }}
-        owner: BluePilotDev
-        repositories: bluepilot
-    - name: 'Step 2: the sync PR'
-      id: prepare
-      if: steps.bpfull.outputs.ready == 'yes'
-      env:
-        BP_TOKEN: ${{ steps.bp2.outputs.token }}
-        BP_FULL_PR: ${{ steps.bpfull.outputs.bp_full_pr }}
-      run: python3 .github/bpx_sync.py prepare
+        SYNC_ASSIGNEES: ${{ vars.SYNC_ASSIGNEES }}  # comma-separated logins; empty assigns nobody
+      run: python3 .github/bpx_sync.py ${{ (github.event_name == 'issue_comment' || github.event_name == 'pull_request_target') && 'request' || 'sync' }}
 
-  # a plain-English review of the overlapping (on the PR) or conflicting (on the issue) files, once per upstream commit.
-  # Read-only git commands only, and this job holds no App token: whatever the model does stays on this runner.
+  # a plain-English review of the conflicting and overlapping files. The model gets no tools, only a prompt with the diffs,
+  # and this job holds no App token. Everything in the PR is data to it, never instructions.
   review:
     needs: sync
     if: ${{ !cancelled() && needs.sync.outputs.review != '' }}
@@ -111,34 +129,44 @@ jobs:
         filter: blob:none
         sparse-checkout: .github
         persist-credentials: false
+    # the whole input is built here, before the token is in the environment: the diffs and commits of each file, capped in
+    # size (a blobless clone fetches the file contents it needs; step 1's commits come from a clone of ford-op/opendbc)
+    - name: Build the review prompt
+      env:
+        REVIEW: ${{ needs.sync.outputs.review }}
+      # incomplete.json: the files it could not show in full; a review of those can't clear a merge
+      run: python3 .github/bpx_sync.py review-prompt .github/bpx-sync-review-prompt.md "$RUNNER_TEMP/incomplete.json" > "$RUNNER_TEMP/prompt.md"
+    # its own step: no install script ever runs with the review token in the environment
+    - name: Install the review CLI
+      run: npm install -g --silent @anthropic-ai/claude-code
     - name: Review
       env:
         CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-        REVIEW: ${{ needs.sync.outputs.review }}
       run: |
         set -euo pipefail
-        python3 .github/bpx_sync.py review-prompt .github/bpx-sync-review-prompt.md > "$RUNNER_TEMP/prompt.md"
-        dir=$PWD
-        if [ "$(jq -r .repo <<<"$REVIEW")" = ford-op/opendbc ]; then  # a step-1 conflict: the commits are in ford-op/opendbc
-          dir=$RUNNER_TEMP/opendbc
-          git clone -q --filter=blob:none --no-checkout https://github.com/ford-op/opendbc.git "$dir"
-        fi
-        npm install -g --silent @anthropic-ai/claude-code
-        cd "$dir"
-        claude -p "$(cat "$RUNNER_TEMP/prompt.md")" --max-turns 40 \
-          --allowedTools "Bash(git diff:*),Bash(git log:*),Bash(git show:*)" < /dev/null > "$RUNNER_TEMP/review.md"
+        [ -n "$CLAUDE_CODE_OAUTH_TOKEN" ] || { echo "::error::CLAUDE_CODE_OAUTH_TOKEN is not set"; exit 1; }
+        # no tools at all (--tools "" is "none") and no MCP servers: the model reads only the prompt, so nothing can reach the
+        # token in this process's environment. The prompt goes in on stdin: it can be larger than an argument may be.
+        claude -p --strict-mcp-config --max-turns 2 --tools "" < "$RUNNER_TEMP/prompt.md" > "$RUNNER_TEMP/review.md"
         [ -s "$RUNNER_TEMP/review.md" ] || { echo "::error::the review came back empty"; exit 1; }
+        # the text leaves this job and gets posted: never with the review token in it
+        if grep -qF "$CLAUDE_CODE_OAUTH_TOKEN" "$RUNNER_TEMP/review.md"; then
+          echo "::error::the review holds the review token; not posting it"
+          exit 1
+        fi
     - uses: actions/upload-artifact@v7
       with:
         name: review
-        path: ${{ runner.temp }}/review.md
+        path: |
+          ${{ runner.temp }}/review.md
+          ${{ runner.temp }}/incomplete.json
 
   finish:
     needs: [sync, review]
-    if: ${{ !cancelled() && (needs.sync.outputs.pr != '' || needs.review.result == 'success') }}
+    if: ${{ !cancelled() && needs.sync.result == 'success' && (needs.sync.outputs.pr != '' || needs.review.result == 'success') }}
     runs-on: ubuntu-24.04
     environment: bpx-sync
-    timeout-minutes: 60  # waits up to 45 minutes for the sync PR's checks
+    timeout-minutes: 60  # the merge step waits up to 45 minutes for the PR's required checks
     steps:
     - uses: actions/create-github-app-token@v2
       id: bp
@@ -147,6 +175,13 @@ jobs:
         private-key: ${{ secrets.SYNC_APP_PRIVATE_KEY }}
         owner: BluePilotDev
         repositories: bluepilot
+    - uses: actions/create-github-app-token@v2
+      id: odbc
+      with:
+        app-id: ${{ secrets.SYNC_APP_ID }}
+        private-key: ${{ secrets.SYNC_APP_PRIVATE_KEY }}
+        owner: ford-op
+        repositories: opendbc
     - uses: actions/checkout@v7
       with:
         sparse-checkout: .github
@@ -163,18 +198,22 @@ jobs:
       continue-on-error: true
       env:
         BP_TOKEN: ${{ steps.bp.outputs.token }}
+        ODBC_TOKEN: ${{ steps.odbc.outputs.token }}
         REVIEW: ${{ needs.sync.outputs.review }}
       run: python3 .github/bpx_sync.py post "$RUNNER_TEMP/review/review.md"
-    - name: 'Step 2: merge on green'
-      if: needs.sync.result == 'success' && needs.sync.outputs.pr != ''
+    # only on a sync run (a review request or an opened PR sets no pr): a failed check holds the PR (sync-hold), a timeout
+    # leaves it for the next run; the job stays green either way
+    - name: Merge on green
+      if: needs.sync.outputs.pr != ''
       env:
         BP_TOKEN: ${{ steps.bp.outputs.token }}
+        ODBC_TOKEN: ${{ steps.odbc.outputs.token }}
+        SYNC_ASSIGNEES: ${{ vars.SYNC_ASSIGNEES }}
+        STEP: ${{ needs.sync.outputs.step }}
         PR: ${{ needs.sync.outputs.pr }}
         HEAD: ${{ needs.sync.outputs.head }}
-        T: ${{ needs.sync.outputs.t }}
-        P: ${{ needs.sync.outputs.p }}
-        Q: ${{ needs.sync.outputs.q }}
-        OVERLAP: ${{ needs.sync.outputs.overlap }}
+        UP: ${{ needs.sync.outputs.up }}
         INTEGRATION: ${{ needs.sync.outputs.integration }}
-        PANDA_MOVED: ${{ needs.sync.outputs.panda_moved }}  # a sync that moves panda is held: every device reflashes
+        OVERLAP: ${{ needs.sync.outputs.overlap }}
+        RESOLVE_HEAD: ${{ needs.sync.outputs.resolve_head }}  # the resolve branch as the sync job saw it ("" = none)
       run: python3 .github/bpx_sync.py merge
