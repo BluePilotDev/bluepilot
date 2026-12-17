@@ -24,6 +24,7 @@ E2E_ALERT_SECONDS = 3.  # the comma shows a green-light or lead-departing alert 
 # The comma's own onroad settings, so the phone shows what the comma's screen shows. Param, then the names of its values.
 SPEED_LIMIT_MODES = ("off", "information", "warning", "assist")  # sunnypilot speed_limit/common.py Mode
 DEV_UI = ("off", "bottom", "right", "both")  # developer_ui DeveloperUiState
+PERSONALITIES = ("relaxed", "standard", "aggressive", "yolo", "texas")  # BluePilot adds YOLO and Texas (personality_bp.py)
 DEFAULT_SETTINGS = {"speedLimitMode": "information", "standstillTimer": False, "parkSensors": False, "devUi": "off",
                     "wheelHand": False}
 
@@ -283,7 +284,8 @@ def build_frame(msgs, settings=None, held=None):
     "assist": {
       "status": _status(selfdrive), "experimental": bool(experimental),
       "setSpeedKph": _num(cruise) if 0 < cruise < 255 else None,
-      "personality": personality if personality in ("relaxed", "standard", "aggressive") else "standard",
+      # all five: YOLO and Texas were sent as Standard
+      "personality": personality if personality in PERSONALITIES else "standard",
       "lateralMode": _lateral_mode(msgs.get("controllerStateBP")),
       "confidence": _num((1 - max(brake, default=0.)) * (1 - max(steer, default=0.))),
       # Added for MADS; status above stays as older apps read it.

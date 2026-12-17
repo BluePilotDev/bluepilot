@@ -104,6 +104,12 @@ class TestOnroadFrame(unittest.TestCase):
     self.assertEqual(frame["speedLimitMps"], 29.058)
     self.assertEqual((frame["alert"], frame["laneChange"], frame["roadName"]), (None, None, "Main Street"))
 
+  def test_all_five_personalities_reach_the_phone(self):
+    # BluePilot's YOLO and Texas (personality_bp.py) were sent as Standard
+    for name in ("relaxed", "standard", "aggressive", "yolo", "texas"):
+      msgs = with_change(drive(), "selfdriveState", lambda s, name=name: setattr(s, "personality", name))
+      self.assertEqual(build_frame(msgs)["assist"]["personality"], name)
+
   def test_frame_waits_for_the_model_the_car_and_openpilot(self):
     msgs = drive()
     for service in ("modelV2", "carState", "selfdriveState"):
