@@ -150,6 +150,72 @@ class TestLiveTelemetry(unittest.TestCase):
     reply = connection.command(self.request(sequence + 2, live.SETTINGS_WRITE, handle, data=bytes(4)))
     self.assertEqual(json.loads(self.decode(sequence + 2, reply)[2:]), {"error": companion_settings.PARKED_REASON})
 
+  def read_document(self, connection, sequence, operation, argument=0):
+    first = self.decode(sequence, connection.command(self.request(sequence, operation, argument)))
+    total, body = int.from_bytes(first[:2], "big"), first[2:]
+    while len(body) < total:
+      sequence += 1
+      body += self.decode(sequence, connection.command(self.request(sequence, live.SETTINGS_PAGE, len(body))))
+    return json.loads(body), sequence
+
+  def test_logs_read_while_driving_in_bluetooth_pages(self):
+    from bluepilot.system.bluetooth import diagnostic_tools, log_sources
+
+    self.assertEqual(live.LOG_READS, diagnostic_tools.READ_COMMANDS[:4])
+    directory = self.enterContext(tempfile.TemporaryDirectory())
+    connection = self.onroad_connection(directory)
+    profile = json.loads(self.decode(1, connection.command(self.request(1, 0))))
+    self.assertTrue(profile["logs"])
+
+    class Reader:
+      def __init__(self):
+        self.closed = False
+
+      def tail(self, count, budget):
+        self.budget = budget
+        return [[1.5, "I", f"line {n} " + "x" * 80] for n in range(count)]
+
+      def follow(self, count, budget):
+        return [[2., "W", "newer"]], False, 0
+
+      def older(self, count, budget):
+        return [[1., "E", "older"]], False
+
+      def has_older(self):
+        return True
+
+      def close(self):
+        self.closed = True
+
+    reader = Reader()
+    sources = [{"id": "swaglog", "label": "openpilot", "group": "openpilot", "follow": True, "open": lambda: reader}]
+    self.enterContext(patch.object(log_sources, "discover", return_value=sources))
+    self.enterContext(patch("openpilot.common.params.Params"))
+    catalog, sequence = self.read_document(connection, 2, live.LOG_SOURCES)
+    self.assertEqual(catalog, {"revision": 1, "sources": [{"id": "swaglog", "label": "openpilot", "group": "openpilot", "follow": True}]})
+    page, sequence = self.read_document(connection, sequence + 1, live.LOG_OPEN, 0)
+    self.assertEqual(reader.budget, diagnostic_tools.BLE_TAIL[1])
+    self.assertEqual(len(page["lines"]), diagnostic_tools.BLE_TAIL[0])
+    self.assertEqual((page["link"], page["older"]), ("ble", True))
+    self.assertGreater(sequence, 6)
+    page, sequence = self.read_document(connection, sequence + 1, live.LOG_FOLLOW)
+    self.assertEqual(page["lines"], [[2., "W", "newer"]])
+    page, sequence = self.read_document(connection, sequence + 1, live.LOG_OLDER)
+    self.assertEqual(page["lines"], [[1., "E", "older"]])
+    with self.assertRaises(PermissionError):  # only the open names a log
+      connection.command(self.request(sequence + 1, live.LOG_FOLLOW, 1))
+    connection.close()
+    self.assertTrue(reader.closed)
+
+  def test_logs_are_off_with_live_view_while_driving_off(self):
+    directory = self.enterContext(tempfile.TemporaryDirectory())
+    connection = self.onroad_connection(directory)
+    (Path(directory) / "live-preview").write_text("0")
+    self.assertFalse(json.loads(self.decode(1, connection.command(self.request(1, 0))))["logs"])
+    for sequence, operation in enumerate(live.LOG_READS, 2):
+      with self.assertRaises(PermissionError):
+        connection.command(self.request(sequence, operation))
+
   def test_bounded_snapshot_preserves_source_ages_and_drops_invalid_fields(self):
     sm = messaging.SubMaster(live.SERVICES, frequency=10)
     car = messaging.new_message("carState", valid=True, logMonoTime=24_950_000_000)
