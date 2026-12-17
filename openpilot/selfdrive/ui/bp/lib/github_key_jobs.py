@@ -19,7 +19,7 @@ from openpilot.selfdrive.ui.bp.lib.updater_reader import os_version
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.widgets import DialogResult
-from openpilot.system.ui.widgets.confirm_dialog import ConfirmDialog
+from openpilot.selfdrive.ui.bp.widgets.confirm_dialog_bp import ConfirmDialogBP
 
 REFRESH_S = 2.0
 BACKUP, RESTORE, KEEP, TEST = "backup", "restore", "keep", "test"
@@ -129,7 +129,7 @@ def install_update(reboot: Callable[[], None], question: str | None, jobs: KeyJo
     if question is None:
       reboot()
     else:
-      gui_app.push_widget(ConfirmDialog(question, tr("Reboot"),
+      gui_app.push_widget(ConfirmDialogBP(question, tr("Reboot"),
                                         callback=lambda result: reboot() if result == DialogResult.CONFIRM else None))
     return
 
@@ -138,8 +138,8 @@ def install_update(reboot: Callable[[], None], question: str | None, jobs: KeyJo
       return
     error = backup_then_reboot(reboot, jobs)
     if error:
-      gui_app.push_widget(ConfirmDialog(tr("The GitHub SSH key could not be backed up, so the update was not installed: {}")
+      gui_app.push_widget(ConfirmDialogBP(tr("The GitHub SSH key could not be backed up, so the update was not installed: {}")
                                         .format(error), tr("OK"), cancel_text=""))
 
   question = tr("This update flashes AGNOS {}, which erases the GitHub SSH key. Back it up to /data and reboot?").format(agnos)
-  gui_app.push_widget(ConfirmDialog(question, tr("Back Up and Reboot"), callback=confirm))
+  gui_app.push_widget(ConfirmDialogBP(question, tr("Back Up and Reboot"), callback=confirm))

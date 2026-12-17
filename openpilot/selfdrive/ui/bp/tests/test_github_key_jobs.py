@@ -14,7 +14,7 @@ KEY = {"github": b"private\n", "github.pub": b"public\n", "config": b"Host githu
 
 
 class Dialog:
-  """ConfirmDialog's arguments, without its fonts."""
+  """ConfirmDialogBP's arguments, without its fonts."""
   def __init__(self, text, confirm_text, cancel_text=None, callback=None):
     self.text, self.confirm_text, self.callback = text, confirm_text, callback
 
@@ -28,7 +28,7 @@ class JobsTest(unittest.TestCase):
     self.jobs = kj.KeyJobs(self.paths)
     self.pushed = []
     push = patch.object(kj.gui_app, "push_widget", side_effect=self.pushed.append)
-    dialog = patch.object(kj, "ConfirmDialog", Dialog)
+    dialog = patch.object(kj, "ConfirmDialogBP", Dialog)
     for p in (push, dialog):
       p.start()
       self.addCleanup(p.stop)

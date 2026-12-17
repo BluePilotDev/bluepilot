@@ -128,7 +128,7 @@ class TestPanelView(unittest.TestCase):
     panel._view = view(params(update_available=True))
     state = mock.Mock()
     state.is_offroad.return_value = True
-    with mock.patch.object(sb, "ui_state", state), mock.patch.object(sb.kj, "ConfirmDialog") as dialog, \
+    with mock.patch.object(sb, "ui_state", state), mock.patch.object(sb.kj, "ConfirmDialogBP") as dialog, \
          mock.patch.object(sb.kj, "pending_agnos", return_value=""), mock.patch.object(sb.kj.gui_app, "push_widget"):
       panel._main_action()
       confirm = dialog.call_args.kwargs["callback"]
