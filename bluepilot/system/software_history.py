@@ -10,7 +10,7 @@ checkout's owner, like software_repair.py's, and hold its lock, so no repair, su
 runs beside one. The last job is kept in /data/bp_history/job.json, outside the checkout, where the boot guard
 (history_guard.py) also writes after a restart. Every job refuses to run while the car is on.
 
-A checkout keeps the updater from undoing it: DisableUpdates is set (every version's updater honours it), the staged
+A checkout keeps the updater from undoing it: DisableUpdates is set (every version's updater honors it), the staged
 update is removed, and the boot guard is installed in /data/continue.sh to take the comma back if the commit doesn't
 start. A fetch that fails changes nothing; a checkout that fails goes back to the commit it was on.
 """

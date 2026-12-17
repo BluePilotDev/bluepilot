@@ -56,7 +56,7 @@ class TestHistoryReader(unittest.TestCase):
       while not p.done and time.monotonic() < deadline:
         time.sleep(0.01)
     self.assertIsNone(p.plan)
-    self.assertIn("AGNOS", p.error)
+    self.assertTrue("AGNOS" in p.error, p.error)
 
 
 class TestWords(unittest.TestCase):
@@ -66,8 +66,8 @@ class TestWords(unittest.TestCase):
     rolled = snapshot(rollback={"target": B, "previous": A, "started": 0, "confirmed": False, "boots": 1,
                                 "updatesWereOff": False}, detached=True)()
     text, tone = hr.status_line(rolled)
-    self.assertIn("bbbbbbb", text)
-    self.assertIn("waiting for its first start", text)
+    self.assertTrue("bbbbbbb" in text, text)
+    self.assertTrue("waiting for its first start" in text, text)
     self.assertEqual(tone, "work")
     self.assertEqual(hr.status_line(None)[0], "Reading the history...")
 
@@ -97,7 +97,7 @@ class TestWords(unittest.TestCase):
             "pandaReason": "opendbc's safety code changes", "fetch": True, "notes": ["Updates stay off."]}
     lines = hr.plan_lines(plan)
     self.assertTrue(lines[0][0].startswith("bbbbbbb from "))
-    self.assertIn("94 commits older", lines[1][0])
+    self.assertTrue("94 commits older" in lines[1][0], lines[1][0])
     self.assertEqual(lines[2], ("The panda firmware will be reflashed (opendbc's safety code changes)", "bad"))
     self.assertEqual(lines[3], ("opendbc_repo moves aaaaaaa to -", "work"))
     self.assertEqual([t for t, _ in lines[4:]], ["Downloads what it needs first", "Updates stay off."])
