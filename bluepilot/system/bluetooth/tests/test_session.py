@@ -273,7 +273,8 @@ class TestBluetoothSession(unittest.TestCase):
     # out what the comma refuses from afar: change both together.
     self.assertEqual(sorted(session.REMOTE_COMMANDS), [
       4, 8, 9, 10, 11, 12, 14, 15, 16, 17, 19, 21, 22, 28, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 48, 49, 50,
-      51, 52, 53, 54, 56, 61, 62, 63, 64, 65, 66, 67, 72, 80, 81, 82, 83, 84, 85, 88, 96, 99, 100, 101, 103, 105, 106, 119])
+      51, 52, 53, 54, 56, 61, 62, 63, 64, 65, 66, 67, 72, 80, 81, 82, 83, 84, 85, 88, 96, 99, 100, 101, 103, 105, 106, 119,
+      120])
     self.assertEqual({operation: list(arguments) for operation, arguments in session.REMOTE_ARGUMENTS.items()},
                      {0: [0], 24: [0], 27: [0, 1], 55: [0, 1], 107: [0, 2], 110: [0]})
     self.assertEqual(sorted(session.REMOTE_SETTINGS_COMMANDS), [1, 2, 3, 13, 60, 73, 74, 75, 76])
