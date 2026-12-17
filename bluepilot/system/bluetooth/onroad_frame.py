@@ -8,6 +8,7 @@ import math
 import os
 import time
 
+from bluepilot.system.bluetooth import egpu_share
 from bluepilot.system.bluetooth.camera import queue_path
 
 # Read only. Each is subscribed once its publisher has made the queue: the Companion service runs as root, and a root
@@ -15,7 +16,7 @@ from bluepilot.system.bluetooth.camera import queue_path
 SERVICES = ("modelV2", "carState", "selfdriveState", "radarState", "controlsState", "extrinsicsCalibration",
             "narrowRoadCameraState", "deviceState", "driverStateV2", "driverMonitoringState", "longitudinalPlan",
             "carOutput", "controllerStateBP", "carStateBP", "longitudinalPlanSP", "liveMapDataSP", "carControl",
-            "selfdriveStateSP", "onroadEvents", "pandaStates")
+            "selfdriveStateSP", "onroadEvents", "pandaStates", "navInstruction", "chestnutState")
 POLL_SECONDS = .05
 FALLBACK_HEIGHT_M = 1.22
 SETTINGS_SECONDS = 5.
@@ -26,7 +27,16 @@ SPEED_LIMIT_MODES = ("off", "information", "warning", "assist")  # sunnypilot sp
 DEV_UI = ("off", "bottom", "right", "both")  # developer_ui DeveloperUiState
 PERSONALITIES = ("relaxed", "standard", "aggressive", "yolo", "texas")  # BluePilot adds YOLO and Texas (personality_bp.py)
 DEFAULT_SETTINGS = {"speedLimitMode": "information", "standstillTimer": False, "parkSensors": False, "devUi": "off",
-                    "wheelHand": False}
+                    "longitudinal": False, "batteryTemp": False, "navigation": False, "wheelHand": False}
+RADAR_TO_CAMERA = 1.52  # m, selfdrive/controls/radard.py
+STOP_SPEED = 1.  # m/s, a planned speed that counts as stopping (the comma four's mici/onroad/model_renderer.py StopPoint)
+MODEL_LEAD_PROB = .5
+NAV_STALE_SECONDS = 3.  # the comma four's navigation panel: navInstruction alive
+EGPU_SECONDS = 1.  # the external GPU badge is decided once a second, as the comma's own (egpu_badge.SLOW_PERIOD_S)
+# The comma's onroad view shows the wide road camera below WIDE_CAM_MAX_SPEED and the road camera again above
+# ROAD_CAM_MIN_SPEED (selfdrive/ui/onroad and mici/onroad augmented_road_view.py).
+WIDE_CAM_MAX_SPEED = 5.  # m/s (11 mph)
+ROAD_CAM_MIN_SPEED = 10.  # m/s (22 mph)
 
 
 def _num(value, places=3):
@@ -42,13 +52,26 @@ def _xyz(line):
   return {"x": _nums(line.x), "y": _nums(line.y), "z": _nums(line.z)}
 
 
-def road_camera(device_type, sensor):
-  """The road camera's focal length as fractions of its frame's width and height."""
+def road_camera(device_type, sensor, wide=False):
+  """The road camera's focal length, or the wide road camera's, as fractions of its frame's width and height."""
   from openpilot.common.transformations.camera import DEVICE_CAMERAS
 
   config = DEVICE_CAMERAS.get((device_type, sensor)) or DEVICE_CAMERAS[("tici", "ox03c10")]
-  road = config.narrow_road
+  road = config.wide_road if wide else config.narrow_road
   return {"fx": _num(road.focal_length / road.width, 5), "fy": _num(road.focal_length / road.height, 5)}
+
+
+def wide_road(wide, speed, longitudinal):
+  """Whether the comma's onroad view shows the wide road camera, given whether it does now (_switch_stream_if_needed
+  in selfdrive/ui/onroad and mici/onroad augmented_road_view.py): only with openpilot's longitudinal, wide below
+  WIDE_CAM_MAX_SPEED, the road camera above ROAD_CAM_MIN_SPEED, and between the two whichever it is."""
+  if not longitudinal:
+    return False
+  if speed < WIDE_CAM_MAX_SPEED:
+    return True
+  if speed > ROAD_CAM_MIN_SPEED:
+    return False
+  return wide
 
 
 def _status(selfdrive):
@@ -65,7 +88,11 @@ def _alert(selfdrive):
   if size == "none" or not (selfdrive.alertText1 or selfdrive.alertText2):
     return None
   status = {"userPrompt": "prompt", "critical": "critical"}.get(str(selfdrive.alertStatus), "normal")
-  return {"title": selfdrive.alertText1, "detail": selfdrive.alertText2, "status": status, "size": size}
+  # Added for the comma four's alert and wheel looks: the event ("preLaneChangeLeft" of "preLaneChangeLeft/warning"), and
+  # whether the alert asks the driver to steer, which turns the comma four's wheel orange.
+  return {"title": selfdrive.alertText1, "detail": selfdrive.alertText2, "status": status, "size": size,
+          "event": str(selfdrive.alertType).split("/")[0][:48] or None,
+          "steerRequired": str(selfdrive.alertHudVisual) == "steerRequired"}
 
 
 def _ui_status(selfdrive, selfdrive_sp, events):
@@ -146,6 +173,20 @@ def _leads(radar):
            "radar": bool(lead.radar)} for lead in leads]
 
 
+def openpilot_longitudinal(params):
+  """Whether openpilot controls the speed, as the comma's ui_state decides it: the alpha switch where the car offers
+  one, else the car's own parameters."""
+  from opendbc.car.structs import car
+
+  raw = params.get("CarParamsPersistent")
+  if raw is None:
+    return False
+  with car.CarParams.from_bytes(raw) as cp:
+    if cp.alphaLongitudinalAvailable:
+      return bool(params.get_bool("AlphaLongitudinalEnabled"))
+    return bool(cp.openpilotLongitudinalControl)
+
+
 def read_settings(params):
   """The comma's onroad display settings, from its params; each falls back to its default when it can't be read."""
   settings = dict(DEFAULT_SETTINGS)
@@ -155,6 +196,10 @@ def read_settings(params):
     "standstillTimer": lambda: bool(params.get_bool("StandstillTimer")),
     "parkSensors": lambda: bool(params.get_bool("BPParkSensors")),
     "devUi": lambda: DEV_UI[int(params.get("DevUIInfo", return_default=True) or 0)],
+    "longitudinal": lambda: openpilot_longitudinal(params),
+    "batteryTemp": lambda: bool(params.get_bool("BPShowBatteryTemp")),
+    # whether the comma has somewhere to go, never where
+    "navigation": lambda: bool(params.get_bool("NavigationEnabled")) and params.get("NavDestination") is not None,
     "wheelHand": lambda: bool(params.get_bool("BPShowWheelHand")),  # the hand on the wheel while the driver steers
   }
   for key, read in readers.items():
@@ -234,6 +279,68 @@ def _dev(car, controls, car_control):
   }
 
 
+def planned_stop(model):
+  """Where the model plans to stop, in meters ahead of the camera: the first point of its plan slower than STOP_SPEED,
+  or None. The comma four's StopPoint._get_planned_stop."""
+  vx, px = list(model.velocity.x), list(model.position.x)
+  if not vx or len(vx) != len(px):
+    return None
+  for i, v in enumerate(vx):
+    if v < STOP_SPEED:
+      if i == 0:
+        return 0.
+      v0, v1 = vx[i - 1], v
+      return px[i - 1] + (px[i] - px[i - 1]) * (v0 - STOP_SPEED) / (v0 - v1) if v0 != v1 else px[i]
+  return None
+
+
+def _model_leads(model):
+  """The model's own two leads, which the comma four draws in place of the radar's on an end-to-end plan; distances
+  from the radar like the radar's leads."""
+  leads = []
+  for lead in list(model.leadsV3)[:2]:
+    if lead.prob > MODEL_LEAD_PROB and len(lead.x) and len(lead.y):
+      leads.append({"distanceM": _num(lead.x[0] - RADAR_TO_CAMERA), "offsetM": _num(lead.y[0])})
+  return leads
+
+
+def _longitudinal(msgs, settings, plan, car_control):
+  """The comma four's following-distance column and stop bar, and the dashboard's acceleration target: only with
+  openpilot controlling the speed."""
+  if not (settings or {}).get("longitudinal"):
+    return None
+  model, events = msgs["modelV2"], msgs.get("onroadEvents") or []
+  e2e = plan is not None and str(plan.longitudinalPlanSource) == "e2e"
+  long_active = car_control is not None and bool(car_control.longActive)
+  stop = planned_stop(model)
+  return {
+    "hasLead": bool(plan.hasLead) if plan is not None else False,
+    "gasOverride": any(str(event.name) == "gasPressedOverride" for event in events),
+    "accelTargetMps2": _num(car_control.actuators.accel, 2) if long_active else None,
+    "stopM": _num(stop + RADAR_TO_CAMERA, 1) if stop is not None else None,
+    "modelLeads": _model_leads(model) if e2e else None,
+  }
+
+
+def _battery_thermal(car_bp):
+  """The HV pack's temperature and its coolant's (BPShowBatteryTemp), where the car reports them."""
+  if car_bp is None or not car_bp.hybridBattery.thermalDataAvailable:
+    return None
+  battery = car_bp.hybridBattery
+  return {"packC": _num(battery.packTempC, 1), "coolantC": _num(battery.coolantTempC, 1)}
+
+
+def _navigation(instruction):
+  """The comma's own route (upstream navigation), as its comma four panel shows it: the next maneuver and what is
+  left. Display only; no position, and the destination stays on the comma."""
+  if instruction is None:
+    return None
+  return {"modifier": str(instruction.maneuverModifier)[:24], "type": str(instruction.maneuverType)[:24],
+          "distanceM": _num(max(instruction.maneuverDistance, 0.), 0),
+          "secondsLeft": _num(max(instruction.timeRemaining, 0.), 0),
+          "metersLeft": _num(max(instruction.distanceRemaining, 0.), 0)}
+
+
 def build_frame(msgs, settings=None, held=None):
   """The phone's frame from the latest message of each service (a dict of service name to that service's struct).
   None until the model, the car and openpilot's state have all been heard. settings: the comma's display settings
@@ -309,6 +416,14 @@ def build_frame(msgs, settings=None, held=None):
     "parkAid": _park_aid(car_bp),
     "dev": _dev(car, controls, msgs.get("carControl")),
     "settings": dict(settings) if settings is not None else dict(DEFAULT_SETTINGS),
+    # Added for the comma four's looks in BP view; older apps ignore them.
+    "longitudinal": _longitudinal(msgs, settings, plan, msgs.get("carControl")),
+    "batteryThermal": _battery_thermal(car_bp),
+    "navigation": _navigation(held.navigation if held is not None else None),
+    "egpu": held.egpu if held is not None else None,
+    # the style the comma draws it in (BPEgpuBadgeStyle), and the eGPU icon's view in the icon style
+    "egpuStyle": held.egpu_style if held is not None else "badge",
+    "egpuIcon": held.egpu_icon if held is not None else None,
   }
 
 
@@ -346,6 +461,10 @@ class Held:
     self._alert = None
     self._alert_until = 0
     self._now = 0
+    self.navigation = None  # the latest navInstruction while it keeps coming
+    self.egpu = None  # the external GPU badge (egpu_badge_bp), or None
+    self.egpu_style = "badge"  # how the comma draws it: "badge", or "icon" (egpu_watts_icon)
+    self.egpu_icon = None  # the eGPU icon's view in the icon style (egpu_share.read_icon), or None
 
   def car(self, mono_ns, standstill):
     self._now = max(self._now, mono_ns)
@@ -367,8 +486,9 @@ class Held:
     return self._alert if self._now < self._alert_until else None
 
 
-def message(msgs, trip, rtp=None, settings=None, held=None):
-  """The whole message for one model frame, or None."""
+def message(msgs, trip, rtp=None, settings=None, held=None, video=None):
+  """The whole message for one model frame, or None. video: the camera of the video frame at rtp, "road" or "wide",
+  where the video can be either; the message then carries the wide camera's focal length and its calibration too."""
   frame = build_frame(msgs, settings, held)
   if frame is None:
     return None
@@ -377,10 +497,18 @@ def message(msgs, trip, rtp=None, settings=None, held=None):
   height = calibration.height[0] if calibration is not None and len(calibration.height) else FALLBACK_HEIGHT_M
   device = msgs.get("deviceState")
   sensor = msgs.get("narrowRoadCameraState")
-  camera = road_camera(str(device.deviceType) if device is not None else "tici",
-                       str(sensor.sensor) if sensor is not None else "ox03c10")
-  return {"v": 1, "rtp": rtp, "camera": camera, "calibration": {"rpy": rpy, "heightM": _num(height)},
-          "trip": trip.as_dict(), "frame": frame}
+  device_type = str(device.deviceType) if device is not None else "tici"
+  sensor_name = str(sensor.sensor) if sensor is not None else "ox03c10"
+  result = {"v": 1, "rtp": rtp, "camera": road_camera(device_type, sensor_name),
+            "calibration": {"rpy": rpy, "heightM": _num(height)}, "trip": trip.as_dict(), "frame": frame}
+  if video is not None:
+    # Added for the wide road camera; older apps never ask for it. "camera" and "rpy" stay the road camera's. The wide
+    # camera's rotation from it is the comma's view_from_wide_calib: view · wide_from_device · device_from_calib.
+    wide = calibration.wideFromDeviceEuler if calibration is not None else []
+    result["video"] = video
+    result["wideCamera"] = road_camera(device_type, sensor_name, wide=True)
+    result["calibration"]["wideFromDevice"] = _nums(wide) if len(wide) == 3 else [0., 0., 0.]
+  return result
 
 
 def link_state(ping_ns, now_ns):
@@ -433,6 +561,8 @@ class OnroadSource:
     self._next_metrics = 0.
     self._device_at = None
     self._panda_at = None
+    self._navigation_at = None
+    self._next_egpu = 0.
     self._next_poll = 0.
 
   def _refresh_settings(self, now):
@@ -472,16 +602,31 @@ class OnroadSource:
         selfdrive = self.latest.get("selfdriveState")
         self.trip.update(msg.logMonoTime, msg.carState.vEgo, selfdrive is not None and selfdrive.enabled)
         self.held.car(msg.logMonoTime, msg.carState.standstill)
+      elif service == "navInstruction":
+        self._navigation_at = now
       elif service == "longitudinalPlanSP":
         alerts = msg.longitudinalPlanSP.e2eAlerts
         self.held.plan(msg.logMonoTime, alerts.greenLightAlert, alerts.leadDepartAlert)
       elif service == "modelV2" and msg.modelV2.frameId != self._model_frame:
         self._model_frame = msg.modelV2.frameId
         fresh_model = msg.modelV2.timestampEof
+    # the comma four shows its route only while navInstruction keeps coming and the comma has a destination
+    routing = self._navigation_at is not None and now - self._navigation_at < NAV_STALE_SECONDS and self.settings.get("navigation")
+    self.held.navigation = self.latest.get("navInstruction") if routing else None
+    if now >= self._next_egpu:
+      self._next_egpu = now + EGPU_SECONDS
+      self.held.egpu = egpu_share.read()
+      self.held.egpu_style = egpu_share.read_style()
+      self.held.egpu_icon = egpu_share.read_icon()
     return fresh_model
 
-  def message(self, rtp=None):
-    result = message(self.latest, self.trip, rtp, self.settings, self.held)
+  def wide_road(self, wide):
+    """Whether the comma's onroad view would show the wide road camera now (wide_road), given whether it does."""
+    car = self.latest.get("carState")
+    return car is not None and wide_road(wide, car.vEgo, bool(self.settings.get("longitudinal")))
+
+  def message(self, rtp=None, video=None):
+    result = message(self.latest, self.trip, rtp, self.settings, self.held, video)
     # Piggyback on one model frame per second at most. A stopped deviceState publisher must expire on the phone.
     if result is not None and self._device_at is not None:
       now = time.monotonic()

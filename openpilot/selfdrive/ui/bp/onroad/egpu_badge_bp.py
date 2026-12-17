@@ -7,6 +7,7 @@ draw(right, bottom) at the corner the view picks (the comma four's sits above it
 """
 import raylib_nb as rl
 
+from openpilot.bluepilot.system.bluetooth import egpu_share
 from openpilot.selfdrive.ui.bp.lib.egpu_badge import Badge, BadgeReader, BadgeStyle, Level
 from openpilot.system.ui.lib.application import gui_app, FontWeight
 from openpilot.system.ui.lib.text_measure import measure_text_cached
@@ -43,11 +44,15 @@ class EgpuBadgeBP:
     self._s = scale
     self._reader = reader if reader is not None else BadgeReader()
     self._font = gui_app.font(FontWeight.BOLD)
+    self._share = egpu_share.Share()
     self.badge: Badge | None = None
 
   def update(self) -> Badge | None:
-    """The badge to draw now: none in the icon style (BPEgpuBadgeStyle), where egpu_watts_icon.py draws it."""
+    """The badge to draw now: none in the icon style (BPEgpuBadgeStyle), where egpu_watts_icon.py draws it. BP view gets
+    the badge in either style: it draws only the badge."""
     badge = self._reader.update()
+    style = "icon" if self._reader.style == BadgeStyle.icon else "badge"
+    self._share.update(badge, style=style)  # to BP view on the phone, while it streams
     self.badge = badge if self._reader.style == BadgeStyle.badge else None
     return self.badge
 

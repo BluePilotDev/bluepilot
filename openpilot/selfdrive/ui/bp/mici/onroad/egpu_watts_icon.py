@@ -21,10 +21,11 @@ import math
 import raylib_nb as rl
 
 from openpilot.common.filter_simple import FirstOrderFilter
+from openpilot.bluepilot.system.bluetooth import egpu_share
 from openpilot.common.params import Params
 from openpilot.selfdrive.ui.bp.lib.egpu_badge import Badge, BadgeMode, BadgeReader, BadgeStyle, read_mode
-from openpilot.selfdrive.ui.bp.lib.egpu_watts import (LINK_COLORS, badge_mode, failure_reason, jetlink_mode, temp_color, temp_text,
-                                                      usage_fraction)
+from openpilot.selfdrive.ui.bp.lib.egpu_watts import (LINK_COLORS, badge_mode, failure_reason, icon_view, jetlink_mode, temp_color,
+                                                      temp_text, usage_fraction, watts_text)
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.lib.application import gui_app, FontWeight
 from openpilot.system.ui.lib.text_measure import measure_text_cached
@@ -106,6 +107,7 @@ class EgpuWattsIcon(Widget):
     self._reason = "FAILED"
     self._reader = BadgeReader(self._params)
     self._link: Badge | None = None   # JetLink's badge while a JetLink host is on the port, else None
+    self._share = egpu_share.IconShare()  # to BP view on the phone, while it streams
 
   def _update_state(self) -> None:
     self._param_counter += 1
@@ -135,6 +137,8 @@ class EgpuWattsIcon(Widget):
     self._reason = failure_reason(present=bool(sm["deviceState"].chestnutPresent), supply_mv=int(cs.supplyVoltage) if alive else 0,
                                   supply_fault=bool(cs.supplyFault) if alive else False, ltssm=int(cs.pcieLtssm) if alive else 0,
                                   state_alive=alive)
+    mode, link = self._mode()
+    self._share.update(icon_view(mode, link, self._watts, self._temp_c, self._usage, self._reason))
 
   @property
   def shown(self) -> bool:
@@ -151,7 +155,7 @@ class EgpuWattsIcon(Widget):
     return rect.x + rect.width - RIGHT_MARGIN - COMPLICATION_W / 2, rect.y + TOP_MARGIN
 
   def watts_text(self) -> str:
-    return f"{round(self._watts)}W" if self._watts is not None else "--W"
+    return watts_text(self._watts)
 
   def _draw_caption(self, text: str, color: rl.Color, center_x: float, top: float, alpha: float, right: float) -> None:
     """A word under the icon (why it failed, or that it is loading), with a shadow, kept left of `right`."""

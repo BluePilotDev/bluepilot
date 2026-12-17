@@ -34,6 +34,26 @@ def jetlink_mode(badge) -> str:
 LINK_COLORS = {Level.GOOD: (60, 220, 100), Level.WARN: (255, 140, 0), Level.READY: (120, 180, 255), Level.IDLE: (255, 255, 255)}
 
 
+def watts_text(watts: float | None) -> str:
+  """The GPU's power draw where the logo's "GPU" lettering goes."""
+  return f"{round(watts)}W" if watts is not None else "--W"
+
+
+def icon_view(mode: str | None, link, watts: float | None, temp_c: float | None, usage: float | None, reason: str) -> dict | None:
+  """What the eGPU icon shows, for BP view (bluetooth/egpu_share.py IconShare): mode from badge_mode or jetlink_mode,
+  link JetLink's badge or None. None when it shows nothing."""
+  if mode is None:
+    return None
+  is_link = link is not None
+  if mode in ("failed", "loading"):
+    caption = link.label if is_link else (reason if mode == "failed" else "LOADING")
+    return {"mode": mode, "link": is_link, "text": "", "temp": "", "tempColor": "#ffffff", "usage": None, "caption": caption}
+  color = LINK_COLORS.get(link.level, (255, 255, 255)) if is_link else temp_color(temp_c)
+  return {"mode": "running", "link": is_link, "text": "LINK" if is_link else watts_text(watts),
+          "temp": link.label if is_link else temp_text(temp_c), "tempColor": "#{:02x}{:02x}{:02x}".format(*color),
+          "usage": None if is_link else round(usage_fraction(usage), 3), "caption": ""}
+
+
 def usage_fraction(percent: float | None) -> float:
   """How full the badge's utilization bar is (0..1) for chestnutState.gpuUsagePercent; empty with no data."""
   if percent is None:
