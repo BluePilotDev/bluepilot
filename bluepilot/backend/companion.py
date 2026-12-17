@@ -618,6 +618,9 @@ def _read_clip(path, modification_ns, size):
                 point["steeringDeg"] = round(car.steeringAngleDeg, 1)
             point["brakePressed"] = car.brakePressed
             point["gasPressed"] = car.gasPressed
+            # The driver's torque on the wheel, in the car's own units (newton-metres on a Ford).
+            if msg.valid and math.isfinite(car.steeringTorque):
+                point["torque"] = round(car.steeringTorque, 2)
             if math.isfinite(car.steeringAngleDeg):
                 readout["steer"] = round(car.steeringAngleDeg, 1)
             readout["cruise"] = round(car.vCruiseCluster) if math.isfinite(car.vCruiseCluster) and 0 < car.vCruiseCluster < 255 else None
@@ -628,6 +631,14 @@ def _read_clip(path, modification_ns, size):
                 # BLE driver mask bit order: brake, accelerator, steering override, left and right signals.
                 inputs = (car.brakePressed, car.gasPressed, car.steeringPressed, car.leftBlinker, car.rightBlinker)
                 activity["driver"].observe(time, sum(int(active) << bit for bit, active in enumerate(inputs)))
+        elif kind == "controlsState" and msg.valid:
+            # The path's curvature from the vehicle model and the one the lateral controller asked for (1/m); the
+            # phone draws them as lateral acceleration against speed. Past 1/m is not a road.
+            controls = msg.controlsState
+            point = points.setdefault(time // NANOSECONDS, {"time": time})
+            for field, value in (("curvature", controls.curvature), ("desiredCurvature", controls.desiredCurvature)):
+                if math.isfinite(value) and abs(value) < 1:
+                    point[field] = round(value, 5)
         elif kind in ("gpsLocation", "gpsLocationExternal"):
             gps = getattr(msg, kind)
             if gps.hasFix and abs(gps.latitude) <= 90 and abs(gps.longitude) <= 180:
