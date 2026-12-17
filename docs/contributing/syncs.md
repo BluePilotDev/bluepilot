@@ -106,7 +106,7 @@ or overlapping file whether BluePilot's change survived. Use it after a new upst
 after a push to the resolve.
 
 - Only people with write access can ask. A comment from anyone else, or on any other PR, does nothing.
-- The bot reacts to the comment when it starts, and the new review replaces its earlier one.
+- The bot reacts to the comment when it starts, and the new review is a new comment: the earlier ones stay.
 - It only reviews: it never merges anything.
 - Step 1's PRs live in ford-op/opendbc, which sends the `bpx sync` workflow no comment events. For a fresh review of a
   step 1 PR, run `bpx sync` again (Actions → bpx sync → Run workflow).

@@ -1007,6 +1007,13 @@ class TestReviewOf(unittest.TestCase):
       self.assertIsNone(bpx.review_of("t", bpx.REPO, "5", h, "c" * 40))  # read against another base
       self.assertIsNone(bpx.review_of("t", bpx.REPO, "5", "d" * 40, i))  # of another head
 
+  def test_the_newest_review_of_a_head_and_base_is_the_one_that_counts(self):
+    h, i = "a" * 40, "b" * 40
+    fake = FakeGh(comments={"5": [bot_comment(f"{bpx.marker(h, i)}\n⚠️ Needs a look: old.", 1),
+                                  bot_comment(f"{bpx.marker(h, i)}\n✅ Good to merge: new.", 2)]})
+    with mock.patch.object(bpx, "gh", fake):
+      self.assertRegex(bpx.review_of("t", bpx.REPO, "5", h, i), "new")
+
 
 class TestChecksRecord(unittest.TestCase):
   H, I, J, NOW = "a" * 40, "b" * 40, "c" * 40, "2026-12-16T10:00:00Z"
@@ -1263,10 +1270,10 @@ class TestPost(unittest.TestCase):
   def test_no_flag_file_counts_as_incomplete(self):
     self.assertRegex(bpx.hold_reason(True, self.body(self.post(None))), "could not read")
 
-  def test_the_new_review_replaces_the_apps_earlier_ones_only(self):
-    old = [bot_comment(f"{bpx.MARK} c d -->\nold", 11), {"user": {"login": "mallory"}, "body": f"{bpx.MARK} x -->", "id": 12}]
-    fake = self.post([], old=old)
-    self.assertEqual([c[3] for c in fake.did("api", "-X", "DELETE")], [f"repos/{bpx.REPO}/issues/comments/11"])
+  def test_the_new_review_is_a_new_comment_and_the_earlier_ones_stay(self):
+    fake = self.post([], old=[bot_comment(f"{bpx.MARK} c d -->\nold", 11)])
+    self.assertTrue(fake.did("pr", "comment", "5"))
+    self.assertFalse(fake.did("api", "-X", "DELETE"))
 
   def test_step_one_posts_in_opendbc(self):
     fake = self.post([], review={**self.REVIEW, "repo": bpx.ODBC})

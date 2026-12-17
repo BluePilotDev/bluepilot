@@ -732,7 +732,7 @@ def bot_reviews(token: str, repo: str, pr: str) -> list[dict]:
 
 
 def review_of(token: str, repo: str, pr: str, head: str, integration: str) -> str | None:
-  return next((c["body"] for c in bot_reviews(token, repo, pr) if c["body"].startswith(f"{MARK} {head} {integration} ")), None)
+  return next((c["body"] for c in reversed(bot_reviews(token, repo, pr)) if c["body"].startswith(f"{MARK} {head} {integration} ")), None)
 
 
 def wait_checks(token: str, repo: str, pr: str, head: str, names: tuple, minutes: int = 45, since: str = "") -> tuple[str, str]:
@@ -996,7 +996,7 @@ def request(target: str) -> int:
 
 
 def post(path: str) -> int:
-  """Post the review job's text on the PR it was asked for, replacing the App's earlier review comments there."""
+  """Post the review job's text on the PR it was asked for, as a new comment: the earlier reviews stay, and the newest one of a head and base counts."""
   r = json.loads(os.environ["REVIEW"])
   on, head, integration, repo = str(r["on"]), str(r["head"]), str(r["integration"]), r["repo"]
   require(on.isdigit() and bool(SHA.fullmatch(head)) and bool(SHA.fullmatch(integration)) and repo in (REPO, ODBC),
@@ -1010,10 +1010,7 @@ def post(path: str) -> int:
   elif partial:
     text += f"\n\n_Some diffs were too large to review in full: {files(partial)}. This review can't clear the merge._"
   token = token_for(repo)
-  old = bot_reviews(token, repo, on)
   gh(token, "pr", "comment", on, "-R", repo, "--body", f"{marker(head, integration, partial is None or bool(partial))}\n{text}")
-  for c in old:
-    gh(token, "api", "-X", "DELETE", f"repos/{repo}/issues/comments/{c['id']}")
   return 0
 
 
