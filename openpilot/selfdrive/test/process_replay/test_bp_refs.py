@@ -104,6 +104,14 @@ class TestRefSources(unittest.TestCase):
     self.assertEqual(self.sources("ford-op/bp-sunnypilot", "sync/resolve-0badc0de", "R_BASE_IN", "B2").others,
                      Source("sunnypilot/ci-artifacts", "S2"))
 
+  def test_resolve_pr_on_the_jobs_branch_reads_sunnypilot_at_the_merged_commit(self):
+    s = self.sources("ford-op/bp-sunnypilot", "sync/resolve-bp-sunnypilot", "R", "B1")
+    self.assertEqual((s.bluepilot, s.others), (Source("ford-op/bp-sunnypilot", None), Source("sunnypilot/ci-artifacts", "S2")))
+
+  def test_bluepilot_resolve_pr_reads_ford_op_at_the_merged_mirror_commit(self):
+    s = self.sources("BluePilotDev/bluepilot", "sync/resolve-bp-dev", "X", "D1")
+    self.assertEqual((s.bluepilot, s.others), (Source("BluePilotDev/bluepilot", None), Source("ford-op/bp-sunnypilot", "T2")))
+
   def test_bpx_sync_pr_reads_ford_op_at_the_merged_mirror_commit(self):
     s = self.sources("BluePilotDev/bluepilot", "bpx-sync/bp-dev", "X", "D1")
     self.assertEqual((s.bluepilot, s.others), (Source("BluePilotDev/bluepilot", None), Source("ford-op/bp-sunnypilot", "T2")))
