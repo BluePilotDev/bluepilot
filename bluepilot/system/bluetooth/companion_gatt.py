@@ -25,7 +25,7 @@ from dbus_next.errors import InterfaceNotFoundError
 from dbus_next.service import ServiceInterface, dbus_property, method
 
 from bluepilot.backend.companion_preview_cache import PREVIEWS
-from bluepilot.system.bluetooth import bond, heap, lan, live, pairing, session, setup
+from bluepilot.system.bluetooth import bond, heap, lan, live, pairing, phone_hotspot, session, setup
 
 logger = logging.getLogger(__name__)
 
@@ -277,6 +277,21 @@ async def announce_on_wifi(stopped: asyncio.Event) -> None:
     await asyncio.to_thread(announcer.stop)
 
 
+DRIVE_JOIN_POLL_SECONDS = 2.
+
+
+async def join_phone_hotspot_on_drive(stopped: asyncio.Event, drive=None) -> None:
+  """Each drive's first minutes: join the saved phone hotspot without waiting for the app (phone_hotspot.DriveJoin)."""
+  drive = drive or phone_hotspot.DriveJoin()
+  while not stopped.is_set():
+    try:
+      await asyncio.to_thread(lambda: drive.update(pairing.drive_phase()))
+    except Exception:
+      logger.exception("Companion phone hotspot join at drive start failed")
+    with suppress(TimeoutError):
+      await asyncio.wait_for(stopped.wait(), DRIVE_JOIN_POLL_SECONDS)
+
+
 async def run() -> None:
   stopped = asyncio.Event()
   loop = asyncio.get_running_loop()
@@ -284,11 +299,13 @@ async def run() -> None:
   for signum in (signal.SIGTERM, signal.SIGINT):
     loop.add_signal_handler(signum, stopped.set)
   wifi = asyncio.create_task(announce_on_wifi(stopped))
+  hotspot = asyncio.create_task(join_phone_hotspot_on_drive(stopped))
   try:
     await serve(stopped)
   finally:
     stopped.set()
     await wifi
+    await hotspot
 
 
 async def serve(stopped: asyncio.Event) -> None:

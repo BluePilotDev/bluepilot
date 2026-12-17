@@ -56,9 +56,12 @@ CAMERA_START, CAMERA_STOP = 104, 105
 WEB_BUNDLE = 106
 # The phone's own hotspot, for the comma to join while driving (phone_hotspot.py). PHONE_HOTSPOT reads its status
 # (argument 0) or forgets it (1). A status with picker=true also supports listing recent names (2) and requesting
-# a fresh scan (3). Neither action joins a network. PHONE_HOTSPOT_SAVE starts a sealed save, its argument
-# the sealed size, and PHONE_HOTSPOT_MORE continues it, as route searches do (48 and 49): AES-GCM under PHONE_HOTSPOT_KEY,
-# its nonce the first command's sequence, over {"ssid", "password"}. The reply is the status, or {"error"}.
+# a fresh scan (3). Neither action joins a network. A status with trial=true also supports trying the saved hotspot
+# parked (phone_hotspot.Trial): 4 starts the trial or polls it and returns the join reply, 5 ends it, returning the
+# comma to the Wi-Fi it was on, with {"restored"}. Both are refused on a session over Wi-Fi, which the join would cut.
+# PHONE_HOTSPOT_SAVE starts a sealed save, its argument the sealed size, and PHONE_HOTSPOT_MORE continues it, as route
+# searches do (48 and 49): AES-GCM under PHONE_HOTSPOT_KEY, its nonce the first command's sequence, over
+# {"ssid", "password"}. The reply is the status, or {"error"}.
 PHONE_HOTSPOT, PHONE_HOTSPOT_SAVE, PHONE_HOTSPOT_MORE = 107, 108, 109
 # The comma's Wi-Fi (wifi.py). WIFI reads the networks in range and the saved ones (argument 0), or scans first (1).
 # WIFI_CHANGE starts a sealed change, its argument the sealed size, and WIFI_MORE continues it, as PHONE_HOTSPOT_SAVE does:
@@ -415,7 +418,16 @@ class Session:
           if not self.credential_valid():
             raise PermissionError("Pair before forgetting the hotspot")
           return self._start_document(phone_hotspot.forget())
-      return self._start_document({**phone_hotspot.status(), "picker": True})
+      if argument in (4, 5):
+        if self.over_wifi:
+          return self._start_document({"error": "Try the hotspot over Bluetooth: joining it moves the comma off this Wi-Fi.",
+                                       "code": "bluetooth_only"})
+        if not self.credential_valid():
+          raise PermissionError("Pair before trying the hotspot")
+        if argument == 5:
+          return self._start_document(phone_hotspot.TRIAL.end())
+        return self._start_document(phone_hotspot.TRIAL.step(self.credential_valid))
+      return self._start_document({**phone_hotspot.status(), "picker": True, "trial": True})
     except (OSError, EOFError):
       return self._start_document({"error": "The comma could not read its Wi-Fi settings."})
 
@@ -1435,7 +1447,7 @@ class Session:
       result = self._start_document(self._screen_grant())
     elif operation == WEB_BUNDLE and argument in (0, 1):
       result = self._start_document(self._web_bundle(download=argument == 1))
-    elif operation == PHONE_HOTSPOT and argument in (0, 1, 2, 3):
+    elif operation == PHONE_HOTSPOT and argument in (0, 1, 2, 3, 4, 5):
       result = self._phone_hotspot(argument)
     elif operation in (PHONE_HOTSPOT_SAVE, PHONE_HOTSPOT_MORE):
       result = self._phone_hotspot_save(sequence, operation, argument, fragment)

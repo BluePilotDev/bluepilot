@@ -253,6 +253,7 @@ class TestBluetoothSession(unittest.TestCase):
     locked = [(1, 0), (6, 0), (7, 0), (13, 2), (20, 0), (23, 0), (24, 1), (25, 0), (26, 0), (27, 2), (60, 1), (68, 0),
               (session.SETTINGS_WRITE, 0), (session.SETTINGS_RESTORE, 0), (86, 0), (87, 0), (89, 0), (session.MAPS_SELECT, 0),
               (session.MAPS_REQUEST, 1), (session.SUBMODULE_SYNC, 0), (session.CAMERA_START, 0), (session.PHONE_HOTSPOT, 1),
+              (session.PHONE_HOTSPOT, 4), (session.PHONE_HOTSPOT, 5),
               (session.PHONE_HOTSPOT_SAVE, 0), (session.WIFI, 1), (session.WIFI_CHANGE, 0), (session.WIFI_RESULT, 0),
               (session.REPLAY_START, 0), (session.MOUNT_LEVEL, 0), (200, 0)]
     with patch.object(bond, "trusted", return_value=True):
@@ -354,6 +355,30 @@ class TestBluetoothSession(unittest.TestCase):
       self.assertEqual(self.document(1, session.PHONE_HOTSPOT, 3)[1], {"requested": True})
       self.assertEqual(self.document(2, session.PHONE_HOTSPOT, 2)[1], {"names": ["Test"]})
 
+  def test_phone_hotspot_trial_needs_a_paired_phone_over_bluetooth(self):
+    trusted = bond.Bond(uuid4(), self.secret)
+    with (patch.object(bond, "phones", return_value=(trusted,)),
+          patch("bluepilot.system.bluetooth.phone_hotspot.TRIAL") as trial):
+      trial.step.return_value = {"state": "joining"}
+      trial.end.return_value = {"restored": True}
+      for argument in (4, 5):
+        with self.assertRaises(PermissionError):
+          self.connection.command(self.request(1, session.PHONE_HOTSPOT, argument))
+      self.connection = session.Session(self.secret, self.nonce, self.params, trusted=trusted)
+      self.connection.over_wifi = True
+      self.assertEqual(self.document(1, session.PHONE_HOTSPOT, 4)[1]["code"], "bluetooth_only")
+      self.assertEqual(self.document(2, session.PHONE_HOTSPOT, 5)[1]["code"], "bluetooth_only")
+      trial.step.assert_not_called()
+      trial.end.assert_not_called()
+      self.connection.over_wifi = False
+      self.assertEqual(self.document(3, session.PHONE_HOTSPOT, 4)[1], {"state": "joining"})
+      self.assertEqual(trial.step.call_args.args, (self.connection.credential_valid,))
+      self.assertEqual(self.document(4, session.PHONE_HOTSPOT, 5)[1], {"restored": True})
+      trial.end.assert_called_once()
+      with patch.object(session.pairing, "parked", return_value=False), self.assertRaises(PermissionError):
+        self.connection.command(self.request(5, session.PHONE_HOTSPOT, 4))
+      self.assertEqual(trial.step.call_count, 1)
+
   def test_phone_hotspot_save_is_sealed_and_reads_back_without_the_password(self):
     with self.assertRaises(PermissionError):
       self.connection.command(self.request(1, session.PHONE_HOTSPOT, 0))
@@ -393,7 +418,7 @@ class TestBluetoothSession(unittest.TestCase):
         save({"ssid": "Truck phone"}, 40)
       sequence += 1
       _, value = self.document(sequence, session.PHONE_HOTSPOT, 0)
-      self.assertEqual(value, {**status, "picker": True})
+      self.assertEqual(value, {**status, "picker": True, "trial": True})
       _, value = self.document(sequence + 1, session.PHONE_HOTSPOT, 1)
       self.assertEqual(value, {"configured": False})
       forgot.assert_called_once()

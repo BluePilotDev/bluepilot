@@ -32,6 +32,24 @@ class TestProfileChange(unittest.IsolatedAsyncioTestCase):
     self.assertEqual(grant.call_count, 2)
     clear.assert_called_once()
 
+  async def test_drive_start_hotspot_join_follows_the_phase_and_outlives_a_failure(self):
+    stopped = asyncio.Event()
+    phases = []
+
+    class Drive:
+      def update(self, onroad):
+        phases.append(onroad)
+        if len(phases) == 1:
+          raise OSError("NetworkManager unavailable")
+        stopped.set()
+
+    with (patch.object(gatt.pairing, "drive_phase", return_value=True),
+          patch.object(gatt.logger, "exception") as logged,
+          patch.object(gatt, "DRIVE_JOIN_POLL_SECONDS", .01)):
+      await asyncio.wait_for(gatt.join_phone_hotspot_on_drive(stopped, Drive()), 1)
+    self.assertEqual(phases, [True, True])
+    logged.assert_called_once()
+
   async def test_missing_phase_never_opens_parked_access_or_stops_the_service(self):
     stopped = asyncio.Event()
 
