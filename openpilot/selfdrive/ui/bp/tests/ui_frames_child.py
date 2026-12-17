@@ -37,6 +37,7 @@ os.environ.setdefault("SCALE", "1")
 import numpy as np
 
 from openpilot.selfdrive.ui.bp.tests.test_ui_frames import COMPANION_BLUETOOTH_STATES, COMPANION_PHONE_COUNTS, NO_WINDOW
+from openpilot.selfdrive.ui.bp.tests import ui_frames_egpu as egpu
 from openpilot.selfdrive.ui.bp.tests.ui_frames_cases import onroad_cases
 from openpilot.selfdrive.ui.bp.tests.ui_frames_charge import draw_dc_charge_screen
 from openpilot.selfdrive.ui.bp.tests.ui_frames_companion_wifi import draw_companion_wifi_approval
@@ -146,7 +147,7 @@ DISPLAY_PARAMS = ("FordPrefShowRadarLeadOverlay", "FordPrefRadarOverlayStyle", "
                   "ShowBlindspotOverlay", "ShowBrakeStatus", "BPRainbowLines", "BPHideCameraView", "BPHideOnroadBorder",
                   "mici_hide_onroad_fade", "FordPrefHybridBatteryStatus", "FordPrefHybridPowerFlow", "FordPrefGaugeStyle", "RainbowMode",
                   "NavigationEnabled", "NavDestination", "CustomModelPathColor", "BPShowMadsBeam", "TorqueBar",
-                  "FordPrefHybridPowerFlowAlternate", "DevUIInfo", "BPEgpuBadge", "BPEgpuBadgeBar", "BPDrivingScene", "BPSceneRoadMotion",
+                  "FordPrefHybridPowerFlowAlternate", "DevUIInfo", "BPEgpuBadge", "BPEgpuBadgeBar", "BPEgpuBadgeStyle", "BPDrivingScene", "BPSceneRoadMotion",
                   "BPSceneDashedLines", "BPSceneLeadVehicle", "BPSceneScenery", "BPSceneGround", "BPSceneSky",
                   "BPSceneMapRoads", "BPLaneChangeAnimation", "BPParkSensors",
                   "BPShowConfidenceBall")
@@ -253,6 +254,8 @@ def build_messages(opts: dict) -> dict:
   events = msg("onroadEvents", 1 if opts.get("gas_override") else 0)  # built every case: a case's events stay otherwise
   if opts.get("gas_override"):
     events[0].name = log.OnroadEvent.EventName.gasPressedOverride
+
+  egpu.set_telemetry(opts, msg)
 
   bp = msg("controllerStateBP")
   bp.activeLateralMode = "angle"
@@ -455,6 +458,7 @@ def main() -> None:
       calls["lane-center line polygon"] += 1
       return blendful_polygon(*a, **k)
     blendful.draw_polygon = lane_center_polygon  # ty: ignore[invalid-assignment]  # counts the calls
+    egpu.count_icon_draws(calls)
     if FAMILY == "mici":  # textures the model-source (chestnut) icon really draws; the method returns early when there's none
       from openpilot.selfdrive.ui.mici.onroad.hud_renderer import HudRenderer
       draw_model_source = HudRenderer._draw_model_source
@@ -555,9 +559,11 @@ def main() -> None:
           feed(build_messages({**opts, "started": False}))
           ui_state.update()
         had_chestnut[0] = bool(opts.get("chestnut"))
+        egpu.hold_state(ui_state, opts.get("chestnut_state"))
         msgs = build_messages(opts)
         feed(msgs)
         ui_state.update_params()
+        restore_link = egpu.jetlink_host(opts.get("jetlink"), jetlink_status)
         view = view_cls()
         view.show_event()
         probed: list = []
@@ -583,6 +589,7 @@ def main() -> None:
             save_png(PNG_DIR, name)
         draw(view, FRAMES, before_frame, last_frame)
         view.hide_event()
+        restore_link()
         for r, g, b in probed:
           calls[f"right edge rgb {r},{g},{b}"] += 1
           if not (r > 30 and r > g + 20 and r > b + 20):
@@ -1687,7 +1694,7 @@ def draw_companion_phones(layout, draw, attempt, snap=lambda name: None) -> None
   """The Companion page with one to bond.MAX_PHONES phones paired: a row with its own Forget for each, named or
   numbered, and Pair phone off once the comma keeps no more."""
   from unittest import mock
-  from openpilot.bluepilot.system.bluetooth import bond, setup
+  from openpilot.bluepilot.system.bluetooth import bond, links, setup
   from openpilot.selfdrive.ui.ui_state import ui_state
   from openpilot.system.ui.lib.application import gui_app
 
@@ -1698,6 +1705,8 @@ def draw_companion_phones(layout, draw, attempt, snap=lambda name: None) -> None
       with (mock.patch.object(setup, "status", return_value="Bluetooth is on"), mock.patch.object(setup, "enabled", return_value=True),
             mock.patch.object(setup, "available", return_value=True), mock.patch.object(setup, "pairing_available", return_value=True),
             mock.patch.object(bond, "listing", return_value=phones), mock.patch.object(bond, "paired", return_value=True),
+            # no phone connected: the real links file can name these ids (another test's, or one left on the machine)
+            mock.patch.object(links, "read", return_value=[]),
             mock.patch.object(ui_state, "is_offroad", return_value=True)):
         if FAMILY == "tici":
           from openpilot.selfdrive.ui.bp.layouts.settings.companion_panel import CompanionPanel
