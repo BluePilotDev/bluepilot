@@ -544,6 +544,10 @@ class CameraGrant:
           answer.set_exception(exc)
       finally:
         self.close()
+        # The stream's buffers are freed now (the loop and the peer are gone) but stay in this thread's arena: hand them
+        # back, or a few streams in a row fill the service's 128 MiB (heap.py)
+        from bluepilot.system.bluetooth import heap
+        heap.release()
 
     try:
       Thread(target=run, name="companion-camera", daemon=True).start()
