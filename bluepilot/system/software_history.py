@@ -87,7 +87,7 @@ GIT_TIMEOUT = 120
 def _run(base: Path, args: tuple, env: dict | None = None, timeout: float = GIT_TIMEOUT) -> subprocess.CompletedProcess:
   """git as the checkout's owner: the Companion service reads as root, and git refuses a repository root doesn't own.
   --no-optional-locks: a read must not rewrite an index (see submodules._git)."""
-  options = sm._as_owner(base)
+  options: dict = sm._as_owner(base)
   if options:
     options["env"] = {**(env or os.environ), "HOME": options["env"]["HOME"], "USER": options["env"]["USER"]}
   elif env is not None:
@@ -402,7 +402,7 @@ def _job_view(home: Path, base: Path, running: str, device: Device) -> dict | No
         note = str(job.get("note") or "")
         view.update(state=DONE, phase=DONE, step=(f"Running {hg.short(running)}" + (f". {note}" if note else ""))[:TEXT_LIMIT])
       else:
-        view.update(state=FAILED, phase=FAILED, error=f"The comma started on {hg.short(running)}, not {hg.short(view['target'])}")
+        view.update(state=FAILED, phase=FAILED, error=f"The comma started on {hg.short(running)}, not {hg.short(str(view['target']))}")
     elif view["phase"] not in (REBOOTING, BUILDING) and not sr._locked(base):
       view.update(state=FAILED, phase=FAILED, error=view["error"] or "The job stopped before it finished")
   return view
