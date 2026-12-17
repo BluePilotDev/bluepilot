@@ -6,6 +6,7 @@ real car code's state goes into openpilot's lane change logic, which must hold a
 selfdrived's alert must be there to say why.
 """
 from types import SimpleNamespace as NS
+from typing import cast
 
 from opendbc.can import CANPacker
 from opendbc.car import Bus, gen_empty_fingerprint, structs
@@ -13,14 +14,16 @@ from opendbc.car.ford.carstate import CarState
 from opendbc.car.ford.interface import CarInterface
 from opendbc.car.ford.values import CAR, DBC
 from opendbc.sunnypilot.car.ford.bluepilot.trailer_light import apply_trailer_light_safety_param
+import openpilot.cereal.messaging as messaging
 from openpilot.bluepilot.selfdrive.car.bp_card_publisher import publish_car_state_bp
-from openpilot.bluepilot.selfdrive.selfdrived.events_bp import EVENTS_BP, EventNameBP
+from openpilot.bluepilot.selfdrive.selfdrived.blind_spot_off_bp import BlindSpotOffBP
+from openpilot.bluepilot.selfdrive.selfdrived.events_bp import EVENTS_BP, EventNameBP, EventsBP
 from openpilot.common.params import Params
 from openpilot.common.realtime import DT_MDL
 from openpilot.common.test import OpenpilotTestCase
 from openpilot.selfdrive.controls.lib.desire_helper import DesireHelper, LaneChangeState
 from openpilot.sunnypilot.selfdrive.controls.lib.auto_lane_change import AutoLaneChangeMode
-from openpilot.sunnypilot.selfdrive.selfdrived.events_base import ET
+from openpilot.sunnypilot.selfdrive.selfdrived.events_base import ET, Alert
 
 TRAILER_TOW_OFF, ON = 1, 2  # SodLeft_D_Stat / SodRight_D_Stat
 V_EGO = 30.  # m/s
@@ -98,6 +101,26 @@ class TestAlert(OpenpilotTestCase):
     self.assertTrue(car_state.bp.publish_blind_spot_off)
     self.assertTrue(pm.sent["carStateBP"].carStateBP.blindSpotMonitoringOff)
 
+  def test_selfdrived_raises_it_from_car_state_bp(self):
+    class SM:
+      """selfdrived's view of carStateBP: alive or not, and the field"""
+      def __init__(self, alive, off):
+        self.alive = {"carStateBP": alive}
+        self.state = NS(blindSpotMonitoringOff=off)
+
+      def __getitem__(self, name):
+        return self.state
+
+      def update(self, timeout):
+        pass
+
+    for alive, off, raised in ((True, True, True), (True, False, False), (False, True, False)):
+      with self.subTest(alive=alive, off=off):
+        events = EventsBP()
+        BlindSpotOffBP(cast(messaging.SubMaster, SM(alive, off))).update(events)
+        self.assertEqual(EventNameBP.blindSpotMonitoringOff in events.names, raised)
+
   def test_alert_shows_in_or_out_of_control(self):
     alert = EVENTS_BP[EventNameBP.blindSpotMonitoringOff][ET.PERMANENT]
+    assert isinstance(alert, Alert)
     self.assertEqual(alert.alert_text_1, "Blind Spot Monitoring Off")

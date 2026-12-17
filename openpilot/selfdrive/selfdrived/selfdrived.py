@@ -109,7 +109,6 @@ class SelfdriveD:
     self.car_state_sock = messaging.sub_sock('carState', timeout=20)
 
     ignore = self.sensor_packets + self.gps_packets + ['alertDebug', 'lateralManeuverPlan'] + ['modelDataV2SP', 'longitudinalPlanSP']
-    ignore += ['carStateBP']  # BluePilot: a Ford's only, for Turn Signal Views' alert; no other car sends it
     if SIMULATION:
       ignore += ['cabinCameraState', 'managerState']
     if REPLAY:
@@ -119,7 +118,7 @@ class SelfdriveD:
                                    'carOutput', 'driverMonitoringState', 'longitudinalPlan', 'deviceMotion', 'lateralDelay',
                                    'managerState', 'vehicleParameters', 'radarState', 'lateralTorqueParameters',
                                    'controlsState', 'carControl', 'driverAssistance', 'alertDebug', 'userBookmark',
-                                   'lateralManeuverPlan', 'modelDataV2SP', 'longitudinalPlanSP'] + ['carStateBP'] + \
+                                   'lateralManeuverPlan', 'modelDataV2SP', 'longitudinalPlanSP'] + \
                                    self.camera_packets + self.sensor_packets + self.gps_packets,
                                   ignore_alive=ignore, ignore_avg_freq=ignore,
                                   ignore_valid=ignore, frequency=int(1/DT_CTRL))
@@ -211,6 +210,11 @@ class SelfdriveD:
     self.events_bp = EventsBP()
     self.events_bp_prev = []
     self.jetlink = JetlinkEvents()
+    # Turn Signal Views: the truck's blind-spot monitoring off, on a Ford with the setting on at start (as the car reads it)
+    self.blind_spot_off_bp = None
+    if self.CP.brand == 'ford' and self.params.get_bool("BPTrailerLightSideView"):
+      from openpilot.bluepilot.selfdrive.selfdrived.blind_spot_off_bp import BlindSpotOffBP
+      self.blind_spot_off_bp = BlindSpotOffBP()
     # End BluePilot
 
     self.mads = ModularAssistiveDrivingSystem(self)
@@ -258,8 +262,8 @@ class SelfdriveD:
     # openpilot or MADS, MADS paused included
     self.jetlink.update(self.sm, self.enabled or self.mads.enabled, self.events, self.events_sp, self.events_bp)
     # Turn Signal Views: the truck's blind-spot monitoring is off; opendbc reads that side as occupied, and this says why
-    if self.sm.alive['carStateBP'] and self.sm['carStateBP'].blindSpotMonitoringOff:
-      self.events_bp.add(EventNameBP.blindSpotMonitoringOff)
+    if self.blind_spot_off_bp is not None:
+      self.blind_spot_off_bp.update(self.events_bp)
     # End BluePilot
 
     if self.sm.recv_frame['lateralManeuverPlan'] > 0:

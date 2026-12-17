@@ -155,6 +155,12 @@ class TestCompanionSettingsCatalog(unittest.TestCase):
     _, vehicle = items_of(self.build({"BPLaneChangeBlinkerHold": False})[1], cs.VEHICLE_PANEL)
     self.assertEqual(vehicle["BPLaneChangeOnTap"]["disabledReason"], "Turn on Hold Blinker Through Lane Change first.")
 
+  def test_turn_signal_views_grayed_where_the_car_code_never_sets_its_bit(self):
+    _, vehicle = items_of(self.build()[1], cs.VEHICLE_PANEL)
+    self.assertFalse(vehicle["BPTrailerLightSideView"].get("disabledReason"))
+    _, vehicle = items_of(self.build(bp_trailer_light=False)[1], cs.VEHICLE_PANEL)
+    self.assertTrue(vehicle["BPTrailerLightSideView"]["disabledReason"])
+
   def test_driving_marks_come_from_the_code_that_reads_each_setting(self):
     _, catalog = self.build()
     _, toggles = items_of(catalog, "toggles")

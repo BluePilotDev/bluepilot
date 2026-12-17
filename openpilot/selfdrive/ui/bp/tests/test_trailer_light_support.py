@@ -1,5 +1,6 @@
-"""Turn Signal Views, the trailer side view on the turn signal (opendbc sunnypilot/car/ford/bluepilot/trailer_light.py): offered on a
-CAN FD Ford that isn't a 16-byte (TRON) one, the rule the car code sets its safety bit by, and before any car is known."""
+"""Turn Signal Views, the trailer side view on the turn signal (opendbc sunnypilot/car/ford/bluepilot/trailer_light.py): offered by
+the rule the car code sets its safety bit by (a CAN FD Ford that isn't a 16-byte (TRON) one, in TRAILER_LIGHT_CARS, with an
+automatic), and before any car is known."""
 import json
 import unittest
 from pathlib import Path
@@ -13,8 +14,8 @@ except ImportError:  # an empty opendbc_repo: everything counts as supported
   FordFlags = None
 
 
-def car(brand, flags):
-  return SimpleNamespace(brand=brand, carFingerprint="X", flags=int(flags))
+def car(brand, flags, fingerprint="FORD_F_150_LIGHTNING_MK1", transmission="automatic"):
+  return SimpleNamespace(brand=brand, carFingerprint=fingerprint, flags=int(flags), transmissionType=transmission)
 
 
 @unittest.skipIf(FordFlags is None, "needs opendbc_repo")
@@ -26,6 +27,15 @@ class TestTrailerLightSupport(unittest.TestCase):
     self.assertFalse(trailer_light_supported(car("ford", 0)))
     self.assertFalse(trailer_light_supported(car("ford", FordFlags.CANFD | FordFlags.TRON)))
     self.assertFalse(trailer_light_supported(car("toyota", FordFlags.CANFD)))
+
+  def test_only_fords_that_send_the_frames(self):
+    # the panda checks 0x443, 0x227 and 0x5A with the bit: the Mach-E and the 2023+ Escape send no 0x443, a manual no 0x5A
+    assert FordFlags is not None
+    for fingerprint in ("FORD_F_150_MK14", "FORD_F_150_LIGHTNING_MK1", "FORD_RANGER_MK2"):
+      self.assertTrue(trailer_light_supported(car("ford", FordFlags.CANFD, fingerprint)), fingerprint)
+    for fingerprint in ("FORD_MUSTANG_MACH_E_MK1", "FORD_ESCAPE_MK4_5"):
+      self.assertFalse(trailer_light_supported(car("ford", FordFlags.CANFD, fingerprint)), fingerprint)
+    self.assertFalse(trailer_light_supported(car("ford", FordFlags.CANFD, "FORD_RANGER_MK2", "manual")))
 
 
 def _sunnylink_item(node, key):

@@ -1145,7 +1145,9 @@ class BluePilotLayout(Widget):
               "monitoring off. From the first signal until you stop, the vehicle acts as " +
               "if a light is plugged in, so blind-spot monitoring stays on and the " +
               "rear parking sensors pause. Applies the next time the vehicle starts. " +
-              "Driven on an F-150 Lightning and a 2021-23 F-150.")
+              "Offered on the 2021-23 F-150, F-150 Lightning and Ranger with an automatic, " +
+              "the Fords whose logs show the messages it needs. Driven on an F-150 " +
+              "Lightning and a 2021-23 F-150.")
 
   def _vehicle_note(self, kind: str, description: Callable[[], str]) -> Callable[[], str]:
     """Explain where the last fingerprinted vehicle cannot use a setting."""

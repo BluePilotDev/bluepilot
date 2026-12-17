@@ -12,16 +12,25 @@ With no car known yet, or with an empty opendbc_repo, everything counts as suppo
   only ones the camera's turn request was decoded on (bluepilot/selfdrive/controls/bp_desire_helper.py BPLaneChangeHold).
 - The DC charge screen: the F-150 Lightning, the car its bus 0 signals and DIDs were found on
   (bluepilot/selfdrive/dc_charge).
-- Turn Signal Views (the trailer side view on the turn signal): a CAN FD Ford that isn't a 16-byte one, the frame layout the relay copies
-  (opendbc sunnypilot/car/ford/bluepilot/trailer_light.py apply_trailer_light_safety_param).
+- Turn Signal Views (the trailer side view on the turn signal): the car code's rule (opendbc sunnypilot/car/ford/bluepilot/
+  trailer_light.py apply_trailer_light_safety_param): a CAN FD Ford that isn't a 16-byte one, among the ones whose logs show
+  the frames the panda then checks (TRAILER_LIGHT_CARS), with an automatic.
 """
 
 DC_CHARGE_CARS = ("FORD_F_150_LIGHTNING_MK1",)
 
 
 def trailer_light_supported(CP) -> bool:
-  """Turn Signal Views (the trailer side view on the turn signal): a CAN FD Ford that isn't a 16-byte one, the same rule as the car code's."""
-  return cluster_display_supported(CP)
+  """Turn Signal Views (the trailer side view on the turn signal): the car code's rule, so the setting is grayed where its
+  bit would never be set. On a Ford that lacks one of the frames the panda checks with the bit, openpilot couldn't engage."""
+  if CP is None:
+    return True
+  try:
+    from opendbc.sunnypilot.car.ford.bluepilot.trailer_light import TRAILER_LIGHT_CARS
+  except ImportError:  # an empty opendbc_repo, or a pin before the list
+    return cluster_display_supported(CP)
+  return (cluster_display_supported(CP) and str(CP.carFingerprint) in TRAILER_LIGHT_CARS
+          and str(CP.transmissionType) == "automatic")
 
 
 def _hybrid_flags() -> tuple[int, int] | None:
