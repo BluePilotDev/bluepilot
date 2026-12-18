@@ -13,6 +13,8 @@ class TestMiciHomeLinks(OpenpilotTestCase):
     view._links_checked = -home.LINK_CHECK_S
     icons: dict[str, Any] = {via: mock.Mock() for via in home.LINK_ICONS}
     view._link_icons = icons
+    view._shortcut_icons = {name: mock.Mock() for name in home.SHORTCUT_ICONS}
+    view._shortcut_actions = {}
     with (mock.patch.object(home.MiciHomeLayoutSP, "_update_state"), mock.patch.object(home.time, "monotonic", return_value=100.),
           mock.patch.object(home, "active_links", return_value={home.links.WIFI}) as active):
       home.BpMiciHomeLayout._update_state(view)

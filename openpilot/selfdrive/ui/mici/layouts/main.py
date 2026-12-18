@@ -73,6 +73,10 @@ class MiciMainLayout(Scroller):
       self._scroller.add_widget(self._models_page)
       pages = self._scroller.items
       pages.insert(pages.index(self._home_layout) + 1, pages.pop())
+      # the home row's BluePilot, Companion and Big Model shortcuts, as the comma 3X sidebar has them, open these panels
+      from openpilot.selfdrive.ui.bp.mici.layouts.home import BpMiciHomeLayout
+      if isinstance(self._home_layout, BpMiciHomeLayout):
+        self._home_layout.set_shortcut_panels(getattr(self._settings_layout, 'bluepilot_panel', None))
       # the update alert backs the GitHub SSH key up before an install that flashes AGNOS
       from openpilot.selfdrive.ui.bp.mici.layouts.settings.utilities_mici import guard_update_alert
       guard_update_alert(self._alerts_layout)

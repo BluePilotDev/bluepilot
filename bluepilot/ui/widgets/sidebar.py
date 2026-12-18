@@ -304,15 +304,13 @@ class SidebarBP(Widget):
   @staticmethod
   def _big_model_in_play() -> bool:
     """Is there a big model to show: a chestnut on the port, or JetLink on, a host on its port or JetLink unable to run
-    (jetlink_status.shown)? JetLink's status is a few file reads, so this runs once a second, not per frame."""
-    if ui_state.chestnut_state != ChestnutState.DISCONNECTED:
-      return True
+    (jetlink_status.big_model_in_play, which the comma four's home shortcut reads too)? JetLink's status is a few file
+    reads, so this runs once a second, not per frame."""
     try:
-      from openpilot.bluepilot import jetlink_adapter
       from openpilot.selfdrive.ui.bp.lib import jetlink_status
-      return jetlink_status.shown(jetlink_adapter.status())
     except Exception:
-      return False
+      return ui_state.chestnut_state != ChestnutState.DISCONNECTED
+    return jetlink_status.big_model_in_play(ui_state.chestnut_state)
 
   @staticmethod
   def _active_links() -> tuple[str, ...]:

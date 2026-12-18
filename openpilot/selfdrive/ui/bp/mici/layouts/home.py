@@ -1,10 +1,15 @@
 import time
+from collections.abc import Callable
 
 import raylib_nb as rl
 from openpilot.bluepilot.system.bluetooth import links
+from openpilot.selfdrive.ui.bp.lib import jetlink_status
+from openpilot.selfdrive.ui.bp.lib.bp_icon import BP_ICON
+from openpilot.selfdrive.ui.ui_state import ui_state
+from openpilot.system.ui.widgets import Widget
 from openpilot.system.ui.widgets.icon_widget import IconWidget
 from openpilot.system.ui.widgets.label import UnifiedLabel
-from openpilot.system.ui.lib.application import gui_app
+from openpilot.system.ui.lib.application import MousePos, gui_app
 # BluePilot: extend sunnypilot's home, which upstream's _render relies on (chestnut icons)
 from openpilot.selfdrive.ui.sunnypilot.mici.layouts.home import MiciHomeLayoutSP
 
@@ -17,6 +22,18 @@ LINK_ICONS = {
 }
 LINK_ICON_SIZE = 40
 LINK_CHECK_S = 1.0
+
+
+# BluePilot: the comma 3X sidebar's BluePilot, Companion and Big Model shortcuts, in the status row after the settings
+# icon, with the 3X's icons. Big Model shows only while a big model is in play (jetlink_status.big_model_in_play, read
+# with the links once a second). A tap on one opens its panel; a tap anywhere else opens settings, as upstream's does.
+BLUEPILOT, COMPANION, BIG_MODEL = "bluepilot", "companion", "big_model"
+SHORTCUT_ICONS = {
+  BLUEPILOT: (BP_ICON, (56, 56)),  # the letters sit in more empty space than the other icons: drawn larger
+  COMPANION: ("../../../bluepilot/assets/offroad/icon_companion.png", (44, 44)),
+  BIG_MODEL: ("../../../bluepilot/assets/offroad/icon_big_model.png", (52, 52)),  # a wide, short card: drawn larger
+}
+SHORTCUT_HIT_PAD = 9  # a shortcut's tap area reaches this far past its icon: half the row's spacing
 
 
 def active_links() -> set[str]:
@@ -48,13 +65,48 @@ class BpMiciHomeLayout(MiciHomeLayoutSP):
   def __init__(self):
     super().__init__()
     self._openpilot_label = HomeWordmark()
-    self._link_icons = {via: IconWidget(path, (LINK_ICON_SIZE, LINK_ICON_SIZE), opacity=0.9) for via, path in LINK_ICONS.items()}
     row = self._status_bar_layout.widgets
+    # shortcuts after the settings icon, hidden until set_shortcut_panels gives them somewhere to go
+    self._shortcut_icons = {name: IconWidget(path, size, opacity=0.9) for name, (path, size) in SHORTCUT_ICONS.items()}
+    self._shortcut_actions: dict[str, Callable[[], None]] = {}
+    for place, icon in enumerate(self._shortcut_icons.values()):
+      icon.set_visible(False)
+      self._status_bar_layout.add_widget(icon)
+      row.insert(1 + place, row.pop())
+    self._link_icons = {via: IconWidget(path, (LINK_ICON_SIZE, LINK_ICON_SIZE), opacity=0.9) for via, path in LINK_ICONS.items()}
     for place, icon in enumerate(self._link_icons.values()):
       icon.set_visible(False)
       self._status_bar_layout.add_widget(icon)
-      row.insert(2 + place, row.pop())  # after the settings and network icons
+      row.insert(2 + len(self._shortcut_icons) + place, row.pop())  # after the shortcuts and the network icon
     self._links_checked = -LINK_CHECK_S
+
+  def set_shortcut_panels(self, bluepilot_panel: Widget | None) -> None:
+    """The BluePilot settings panel (the four's settings layout's), which the BluePilot shortcut opens, and whose JetLink
+    panel the Big Model shortcut opens; Companion opens the Companion page. None leaves the shortcuts hidden."""
+    if bluepilot_panel is None:
+      return
+    from openpilot.selfdrive.ui.bp.widgets.companion_setup import open_companion_setup
+    self._shortcut_actions = {BLUEPILOT: lambda: gui_app.push_widget(bluepilot_panel), COMPANION: open_companion_setup}
+    jetlink_panel = getattr(bluepilot_panel, "jetlink_panel", None)
+    if jetlink_panel is not None:
+      self._shortcut_actions[BIG_MODEL] = lambda: gui_app.push_widget(jetlink_panel)
+    for name in (BLUEPILOT, COMPANION):
+      self._shortcut_icons[name].set_visible(True)
+
+  def shortcut_at(self, mouse_pos: MousePos) -> str | None:
+    """The shown shortcut whose icon, widened by SHORTCUT_HIT_PAD, holds this point."""
+    for name, icon in self._shortcut_icons.items():
+      box = icon.rect
+      if (name in self._shortcut_actions and icon.is_visible and box.x - SHORTCUT_HIT_PAD <= mouse_pos.x <= box.x + box.width + SHORTCUT_HIT_PAD
+          and box.y - SHORTCUT_HIT_PAD <= mouse_pos.y <= box.y + box.height + SHORTCUT_HIT_PAD):
+        return name
+    return None
+
+  def _handle_mouse_release(self, mouse_pos: MousePos):
+    if (name := self.shortcut_at(mouse_pos)) is not None:
+      self._shortcut_actions[name]()
+      return
+    super()._handle_mouse_release(mouse_pos)
 
   def _update_state(self):
     super()._update_state()
@@ -64,3 +116,5 @@ class BpMiciHomeLayout(MiciHomeLayoutSP):
       active = active_links()
       for via, icon in self._link_icons.items():
         icon.set_visible(via in active)
+      in_play = BIG_MODEL in self._shortcut_actions and jetlink_status.big_model_in_play(ui_state.chestnut_state)
+      self._shortcut_icons[BIG_MODEL].set_visible(in_play)
