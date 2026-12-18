@@ -6,7 +6,7 @@ from openpilot.common.params import Params
 from openpilot.common.params import UnknownKeyName
 from openpilot.common.swaglog import cloudlog
 from openpilot.system.ui.widgets import Widget, DialogResult
-from openpilot.system.ui.widgets.confirm_dialog import ConfirmDialog, alert_dialog
+from openpilot.selfdrive.ui.bp.widgets.confirm_dialog_bp import ConfirmDialogBP, alert_dialog_bp
 from openpilot.system.ui.widgets.list_view import toggle_item, multiple_button_item, button_item, text_item, ButtonAction, ListItem
 from openpilot.system.ui.widgets.option_dialog import MultiOptionDialog
 from openpilot.system.ui.lib.application import gui_app
@@ -1151,7 +1151,7 @@ class BluePilotLayout(Widget):
     # BluePilot: a setting read only at car start (who steers, the pinion source) applies at the next start: say so
     notice = restart_notice(param, ui_state.started)
     if notice is not None:
-      gui_app.push_widget(ConfirmDialog(f"<h1>{tr(notice[0])}</h1><br><p>{tr(notice[1])}</p>", tr("OK"), cancel_text="",
+      gui_app.push_widget(ConfirmDialogBP(f"<h1>{tr(notice[0])}</h1><br><p>{tr(notice[1])}</p>", tr("OK"), cancel_text="",
                                         rich=True))
     # End BluePilot
 
@@ -1185,7 +1185,7 @@ class BluePilotLayout(Widget):
           except UnknownKeyName:
             pass
           self._connect_backend_action.set_value(self._get_connect_backend_display())
-          dialog = ConfirmDialog(tr("Server change requires a reboot to take effect. Reboot now?"),
+          dialog = ConfirmDialogBP(tr("Server change requires a reboot to take effect. Reboot now?"),
                                  tr("Reboot"), callback=self._handle_connect_backend_reboot)
           gui_app.push_widget(dialog)
         else:
@@ -1233,12 +1233,12 @@ class BluePilotLayout(Widget):
         except Exception:
           cloudlog.exception("bp_dongle_id_recovery_ui failed")
           return
-        dialog = ConfirmDialog(tr("Dongle ID restored. Reboot now to apply?"),
+        dialog = ConfirmDialogBP(tr("Dongle ID restored. Reboot now to apply?"),
                                tr("Reboot"), callback=self._handle_connect_backend_reboot)
         gui_app.push_widget(dialog)
 
     preview = self._get_recoverable_dongle_id_preview()
-    dialog = ConfirmDialog(tr("Restore cached dongle ID {preview}? This overwrites the current (unregistered) device ID.").format(preview=preview),
+    dialog = ConfirmDialogBP(tr("Restore cached dongle ID {preview}? This overwrites the current (unregistered) device ID.").format(preview=preview),
                            tr("Restore"), callback=handle_confirm)
     gui_app.push_widget(dialog)
 
@@ -1515,7 +1515,7 @@ class BluePilotLayout(Widget):
         self._params.put_bool("DoReboot", True, block=False)
         cloudlog.info("BluePilot: Cleared model cache (ModelRunnerTypeCache, ModelManager_ActiveBundle), triggered reboot")
 
-    dialog = ConfirmDialog(
+    dialog = ConfirmDialogBP(
       tr("Clear crashed model runner cache and reboot? This fixes 'Communication Issue' when modeld fails to start."),
       tr("Clear & Reboot"),
       callback=handle_confirm
@@ -1635,7 +1635,7 @@ class BluePilotLayout(Widget):
     self._custom_sound_selection_btn.action_item.set_enabled(state)
 
   def _prompt_sound_reboot(self) -> None:
-    dialog = ConfirmDialog(
+    dialog = ConfirmDialogBP(
       tr("For these sound changes to take effect, you will need to reboot your device.\n\nTHIS REBOOT WILL DISENGAGE OPENPILOT."),
       tr("Reboot now"),
       cancel_text=tr("Reboot later"),
@@ -1679,7 +1679,7 @@ class BluePilotLayout(Widget):
         self._fw_report_thread = threading.Thread(target=run, name="bp_fw_status_report", daemon=True)
         self._fw_report_thread.start()
 
-    dialog = ConfirmDialog(
+    dialog = ConfirmDialogBP(
       tr("Send this car's firmware status to the BluePilot developers? It holds the steering module's part numbers, " +
          "the other modules' software numbers, the fingerprint, the first 12 characters of the VIN (not the serial " +
          "number) and this device's dongle ID."),
@@ -1697,7 +1697,7 @@ class BluePilotLayout(Widget):
     self._fw_report_thread = None
     _, message = self._fw_report_result or (False, "Not sent. Press Report again later.")
     self._fw_report_result = None
-    gui_app.push_widget(alert_dialog(tr(message)))
+    gui_app.push_widget(alert_dialog_bp(tr(message)))
 
   def _render(self, rect):
     self._check_fw_report_done()

@@ -40,7 +40,7 @@ from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.lib.wrap_text import wrap_text
 from openpilot.system.ui.widgets import DialogResult
-from openpilot.system.ui.widgets.confirm_dialog import ConfirmDialog
+from openpilot.selfdrive.ui.bp.widgets.confirm_dialog_bp import ConfirmDialogBP
 from bluepilot.ui.lib.colors import BPColors
 
 CARD = rl.Color(21, 21, 21, 255)
@@ -224,10 +224,10 @@ class SoftwareLayoutBP(SoftwareLayoutSP):
     gui_app.push_widget(UtilitiesDialog())
 
   def _notes(self) -> None:
-    gui_app.push_widget(ConfirmDialog(self._view.notes or tr("No release notes."), tr("OK"), cancel_text=""))
+    gui_app.push_widget(ConfirmDialogBP(self._view.notes or tr("No release notes."), tr("OK"), cancel_text=""))
 
   def _error(self) -> None:
-    gui_app.push_widget(ConfirmDialog(self._view.error, tr("OK"), cancel_text=""))
+    gui_app.push_widget(ConfirmDialogBP(self._view.error, tr("OK"), cancel_text=""))
 
   def _toggle_updates(self) -> None:
     """sunnypilot's Disable Updates, with its reboot prompt."""

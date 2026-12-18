@@ -12,7 +12,7 @@ from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.lib.application import FontWeight, gui_app
 from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.widgets import DialogResult, Widget
-from openpilot.system.ui.widgets.confirm_dialog import ConfirmDialog, alert_dialog
+from openpilot.selfdrive.ui.bp.widgets.confirm_dialog_bp import ConfirmDialogBP, alert_dialog_bp
 from openpilot.system.ui.widgets.label import Label
 from openpilot.system.ui.widgets.nav_widget import NavWidget
 from openpilot.system.ui.widgets.scroller import NavScroller
@@ -60,7 +60,7 @@ def can_toggle_bluetooth() -> bool:
 
 
 def show_notice(message: str) -> None:
-  gui_app.push_widget(alert_dialog(message) if gui_app.big_ui() else BigDialog(tr("Companion"), message))
+  gui_app.push_widget(alert_dialog_bp(message) if gui_app.big_ui() else BigDialog(tr("Companion"), message))
 
 
 def confirm_action(message: str, action: str, slide: str, callback: Callable[[], None]) -> None:
@@ -69,7 +69,7 @@ def confirm_action(message: str, action: str, slide: str, callback: Callable[[],
     def confirm(result: DialogResult) -> None:
       if result == DialogResult.CONFIRM:
         callback()
-    dialog = ConfirmDialog(message, action, tr("Cancel"), callback=confirm)
+    dialog = ConfirmDialogBP(message, action, tr("Cancel"), callback=confirm)
   else:
     icon = gui_app.texture("icons_mici/settings/network/new/lock.png", 64, 64)
     dialog = BigConfirmationDialog(slide, icon, confirm_callback=callback)
