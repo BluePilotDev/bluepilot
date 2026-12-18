@@ -99,7 +99,7 @@ REMOTE_REFUSED_KEYS = {"SshEnabled", "GithubUsername", "EnableCopyparty", "Enabl
 # Companion reads this from each setting's "confirm" flag; the comma refuses an unconfirmed write.
 CONFIRM_KEYS = LIVE_DRIVING_KEYS | {
   "QuietMode", "OnroadScreenOffTimer", "OnroadScreenOffBrightness", "ScreenSaverEnabled", "ScreenSaverTimeout",
-  "InteractivityTimeout",
+  "InteractivityTimeout", "BPViewScreenOff", "BPViewHideStatus", "BPViewWarningsOnly",
 }
 CONFIRM_REASON = "Confirm this change in Companion first: it changes how the car drives. Update Companion if it did not ask."
 # Panels of developer tools and raw params: only a LIVE_DRIVING_KEYS entry in them is changed while driving.
@@ -265,6 +265,18 @@ BP_ITEMS: tuple[tuple[str, str, str, tuple[dict, ...]], ...] = (
     _bp("BPCustSoundsSelection", "multiple_button", "Engage and disengage sound",
         "Choose the paired sound effects. Changes take effect after device restart.",
         options=((0, "Comma four"), (1, "Comma 3X"), (2, "Tesla")), enablement=[_param("BPUseCustomSounds")]),
+  )),
+  # The comma's own screen while BP view shows the drive on the phone (openpilot/selfdrive/ui/bp/lib/bpview_screen.py)
+  ("display", "bp_view", "BP view", (
+    _bp("BPViewScreenOff", "toggle", "Comma screen off",
+        "The comma's screen goes dark while BP view shows the drive. An alert it shows lights it, and it comes back " +
+        "when BP view stops."),
+    _bp("BPViewHideStatus", "toggle", "Hide driver monitor and border",
+        "The comma's screen leaves out the driver monitor icon and the status border while BP view shows the drive. " +
+        "Driver monitoring still runs, and its alerts still show.", visibility=[C3X_ONLY]),
+    _bp("BPViewWarningsOnly", "toggle", "Warnings and critical alerts only",
+        "The comma's screen leaves out info alerts while BP view shows the drive; BP view still shows them. Driver " +
+        "monitoring alerts always show on the comma.", visibility=[C3X_ONLY]),
   )),
 )
 

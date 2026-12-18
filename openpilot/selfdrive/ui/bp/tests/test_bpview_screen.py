@@ -1,0 +1,110 @@
+"""
+BP view's settings for the comma's own screen (lib/bpview_screen.py): which alerts it still draws, and when the screen
+goes dark. Each holds only while BP view streams; driver monitoring's alerts and the UI's own always show.
+"""
+from types import SimpleNamespace
+from typing import cast
+import unittest
+from unittest.mock import Mock, patch
+
+from openpilot.cereal import log
+from openpilot.common.params import Params
+from openpilot.selfdrive.ui.bp.lib import bpview_screen as module
+from openpilot.selfdrive.ui.bp.lib.bpview_screen import BpViewScreen, shows_alert
+from openpilot.selfdrive.ui.onroad.alert_renderer import ALERT_CRITICAL_REBOOT, ALERT_STARTUP_PENDING, Alert
+from openpilot.selfdrive.ui.sunnypilot.layouts.settings.display import OnroadBrightness
+from openpilot.selfdrive.ui.sunnypilot.ui_state import DeviceSP
+
+AlertSize = log.SelfdriveState.AlertSize
+AlertStatus = log.SelfdriveState.AlertStatus
+
+
+def alert(status=AlertStatus.normal, alert_type="preLaneChangeLeft/warning", size=AlertSize.small):
+  return Alert(text1="Steer Left", size=size, status=status, alert_type=alert_type)
+
+
+class FakeParams:
+  def __init__(self, **values):
+    self.values = values
+    self.reads = 0
+
+  def get_bool(self, key):
+    self.reads += 1
+    return self.values.get(key, False)
+
+
+class TestShowsAlert(unittest.TestCase):
+  def test_every_alert_shows_unless_warnings_only(self):
+    self.assertFalse(shows_alert(None, False))
+    self.assertTrue(shows_alert(alert(), False))
+
+  def test_warnings_only_leaves_out_info_alerts(self):
+    self.assertFalse(shows_alert(alert(), True))
+    self.assertFalse(shows_alert(alert(alert_type="reverseGear/permanent", size=AlertSize.full), True))
+    self.assertTrue(shows_alert(alert(AlertStatus.userPrompt), True))
+    self.assertTrue(shows_alert(alert(AlertStatus.critical), True))
+
+  def test_driver_monitoring_and_the_uis_own_alerts_always_show(self):
+    for alert_type in ("driverUnresponsive1/permanent", "driverDistracted1/permanent", "tooDistracted/noEntry"):
+      with self.subTest(alert_type=alert_type):
+        self.assertTrue(shows_alert(alert(alert_type=alert_type), True))
+    self.assertTrue(shows_alert(ALERT_CRITICAL_REBOOT, True))  # normal status, never on the phone
+    self.assertTrue(shows_alert(ALERT_STARTUP_PENDING, True))
+
+
+class TestDark(unittest.TestCase):
+  def screen(self, streaming=True, comma_four=False, **values):
+    clock = Mock(return_value=100.)
+    stream = Mock(return_value=streaming)
+    return BpViewScreen(cast(Params, FakeParams(**values)), streaming=stream, clock=clock, comma_four=comma_four), stream, clock
+
+  def test_holds_only_while_streaming_with_the_setting_on(self):
+    screen, _, _ = self.screen(streaming=False, BPViewScreenOff=True)
+    self.assertIsNone(screen.dark(lambda: None))
+    screen, _, _ = self.screen(streaming=True)
+    self.assertIsNone(screen.dark(lambda: None))
+    screen, _, _ = self.screen(streaming=True, BPViewScreenOff=True)
+    self.assertTrue(screen.dark(lambda: None))
+
+  def test_an_alert_the_screen_shows_lights_it(self):
+    screen, _, _ = self.screen(BPViewScreenOff=True)
+    self.assertFalse(screen.dark(lambda: alert()))
+    screen, _, _ = self.screen(BPViewScreenOff=True, BPViewWarningsOnly=True)
+    self.assertTrue(screen.dark(lambda: alert()))
+    self.assertFalse(screen.dark(lambda: alert(AlertStatus.userPrompt)))
+    self.assertFalse(screen.dark(lambda: alert(alert_type="driverUnresponsive1/permanent")))
+    self.assertFalse(screen.dark(lambda: ALERT_CRITICAL_REBOOT))
+
+  def test_the_comma_four_lights_for_every_alert(self):
+    screen, _, _ = self.screen(comma_four=True, BPViewScreenOff=True, BPViewWarningsOnly=True)
+    self.assertFalse(screen.dark(lambda: alert()))
+
+  def test_reads_the_stream_and_settings_on_a_timer(self):
+    screen, stream, clock = self.screen(BPViewScreenOff=True)
+    for _ in range(30):
+      screen.dark(lambda: None)
+    self.assertEqual(stream.call_count, 1)
+    self.assertEqual(cast(FakeParams, screen._params).reads, 2)
+    clock.return_value = 100. + module.STREAM_CHECK_SECONDS
+    stream.return_value = False
+    self.assertIsNone(screen.dark(lambda: None))  # the stream stopped: the screen comes back
+    self.assertEqual(stream.call_count, 2)
+
+
+class TestScreenOffBrightness(unittest.TestCase):
+  def brightness(self, dark, alert_size=AlertSize.none):
+    state = SimpleNamespace(started=True, onroad_brightness=OnroadBrightness.AUTO, onroad_brightness_timer=0,
+                            sm={'selfdriveState': log.SelfdriveState.new_message(alertSize=alert_size)})
+    with patch.object(module.bpview_screen, "dark", return_value=dark):
+      return DeviceSP.set_onroad_brightness(state, True, 60.0, 30.0, 30.0)
+
+  def test_dark_lit_under_a_shown_alert_or_unchanged(self):
+    self.assertEqual(self.brightness(True), 0.0)
+    self.assertEqual(self.brightness(True, AlertSize.small), 0.0)  # an info alert the screen leaves out
+    self.assertEqual(self.brightness(False), 60.0)
+    self.assertEqual(self.brightness(False, AlertSize.small), 60.0)
+    self.assertEqual(self.brightness(None), 60.0)
+
+
+if __name__ == "__main__":
+  unittest.main()
