@@ -69,7 +69,7 @@ FULL_CONTENT_WIDTH = 2100.0
 
 # BluePilot: while BP view shows the drive on the Companion phone, this screen dims to a still message (alerts, blind
 # spots, the driver monitor and the border stay, unless BP view's screen settings leave them out: bpview_screen.py,
-# which has the message's words and colours). Its sizes on this screen:
+# which has the message's words and colors). Its sizes on this screen:
 ON_PHONE_TITLE_SIZE = 64
 ON_PHONE_DETAIL_SIZE = 40
 ON_PHONE_LINE_GAP = 18

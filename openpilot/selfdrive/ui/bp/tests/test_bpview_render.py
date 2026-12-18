@@ -120,9 +120,9 @@ class TestBpViewRenderFour(OpenpilotTestCase):
     content = view._content_rect
     self.assertEqual(content.width, 536 - road.SIDE_PANEL_WIDTH)  # the message keeps clear of the ball's panel
     names = [call[0] for call in view.mock_calls]
-    for name in ("_driver_state_renderer.render", "_alert_renderer.render", "_draw_blindspot_screen_edges",
-                 "_confidence_ball.render", "_egpu_badge.update", "_egpu_icon.update_share", "_bookmark_icon.render"):
-      self.assertIn(name, names)
+    kept = ("_driver_state_renderer.render", "_alert_renderer.render", "_draw_blindspot_screen_edges",
+            "_confidence_ball.render", "_egpu_badge.update", "_egpu_icon.update_share", "_bookmark_icon.render")
+    self.assertEqual([name for name in kept if name not in names], [])
     view._driver_state_renderer.set_should_draw.assert_called_once_with(True)
     view._alert_renderer.render.assert_called_once_with(content)
     self.assertEqual([c.args[1] for c in text.call_args_list], [road.ON_PHONE_TITLE, road.ON_PHONE_DETAIL])

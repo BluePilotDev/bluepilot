@@ -42,7 +42,7 @@ from openpilot.selfdrive.ui.bp.lib import theme_scene
 MICI_BALL_BORDER_MARGIN = 25  # half of 50px MICI border thickness
 
 # BluePilot: while BP view shows the drive on the Companion phone, this screen shows a still message in place of the
-# road, as the 3X's does (bpview_screen.py has the words and colours). Its sizes on the 536 x 240 screen: the title is
+# road, as the 3X's does (bpview_screen.py has the words and colors). Its sizes on the 536 x 240 screen: the title is
 # 381 px wide, so with its drift (DRIFT_STEP_FOUR) it stays clear of the confidence ball's 72 px panel
 ON_PHONE_TITLE_SIZE = 32
 ON_PHONE_DETAIL_SIZE = 24
