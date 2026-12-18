@@ -93,6 +93,13 @@ class TestRecordedRouteScene(unittest.TestCase):
         sentinel.type = "endOfSegment"
         return self.telemetry([init, begin, camera, calibration, end])["roadProjection"]
 
+    def test_the_road_cameras_shape_comes_with_the_telemetry(self):
+        from bluepilot.backend import companion
+        self.assertEqual(companion._road_aspect("tizi", "ox03c10"), round(1928 / 1208, 4))
+        self.assertEqual(companion._road_aspect("mici", "os04c10"), round(1344 / 760, 4))  # the comma four
+        self.assertEqual(companion._road_aspect("tici", None), round(1928 / 1208, 4))
+        self.assertIsNone(companion._road_aspect("mici", "unknown"))
+
     def test_the_road_projection_puts_the_road_ahead_below_the_frame_centre(self):
         matrix = self.road_projection()
 

@@ -341,10 +341,13 @@ class TestOnroadFrame(unittest.TestCase):
     self.assertEqual((msg["rtp"], msg["video"]), (9, "wide"))
     # "camera" and "rpy" stay the road camera's, as older apps read them; the wide camera rotates from it.
     self.assertEqual(msg["camera"], {"fx": 1.37344, "fy": 2.19205})
-    self.assertEqual(msg["wideCamera"], {"fx": .29409, "fy": .46937})
+    # with how much closer the comma's own view frames it than the road camera: the 3X's here, the comma four's below
+    self.assertEqual(msg["wideCamera"], {"fx": .29409, "fy": .46937, "zoom": round(1928 / 1080, 4)})
     self.assertEqual(msg["calibration"], {"rpy": [0., .02, -.01], "heightM": 1.25, "wideFromDevice": [.001, -.013, .02]})
     self.assertEqual(onroad_frame.road_camera("mici", "os04c10", wide=True), {"fx": .31641, "fy": .55954})
     self.assertEqual(message(drive(), Trip(), video="road")["calibration"]["wideFromDevice"], [0., 0., 0.])
+    four = with_change(drive(), "deviceState", lambda state: setattr(state, "deviceType", "mici"))
+    self.assertEqual(message(four, Trip(), video="wide")["wideCamera"]["zoom"], round(1.05 / 0.8, 4))
 
   def test_wide_road_camera_by_the_comma_views_speed_rule(self):
     wide_road = onroad_frame.wide_road
