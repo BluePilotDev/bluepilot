@@ -140,6 +140,10 @@ class EgpuWattsIcon(Widget):
     mode, link = self._mode()
     self._share.update(icon_view(mode, link, self._watts, self._temp_c, self._usage, self._reason))
 
+  def update_share(self) -> None:
+    """Brings the state BP view shows up to date without drawing: a road view's BP view screen draws no icon."""
+    self._update_state()
+
   @property
   def shown(self) -> bool:
     return self._alpha_filter.x >= 1e-2

@@ -245,6 +245,14 @@ def onroad_cases(family: str, theme_packs: list[str]) -> list[tuple[str, dict, d
   else:
     cases.append(("egpu icon, lower right display on", {**icon_style, "mici_complication": 2}, driving,
                   model + hud_badge + ["egpu icon drawn", "MiciComplication._render_current_speed"]))
+  # BP view shows the drive on the phone: each device's "BP view is on your phone" screen, with and without its settings
+  # (bpview_screen.py), and no road
+  off_phone = ["!ModelRendererBP._draw_path", "!BlendfulRenderer.draw"]
+  cases += [
+    ("bp view on the phone", {}, {"bp_view": True}, off_phone),
+    ("bp view on the phone, status hidden, warnings only", {"BPViewHideStatus": True, "BPViewWarningsOnly": True},
+     {"bp_view": True}, off_phone),
+  ]
   # the comma four's torque bar isn't drawn while a theme is active
   no_bar = ["!torque bar drawn"] if family == "mici" else []
   cases += [(f"theme pack {name}", {"BPThemePack": name}, {}, model + hud + no_bar) for name in theme_packs]

@@ -3,10 +3,16 @@
 While the badge is up (upper right, see egpu_watts_icon.py), the alert text area stops short of the
 badge column and the text shrinks so the alert is no taller than it would be at full width
 ("turning right", "big model ready", ...). With no badge this is the stock renderer.
+
+`shows` leaves alerts out, as the 3X's AlertRendererBP.shows does: the road view's BP view screen drops info alerts
+with BPViewWarningsOnly (bpview_screen.py).
 """
+from collections.abc import Callable
+
 import raylib_nb as rl
 
 from openpilot.selfdrive.ui.mici.onroad.alert_renderer import AlertRenderer, AlertLayout
+from openpilot.selfdrive.ui.onroad.alert_renderer import Alert
 from openpilot.system.ui.widgets.label import UnifiedLabel
 
 MIN_FONT_SIZE = 32
@@ -45,9 +51,17 @@ def _fit_label_from(label: UnifiedLabel) -> _FitLabel:
 class MiciAlertRendererBP(AlertRenderer):
   def __init__(self):
     super().__init__()
+    # Whether to draw an alert. The renderer reads alerts only through its source, so the filter wraps it: an alert left
+    # out is no alert here, for drawing and for what wakes the screen
+    self.shows: Callable[[Alert], bool] = lambda _alert: True
+    source = self._alert_source
+    self._alert_source = lambda: self._shown(source())
     self._alert_text1_label = _fit_label_from(self._alert_text1_label)
     self._alert_text2_label = _fit_label_from(self._alert_text2_label)
     self._reserved_right = 0.0
+
+  def _shown(self, alert: Alert | None) -> Alert | None:
+    return alert if alert is not None and self.shows(alert) else None
 
   def set_reserved_right(self, px: float) -> None:
     """Width at the right edge of the alert rect the text must stay out of (0 = none)."""

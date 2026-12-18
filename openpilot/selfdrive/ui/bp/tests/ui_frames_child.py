@@ -22,6 +22,7 @@ import time
 import traceback
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 FAMILY = sys.argv[1]
 # a folder to save each onroad case's last frame in, as a PNG, to look at what was drawn (unset: nothing saved)
@@ -587,7 +588,11 @@ def main() -> None:
             probe_right_edge()
           if PNG_DIR:
             save_png(PNG_DIR, name)
-        draw(view, FRAMES, before_frame, last_frame)
+        # BP view streaming to the phone: the road view's marker check says so for the case
+        streaming = (mock.patch.object(sys.modules[view_cls.__module__], "bp_view_streaming", return_value=True)
+                     if opts.get("bp_view") else contextlib.nullcontext())
+        with streaming:
+          draw(view, FRAMES, before_frame, last_frame)
         view.hide_event()
         restore_link()
         for r, g, b in probed:
