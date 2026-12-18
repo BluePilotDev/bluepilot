@@ -1,4 +1,5 @@
 import math
+import time
 from enum import IntEnum
 import raylib_nb as rl
 from openpilot.cereal import log
@@ -28,7 +29,7 @@ from openpilot.selfdrive.ui.sunnypilot.onroad.developer_ui import DeveloperUiSta
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.selfdrive.ui.bp.lib.ui_debug_logger import bp_ui_log
 from openpilot.bluepilot.system.bluetooth.bpview_streaming import bp_view_streaming
-from openpilot.selfdrive.ui.bp.lib.bpview_screen import HIDE_STATUS, WARNINGS_ONLY, shows_alert
+from openpilot.selfdrive.ui.bp.lib.bpview_screen import HIDE_STATUS, WARNINGS_ONLY, message_drift, shows_alert
 from openpilot.system.ui.lib.application import gui_app, FontWeight
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 # BluePilot: unified theme selector (BPThemePack param)
@@ -381,11 +382,13 @@ class AugmentedRoadViewBP(CameraViewBP, AugmentedRoadView, BlindspotRendererMixi
     detail_text = ON_PHONE_DETAIL_WARNINGS if self._bpview_warnings_only else ON_PHONE_DETAIL
     title = measure_text_cached(self._on_phone_font, ON_PHONE_TITLE, ON_PHONE_TITLE_SIZE)
     detail = measure_text_cached(self._on_phone_font, detail_text, ON_PHONE_DETAIL_SIZE)
-    top = content.y + (content.height - title.y - ON_PHONE_LINE_GAP - detail.y) / 2
-    rl.draw_text_ex(self._on_phone_font, ON_PHONE_TITLE, rl.Vector2(content.x + (content.width - title.x) / 2, top),
+    # Drifts against OLED burn-in: it stands for the whole drive (bpview_screen.message_drift)
+    dx, dy = message_drift(time.monotonic())
+    top = content.y + (content.height - title.y - ON_PHONE_LINE_GAP - detail.y) / 2 + dy
+    rl.draw_text_ex(self._on_phone_font, ON_PHONE_TITLE, rl.Vector2(content.x + (content.width - title.x) / 2 + dx, top),
                     ON_PHONE_TITLE_SIZE, 0, ON_PHONE_TITLE_COLOR)
     rl.draw_text_ex(self._on_phone_font, detail_text,
-                    rl.Vector2(content.x + (content.width - detail.x) / 2, top + title.y + ON_PHONE_LINE_GAP),
+                    rl.Vector2(content.x + (content.width - detail.x) / 2 + dx, top + title.y + ON_PHONE_LINE_GAP),
                     ON_PHONE_DETAIL_SIZE, 0, ON_PHONE_DETAIL_COLOR)
 
     self._draw_blindspot_screen_edges(content, self.BLIND_SPOT_WIDTH)

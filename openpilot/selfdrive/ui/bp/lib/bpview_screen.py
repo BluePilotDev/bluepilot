@@ -11,6 +11,9 @@ stale FRESH_SECONDS after the stream stops, and the screen is back to its usual 
 
 Driver monitoring is not touched. Its alerts show whatever the settings, and so do the UI's own alerts (selfdriveState
 missing, waiting to start), which never reach the phone. Sounds play from soundd either way.
+
+The "BP view is on your phone" message stands still for a whole drive on an OLED panel, so it drifts (message_drift),
+as the phone's own BP view shifts its still parts (the Companion's pixelShift.ts).
 """
 import time
 from collections.abc import Callable
@@ -28,6 +31,26 @@ STREAM_CHECK_SECONDS = 0.5
 PARAMS_CHECK_SECONDS = 1.
 # Events whose alerts show while info alerts are hidden: driver monitoring's, at every status
 DRIVER_MONITOR_EVENTS = ("driverDistracted", "driverUnresponsive", "tooDistracted")
+# The message's drift: every DRIFT_SECONDS it moves DRIFT_STEP to the next place on a 5 x 5 grid, at most DRIFT_RANGE
+# steps from the middle, walking the grid back and forth so each move is one step. A step is wider than the title's
+# strokes (64 px type on the 3X's 2160 x 1080 screen), so no pixel of the message stays lit for long.
+DRIFT_RANGE = 2
+DRIFT_STEP = 24
+DRIFT_SECONDS = 60.
+_DRIFT_PLACES = tuple(
+  (x, row - DRIFT_RANGE)
+  for row in range(2 * DRIFT_RANGE + 1)
+  for x in (range(DRIFT_RANGE, -DRIFT_RANGE - 1, -1) if row % 2 else range(-DRIFT_RANGE, DRIFT_RANGE + 1))
+)
+
+
+def message_drift(seconds: float) -> tuple[int, int]:
+  """The message's offset in pixels at a time in seconds (monotonic): there and back along the grid, from the middle."""
+  count = len(_DRIFT_PLACES)
+  period = 2 * (count - 1)
+  index = (int(seconds // DRIFT_SECONDS) + count // 2) % period
+  x, y = _DRIFT_PLACES[index if index < count else period - index]
+  return x * DRIFT_STEP, y * DRIFT_STEP
 
 
 def shows_alert(alert, warnings_only: bool) -> bool:

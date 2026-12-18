@@ -2,6 +2,7 @@
 BP view's settings for the comma's own screen (lib/bpview_screen.py): which alerts it still draws, and when the screen
 goes dark. Each holds only while BP view streams; driver monitoring's alerts and the UI's own always show.
 """
+from itertools import pairwise
 from types import SimpleNamespace
 from typing import cast
 import unittest
@@ -108,3 +109,19 @@ class TestScreenOffBrightness(unittest.TestCase):
 
 if __name__ == "__main__":
   unittest.main()
+
+
+class TestMessageDrift(unittest.TestCase):
+  def test_it_starts_in_the_middle_and_moves_one_step_a_minute(self):
+    self.assertEqual(module.message_drift(0), (0, 0))
+    self.assertEqual(module.message_drift(module.DRIFT_SECONDS - .1), (0, 0))
+    places = [module.message_drift(minute * module.DRIFT_SECONDS) for minute in range(120)]
+    for before, after in pairwise(places):
+      moved = (abs(after[0] - before[0]), abs(after[1] - before[1]))
+      self.assertIn(moved, ((module.DRIFT_STEP, 0), (0, module.DRIFT_STEP)))
+
+  def test_it_covers_the_grid_and_never_leaves_it(self):
+    reach = module.DRIFT_RANGE * module.DRIFT_STEP
+    places = {module.message_drift(minute * module.DRIFT_SECONDS) for minute in range(200)}
+    self.assertEqual(len(places), (2 * module.DRIFT_RANGE + 1) ** 2)
+    self.assertTrue(all(abs(x) <= reach and abs(y) <= reach for x, y in places))
