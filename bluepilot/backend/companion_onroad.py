@@ -6,6 +6,7 @@ frame by frame and its road camera into a private camera stream, and the comma's
 offscreen: the comma 3X's at half size, the comma four's at its screen's own size (the phone scales it up). Everything
 runs under a private openpilot prefix, with a copy of the comma's settings so units and display choices match the car.
 """
+from contextlib import contextmanager
 import importlib
 import os
 import shutil
@@ -13,6 +14,10 @@ import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+
+# The UI state's device loop sets the screen as the replayed drive would have it; offscreen, those calls would reach the
+# parked comma's own screen and leave it at the drive's brightness after the export
+SCREEN_CALLS = ("set_screen_brightness", "set_display_power")
 
 FRAME_RATE = 20
 BITRATE = "1800k"  # a full minute stays under the 16 MiB download limit
@@ -121,9 +126,24 @@ def render(ffmpeg: str, output: Path, camera: str, parts, device_type: str | Non
   from openpilot.common.prefix import OpenpilotPrefix
 
   settings = Path(Params().get_param_path())
-  with OpenpilotPrefix():
+  with OpenpilotPrefix(), _screen_untouched():
     _copy_settings(settings)
     _render(ffmpeg, output, camera, parts, screen)
+
+
+@contextmanager
+def _screen_untouched():
+  """The comma's screen keeps its brightness and power while the drive is drawn offscreen."""
+  from openpilot.common.hardware import HARDWARE
+
+  saved = {name: getattr(HARDWARE, name) for name in SCREEN_CALLS if hasattr(HARDWARE, name)}
+  for name in saved:
+    setattr(HARDWARE, name, lambda *_args, **_kwargs: None)
+  try:
+    yield
+  finally:
+    for name, call in saved.items():
+      setattr(HARDWARE, name, call)
 
 
 def _render(ffmpeg, output, camera, parts, screen: Screen):

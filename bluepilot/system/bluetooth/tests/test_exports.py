@@ -117,6 +117,20 @@ class TestDurableExports(unittest.TestCase):
     with patch.object(companion_onroad.subprocess, "check_output", return_value="1928,1208\n"):
       self.assertEqual(companion_onroad._size("ffprobe", Path("fcamera.hevc")), (1928, 1208))
 
+  def test_onroad_render_leaves_the_commas_own_screen_alone(self):
+    from bluepilot.backend import companion_onroad
+    from openpilot.common.hardware import HARDWARE
+
+    with patch.object(HARDWARE, "set_screen_brightness", create=True) as brightness, \
+         patch.object(HARDWARE, "set_display_power", create=True) as power:
+      with companion_onroad._screen_untouched():
+        HARDWARE.set_screen_brightness(30)
+        HARDWARE.set_display_power(False)
+      brightness.assert_not_called()
+      power.assert_not_called()
+      HARDWARE.set_screen_brightness(70)  # back to the real call afterwards
+      brightness.assert_called_once_with(70)
+
   def test_acknowledging_an_earlier_job_keeps_a_replacement_file(self):
     exports.submit(17, self.span, self.clip, self.identity, None)
     job = exports._take()
