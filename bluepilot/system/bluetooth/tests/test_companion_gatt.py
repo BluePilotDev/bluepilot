@@ -101,3 +101,22 @@ class TestSettingsWarmUp(unittest.TestCase):
           patch.object(gatt.logger, "exception") as logged):
       gatt.warm_settings()
     logged.assert_called_once()
+
+
+class TestMeteredWifiTask(unittest.IsolatedAsyncioTestCase):
+  async def test_it_feeds_the_drive_phase_the_stream_and_the_setting_and_outlives_a_failure(self):
+    stopped = asyncio.Event()
+    seen = []
+
+    class Metering:
+      def update(self, onroad, streaming, enabled):
+        seen.append((onroad, streaming, enabled))
+        if len(seen) == 1:
+          raise OSError("NetworkManager refused GetSettings")
+        stopped.set()
+
+    with (patch.object(gatt.pairing, "drive_phase", return_value=True), patch.object(gatt, "METERED_POLL_SECONDS", 0),
+          patch.object(gatt.logger, "exception") as logged):
+      await asyncio.wait_for(gatt.meter_wifi_for_bp_view(stopped, Metering(), enabled=lambda: True, streaming=lambda: True), 1)
+    self.assertEqual(seen, [(True, True, True), (True, True, True)])
+    logged.assert_called_once()

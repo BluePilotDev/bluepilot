@@ -393,6 +393,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"BPViewScreenOff", {PERSISTENT | BACKUP, BOOL, "0"}},  // comma screen dark while BP view shows the drive on the phone; alerts it shows light it
     {"BPViewHideStatus", {PERSISTENT | BACKUP, BOOL, "0"}},  // comma 3X BP view screen: no driver monitor icon or status border
     {"BPViewWarningsOnly", {PERSISTENT | BACKUP, BOOL, "0"}},  // comma 3X BP view screen: warnings and critical alerts, and driver monitoring's
+    {"BPViewMeteredWifi", {PERSISTENT | BACKUP, BOOL, "1"}},  // while a drive has BP view streaming, the comma's Wi-Fi is metered; put back after
     {"BPDrivingScene", {PERSISTENT | BACKUP, INT, "0"}},  // comma 3X Minimal Driving View scene: 0=plain, 1=rendered world (2, the old scenic road, reads as 1 with BPSceneScenery)
     {"BPSceneRoadMotion", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"BPSceneDashedLines", {PERSISTENT | BACKUP, BOOL, "0"}},

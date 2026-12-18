@@ -12,6 +12,7 @@ import raylib_nb as rl
 from bluepilot.ui.lib.colors import BPColors
 from openpilot.bluepilot.system.bluetooth import bond, pairing, setup
 from openpilot.selfdrive.ui.bp.lib import companion_status as status
+from openpilot.bluepilot.system.bluetooth.bpview_metered import PARAM as METERED_WIFI
 from openpilot.selfdrive.ui.bp.lib.bpview_screen import HIDE_STATUS, SCREEN_OFF, WARNINGS_ONLY
 from openpilot.selfdrive.ui.bp.lib.bp_icon import bp_icon
 from openpilot.selfdrive.ui.bp.widgets.companion_setup import (
@@ -131,8 +132,12 @@ class CompanionPanel(Widget):
                                         tr("Leaves out info alerts, which the phone still shows. Driver monitoring " +
                                            "alerts always show here."),
                                         callback=lambda on: self._set_bpview(WARNINGS_ONLY, on))
+    self._bpview_metered = toggle_item(tr("Metered Wi-Fi during BP view"),
+                                       tr("While a drive has BP view streaming, the Wi-Fi this comma is on is metered: " +
+                                          "video uploads and updates wait. It is put back after the drive."),
+                                       callback=lambda on: self._set_bpview(METERED_WIFI, on))
     self._bpview_rows = ((self._bpview_off, SCREEN_OFF), (self._bpview_status, HIDE_STATUS),
-                         (self._bpview_warnings, WARNINGS_ONLY))
+                         (self._bpview_warnings, WARNINGS_ONLY), (self._bpview_metered, METERED_WIFI))
     self._bpview_header = CollapsibleSectionHeader(tr("BP view"), icon=bp_icon("brightness"))
     self._bpview_header.set_items([row for row, _key in self._bpview_rows])
 
@@ -154,7 +159,7 @@ class CompanionPanel(Widget):
     self._scroller = self._child(SectionScroller([
       self._phones_header, self._bluetooth, self._pair_phone, *self._phone_rows,
       self._driving_header, self._live, self._camera,
-      self._bpview_header, self._bpview_off, self._bpview_status, self._bpview_warnings,
+      self._bpview_header, self._bpview_off, self._bpview_status, self._bpview_warnings, self._bpview_metered,
       self._remote_header, self._remote, self._remote_sign_in, self._remote_settings, self._remote_sign_out,
     ]))
     self._store_qr = QRCode(url, size=QR_MAX) if (url := setup.app_url()) else None

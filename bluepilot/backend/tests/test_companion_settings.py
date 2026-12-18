@@ -220,11 +220,16 @@ class TestCompanionSettingsCatalog(unittest.TestCase):
     _, three_x = self.build()
     document, items = items_of(three_x, "display")
     section = next(section for section in document["sections"] if section["id"] == "bp_view")
-    self.assertEqual([item["key"] for item in section["items"]], ["BPViewScreenOff", "BPViewHideStatus", "BPViewWarningsOnly"])
+    self.assertEqual([item["key"] for item in section["items"]],
+                     ["BPViewScreenOff", "BPViewHideStatus", "BPViewWarningsOnly", "BPViewMeteredWifi"])
     self.assertTrue(all(items[key]["kind"] == "toggle" and items[key]["value"] is False for key in
                         ("BPViewScreenOff", "BPViewHideStatus", "BPViewWarningsOnly")))
+    # Metered Wi-Fi is on by default and, not changing how the car drives or what its screen shows, needs no confirmation
+    self.assertEqual((items["BPViewMeteredWifi"]["kind"], items["BPViewMeteredWifi"]["value"]), ("toggle", True))
+    self.assertNotIn("confirm", items["BPViewMeteredWifi"])
     _, four = self.build(model=cs.FOUR)
     self.assertIn(cs.handle_for("BPViewScreenOff"), four.items)
+    self.assertIn(cs.handle_for("BPViewMeteredWifi"), four.items)
     self.assertNotIn(cs.handle_for("BPViewHideStatus"), four.items)  # the comma four has no BP view screen
     self.assertNotIn(cs.handle_for("BPViewWarningsOnly"), four.items)
 

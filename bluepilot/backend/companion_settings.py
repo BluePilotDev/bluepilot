@@ -277,6 +277,11 @@ BP_ITEMS: tuple[tuple[str, str, str, tuple[dict, ...]], ...] = (
     _bp("BPViewWarningsOnly", "toggle", "Warnings and critical alerts only",
         "The comma's screen leaves out info alerts while BP view shows the drive; BP view still shows them. Driver " +
         "monitoring alerts always show on the comma.", visibility=[C3X_ONLY]),
+    # bluepilot/system/bluetooth/bpview_metered.py
+    _bp("BPViewMeteredWifi", "toggle", "Metered Wi-Fi during BP view",
+        "While a drive has BP view streaming, the comma marks the Wi-Fi it is on metered: video uploads and updates " +
+        "wait, and drive logs still upload. After the drive it puts the Wi-Fi back as it was. A phone hotspot saved " +
+        "from Companion is always metered."),
   )),
 )
 
