@@ -118,7 +118,7 @@ class TestMessageDrift(unittest.TestCase):
     places = [module.message_drift(minute * module.DRIFT_SECONDS) for minute in range(120)]
     for before, after in pairwise(places):
       moved = (abs(after[0] - before[0]), abs(after[1] - before[1]))
-      self.assertIn(moved, ((module.DRIFT_STEP, 0), (0, module.DRIFT_STEP)))
+      self.assertTrue(moved in ((module.DRIFT_STEP, 0), (0, module.DRIFT_STEP)), moved)
 
   def test_it_covers_the_grid_and_never_leaves_it(self):
     reach = module.DRIFT_RANGE * module.DRIFT_STEP
