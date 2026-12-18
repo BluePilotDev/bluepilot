@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 from contextlib import contextmanager
@@ -383,6 +384,85 @@ class TestGuard(HistoryCase):
     result = subprocess.run([sys.executable, str(self.device.home / hg.GUARD)], capture_output=True, text=True, timeout=60,
                             env={**os.environ, "PYTHONPATH": ""})
     self.assertEqual(result.returncode, 0)  # /data doesn't exist here: it finds no record, says so, and the start goes on
+
+
+POINTER = "version https://git-lfs.github.com/spec/v1\noid sha256:%s\nsize %d\n"
+# An LFS clean filter: a file becomes its pointer, and a pointer stays as it is
+CLEAN_TO_POINTER = f"""import hashlib, sys
+data = sys.stdin.buffer.read()
+if data.startswith(b"version https://git-lfs"):
+  sys.stdout.buffer.write(data)
+else:
+  sys.stdout.write({POINTER!r} % (hashlib.sha256(data).hexdigest(), len(data)))
+"""
+
+
+class TestLfsStatus(unittest.TestCase):
+  """The comma's LFS filter (openpilot's lfs.py) turns a file marked LFS into a pointer, so a file marked LFS but
+  committed as a plain blob looks changed whenever git hashes it again. A filter that can't run fails the status."""
+  BIG = b"large file bytes\n" * 64
+
+  def setUp(self):
+    # no global or system git-lfs filter: like the comma, only the repository's own config names one
+    self.enterContext(patch.dict(os.environ, {**GIT_ENV, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}))
+    self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+
+  def _lfs_repo(self, name):
+    repo = self.root / name
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    (repo / "fixtures").mkdir()
+    (repo / "fixtures" / "raw.npz").write_bytes(b"\x93NUMPY raw blob, not a pointer\x00\xff")
+    pointer = POINTER % (hashlib.sha256(self.BIG).hexdigest(), len(self.BIG))
+    commit(repo, "lfs", {".gitattributes": "*.npz filter=lfs diff=lfs merge=lfs -text\n", "model.npz": pointer})
+    return repo
+
+  def _break_filter(self, repo, how="pointer"):
+    if how == "pointer":
+      script = self.root / "lfs_clean.py"
+      script.write_text(CLEAN_TO_POINTER)
+      git(repo, "config", "filter.lfs.clean", f"{sys.executable} {script}")
+    else:
+      git(repo, "config", "filter.lfs.clean", "git-lfs-not-installed clean -- %f")
+    git(repo, "config", "filter.lfs.required", "true")
+
+  def _rehash(self, repo, *paths):
+    """A stat that no longer matches the index, as when the file is rewritten in the second the index is written."""
+    for path in paths:
+      os.utime(repo / path, (1, 1))
+
+  def test_plain_blob_marked_lfs_is_no_change(self):
+    for how in ("pointer", "missing"):
+      with self.subTest(filter=how):
+        repo = self._lfs_repo(f"checkout-{how}")
+        self._break_filter(repo, how)
+        self._rehash(repo, "fixtures/raw.npz", "model.npz")
+        self.assertEqual(sh.local_changes(repo), [])
+
+  def test_written_large_file_is_no_change_and_an_edited_one_is(self):
+    repo = self._lfs_repo("checkout")
+    self._break_filter(repo)
+    (repo / "model.npz").write_bytes(self.BIG)
+    self._rehash(repo, "model.npz")
+    self.assertEqual(sh.local_changes(repo), [])
+    (repo / "model.npz").write_bytes(self.BIG[:-1] + b"!")
+    self.assertEqual(sh.local_changes(repo), ["model.npz"])
+    (repo / "fixtures" / "raw.npz").write_bytes(b"edited")
+    self.assertEqual(sh.local_changes(repo), ["fixtures/raw.npz", "model.npz"])
+
+  def test_submodule_with_plain_blob_marked_lfs(self):
+    sub_origin = self._lfs_repo("sub-origin")
+    base = self.root / "base"
+    base.mkdir()
+    git(base, "init", "-q", "-b", "main")
+    git(base, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(sub_origin), "opendbc_repo")
+    commit(base, "pin")
+    sub = base / "opendbc_repo"
+    self._break_filter(sub)
+    self._rehash(sub, "fixtures/raw.npz")
+    self.assertEqual(sh.submodule_problems(base), [])
+    (sub / "fixtures" / "raw.npz").write_bytes(b"edited")
+    self.assertEqual(sh.submodule_problems(base), ["opendbc_repo has changes"])
 
 
 class TestHook(unittest.TestCase):

@@ -14,6 +14,7 @@ A checkout keeps the updater from undoing it: DisableUpdates is set (every versi
 update is removed, and the boot guard is installed in /data/continue.sh to take the comma back if the commit doesn't
 start. A fetch that fails changes nothing; a checkout that fails goes back to the commit it was on.
 """
+import hashlib
 import json
 import os
 import re
@@ -247,10 +248,54 @@ def busy(base: Path) -> bool:
   return sr.busy(base)
 
 
+# A few files marked LFS are committed as plain blobs (openpilot/common/tests/fixtures/*.npz). When git hashes them
+# again, as after an updater reset in the same second as the index write, the LFS filter (lfs.py on the comma) turns
+# them into pointers that don't match the commit, and a filter that can't run fails the status. So the status hashes
+# the bytes as they are, the updater's way, and a large file whose bytes are what its pointer names isn't a change.
+NO_LFS_FILTER = ("-c", "filter.lfs.clean=", "-c", "filter.lfs.smudge=", "-c", "filter.lfs.process=",
+                 "-c", "filter.lfs.required=false")
+POINTER_MAX = 200  # bytes: an LFS pointer is about 130
+
+
+def _is_pointer_content(base: Path, path: str, blob: str) -> bool:
+  """Whether the file at path is the large file the pointer blob names: its size and sha256."""
+  try:
+    if int(_git(base, "cat-file", "-s", blob)) > POINTER_MAX:
+      return False
+    m = LFS_POINTER.match(_git(base, "cat-file", "blob", blob) + "\n")
+    if not m or (base / path).stat().st_size != int(m.group(2)):
+      return False
+    digest = hashlib.sha256()
+    with open(base / path, "rb") as f:
+      for chunk in iter(lambda: f.read(1 << 20), b""):
+        digest.update(chunk)
+    return digest.hexdigest() == m.group(1)
+  except (sr.RepairError, ValueError, OSError):
+    return False
+
+
+def _changes(base: Path) -> list[str]:
+  """Tracked files with changes (submodules apart), with the LFS filter off."""
+  out = _git(base, *NO_LFS_FILTER, "status", "--porcelain=v2", "--untracked-files=no", "--ignore-submodules=all")
+  changes = []
+  for line in out.splitlines():
+    kind, _, rest = line.partition(" ")
+    if kind == "1":  # 1 XY sub mH mI mW hH hI path
+      fields = rest.split(" ", 7)
+      xy, index_blob, path = fields[0], fields[6], fields[7]
+      if xy == ".M" and _is_pointer_content(base, path, index_blob):
+        continue
+      changes.append(path)
+    elif kind == "2":  # 2 XY sub mH mI mW hH hI score path<TAB>orig
+      changes.append(rest.split(" ", 8)[8].split("\t")[0])
+    elif kind == "u":  # u XY sub m1 m2 m3 mW h1 h2 h3 path
+      changes.append(rest.split(" ", 9)[9])
+  return changes
+
+
 def local_changes(base: Path) -> list[str]:
   """Tracked files with changes (submodules apart): a checkout would carry them along or stop on them."""
-  out = _git(base, "status", "--porcelain", "--untracked-files=no", "--ignore-submodules=all")
-  return [line.split(maxsplit=1)[-1] for line in out.splitlines() if line.strip()]  # _git strips the first status column
+  return _changes(base)
 
 
 def submodule_problems(base: Path, commit: str = "HEAD", prefix: str = "") -> list[str]:
@@ -265,7 +310,7 @@ def submodule_problems(base: Path, commit: str = "HEAD", prefix: str = "") -> li
       problems.append(f"{name} isn't on the commit the checkout pins")
       continue
     try:
-      if _git(sub, "status", "--porcelain", "--untracked-files=no", "--ignore-submodules=all"):
+      if _changes(sub):
         problems.append(f"{name} has changes")
         continue
     except sr.RepairError:
