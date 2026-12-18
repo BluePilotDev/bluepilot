@@ -226,7 +226,9 @@ class CompanionSetup(NavScroller):
     self._remote.set_checked(remote.enabled)
     # Connected: the comma's tailnet address, as the 3X's page shows it
     connected_at = remote.state == status.tailnet.CONNECTED and remote.address
-    self._remote.set_value(remote.address if connected_at else remote.short)
+    # Off and grayed: why, such as "pair a phone first"
+    blocked = None if remote.enabled else status.remote_blocked(parked, setup.enabled())
+    self._remote.set_value(remote.address if connected_at else blocked[0] if blocked else remote.short)
     self._remote.set_enabled(status.can_change_remote(parked, setup.enabled()) or (parked and remote.enabled))
     self._sign_in.set_visible(bool(remote.sign_in_url))
     self._sign_in.set_enabled(parked and bool(remote.sign_in_url))

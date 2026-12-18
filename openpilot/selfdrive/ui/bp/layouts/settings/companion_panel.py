@@ -91,6 +91,7 @@ class CompanionPanel(Widget):
     self._phones: list[bond.Phone] = []
     self._links: dict[str, list[str]] = {}
     self._remote_state = status.remote(ui_state.params, record={}, has_login=False)
+    self._remote_blocked: tuple[str, str] | None = None  # why remote access can't be turned on now (status.remote_blocked)
     self._pair_qr: QRCode | None = None
     self._sign_in_qr: QRCode | None = None
     self._sign_in_url = ""
@@ -142,7 +143,7 @@ class CompanionPanel(Widget):
     self._bpview_header.set_items([row for row, _key in self._bpview_rows])
 
     # Remote access
-    self._remote = toggle_item(tr("Remote access"), lambda: self._remote_state.detail,
+    self._remote = toggle_item(tr("Remote access"), lambda: self._remote_blocked[1] if self._remote_blocked else self._remote_state.detail,
                                callback=self._toggle_remote)
     self._remote_sign_in = button_item(tr("Sign in to Tailscale"), lambda: tr("Hide code") if self._sign_in_qr else tr("Show code"),
                                        tr("Scan it with a phone signed in to the tailnet the comma should join."),
@@ -202,6 +203,8 @@ class CompanionPanel(Widget):
 
     # Remote access
     remote = self._remote_state = status.remote(params)
+    # Off and grayed: the line under the switch says why, such as "Pair a phone first."
+    self._remote_blocked = None if remote.enabled else status.remote_blocked(parked, bluetooth)
     self._remote.action_item.set_state(remote.enabled)
     self._remote.action_item.set_enabled(status.can_change_remote(parked, bluetooth) or (parked and remote.enabled))
     self._remote_header.set_item_visible(self._remote_sign_in, bool(remote.sign_in_url))
