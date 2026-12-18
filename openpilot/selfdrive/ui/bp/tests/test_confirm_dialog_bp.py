@@ -2,6 +2,7 @@
 drawing itself needs a window; these are the numbers it draws from."""
 import os
 import pathlib
+import re
 import unittest
 
 os.environ.setdefault("SCALE", "1")  # importing application.py otherwise opens a probe window
@@ -78,10 +79,10 @@ class TestButtons(unittest.TestCase):
 class TestCallSites(unittest.TestCase):
   def test_3x_bluepilot_ui_uses_the_bluepilot_dialog(self):
     """Every BluePilot comma 3X screen asks through ConfirmDialogBP; the comma four (mici) has its own dialogs."""
-    stock = "from openpilot.system.ui.widgets.confirm_dialog import"
+    stock = re.compile(r"from openpilot\.system\.ui\.widgets\.confirm_dialog import|\b(ConfirmDialog|alert_dialog)\(")
     found = [str(p.relative_to(BP_UI)) for p in BP_UI.rglob("*.py")
              if "mici" not in p.parts and "tests" not in p.parts and p.name != "confirm_dialog_bp.py"
-             and stock in p.read_text()]
+             and stock.search(p.read_text())]
     self.assertEqual(found, [])
 
 

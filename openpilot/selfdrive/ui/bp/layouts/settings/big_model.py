@@ -381,7 +381,7 @@ class BigModelLayout(Widget):
         if result == DialogResult.CONFIRM:
           self._set_link(index, adb_off=True)
 
-      gui_app.push_widget(ConfirmDialog(tr(jetlink_settings.ADB_PROMPT), tr("Turn off ADB"), callback=on_result))
+      gui_app.push_widget(ConfirmDialogBP(tr(jetlink_settings.ADB_PROMPT), tr("Turn off ADB"), callback=on_result))
     elif jetlink_settings.write_link(self._params, index, self._parked(), adb_off):
       self._link = index
 
