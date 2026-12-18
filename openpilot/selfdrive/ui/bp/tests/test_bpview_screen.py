@@ -54,10 +54,10 @@ class TestShowsAlert(unittest.TestCase):
 
 
 class TestDark(unittest.TestCase):
-  def screen(self, streaming=True, comma_four=False, **values):
+  def screen(self, streaming=True, **values):
     clock = Mock(return_value=100.)
     stream = Mock(return_value=streaming)
-    return BpViewScreen(cast(Params, FakeParams(**values)), streaming=stream, clock=clock, comma_four=comma_four), stream, clock
+    return BpViewScreen(cast(Params, FakeParams(**values)), streaming=stream, clock=clock), stream, clock
 
   def test_holds_only_while_streaming_with_the_setting_on(self):
     screen, _, _ = self.screen(streaming=False, BPViewScreenOff=True)
@@ -76,9 +76,6 @@ class TestDark(unittest.TestCase):
     self.assertFalse(screen.dark(lambda: alert(alert_type="driverUnresponsive1/permanent")))
     self.assertFalse(screen.dark(lambda: ALERT_CRITICAL_REBOOT))
 
-  def test_the_comma_four_lights_for_every_alert(self):
-    screen, _, _ = self.screen(comma_four=True, BPViewScreenOff=True, BPViewWarningsOnly=True)
-    self.assertFalse(screen.dark(lambda: alert()))
 
   def test_reads_the_stream_and_settings_on_a_timer(self):
     screen, stream, clock = self.screen(BPViewScreenOff=True)
@@ -121,7 +118,8 @@ class TestMessageDrift(unittest.TestCase):
       self.assertTrue(moved in ((module.DRIFT_STEP, 0), (0, module.DRIFT_STEP)), moved)
 
   def test_it_covers_the_grid_and_never_leaves_it(self):
-    reach = module.DRIFT_RANGE * module.DRIFT_STEP
-    places = {module.message_drift(minute * module.DRIFT_SECONDS) for minute in range(200)}
-    self.assertEqual(len(places), (2 * module.DRIFT_RANGE + 1) ** 2)
-    self.assertTrue(all(abs(x) <= reach and abs(y) <= reach for x, y in places))
+    for step in (module.DRIFT_STEP, module.DRIFT_STEP_FOUR):
+      reach = module.DRIFT_RANGE * step
+      places = {module.message_drift(minute * module.DRIFT_SECONDS, step) for minute in range(200)}
+      self.assertEqual(len(places), (2 * module.DRIFT_RANGE + 1) ** 2)
+      self.assertTrue(all(abs(x) <= reach and abs(y) <= reach for x, y in places))

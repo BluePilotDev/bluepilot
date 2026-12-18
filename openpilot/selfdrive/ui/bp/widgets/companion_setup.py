@@ -7,7 +7,7 @@ from openpilot.common import qrcode
 from openpilot.bluepilot.system.bluetooth import bond, pairing, setup
 from openpilot.bluepilot.system.bluetooth.bpview_metered import PARAM as METERED_WIFI
 from openpilot.selfdrive.ui.bp.lib import companion_status as status
-from openpilot.selfdrive.ui.bp.lib.bpview_screen import SCREEN_OFF
+from openpilot.selfdrive.ui.bp.lib.bpview_screen import HIDE_STATUS, SCREEN_OFF, WARNINGS_ONLY
 from openpilot.selfdrive.ui.bp.mici.widgets.button_bp import BigButtonBP, BigParamControlBP, BigToggleBP
 from openpilot.selfdrive.ui.mici.widgets.dialog import BigConfirmationDialog, BigDialog
 from openpilot.selfdrive.ui.ui_state import ui_state
@@ -148,6 +148,9 @@ class CompanionSetup(NavScroller):
     self._camera = BigToggleBP(tr("Cameras in live view"), toggle_callback=self._toggle_camera)
     # This screen goes dark while BP view shows the drive on the phone (bpview_screen.py)
     self._bpview_off = BigParamControlBP(tr("Screen off in BP view"), SCREEN_OFF)
+    # ...and what its "BP view is on your phone" screen leaves out (the road view's _render_on_phone)
+    self._bpview_status = BigParamControlBP(tr("Hide status in BP view"), HIDE_STATUS)
+    self._bpview_warnings = BigParamControlBP(tr("Warnings only in BP view"), WARNINGS_ONLY)
     # The comma's Wi-Fi is metered while a drive has BP view streaming, and put back after (bpview_metered.py)
     self._bpview_metered = BigParamControlBP(tr("Metered Wi-Fi in BP view"), METERED_WIFI)
     # Who is connected now and how: shown, not pressed
@@ -163,7 +166,8 @@ class CompanionSetup(NavScroller):
     self._sign_out = BigButtonBP(tr("Sign out of Tailscale"))
     self._sign_out.set_click_callback(self._confirm_sign_out)
     self._scroller.add_widgets([self._bluetooth, self._connected, self._pair_phone, *self._phone_rows, self._live, self._camera,
-                                self._bpview_off, self._bpview_metered, self._remote, self._sign_in, self._remote_settings, self._sign_out])
+                                self._bpview_off, self._bpview_status, self._bpview_warnings, self._bpview_metered,
+                                self._remote, self._sign_in, self._remote_settings, self._sign_out])
     if (url := setup.app_url()):
       store = BigButtonBP(tr("Get the BluePilot app"), tr("Scan the App Store code"))
       store.set_enabled(False)
@@ -179,6 +183,7 @@ class CompanionSetup(NavScroller):
     can_forget = can_forget_phone()
     # A greyed-out Forget says why: the comma forgets a phone only with the car off
     forget_value = tr("Forget") if can_forget else tr("Car off to forget")
+    live = status.connected(self._phones)  # the links each phone is on now, named as the 3X's page names them
     for place, row in enumerate(self._phone_rows):
       phone = self._phones[place] if place < len(self._phones) else None
       row.set_visible(phone is not None)
@@ -187,7 +192,10 @@ class CompanionSetup(NavScroller):
       row.set_enabled(can_forget)
       if forget_value != row.value:
         row.set_value(forget_value)
-      if (label := phone_label(phone, place)) != row.text:
+      label = phone_label(phone, place)
+      if (vias := live.get(phone.id)):
+        label = f"{label} ({' + '.join(vias)})"
+      if label != row.text:
         row.set_text(label)
     self._bluetooth.set_checked(setup.enabled())
     self._bluetooth.set_value(tr(short_status(setup.status())))
@@ -202,6 +210,12 @@ class CompanionSetup(NavScroller):
     self._bpview_off.set_checked(ui_state.params.get_bool(SCREEN_OFF))
     if (bpview_value := tr("Alerts light it")) != self._bpview_off.value:
       self._bpview_off.set_value(bpview_value)
+    self._bpview_status.set_checked(ui_state.params.get_bool(HIDE_STATUS))
+    if (status_value := tr("Driver monitor and ball")) != self._bpview_status.value:
+      self._bpview_status.set_value(status_value)
+    self._bpview_warnings.set_checked(ui_state.params.get_bool(WARNINGS_ONLY))
+    if (warnings_value := tr("Info alerts on the phone only")) != self._bpview_warnings.value:
+      self._bpview_warnings.set_value(warnings_value)
     self._bpview_metered.set_checked(ui_state.params.get_bool(METERED_WIFI))
     if (metered_value := tr("Video uploads wait")) != self._bpview_metered.value:
       self._bpview_metered.set_value(metered_value)
@@ -210,7 +224,11 @@ class CompanionSetup(NavScroller):
     # Remote access
     remote = self._remote_state = status.remote(ui_state.params)
     self._remote.set_checked(remote.enabled)
-    self._remote.set_value(remote.short)
+    # Connected: the comma's tailnet address, as the 3X's page shows it
+    connected_at = remote.state == status.tailnet.CONNECTED and remote.address
+    # Off and grayed: why, such as "pair a phone first"
+    blocked = None if remote.enabled else status.remote_blocked(parked, setup.enabled())
+    self._remote.set_value(remote.address if connected_at else blocked[0] if blocked else remote.short)
     self._remote.set_enabled(status.can_change_remote(parked, setup.enabled()) or (parked and remote.enabled))
     self._sign_in.set_visible(bool(remote.sign_in_url))
     self._sign_in.set_enabled(parked and bool(remote.sign_in_url))

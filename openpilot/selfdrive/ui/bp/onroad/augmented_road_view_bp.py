@@ -29,7 +29,10 @@ from openpilot.selfdrive.ui.sunnypilot.onroad.developer_ui import DeveloperUiSta
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.selfdrive.ui.bp.lib.ui_debug_logger import bp_ui_log
 from openpilot.bluepilot.system.bluetooth.bpview_streaming import bp_view_streaming
-from openpilot.selfdrive.ui.bp.lib.bpview_screen import HIDE_STATUS, WARNINGS_ONLY, message_drift, shows_alert
+from openpilot.selfdrive.ui.bp.lib.bpview_screen import (HIDE_STATUS, ON_PHONE_BACKGROUND, ON_PHONE_CHECK_FRAMES,
+                                                          ON_PHONE_DETAIL, ON_PHONE_DETAIL_COLOR, ON_PHONE_DETAIL_WARNINGS,
+                                                          ON_PHONE_TITLE, ON_PHONE_TITLE_COLOR, WARNINGS_ONLY,
+                                                          message_drift, shows_alert)
 from openpilot.system.ui.lib.application import gui_app, FontWeight
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 # BluePilot: unified theme selector (BPThemePack param)
@@ -65,18 +68,11 @@ EGPU_BADGE_SCALE = 0.6  # of egpu_badge_bp's sizes: 1 is too big beside the spee
 FULL_CONTENT_WIDTH = 2100.0
 
 # BluePilot: while BP view shows the drive on the Companion phone, this screen dims to a still message (alerts, blind
-# spots, the driver monitor and the border stay, unless BP view's screen settings leave them out: bpview_screen.py).
-# Frames between checks of the camera stream's marker.
-ON_PHONE_CHECK_FRAMES = 10
-ON_PHONE_TITLE = "BP view is on your phone"
-ON_PHONE_DETAIL = "Alerts still show here"
-ON_PHONE_DETAIL_WARNINGS = "Warnings still show here"
+# spots, the driver monitor and the border stay, unless BP view's screen settings leave them out: bpview_screen.py,
+# which has the message's words and colors). Its sizes on this screen:
 ON_PHONE_TITLE_SIZE = 64
 ON_PHONE_DETAIL_SIZE = 40
 ON_PHONE_LINE_GAP = 18
-ON_PHONE_BACKGROUND = rl.Color(0, 0, 0, 255)
-ON_PHONE_TITLE_COLOR = rl.Color(255, 255, 255, 80)
-ON_PHONE_DETAIL_COLOR = rl.Color(255, 255, 255, 50)
 
 
 class AugmentedRoadViewBP(CameraViewBP, AugmentedRoadView, BlindspotRendererMixin):
@@ -395,6 +391,9 @@ class AugmentedRoadViewBP(CameraViewBP, AugmentedRoadView, BlindspotRendererMixi
     if not self._bpview_hide_status:
       self.driver_state_renderer.render(content)
     self.alert_renderer.render(content)
+    # The eGPU badge and icon aren't drawn here, but BP view shows them: keep the phone's copy current
+    self._egpu_badge.update()
+    self._egpu_icon.update_share()
 
     bp_ui_log.scissor("AugRoadView", "end (on phone)")
     rl.end_scissor_mode()

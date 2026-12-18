@@ -53,6 +53,25 @@ class TestRemoteStatus(unittest.TestCase):
     self.assertTrue(status.remote(FakeParams(), {}, has_login=True).can_sign_out)
     self.assertTrue(status.remote(FakeParams(**{tailnet.PARAM: True}), record(tailnet.SIGN_IN), has_login=False).can_sign_out)
 
+  def test_a_grayed_switch_says_why(self):
+    # each thing remote access waits for, in the order the owner meets it; nothing once all three hold
+    cases = [
+      (False, True, True, "car off to turn on"),
+      (True, False, True, "turn on Bluetooth first"),
+      (True, True, False, "pair a phone first"),
+      (False, False, False, "car off to turn on"),
+    ]
+    for parked, bluetooth, paired, short in cases:
+      with self.subTest(short=short, parked=parked, bluetooth=bluetooth, paired=paired), patch.object(bond, "paired", return_value=paired):
+        blocked = status.remote_blocked(parked, bluetooth)
+        self.assertIsNotNone(blocked)
+        self.assertEqual(blocked[0] if blocked else None, short)
+        self.assertTrue(blocked and blocked[1].endswith("."))
+        self.assertFalse(status.can_change_remote(parked, bluetooth))
+    with patch.object(bond, "paired", return_value=True):
+      self.assertIsNone(status.remote_blocked(True, True))
+      self.assertTrue(status.can_change_remote(True, True))
+
   def test_changes_set_the_params_the_node_reads(self):
     params = FakeParams()
     status.set_remote(params, True)
