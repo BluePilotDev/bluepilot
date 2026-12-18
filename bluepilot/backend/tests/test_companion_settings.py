@@ -216,6 +216,23 @@ class TestCompanionSettingsCatalog(unittest.TestCase):
     _, items = items_of(public, "developer")
     self.assertIn("DANGER", items["LateralManeuverMode"]["attestation"])
 
+  def test_bp_view_screen_settings_are_a_display_section(self):
+    _, three_x = self.build()
+    document, items = items_of(three_x, "display")
+    section = next(section for section in document["sections"] if section["id"] == "bp_view")
+    self.assertEqual([item["key"] for item in section["items"]],
+                     ["BPViewScreenOff", "BPViewHideStatus", "BPViewWarningsOnly", "BPViewMeteredWifi"])
+    self.assertTrue(all(items[key]["kind"] == "toggle" and items[key]["value"] is False for key in
+                        ("BPViewScreenOff", "BPViewHideStatus", "BPViewWarningsOnly")))
+    # Metered Wi-Fi is on by default and, not changing how the car drives or what its screen shows, needs no confirmation
+    self.assertEqual((items["BPViewMeteredWifi"]["kind"], items["BPViewMeteredWifi"]["value"]), ("toggle", True))
+    self.assertNotIn("confirm", items["BPViewMeteredWifi"])
+    _, four = self.build(model=cs.FOUR)
+    self.assertIn(cs.handle_for("BPViewScreenOff"), four.items)
+    self.assertIn(cs.handle_for("BPViewMeteredWifi"), four.items)
+    self.assertNotIn(cs.handle_for("BPViewHideStatus"), four.items)  # the comma four has no BP view screen
+    self.assertNotIn(cs.handle_for("BPViewWarningsOnly"), four.items)
+
   def test_handles_are_derived_from_keys_and_unique(self):
     self.assertEqual(cs.handle_for("Mads"), 0xFA7FBC)
     self.assertEqual(cs.handle_for("BPThemePack"), int.from_bytes(hashlib.sha256(b"BPThemePack").digest()[:3], "big"))
@@ -416,6 +433,15 @@ class TestCompanionSettingsWrites(unittest.TestCase):
     self.assertTrue(all("confirm" in doc for doc in catalog.onroad_document()["items"]
                         if doc["handle"] == cs.handle_for("LongitudinalPersonality")))
 
+  def test_bp_view_screen_settings_change_while_driving_once_confirmed(self):
+    driving = SettingsParams({"IsOffroad": False})
+    for key in ("BPViewScreenOff", "BPViewHideStatus", "BPViewWarningsOnly"):
+      with self.subTest(key=key), self.assertRaisesRegex(PermissionError, "Confirm this change"):
+        self.write(driving, key, 1)
+    self.assertEqual(driving.writes, [])
+    self.write(driving, "BPViewScreenOff", 1, confirmed=True)
+    self.write(SettingsParams(), "BPViewWarningsOnly", 1)  # parked: no confirmation
+
   def test_live_lateral_tuning_is_what_the_lateral_library_reads_every_frame(self):
     from opendbc.bluepilot_lateral.params import manifest
 
@@ -551,6 +577,29 @@ class TestCompanionParams(unittest.TestCase):
     self.assertEqual(controls["SunnylinkEnabled"].panel, "sunnylink")
     self.assertTrue(controls["SunnylinkEnabled"].bound)
     self.assertFalse(controls["DoReboot"].bound)  # a button writes it
+
+  def test_a_parse_another_caller_is_making_is_waited_for_not_repeated(self):
+    import threading
+    import time
+
+    started, calls = threading.Event(), []
+
+    def parse():
+      calls.append(1)
+      started.set()
+      time.sleep(.2)
+      return {"Key": 1}
+
+    once = companion_params._once(parse)
+    results = []
+    warm = threading.Thread(target=lambda: results.append(once()))
+    warm.start()
+    self.assertTrue(started.wait(1))
+    results.append(once())  # the phone's request, while the warm-up parses
+    warm.join(1)
+    self.assertEqual(len(calls), 1)
+    self.assertEqual(results, [{"Key": 1}, {"Key": 1}])
+    self.assertIs(results[0], results[1])
 
   def test_names(self):
     self.assertEqual(companion_params.humanize("BPConnectBackend"), "BP Connect Backend")

@@ -36,7 +36,7 @@ class TestBpViewRender(OpenpilotTestCase):
     from openpilot.selfdrive.ui.bp.onroad import augmented_road_view_bp as road
 
     rect = rl.Rectangle(0, 0, 2160, 1080)
-    view = mock.Mock(_content_rect=rect, _hide_onroad_border=False)
+    view = mock.Mock(_content_rect=rect, _hide_onroad_border=False, _bpview_hide_status=False, _bpview_warnings_only=False)
     with (mock.patch.object(road, "bp_ui_log"), mock.patch.object(road.rl, "draw_rectangle_rec"),
           mock.patch.object(road.rl, "draw_text_ex"), mock.patch.object(road.rl, "end_scissor_mode"),
           mock.patch.object(road, "measure_text_cached", return_value=rl.Vector2(32, 32))):
@@ -44,3 +44,25 @@ class TestBpViewRender(OpenpilotTestCase):
     self.assertEqual(view.mock_calls, [mock.call._draw_blindspot_screen_edges(rect, view.BLIND_SPOT_WIDTH),
                                       mock.call.driver_state_renderer.render(rect), mock.call.alert_renderer.render(rect),
                                       mock.call._draw_border(rect)])
+
+  def test_bp_view_settings_leave_out_the_driver_monitor_border_and_info_alerts(self):
+    from openpilot.selfdrive.ui.bp.onroad import augmented_road_view_bp as road
+    from openpilot.selfdrive.ui.bp.tests.test_bpview_screen import AlertStatus, alert
+
+    rect = rl.Rectangle(0, 0, 2160, 1080)
+    view = mock.Mock(_content_rect=rect, _hide_onroad_border=False, _bpview_hide_status=True, _bpview_warnings_only=True)
+    with (mock.patch.object(road, "bp_ui_log"), mock.patch.object(road.rl, "draw_rectangle_rec"),
+          mock.patch.object(road.rl, "draw_text_ex") as text, mock.patch.object(road.rl, "end_scissor_mode"),
+          mock.patch.object(road, "measure_text_cached", return_value=rl.Vector2(32, 32))):
+      road.AugmentedRoadViewBP._render_on_phone(view, rect)
+    # Blind spots and alerts stay; the subtitle says only warnings show
+    self.assertEqual(view.mock_calls, [mock.call._draw_blindspot_screen_edges(rect, view.BLIND_SPOT_WIDTH),
+                                      mock.call.alert_renderer.render(rect)])
+    self.assertEqual(text.call_args_list[1].args[1], road.ON_PHONE_DETAIL_WARNINGS)
+
+    # The alert filter leaves out info alerts only on BP view's screen
+    view._on_phone = True
+    self.assertFalse(road.AugmentedRoadViewBP._shows_alert(view, alert()))
+    self.assertTrue(road.AugmentedRoadViewBP._shows_alert(view, alert(AlertStatus.userPrompt)))
+    view._on_phone = False
+    self.assertTrue(road.AugmentedRoadViewBP._shows_alert(view, alert()))

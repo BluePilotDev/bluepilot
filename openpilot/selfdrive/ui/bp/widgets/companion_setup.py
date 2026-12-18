@@ -5,8 +5,10 @@ import raylib_nb as rl
 
 from openpilot.common import qrcode
 from openpilot.bluepilot.system.bluetooth import bond, pairing, setup
+from openpilot.bluepilot.system.bluetooth.bpview_metered import PARAM as METERED_WIFI
 from openpilot.selfdrive.ui.bp.lib import companion_status as status
-from openpilot.selfdrive.ui.bp.mici.widgets.button_bp import BigButtonBP, BigToggleBP
+from openpilot.selfdrive.ui.bp.lib.bpview_screen import SCREEN_OFF
+from openpilot.selfdrive.ui.bp.mici.widgets.button_bp import BigButtonBP, BigParamControlBP, BigToggleBP
 from openpilot.selfdrive.ui.mici.widgets.dialog import BigConfirmationDialog, BigDialog
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.lib.application import FontWeight, gui_app
@@ -144,6 +146,10 @@ class CompanionSetup(NavScroller):
       self._phone_rows.append(row)
     self._live = BigToggleBP(tr("Live view while driving"), toggle_callback=self._toggle_live)
     self._camera = BigToggleBP(tr("Cameras in live view"), toggle_callback=self._toggle_camera)
+    # This screen goes dark while BP view shows the drive on the phone (bpview_screen.py)
+    self._bpview_off = BigParamControlBP(tr("Screen off in BP view"), SCREEN_OFF)
+    # The comma's Wi-Fi is metered while a drive has BP view streaming, and put back after (bpview_metered.py)
+    self._bpview_metered = BigParamControlBP(tr("Metered Wi-Fi in BP view"), METERED_WIFI)
     # Who is connected now and how: shown, not pressed
     self._connected = BigButtonBP(tr("Connected now"))
     self._connected.set_enabled(False)
@@ -157,7 +163,7 @@ class CompanionSetup(NavScroller):
     self._sign_out = BigButtonBP(tr("Sign out of Tailscale"))
     self._sign_out.set_click_callback(self._confirm_sign_out)
     self._scroller.add_widgets([self._bluetooth, self._connected, self._pair_phone, *self._phone_rows, self._live, self._camera,
-                                self._remote, self._sign_in, self._remote_settings, self._sign_out])
+                                self._bpview_off, self._bpview_metered, self._remote, self._sign_in, self._remote_settings, self._sign_out])
     if (url := setup.app_url()):
       store = BigButtonBP(tr("Get the BluePilot app"), tr("Scan the App Store code"))
       store.set_enabled(False)
@@ -193,6 +199,12 @@ class CompanionSetup(NavScroller):
     self._camera.set_checked(setup.camera_preview_enabled())
     self._camera.set_value(tr("Needs live view") if not setup.live_preview_enabled() else tr("Over Wi-Fi"))
     self._camera.set_enabled(parked and setup.live_preview_enabled())
+    self._bpview_off.set_checked(ui_state.params.get_bool(SCREEN_OFF))
+    if (bpview_value := tr("Alerts light it")) != self._bpview_off.value:
+      self._bpview_off.set_value(bpview_value)
+    self._bpview_metered.set_checked(ui_state.params.get_bool(METERED_WIFI))
+    if (metered_value := tr("Video uploads wait")) != self._bpview_metered.value:
+      self._bpview_metered.set_value(metered_value)
     if (summary := status.connected_summary(self._phones).lower()) != self._connected.value:
       self._connected.set_value(summary)
     # Remote access

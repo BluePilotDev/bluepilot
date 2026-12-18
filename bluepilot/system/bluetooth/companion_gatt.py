@@ -8,6 +8,7 @@ from pathlib import Path
 import secrets
 import signal
 import sys
+import threading
 import time
 
 if __name__ == "__main__":
@@ -25,7 +26,7 @@ from dbus_next.errors import InterfaceNotFoundError
 from dbus_next.service import ServiceInterface, dbus_property, method
 
 from bluepilot.backend.companion_preview_cache import PREVIEWS
-from bluepilot.system.bluetooth import bond, heap, lan, live, pairing, session, setup
+from bluepilot.system.bluetooth import bond, heap, lan, live, pairing, phone_hotspot, session, setup
 
 logger = logging.getLogger(__name__)
 
@@ -277,18 +278,80 @@ async def announce_on_wifi(stopped: asyncio.Event) -> None:
     await asyncio.to_thread(announcer.stop)
 
 
+DRIVE_JOIN_POLL_SECONDS = 2.
+
+
+async def join_phone_hotspot_on_drive(stopped: asyncio.Event, drive=None) -> None:
+  """Each drive's first minutes: join the saved phone hotspot without waiting for the app (phone_hotspot.DriveJoin)."""
+  drive = drive or phone_hotspot.DriveJoin()
+  while not stopped.is_set():
+    try:
+      await asyncio.to_thread(lambda: drive.update(pairing.drive_phase()))
+    except Exception:
+      logger.exception("Companion phone hotspot join at drive start failed")
+    with suppress(TimeoutError):
+      await asyncio.wait_for(stopped.wait(), DRIVE_JOIN_POLL_SECONDS)
+
+
+METERED_POLL_SECONDS = 3.
+
+
+async def meter_wifi_for_bp_view(stopped: asyncio.Event, metering=None, enabled=None, streaming=None) -> None:
+  """While a drive has BP view streaming, the comma's Wi-Fi is metered when BP view's setting says so, and put back after
+  the drive (bpview_metered.py)."""
+  from bluepilot.system.bluetooth import bpview_metered
+
+  if metering is None:
+    metering = bpview_metered.Metering()
+  if enabled is None:
+    from openpilot.common.params import Params
+
+    params = Params()
+
+    def enabled():
+      return params.get_bool(bpview_metered.PARAM)
+  if streaming is None:
+    from bluepilot.system.bluetooth.bpview_streaming import bp_view_streaming as streaming
+  while not stopped.is_set():
+    try:
+      await asyncio.to_thread(lambda: metering.update(pairing.drive_phase(), streaming(), enabled()))
+    except Exception:
+      logger.exception("Companion metered Wi-Fi for BP view failed")
+    with suppress(TimeoutError):
+      await asyncio.wait_for(stopped.wait(), METERED_POLL_SECONDS)
+
+
+def warm_settings() -> None:
+  """Build the settings catalog once, as the service starts. The first build parses the comma's settings panels (about
+  4 s parked, longer while driving), and a settings command while driving runs on this event loop: built then, it held
+  the Bluetooth link past the app's timeout, and the app dropped the link. Later builds reuse the parse."""
+  try:
+    from openpilot.common.params import Params
+
+    from bluepilot.backend import companion_settings
+
+    companion_settings.build(Params(), setup.read(setup.MODEL).rstrip("\x00"))
+  except Exception:
+    logger.exception("Companion settings warm-up failed")
+
+
 async def run() -> None:
   stopped = asyncio.Event()
   loop = asyncio.get_running_loop()
   loop.set_exception_handler(_report_callback_error)
   for signum in (signal.SIGTERM, signal.SIGINT):
     loop.add_signal_handler(signum, stopped.set)
+  threading.Thread(target=warm_settings, name="companion-settings-warm", daemon=True).start()
   wifi = asyncio.create_task(announce_on_wifi(stopped))
+  hotspot = asyncio.create_task(join_phone_hotspot_on_drive(stopped))
+  metered = asyncio.create_task(meter_wifi_for_bp_view(stopped))
   try:
     await serve(stopped)
   finally:
     stopped.set()
     await wifi
+    await hotspot
+    await metered
 
 
 async def serve(stopped: asyncio.Event) -> None:
