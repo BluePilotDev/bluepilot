@@ -419,14 +419,17 @@ class TestRequest(unittest.TestCase):
 
 class FakeGh:
   """gh with canned answers; every call is recorded. open_prs: {head: number}; labels: {pr: [names]}; comments: {pr: [comment]}."""
-  def __init__(self, open_prs=None, merged=(), comments=None, view=None, head="", checks=None, labels=None, issues=None, bodies=None):
+  def __init__(self, open_prs=None, merged=(), comments=None, view=None, head="", checks=None, labels=None, issues=None, bodies=None,
+               api=None):
     self.open, self.merged, self.comments, self.labels = dict(open_prs or {}), list(merged), comments or {}, labels or {}
     self.view, self.head, self.checks, self.issues, self.calls = view or {}, head, checks or [], issues or {}, []
-    self.bodies = bodies or {}
+    self.bodies, self.api = bodies or {}, api or {}  # api: {path: answer} for `gh api <path>`
 
   def __call__(self, token, *args, check=True):
     self.calls.append(args)
     a = list(args)
+    if a[:1] == ["api"] and a[1] in self.api:
+      return json.dumps(self.api[a[1]])
     if a[:2] == ["pr", "list"]:
       return self.open.get(a[a.index("--head") + 1], "") if a[a.index("--state") + 1] == "open" else "\n".join(self.merged)
     if a[:2] == ["pr", "create"]:
@@ -1166,6 +1169,103 @@ class TestRequestJob(unittest.TestCase):
     self.assertEqual(out, {})
 
 
+class TestForwardedRequest(unittest.TestCase):
+  """request() for a step 1 PR in ford-op/opendbc: its sync job forwards only an ID (a repository_dispatch), and everything
+  is checked again here, on what GitHub says."""
+  VIEW = {"baseRefName": "bp-full", "headRefName": bpx.POINTER, "isCrossRepository": False, "state": "OPEN"}
+  COMMENT = f"repos/{bpx.ODBC}/issues/comments/77"
+  PR = f"repos/{bpx.ODBC}/pulls/141"
+
+  def setUp(self):
+    tmp = tempfile.TemporaryDirectory()
+    self.addCleanup(tmp.cleanup)
+    self.event, self.out = os.path.join(tmp.name, "event.json"), os.path.join(tmp.name, "out")
+    Path(self.event).write_text(json.dumps({"action": "bpx-sync-review", "client_payload": {}}))
+
+  def comment(self, body="@bluepilot-sync review"):
+    return {"body": body, "user": {"login": "someone"}, "issue_url": f"https://api.github.com/{bpx.ODBC}/issues/140"}
+
+  def pr(self, **change):
+    return {"number": 141, "state": "open", "head": {"ref": "sync/resolve-bp-full", "repo": {"full_name": bpx.ODBC}},
+            "base": {"ref": "bp-full"}, "user": {"login": "m"}, **change}
+
+  def forwarded(self, payload, api=None, permission="write", view=None):
+    Path(self.out).write_text("")
+    fake, asked, branches = FakeGh(view=view or self.VIEW, api=api or {}), [], []
+    self.review_inputs = mock.Mock(return_value={"files": []})
+
+    def remote_branch(git, b):
+      branches.append(b)
+      return "a" * 40
+    with mock.patch.multiple(bpx, gh=fake, gh_api=lambda tok, path, q: asked.append(path) or (permission, True), remote_branch=remote_branch,
+                             review_inputs=self.review_inputs, Git=mock.Mock(), opendbc=mock.Mock()), \
+         mock.patch.dict(os.environ, {"GITHUB_EVENT_NAME": "repository_dispatch", "GITHUB_EVENT_PATH": self.event, "GITHUB_OUTPUT": self.out,
+                                      "ODBC_TOKEN": "tok", "BP_TOKEN": "tok", "PAYLOAD_COMMENT": "", "PAYLOAD_PR": "", **payload}):
+      self.assertEqual(bpx.request("main"), 0)
+    self.asked, self.branches = asked, branches
+    return fake, outputs(self.out)
+
+  def test_a_maintainer_on_the_bp_full_sync_pr_gets_a_reaction_and_a_review_and_nothing_merges(self):
+    fake, out = self.forwarded({"PAYLOAD_COMMENT": "77"}, {self.COMMENT: self.comment()})
+    self.assertEqual(self.asked, [f"repos/{bpx.ODBC}/collaborators/someone/permission"])
+    self.assertTrue(fake.did("pr", "view", "140", "-R", bpx.ODBC))
+    self.assertTrue(fake.did("api", "-X", "POST", f"{self.COMMENT}/reactions", "-f", "content=eyes"))
+    self.assertEqual(json.loads(out["review"])["on"], "140")
+    self.assertIn(bpx.POINTER, self.branches)
+    self.assertEqual(self.review_inputs.call_args.args[1:], (bpx.ODBC, "a" * 40, "a" * 40))
+    self.assertEqual(self.review_inputs.call_args.kwargs, {"resolved": ""})
+    self.assertNotIn("pr", out)
+    self.assertFalse(fake.did("pr", "merge"))
+
+  def test_anyone_else_another_pr_or_another_text_does_nothing(self):
+    for body, perm, view in (("@bluepilot-sync review", "read", self.VIEW), ("@bluepilot-sync review", "", self.VIEW),
+                             ("@bluepilot-sync review now", "admin", self.VIEW),
+                             ("@bluepilot-sync review", "admin", {**self.VIEW, "baseRefName": "bp-opendbc"}),
+                             ("@bluepilot-sync review", "admin", {**self.VIEW, "headRefName": "master"}),
+                             ("@bluepilot-sync review", "admin", {**self.VIEW, "headRefName": "feature"}),
+                             ("@bluepilot-sync review", "admin", {**self.VIEW, "isCrossRepository": True}),
+                             ("@bluepilot-sync review", "admin", {**self.VIEW, "state": "CLOSED"})):
+      with self.subTest(body=body, perm=perm, view=view):
+        fake, out = self.forwarded({"PAYLOAD_COMMENT": "77"}, {self.COMMENT: self.comment(body)}, perm, view)
+        self.assertEqual(out, {})
+        self.assertFalse(fake.did("api", "-X", "POST"))
+
+  def test_a_comment_on_an_issue_does_nothing(self):
+    fake = FakeGh(api={self.COMMENT: self.comment()})
+    view = mock.Mock(side_effect=lambda tok, *a, check=True: "" if a[:2] == ("pr", "view") else fake(tok, *a, check=check))
+    Path(self.out).write_text("")
+    with mock.patch.multiple(bpx, gh=view, gh_api=lambda *a: ("admin", True), opendbc=mock.Mock()), \
+         mock.patch.dict(os.environ, {"GITHUB_EVENT_NAME": "repository_dispatch", "GITHUB_EVENT_PATH": self.event, "GITHUB_OUTPUT": self.out,
+                                      "ODBC_TOKEN": "tok", "PAYLOAD_COMMENT": "77", "PAYLOAD_PR": ""}):
+      self.assertEqual(bpx.request("main"), 0)  # gh pr view finds no PR on an issue number
+    self.assertEqual(outputs(self.out), {})
+    self.assertFalse(fake.did("api", "-X", "POST"))
+
+  def test_an_opened_hand_resolve_pr_is_reviewed_as_a_resolve(self):
+    fake, out = self.forwarded({"PAYLOAD_PR": "141"}, {self.PR: self.pr()})
+    self.assertEqual(json.loads(out["review"])["on"], "141")
+    self.assertIn(bpx.POINTER, self.branches)
+    self.assertIn("sync/resolve-bp-full", self.branches)
+    self.assertEqual(self.review_inputs.call_args.args[1], bpx.ODBC)
+    self.assertEqual(self.review_inputs.call_args.kwargs, {"resolved": "a" * 40})
+    self.assertFalse(fake.did("api", "-X", "POST"))  # no reaction: there is no comment
+    self.assertNotIn("pr", out)
+
+  def test_a_bot_closed_fork_or_other_opened_pr_is_not_reviewed(self):
+    pr = self.pr()
+    for change in ({"user": {"login": bpx.BOT_LOGIN}}, {"state": "closed"}, {"head": {**pr["head"], "ref": bpx.POINTER}},
+                   {"head": {**pr["head"], "repo": {"full_name": "fork/opendbc"}}}, {"head": {**pr["head"], "repo": None}},
+                   {"base": {"ref": "bp-opendbc"}}):
+      with self.subTest(change=change):
+        _, out = self.forwarded({"PAYLOAD_PR": "141"}, {self.PR: self.pr(**change)})
+        self.assertEqual(out, {})
+
+  def test_a_malformed_payload_stops_the_run(self):
+    for payload in ({}, {"PAYLOAD_COMMENT": "77; true"}, {"PAYLOAD_COMMENT": "../77"}, {"PAYLOAD_PR": "141x"}, {"PAYLOAD_PR": "-1"}):
+      with self.subTest(payload=payload), self.assertRaises(SystemExit):
+        self.forwarded(payload)
+
+
 class TestReviewPrompt(unittest.TestCase):
   """The review's whole input is built in Python: the model gets no tools."""
   def setUp(self):
@@ -1394,6 +1494,22 @@ class TestWorkflowWiring(unittest.TestCase):
                  + "github.event.pull_request.head.ref == format('sync/resolve-{0}', github.event.repository.default_branch)"):
       with self.subTest(part=part):
         self.assertIn(part, gate)
+
+  def test_a_forwarded_step_one_request_runs_request_on_its_own_group(self):
+    self.assertEqual(self.wf[True]["repository_dispatch"], {"types": ["bpx-sync", "bpx-sync-review"]})
+    review = "github.event_name == 'repository_dispatch' && github.event.action == 'bpx-sync-review'"
+    run = next(s for s in self.jobs["sync"]["steps"] if s.get("id") == "run")
+    self.assertIn(review, run["run"])
+    self.assertRegex(" ".join(run["run"].split()), r"\|\| " + re.escape(review) + r"\) && 'request' \|\| 'sync'")
+    # the payload reaches the script in the environment only, never in a run line
+    self.assertEqual({k: run["env"][k] for k in ("PAYLOAD_COMMENT", "PAYLOAD_PR")},
+                     {"PAYLOAD_COMMENT": "${{ github.event.client_payload.comment }}", "PAYLOAD_PR": "${{ github.event.client_payload.pr }}"})
+    for job in self.jobs.values():
+      for s in job["steps"]:
+        self.assertNotIn("client_payload", s.get("run", ""))
+    group = " ".join(self.wf["concurrency"]["group"].split())
+    self.assertIn(review + " && format('review-{0}-{1}', github.event.client_payload.comment, github.event.client_payload.pr) ||", group)
+    self.assertLess(group.index("review-"), group.index("'sync'"))
 
   def test_comment_and_opened_events_never_check_out_the_pr(self):
     on = self.wf[True]  # yaml reads the bare key `on` as True

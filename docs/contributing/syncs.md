@@ -108,8 +108,8 @@ after a push to the resolve.
 - Only people with write access can ask. A comment from anyone else, or on any other PR, does nothing.
 - The bot reacts to the comment when it starts, and the new review is a new comment: the earlier ones stay.
 - It only reviews: it never merges anything.
-- Step 1's PRs live in ford-op/opendbc, which sends the `bpx sync` workflow no comment events. For a fresh review of a
-  step 1 PR, run `bpx sync` again (Actions → bpx sync → Run workflow).
+- It works on step 1's `bp-full` PRs in ford-op/opendbc too: that repo's sync job passes the comment, and a newly opened
+  hand resolve on `sync/resolve-bp-full`, on to `bpx sync`, which checks the commenter and the PR itself before it reviews.
 
 ## What the jobs never do
 
