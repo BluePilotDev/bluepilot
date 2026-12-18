@@ -52,6 +52,14 @@ def _xyz(line):
   return {"x": _nums(line.x), "y": _nums(line.y), "z": _nums(line.z)}
 
 
+# How much closer the comma's own onroad view frames the wide road camera than the road camera, for the phone to frame
+# it the same way: the 3X draws the wide camera at 2x and the road camera at about 1.12x, covering its 2160 x 1080 screen
+# (selfdrive/ui/onroad/augmented_road_view.py), and the comma four at 1.05x and 0.8x, its road zoom below 10 m/s, where
+# the wide camera shows (selfdrive/ui/mici/onroad/augmented_road_view.py)
+WIDE_ZOOM = {"mici": round(1.05 / 0.8, 4)}
+WIDE_ZOOM_3X = round(1928 / 1080, 4)
+
+
 def road_camera(device_type, sensor, wide=False):
   """The road camera's focal length, or the wide road camera's, as fractions of its frame's width and height."""
   from openpilot.common.transformations.camera import DEVICE_CAMERAS
@@ -506,7 +514,7 @@ def message(msgs, trip, rtp=None, settings=None, held=None, video=None):
     # camera's rotation from it is the comma's view_from_wide_calib: view · wide_from_device · device_from_calib.
     wide = calibration.wideFromDeviceEuler if calibration is not None else []
     result["video"] = video
-    result["wideCamera"] = road_camera(device_type, sensor_name, wide=True)
+    result["wideCamera"] = {**road_camera(device_type, sensor_name, wide=True), "zoom": WIDE_ZOOM.get(device_type, WIDE_ZOOM_3X)}
     result["calibration"]["wideFromDevice"] = _nums(wide) if len(wide) == 3 else [0., 0., 0.]
   return result
 

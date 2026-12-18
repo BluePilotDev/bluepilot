@@ -96,6 +96,18 @@ class TestDurableExports(unittest.TestCase):
       with self.assertRaises(ValueError):
         companion_onroad.parse_parts(bad)
 
+  def test_onroad_render_draws_the_road_view_of_the_comma_that_recorded_it(self):
+    from bluepilot.backend import companion_onroad
+
+    four = companion_onroad.screen_for("mici")
+    self.assertEqual((four.view, four.width, four.height), ("MiciAugmentedRoadViewBP", 536, 240))
+    self.assertNotIn("BIG", four.environment)  # the comma four's layout
+    three_x = companion_onroad.screen_for("tizi")
+    self.assertEqual((three_x.view, three_x.width, three_x.height, three_x.environment["BIG"]), ("AugmentedRoadViewBP", 1080, 540, "1"))
+    self.assertEqual(companion_onroad.screen_for("pc"), three_x)
+    for screen in (four, three_x):  # H.264 takes even sizes
+      self.assertEqual((screen.width % 2, screen.height % 2), (0, 0))
+
   def test_acknowledging_an_earlier_job_keeps_a_replacement_file(self):
     exports.submit(17, self.span, self.clip, self.identity, None)
     job = exports._take()

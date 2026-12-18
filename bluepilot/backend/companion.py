@@ -365,6 +365,7 @@ class RecordedClip:
     leads: list = field(default_factory=list)
     hud: list = field(default_factory=list)
     projection: list | None = None
+    road_aspect: float | None = None
 
     def bounds(self, camera):
         return self.windows.get(camera, (self.start, self.end))
@@ -517,14 +518,37 @@ def _scene_sample(model):
             heights and [None if value is None or abs(value) > 50 else round(value * 100) for value in heights]]
 
 
+def _road_camera(device, sensor):
+    from openpilot.common.transformations.camera import DEVICE_CAMERAS
+    camera = DEVICE_CAMERAS.get((device, sensor))
+    if camera is None and sensor in (None, "unknown") and device in ("tici", "tizi"):
+        camera = DEVICE_CAMERAS[("tici", "unknown")]
+    return camera
+
+
+def _road_aspect(device, sensor):
+    """The road camera's frame, width over height: the low-res video squeezes it to 526 x 330 on every comma, so the
+    phone draws that video at this shape (1.77 on the comma four's OS04C10, 1.60 on the 3X's OX03C10). None when the
+    camera isn't known."""
+    camera = _road_camera(device, sensor)
+    return None if camera is None else round(camera.narrow_road.width / camera.narrow_road.height, 4)
+
+
+def display_aspect(aspect):
+    """ffmpeg's -aspect for a 526 x 330 low-res clip of a road camera whose frame is `aspect` wide over high, or
+    nothing where the clip is already within 1 % of it (every comma 3X). The low-res video squeezes a comma four's
+    1.77:1 frame; the tag has players draw it at its own shape, as the phone's drive player does."""
+    if aspect is None or not 1 < aspect < 3 or abs(526 / 330 / aspect - 1) < .01:
+        return []
+    return ["-aspect", f"{aspect:.4f}"]
+
+
 def _road_projection(device, sensor, calibration):
     """The road camera's projection for the phone's video overlay: a 3x4 matrix from the calibrated frame (x ahead,
     y right, z down, origin on the road under the camera) to image coordinates as fractions of the frame's width and
     height, so it fits the full-size and the low-res road video alike. None until the comma is calibrated."""
-    from openpilot.common.transformations.camera import DEVICE_CAMERAS, get_view_frame_from_calib_frame
-    camera = DEVICE_CAMERAS.get((device, sensor))
-    if camera is None and sensor in (None, "unknown") and device in ("tici", "tizi"):
-        camera = DEVICE_CAMERAS[("tici", "unknown")]
+    from openpilot.common.transformations.camera import get_view_frame_from_calib_frame
+    camera = _road_camera(device, sensor)
     if camera is None or calibration is None:
         return None
     rpy, height = calibration
@@ -697,7 +721,7 @@ def _read_clip(path, modification_ns, size):
                for camera, (left, right) in windows.items()}
     metrics = _clip_metrics(speed, assist, lane, alerts_seen, events, start, end)
     return RecordedClip(start, end, windows, list(points.values()), events, frame_counts, activity, metrics, scene, leads, hud,
-                        _road_projection(device, sensor, calibration))
+                        _road_projection(device, sensor, calibration), _road_aspect(device, sensor))
 
 
 def recorded_clip(directory):
@@ -750,6 +774,8 @@ def clip_telemetry(directory, camera):
         "hud": [[round((time - start) / NANOSECONDS, 2), *json.loads(row)] for time, row in data.hud if start <= time <= end],
         # Lays the scene on the road camera's video (_road_projection); null before calibration
         "roadProjection": data.projection,
+        # The road camera's shape, width over height, for drawing its low-res video (_road_aspect); null when unknown
+        "roadAspect": data.road_aspect,
     }
 
 
