@@ -552,6 +552,29 @@ class TestCompanionParams(unittest.TestCase):
     self.assertTrue(controls["SunnylinkEnabled"].bound)
     self.assertFalse(controls["DoReboot"].bound)  # a button writes it
 
+  def test_a_parse_another_caller_is_making_is_waited_for_not_repeated(self):
+    import threading
+    import time
+
+    started, calls = threading.Event(), []
+
+    def parse():
+      calls.append(1)
+      started.set()
+      time.sleep(.2)
+      return {"Key": 1}
+
+    once = companion_params._once(parse)
+    results = []
+    warm = threading.Thread(target=lambda: results.append(once()))
+    warm.start()
+    self.assertTrue(started.wait(1))
+    results.append(once())  # the phone's request, while the warm-up parses
+    warm.join(1)
+    self.assertEqual(len(calls), 1)
+    self.assertEqual(results, [{"Key": 1}, {"Key": 1}])
+    self.assertIs(results[0], results[1])
+
   def test_names(self):
     self.assertEqual(companion_params.humanize("BPConnectBackend"), "BP Connect Backend")
     self.assertEqual(companion_params.humanize("pc_blend_ratio_high_C_UI"), "Pc blend ratio high C UI")

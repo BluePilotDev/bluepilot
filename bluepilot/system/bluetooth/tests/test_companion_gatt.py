@@ -85,3 +85,19 @@ class TestProfileChange(unittest.IsolatedAsyncioTestCase):
       stopped.set()
       await asyncio.wait_for(task, .5)
     warning.assert_called_once()
+
+
+class TestSettingsWarmUp(unittest.TestCase):
+  def test_the_catalog_is_built_once_at_start_for_this_comma(self):
+    with (patch.object(gatt.setup, "read", return_value="tizi\x00"),
+          patch("bluepilot.backend.companion_settings.build") as build):
+      gatt.warm_settings()
+    build.assert_called_once()
+    self.assertEqual(build.call_args.args[1], "tizi")
+
+  def test_a_failed_warm_up_is_logged_and_the_service_goes_on(self):
+    with (patch.object(gatt.setup, "read", return_value="tizi"),
+          patch("bluepilot.backend.companion_settings.build", side_effect=RuntimeError("params")),
+          patch.object(gatt.logger, "exception") as logged):
+      gatt.warm_settings()
+    logged.assert_called_once()

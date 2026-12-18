@@ -8,6 +8,7 @@ from pathlib import Path
 import secrets
 import signal
 import sys
+import threading
 import time
 
 if __name__ == "__main__":
@@ -292,12 +293,27 @@ async def join_phone_hotspot_on_drive(stopped: asyncio.Event, drive=None) -> Non
       await asyncio.wait_for(stopped.wait(), DRIVE_JOIN_POLL_SECONDS)
 
 
+def warm_settings() -> None:
+  """Build the settings catalog once, as the service starts. The first build parses the comma's settings panels (about
+  4 s parked, longer while driving), and a settings command while driving runs on this event loop: built then, it held
+  the Bluetooth link past the app's timeout, and the app dropped the link. Later builds reuse the parse."""
+  try:
+    from openpilot.common.params import Params
+
+    from bluepilot.backend import companion_settings
+
+    companion_settings.build(Params(), setup.read(setup.MODEL).rstrip("\x00"))
+  except Exception:
+    logger.exception("Companion settings warm-up failed")
+
+
 async def run() -> None:
   stopped = asyncio.Event()
   loop = asyncio.get_running_loop()
   loop.set_exception_handler(_report_callback_error)
   for signum in (signal.SIGTERM, signal.SIGINT):
     loop.add_signal_handler(signum, stopped.set)
+  threading.Thread(target=warm_settings, name="companion-settings-warm", daemon=True).start()
   wifi = asyncio.create_task(announce_on_wifi(stopped))
   hotspot = asyncio.create_task(join_phone_hotspot_on_drive(stopped))
   try:
