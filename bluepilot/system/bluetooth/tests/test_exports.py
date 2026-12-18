@@ -108,6 +108,15 @@ class TestDurableExports(unittest.TestCase):
     for screen in (four, three_x):  # H.264 takes even sizes
       self.assertEqual((screen.width % 2, screen.height % 2), (0, 0))
 
+  def test_onroad_render_reads_the_low_res_videos_size(self):
+    from bluepilot.backend import companion_onroad
+
+    # ffprobe lists a qcamera.ts stream once for each MPEG-TS program it is in
+    with patch.object(companion_onroad.subprocess, "check_output", return_value="526,330\n\n526,330\n"):
+      self.assertEqual(companion_onroad._size("ffprobe", Path("qcamera.ts")), (526, 330))
+    with patch.object(companion_onroad.subprocess, "check_output", return_value="1928,1208\n"):
+      self.assertEqual(companion_onroad._size("ffprobe", Path("fcamera.hevc")), (1928, 1208))
+
   def test_acknowledging_an_earlier_job_keeps_a_replacement_file(self):
     exports.submit(17, self.span, self.clip, self.identity, None)
     job = exports._take()

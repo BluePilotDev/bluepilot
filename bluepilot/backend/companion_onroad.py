@@ -69,7 +69,8 @@ def _copy_settings(source: Path):
 def _size(ffprobe, video):
   output = subprocess.check_output([ffprobe, "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height",
                                     "-of", "csv=p=0", str(video)], text=True)
-  width, height = (int(value) for value in output.strip().split(",")[:2])
+  # the first line: ffprobe lists a qcamera.ts stream once for each MPEG-TS program it is in
+  width, height = (int(value) for value in output.strip().splitlines()[0].split(",")[:2])
   return width, height
 
 
