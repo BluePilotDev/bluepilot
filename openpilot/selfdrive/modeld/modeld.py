@@ -54,6 +54,7 @@ from openpilot.common.bluepilot import is_bluepilot
 # BluePilot: JetLink, the big driving model on a computer on the USB-C port
 from openpilot.bluepilot import jetlink_adapter
 from openpilot.bluepilot.jetlink_adapter import telemetry as jetlink_telemetry
+from openpilot.bluepilot.jetlink_adapter.action_t import build_model_action_t
 # End BluePilot
 
 SEND_RAW_PRED = os.getenv('SEND_RAW_PRED')
@@ -460,6 +461,9 @@ def main(demo=False):
 
     # BluePilot: JetLink hands a lagging big model back on the share of dropped camera frames
     model.frame_drop_ratio = frame_drop_ratio  # ty: ignore[invalid-assignment]  # read by JetLink's joined model
+    # Cap neural lateral action_t at 0.400 s before runner dispatch for local/JetLink parity while keeping
+    # raw lat_action_t/long_action_t unchanged for downstream plan interpolation
+    inputs['action_t'] = build_model_action_t(lat_action_t, long_action_t)
     # End BluePilot
     mt1 = time.perf_counter()
     try:
