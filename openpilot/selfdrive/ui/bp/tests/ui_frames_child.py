@@ -2018,6 +2018,7 @@ def draw_tici_settings(layout, draw, attempt, calls) -> None:
           item._toggle()
           calls["sections expanded"] += 1
         if panel_type == PanelType["COMPANION"] and item is inst._remote_header:
+          assert scroller is not None
           # With the settings sidebar visible, a long title can push the switch past the scroller's clip edge.
           scroller.scroll_to(item)
           draw(layout, 2)
