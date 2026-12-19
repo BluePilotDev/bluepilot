@@ -2,7 +2,7 @@
 
 Top: a status card with three chips, for Bluetooth, the phones connected now and remote access. Left: three sections,
 Phones (Bluetooth, pairing and each paired phone), While driving (live view and its cameras) and Remote access (the
-comma's own Tailscale node, its sign-in, settings from afar and sign out). Right: one card, the code being shown (a
+comma's own Tailscale node, its sign-in, remote settings permission and sign out). Right: one card, the code being shown (a
 pairing code, the Tailscale sign-in, or the App Store until a phone is paired), else who is connected now and how.
 The same panel fills the first-boot intro page (companion_setup_tici), with Phones open."""
 import time
@@ -149,8 +149,8 @@ class CompanionPanel(Widget):
     self._remote_sign_in = button_item(tr("Sign in to Tailscale"), lambda: tr("Hide code") if self._sign_in_qr else tr("Show code"),
                                        tr("Scan it with a phone signed in to the tailnet the comma should join."),
                                        callback=self._show_sign_in)
-    afar = tr("A paired phone on your tailnet may change settings too. SSH, updates and repairs still need the phone at the car.")
-    self._remote_settings = toggle_item(tr("Change settings from afar"), afar, callback=self._toggle_remote_settings)
+    permission = tr("A paired phone on your tailnet can change settings while parked. SSH, updates and repairs still require a nearby phone.")
+    self._remote_settings = toggle_item(tr("Allow Remote Settings Changes"), permission, callback=self._toggle_remote_settings)
     self._remote_sign_out = button_item(tr("Sign out of Tailscale"), tr("Sign out"),
                                         tr("Removes the comma from your tailnet. Signing in again gives it a new address."),
                                         callback=self._sign_out)

@@ -252,7 +252,7 @@ class CompanionSetup(NavScroller):
     self._sign_in = BigButtonBP(tr("Sign in to Tailscale"), tr("show the code"))
     self._sign_in.set_click_callback(self._show_sign_in)
     self._sign_in.set_visible(False)
-    self._remote_settings = BigToggleBP(tr("Settings from afar"), toggle_callback=self._toggle_remote_settings)
+    self._remote_settings = BigToggleBP(tr("Allow Remote Settings Changes"), toggle_callback=self._toggle_remote_settings)
     self._sign_out = BigButtonBP(tr("Sign out of Tailscale"))
     self._sign_out.set_click_callback(self._confirm_sign_out)
     self._scroller.add_widgets([self._bluetooth, self._pair_phone, self._connected, *self._phone_rows, self._places, self._live, self._camera,
@@ -329,7 +329,7 @@ class CompanionSetup(NavScroller):
     self._pair_phone.set_value(tr("2/{}  |  {}").format(count, slots))
     self._sign_in.set_enabled(parked and bool(remote.sign_in_url))
     self._remote_settings.set_checked(remote.settings)
-    self._remote_settings.set_value(tr("phones may change them") if remote.settings else tr("read only"))
+    self._remote_settings.set_value(tr("allowed") if remote.settings else tr("read only"))
     self._remote_settings.set_enabled(parked and (remote.enabled or remote.settings))
     can_sign_out = status.can_sign_out(ui_state.params, parked)
     self._sign_out.set_enabled(can_sign_out)

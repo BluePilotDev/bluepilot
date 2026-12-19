@@ -174,6 +174,23 @@ class TestUIClasses(unittest.TestCase):
     for capability in ("driving data", "logs", "mirror", "settings", "bookmarks", "hotspot", "Cameras need separate"):
       self.assertTrue(capability in description, f"Missing live permission detail: {capability}")
 
+  def test_remote_settings_permission_on_both_devices(self):
+    from openpilot.selfdrive.ui.bp.layouts.settings.companion_panel import CompanionPanel
+    from openpilot.selfdrive.ui.bp.widgets import companion_setup
+    with mock.patch("raylib_nb.get_time", return_value=0.0):
+      panel, page = CompanionPanel(), companion_setup.CompanionSetup()
+    self.assertEqual(panel._remote_settings.title, "Allow Remote Settings Changes")
+    self.assertEqual(page._remote_settings.text, panel._remote_settings.title)
+    for screen in (panel, page):
+      with (self.subTest(screen=type(screen).__name__), mock.patch.object(screen, "_refresh"),
+            mock.patch.object(companion_setup.status, "set_remote_settings") as save,
+            mock.patch.object(companion_setup.ui_state, "is_offroad", return_value=False) as parked):
+        screen._toggle_remote_settings(True)
+        save.assert_not_called()
+        parked.return_value = True
+        screen._toggle_remote_settings(True)
+        save.assert_called_once_with(companion_setup.ui_state.params, True)
+
   def test_comma_four_home_layout(self):
     from openpilot.selfdrive.ui.bp.mici.layouts.home import BpMiciHomeLayout
     home = BpMiciHomeLayout()
