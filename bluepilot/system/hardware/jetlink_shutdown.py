@@ -11,7 +11,20 @@ from openpilot.bluepilot import jetlink_adapter
 # failure itself
 JETLINK_SHUTDOWN_CAP_S = 30.
 
+# Matches openpilot/system/hardware/power_monitoring.py (VBATT_PAUSE_CHARGING, VOLTAGE_SHUTDOWN_MIN_OFFROAD_TIME_S)
+# so this module stays importable without compiled native params/hardware extensions.
+LOW_VOLTAGE_SHUTDOWN_MV = 11.8 * 1e3
+LOW_VOLTAGE_MIN_OFFROAD_S = 60.
+
 OFFROAD_ALERT = 'Offroad_JetlinkUnavailable'
+
+
+def is_low_voltage_shutdown(car_voltage_mV: float, offroad_timestamp: float | None, now: float | None = None) -> bool:
+  """True only when filtered car battery voltage is below the low-voltage threshold after the offroad dwell."""
+  if offroad_timestamp is None:
+    return False
+  current = time.monotonic() if now is None else now
+  return bool(car_voltage_mV < LOW_VOLTAGE_SHUTDOWN_MV and (current - offroad_timestamp) > LOW_VOLTAGE_MIN_OFFROAD_S)
 
 
 class JetlinkShutdown:
@@ -28,9 +41,14 @@ class JetlinkShutdown:
     """A power-off is wanted and waits for the host: no drive starts meanwhile (startup_conditions)."""
     return self.since is not None
 
-  def step(self, should_shutdown: bool, reason: str = '') -> bool:
-    """May the device power off now? should_shutdown is power_monitor's; JetLink holds it until the host has taken
-    the request, at most JETLINK_SHUTDOWN_CAP_S."""
+  def step(self, should_shutdown: bool, reason: str = '', power_off_host: bool = True) -> bool:
+    """May the device power off now? should_shutdown is power_monitor's; when power_off_host is True (e.g. genuine
+    low-voltage shutdown), JetLink holds power-off until the host has taken the request, at most
+    JETLINK_SHUTDOWN_CAP_S. When power_off_host is False (routine 30 Wh budget or MaxTimeOffroad timeout on a healthy
+    12 V battery), the comma shuts down immediately without waking an always-on host into S5 soft-off, so it stays in
+    SC7 deep sleep and wakes over USB on the next drive."""
+    if should_shutdown and not power_off_host and self.since is None:
+      return True
     now = self.clock()
     if should_shutdown and self.since is None:
       self.since = now

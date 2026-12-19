@@ -31,7 +31,7 @@ from openpilot.system.hardware.chestnut.monitoring import chestnut_state_thread
 from openpilot.system.hardware.chestnut.status import ChestnutStatus
 from openpilot.common.version import terms_version, training_version, get_build_metadata, terms_version_sp
 # BluePilot: JetLink's host powers off with the comma, and its offroad alert; the Companion's full-power hold
-from openpilot.bluepilot.system.hardware.jetlink_shutdown import JetlinkShutdown
+from openpilot.bluepilot.system.hardware.jetlink_shutdown import JetlinkShutdown, is_low_voltage_shutdown
 from openpilot.bluepilot.system.hardware import companion_power
 # End BluePilot
 from openpilot.common.bluepilot import is_bluepilot  # BluePilot: a DC charge OBD session holds the device offroad
@@ -485,9 +485,14 @@ def hardware_thread(end_event, hw_queue) -> None:
     msg.deviceState.somPowerDrawW = som_power_draw
 
     # Check if we need to shut down
-    # BluePilot: JetLink's host is asked to power off first, at most JETLINK_SHUTDOWN_CAP_S (DoShutdown only)
+    # BluePilot: only ask an always-on JetLink host to power off on low-voltage shutdown (< 11.8 V); routine 30 Wh /
+    # MaxTimeOffroad shutdowns leave the host in deep sleep so USB wakes it on the next drive (DoShutdown only)
     should_shutdown = power_monitor.should_shutdown(onroad_conditions["ignition"], in_car, off_ts, started_seen)
-    may_power_off = jetlink_shutdown.step(should_shutdown, f"offroad since {off_ts}")
+    may_power_off = jetlink_shutdown.step(
+      should_shutdown,
+      f"offroad since {off_ts}",
+      power_off_host=is_low_voltage_shutdown(power_monitor.car_voltage_mV, off_ts),
+    )
     # End BluePilot
     if may_power_off:  # BluePilot: was power_monitor.should_shutdown(...) directly
       cloudlog.warning(f"shutting device down, offroad since {off_ts}")

@@ -94,8 +94,9 @@ as no chestnut is fitted. The model that runs when you have not picked one is Je
   In-Lane Offset still applies. Curvature mode is not affected, and neither is angle mode while Blendful runs.
 - With the link on, a JetLink script runs as root at boot. It cuts the comma's draw from the USB-C port and sets up the
   port for the computer. With the link off it never runs.
-- When the comma powers off for good, it first asks the computer to shut down, and waits for it for at most 30
-  seconds.
+- When the comma powers off for low car battery voltage (below 11.8 V), it first asks the computer to shut down, and
+  waits for it for at most 30 seconds. Routine parked power-offs on a healthy battery (energy budget or offroad time
+  limit) leave an always-on host in deep sleep so USB wakes it on the next drive.
 - Switching between the small and big models is a step change in what steers the car. Re-engaging is the only way
   the big model takes over. The hand-back to the small model happens on its own and comes with the Big Model Lost
   alert.
