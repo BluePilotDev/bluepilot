@@ -1,6 +1,6 @@
 # BluePilot Companion privacy policy
 
-Effective 12 December 2026.
+Effective 19 December 2026.
 
 BluePilot Companion is the phone app for a comma device running BluePilot. This policy covers the app on iOS and
 Android.
@@ -12,9 +12,26 @@ reporting or tracking code. No data from the app is sent to the BluePilot projec
 
 ## What stays between your phone and your comma
 
-The app talks directly to your comma over Bluetooth or your local Wi-Fi network. Settings, diagnostics, camera views
-and recordings move only between the phone and the comma. Pairing keys and downloaded clips are kept on the phone. A
-video is saved to Photos only when you choose to save it.
+The app talks directly to your comma over Bluetooth, your local Wi-Fi network or the comma's own Wi-Fi hotspot.
+Settings, diagnostics, camera views and recordings move only between the phone and the comma. Pairing keys and
+downloaded clips are kept on the phone. A video is saved to Photos only when you choose to save it.
+
+**Remote access** is off until you turn it on. When it is on, your comma, not the app, joins your own Tailscale
+network, and the app reaches the parked comma over it through the Tailscale app on your phone. The app sends nothing to
+Tailscale itself: the Tailscale sign-in page opens in your browser. Tailscale's own privacy policy covers your
+Tailscale account.
+
+## Your location
+
+Only the iPhone app uses your location, and only for BP view: to draw Apple Maps under the rendered road and to follow
+a route you choose. It watches your location only while the map is on, the destination search is open or a route is
+active, and only with your permission while you use the app. The app does not save your location and never sends it
+to your comma or to the BluePilot project. To draw the map and find routes it uses Apple Maps, which receives what is
+listed under Apple below. Your last few destinations are kept on the phone.
+
+The Android app never reads your location. Android 12 and earlier require the location permission for the app to look
+for your comma over Bluetooth (Android 11 and earlier) and to join the comma's Wi-Fi hotspot (Android 10 to 12), and
+the app asks for it only for that.
 
 ## Services the app contacts for you
 
@@ -25,17 +42,33 @@ the BluePilot project does not see them. Each service's own privacy policy appli
   can list and play your drives. Your comma sign-in is kept in the phone's secure storage on that device only.
   Signing out in the app removes it.
 - **Ford** (`build.ford.com`): to show a picture of your car, the app sends the VIN your comma reports for a Ford
-  vehicle to Ford's vehicle configurator, once per VIN. The picture is kept on the phone.
+  vehicle to Ford's vehicle configurator the first time the phone sees that VIN, and again after a day if Ford had no
+  picture for it. The pictures are kept on the phone.
 - **GitHub** (`raw.githubusercontent.com`): to list the offline map regions you can choose, the app downloads the
   public region list from the openpilot-mapd project. No personal data is sent.
+- **Apple** (Apple Maps, iPhone only): BP view's map and navigation and the maps of your drives use Apple's MapKit,
+  which sends Apple:
+  - the area around your position, for the map under the rendered road;
+  - what you type or paste into the destination search, or an address you send to BP view from another app, with the
+    area around you to search in;
+  - your position and your destination, to find a route, to find a new one when you leave it, and about every two
+    minutes for a fresh arrival time;
+  - the area a drive covers, when you open one of your drives. The drive's own trace is drawn on the phone.
 
 Like any internet request, these requests show the service your phone's IP address.
 
 ## Permissions
 
-- **Bluetooth and local network:** to find and connect to your comma.
+- **Bluetooth, local network and nearby Wi-Fi devices:** to find your comma, connect to it and join its Wi-Fi hotspot.
+- **Location (iPhone, while using the app):** for BP view's map and navigation, as described above.
+- **Location (Android 12 and earlier):** Android requires it for the Bluetooth search and the hotspot join. The app
+  does not read your location.
 - **Camera:** to scan the pairing code on your comma's screen. Camera images are not stored or sent anywhere.
 - **Photos (add only):** to save a video from your comma when you choose to.
+- **Paste (iPhone):** BP view can tell that you copied an address without reading it, and reads it only when you tap
+  it. iOS may ask you to allow the paste.
+
+You can turn any of these off in the phone's settings. Only the feature that needs it stops working.
 
 ## Children
 
