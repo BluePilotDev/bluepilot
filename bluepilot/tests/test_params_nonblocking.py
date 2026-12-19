@@ -35,7 +35,11 @@ class TestParamsNonBlocking(unittest.TestCase):
   def test_two_writes_then_free(self):
     children = [subprocess.Popen([sys.executable, "-c", LOOP], cwd=BASEDIR, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
                 for _ in range(CHILDREN)]
-    errors = [child.communicate(timeout=120)[1] for child in children]
+    try:
+      errors = [child.communicate(timeout=120)[1] for child in children]
+    finally:
+      for child in children:
+        child.kill()
     for child, stderr in zip(children, errors, strict=True):
       self.assertEqual(child.returncode, 0, stderr[-2000:])
 

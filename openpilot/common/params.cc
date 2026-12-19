@@ -234,8 +234,8 @@ void Params::putNonBlocking(const std::string &key, const std::string &val) {
    queue.push(std::make_pair(key, val));
   // start thread on demand
   if (!writer_running) {  // BluePilot: was the future's state, which lags the writer's exit decision (#743)
-    writer_running = true;  // BluePilot (#743)
     future = std::async(std::launch::async, &Params::asyncWriteThread, this);
+    writer_running = true;  // BluePilot: after the start, so a failed start is tried again; the writer waits on this lock (#743)
   }
 }
 
