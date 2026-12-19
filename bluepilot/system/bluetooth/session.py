@@ -51,9 +51,6 @@ SCREEN_GRANT = 99
 # A parked camera over Wi-Fi (parked_cameras.py): the argument is its place in PARKED_CAMERAS. CAMERA_START returns
 # {"address", "key", "camera"} for the same WebRTC offer the live camera takes; CAMERA_STOP stops one, or all (255).
 CAMERA_START, CAMERA_STOP = 104, 105
-# The app's web bundle as this comma ships it (companion_web.py): argument 0 reads the signed manifest, 1 also opens
-# the media listener and returns where to download bundle.zip.
-WEB_BUNDLE = 106
 # The phone's own hotspot, for the comma to join while driving (phone_hotspot.py). PHONE_HOTSPOT reads its status
 # (argument 0) or forgets it (1). A status with picker=true also supports listing recent names (2) and requesting
 # a fresh scan (3). Neither action joins a network. A status with trial=true also supports trying the saved hotspot
@@ -93,7 +90,7 @@ REMOTE_COMMANDS = frozenset({
   28, 33, 72, 48, 49, 62, 63, 64, 65,                   # thumbnails, timing, search, logs and storage of a drive
   50, 51, 66, 67,                                       # keeping drives, and removing one through its review
   *diagnostic_tools.READ_COMMANDS, diagnostic_tools.WIFI_GRANT,  # logs, health and params, read only, and their listener
-  SCREEN_GRANT, PHONE_NAME, CAMERA_STOP, WEB_BUNDLE, TAILNET,     # look-only screen, phone name, stop cameras, web bundle
+  SCREEN_GRANT, PHONE_NAME, CAMERA_STOP, TAILNET,                 # look-only screen, phone name, stop cameras, remote access
 })
 # Commands a remote access session may send only with these arguments
 REMOTE_ARGUMENTS = {
@@ -121,17 +118,17 @@ REPAIRS_CAPABILITY = 2  # the Software panel's repairs (repairs.py, commands 89 
 SCREEN_CAPABILITY = 4  # the screen mirror: SCREEN_GRANT here, live.SCREEN_START while driving
 PARKED_CAMERAS_CAPABILITY = 8  # CAMERA_START and CAMERA_STOP
 LIVE_CAMERAS_CAPABILITY = 16  # live.py's camera ops take a camera: road, wide road or cabin while driving
-WEB_BUNDLE_CAPABILITY = 32  # WEB_BUNDLE
+# Bit 32 and command 106 are retired. Keep later capabilities at their original positions.
 RETIRE_CAPABILITY = 64  # op 6 with argument 1 retires the pairing phone's earlier pairing (RETIRE_REQUEST)
 PHONE_HOTSPOT_CAPABILITY = 128  # PHONE_HOTSPOT, PHONE_HOTSPOT_SAVE and PHONE_HOTSPOT_MORE here, live.PHONE_HOTSPOT_JOIN driving
-# The second capability byte is full too; this third one is read only by apps that know it.
+# This third capability byte is read only by apps that know it.
 WIFI_CAPABILITY = 1  # WIFI to WIFI_CANCEL
 MOUNT_LEVEL_CAPABILITY = 2
 TAILNET_CAPABILITY = 4  # TAILNET
 HISTORY_CAPABILITY = 8  # Software History: history.HISTORY to history.HISTORY_CONFIRM
 MORE_CAPABILITIES = WIFI_CAPABILITY | MOUNT_LEVEL_CAPABILITY | TAILNET_CAPABILITY | HISTORY_CAPABILITY
 EXTENDED_CAPABILITIES = (MAPS_CAPABILITY | REPAIRS_CAPABILITY | SCREEN_CAPABILITY | PARKED_CAMERAS_CAPABILITY |
-                         LIVE_CAMERAS_CAPABILITY | WEB_BUNDLE_CAPABILITY | RETIRE_CAPABILITY | PHONE_HOTSPOT_CAPABILITY)
+                         LIVE_CAMERAS_CAPABILITY | RETIRE_CAPABILITY | PHONE_HOTSPOT_CAPABILITY)
 PARKED_CAPABILITIES = (HOTSPOT_POLL_CAPABILITY | STORAGE_CAPABILITY | ROUTE_REFRESH_CAPABILITY | DIAGNOSTICS_CAPABILITY |
                        SUBMODULES_CAPABILITY | PHONE_NAME_CAPABILITY)
 SETTINGS = ("onroadBorder", "rainbowLines", "steeringWheelAnimation")
@@ -978,17 +975,6 @@ class Session:
       self._screen = ScreenGrant(self._media_authorized, touch=self._media_authorized if self.tailnet_host is None else None)
     return {"address": origin, "proofKey": proof_key.hex(), **self._screen.credentials()}
 
-  def _web_bundle(self, download):
-    from bluepilot.backend import companion_web
-
-    if self._trusted is None:
-      raise PermissionError("Pair before updating the app's screens")
-    if download and not self._media_authorized():
-      raise PermissionError("Park and pair before downloading the app's screens")
-    if not download or companion_web.current() is None:
-      return companion_web.document()
-    return companion_web.document(self._download_peer())
-
   def _cameras_authorized(self):
     # The paired phone may already download every recording parked, cabin video included; watching needs no more.
     return self._media_authorized()
@@ -1445,8 +1431,6 @@ class Session:
       result = b""
     elif operation == SCREEN_GRANT and argument == 0:
       result = self._start_document(self._screen_grant())
-    elif operation == WEB_BUNDLE and argument in (0, 1):
-      result = self._start_document(self._web_bundle(download=argument == 1))
     elif operation == PHONE_HOTSPOT and argument in (0, 1, 2, 3, 4, 5):
       result = self._phone_hotspot(argument)
     elif operation in (PHONE_HOTSPOT_SAVE, PHONE_HOTSPOT_MORE):
