@@ -8,6 +8,7 @@ from typing import Any
 
 from opendbc.car import structs
 from opendbc.car.interfaces import CarInterfaceBase
+from openpilot.common.bluepilot import is_bluepilot  # BluePilot
 from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
 from openpilot.sunnypilot.selfdrive.controls.lib.nnlc.helpers import get_nn_model_path
@@ -116,6 +117,11 @@ def initialize_params(params) -> list[dict[str, Any]]:
     "send_hands_free_cluster_msg",  # BluePilot: with BPLaneChangeCluster, apply_lane_change_safety_param sets the lane-change display bit
     "BPLaneChangeCluster",
   ])
+
+  # BluePilot: apply Ford ACC tuning only when the sender is also opted in at startup.
+  if is_bluepilot():
+    keys.extend(["ford_firmware_long", "disable_BP_long_UI"])
+  # End BluePilot
 
   # hyundai
   keys.extend([
