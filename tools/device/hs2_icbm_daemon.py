@@ -603,6 +603,9 @@ class TargetArbitrator:
                 and (saved_mph - v_ego_mph) >= self.cfg.antisurge_min_gap_mph
             )
             blinker = snap.left_blinker or snap.right_blinker
+            # Signal intent alone is enough: driver is about to change lanes, so cap to current speed
+            # even when the radar shows no lead (open lane) or the lead is further than the lead gate.
+            signal_cap = blinker and (saved_mph - v_ego_mph) >= self.cfg.antisurge_min_gap_mph
             left_now = (snap.now - self._limit_ref_t) <= 1.0 + self.cfg.antisurge_lead_left_persist_s and (
                 (not snap.lead_status)
                 or (snap.lead_d_rel_m - self._prev_lead_d_m) >= self.cfg.antisurge_lead_jump_m
@@ -619,12 +622,10 @@ class TargetArbitrator:
                 self._lead_left_since is not None
                 and (snap.now - self._lead_left_since) >= self.cfg.antisurge_lead_left_persist_s
             )
-            if (blinker and lead_limited) or lead_left:
+            if signal_cap or lead_left:
                 if not self._antisurge_active:
                     self._antisurge_active = True
-                    self._antisurge_cap_mph = max(self.cfg.floor_mph, math.ceil(v_ego_mph) + 2)
-                    if snap.cluster_mph < saved_mph:
-                        self._antisurge_cap_mph = max(self._antisurge_cap_mph, float(snap.cluster_mph + 1))
+                    self._antisurge_cap_mph = max(self.cfg.floor_mph, float(round(v_ego_mph)))
                     self._antisurge_last_step_t = snap.now
                     self._antisurge_saved_mph = saved_mph
             if self._antisurge_active and saved_mph != self._antisurge_saved_mph:
@@ -637,7 +638,13 @@ class TargetArbitrator:
                     and self._antisurge_cap_mph
                     >= max(0.0, snap.lead_v_ms) * MS_TO_MPH + self.cfg.lead_follow_cap_margin_mph
                 )
-                if blinker or catching:
+                if blinker:
+                    self._antisurge_last_step_t = snap.now
+                    # Traffic can keep slowing while the signal is on: keep the cap at current speed.
+                    live_cap = max(self.cfg.floor_mph, float(round(v_ego_mph)))
+                    if live_cap + 1.0 < self._antisurge_cap_mph:
+                        self._antisurge_cap_mph = live_cap
+                elif catching:
                     self._antisurge_last_step_t = snap.now
                 elif self._antisurge_cap_mph > snap.cluster_mph:
                     self._antisurge_last_step_t = snap.now

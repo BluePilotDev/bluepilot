@@ -385,10 +385,16 @@ class TestBoundedButtonTransport(unittest.TestCase):
             lead_status=True, lead_d_rel_m=30.0, lead_v_ms=69.0 * d.MPH_TO_MS,
         ), saved_mph=76)
         self.assertEqual(dec.source, "antiSurge")
-        self.assertEqual(dec.target_mph, 71)
+        self.assertEqual(dec.target_mph, 69)
+        # Blinker still on -> held at current speed, no ramp yet
+        dec_hold = arb.compute(make_snap(
+            now=11.0, v_mph=69, cluster_mph=69, left_blinker=True,
+            lead_status=True, lead_d_rel_m=30.0, lead_v_ms=69.0 * d.MPH_TO_MS,
+        ), saved_mph=76)
+        self.assertEqual(dec_hold.target_mph, 69)
         # Lead clears, blinker off -> steps gently +1 mph per second
-        dec2 = arb.compute(make_snap(now=11.1, v_mph=69, cluster_mph=71, lead_status=False), saved_mph=76)
-        self.assertEqual(dec2.target_mph, 72)
+        dec2 = arb.compute(make_snap(now=12.1, v_mph=69, cluster_mph=69, lead_status=False), saved_mph=76)
+        self.assertEqual(dec2.target_mph, 70)
 
     def test_phase4_standstill_auto_resume(self) -> None:
         cfg = d.DaemonConfig(enable_auto_resume=True)
@@ -1416,6 +1422,26 @@ class TestAntiSurge(unittest.TestCase):
         t_clear, clus, tx = self._lane_change(self._tr(), new_lead=lambda _t: (50.0, -3.0 * d.MPH_TO_MS))
         self.assertIn(clus, (40, 41), tx)
         self.assertEqual(TestRuns11And12Hysteresis._fast_reversals(tx), 0, tx)
+
+    def test_signal_with_no_lead_caps_to_current_speed(self) -> None:
+        """Open road, set 45, driver at 35 signals: the cap goes to 35 even with no radar lead."""
+        tr = self._tr()
+        t, clus, tx = self._drive(tr, 0.0, 45, 1.0, 35.0)          # no lead at all
+        t, clus, tx = self._drive(tr, t, clus, 3.0, 35.0, extra=lambda _t: dict(right_blinker=True))
+        self.assertEqual(clus, 35)
+        self.assertIn("set_dec", [b for _, b in tx])
+        _, clus, _ = self._drive(tr, t, clus, 15.0, 35.0)
+        self.assertEqual(clus, 45)
+
+    def test_cap_tracks_current_speed_while_the_signal_stays_on(self) -> None:
+        """Traffic slows 35 -> 30 while signalling: the cap follows down to 30 and holds there."""
+        tr = self._tr()
+        bl = lambda _t: dict(left_blinker=True)
+        t, clus, _ = self._drive(tr, 0.0, 45, 3.0, 35.0, lead=lambda _t: (25.0, 0.0), extra=bl)
+        self.assertEqual(clus, 35)
+        t, clus, tx = self._drive(tr, t, clus, 3.0, 30.0, lead=lambda _t: (20.0, 0.0), extra=bl)
+        self.assertEqual(clus, 30)
+        self.assertEqual(tx[-1][1], "set_dec")
 
 
 class ToyDrive:
