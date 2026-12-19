@@ -34,6 +34,7 @@ MICI_REMOTE_SUPPORT_STATES = 8 + 2
 COMPANION_BLUETOOTH_STATES = {
   "off": ("Off", False, True),
   "starting": ("Starting Bluetooth", True, True),
+  "service paused": ("Waiting for Companion", True, True),
   "on": ("Bluetooth is on", True, True),
   "no AGNOS radio": ("Bluetooth needs sunnypilot AGNOS", False, False),
   "radio did not come up": ("Bluetooth radio did not come up", True, True),

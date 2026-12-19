@@ -75,6 +75,9 @@ class QRCode(Widget):
 # The comma four's Bluetooth row shows setup.status() on one line: its longer statuses, shortened to fit
 # (ui_frames_child.draw_companion_bluetooth checks each fits)
 SHORT_STATUS = {
+  "Bluetooth is on": "Ready",
+  "Starting Bluetooth": "On · starting",
+  "Waiting for Companion": "Service not ready",
   "Bluetooth needs sunnypilot AGNOS": "No AGNOS radio",
   "Could not start Bluetooth service": "Radio won't start",
   "Bluetooth radio did not come up": "Radio not starting",
@@ -271,7 +274,8 @@ class CompanionSetup(NavScroller):
       if label != row.text:
         row.set_text(label)
     self._bluetooth.set_checked(setup.enabled())
-    self._bluetooth.set_value(tr(short_status(setup.status())))
+    radio = setup.status()
+    self._bluetooth.set_value(tr(short_status(radio)))
     self._bluetooth.set_enabled(can_toggle_bluetooth())
     parked = ui_state.is_offroad()
     self._places.set_checked(setup.drive_places_enabled())
@@ -279,7 +283,9 @@ class CompanionSetup(NavScroller):
     self._live.set_checked(setup.live_preview_enabled())
     self._live.set_enabled(parked and setup.enabled())
     self._camera.set_checked(setup.camera_preview_enabled())
-    self._camera.set_value(tr("Needs live view") if not setup.live_preview_enabled() else tr("Over Wi-Fi"))
+    live_state, camera_state = setup.preview_status(radio, setup.live_preview_enabled(), setup.camera_preview_enabled())
+    self._live.set_value(tr(live_state))
+    self._camera.set_value(tr(camera_state))
     self._camera.set_enabled(parked and setup.live_preview_enabled())
     self._bpview_off.set_checked(ui_state.params.get_bool(SCREEN_OFF))
     if (bpview_value := tr("Alerts light it")) != self._bpview_off.value:

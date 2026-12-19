@@ -170,7 +170,8 @@ class CompanionPanel(Widget):
     self._last_poll = time.monotonic()
     params = ui_state.params
     parked = ui_state.is_offroad()
-    self._status = tr(setup.status())
+    radio = setup.status()
+    self._status = tr(radio)
     self._headline, self._color = _state()
     self._phones = bond.listing()
     self._links = status.connected(self._phones)
@@ -197,7 +198,9 @@ class CompanionPanel(Widget):
     self._camera.action_item.set_enabled(parked and setup.live_preview_enabled())
     live = tr("Live view on") if setup.live_preview_enabled() else tr("Live view off")
     cameras = tr("cameras on") if setup.camera_preview_enabled() else tr("cameras off")
-    self._driving_header.set_subtitle(f"{live}, {cameras}" if setup.live_preview_enabled() else live)
+    effective, _ = setup.preview_status(radio, setup.live_preview_enabled(), setup.camera_preview_enabled())
+    self._driving_header.set_subtitle((f"{live}, {cameras}" if setup.live_preview_enabled() else live)
+                                      if radio == "Bluetooth is on" else tr("Inactive · {}").format(tr(effective)))
 
     # BP view
     for row, key in self._bpview_rows:
