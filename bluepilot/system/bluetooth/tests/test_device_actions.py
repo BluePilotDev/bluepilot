@@ -48,6 +48,19 @@ class TestDeviceActions(unittest.TestCase):
   def number(self, action):
     return device_actions.ACTIONS.index(action) + 1
 
+  def test_clear_places_checks_consent_again_at_confirmation(self):
+    self.assertEqual(self.number("clear_places"), 11)
+    with (patch.object(device_actions.setup, "drive_places_enabled", return_value=False) as enabled,
+          patch("bluepilot.backend.route_places.clear_labels", return_value=3) as clear):
+      first = self.actions.arm(11)
+      enabled.return_value = True
+      self.assertIn("error", self.actions.confirm(first["token"]))
+      self.assertIn("error", self.actions.arm(11))
+      clear.assert_not_called()
+      enabled.return_value = False
+      self.assertTrue(self.actions.confirm(self.actions.arm(11)["token"])["done"])
+      clear.assert_called_once()
+
   def test_actions_are_refused_while_onroad(self):
     for parked, offroad in ((False, True), (True, False), (False, False)):
       self.parked.return_value, self.offroad = parked, offroad
