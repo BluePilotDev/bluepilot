@@ -179,8 +179,9 @@ class TestUIClasses(unittest.TestCase):
     from openpilot.selfdrive.ui.bp.widgets import companion_setup
     with mock.patch("raylib_nb.get_time", return_value=0.0):
       panel, page = CompanionPanel(), companion_setup.CompanionSetup()
-    self.assertEqual(panel._remote_settings.title, "Allow Remote Settings Changes")
-    self.assertEqual(page._remote_settings.text, panel._remote_settings.title)
+    self.assertEqual(panel._remote_settings.title, "Remote Settings Changes")
+    # Keep the first line clear of the indicator in the top right of the comma four card.
+    self.assertEqual(page._remote_settings.text, "Remote\nSettings Changes")
     for screen in (panel, page):
       with (self.subTest(screen=type(screen).__name__), mock.patch.object(screen, "_refresh"),
             mock.patch.object(companion_setup.status, "set_remote_settings") as save,

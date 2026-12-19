@@ -252,7 +252,7 @@ class CompanionSetup(NavScroller):
     self._sign_in = BigButtonBP(tr("Sign in to Tailscale"), tr("show the code"))
     self._sign_in.set_click_callback(self._show_sign_in)
     self._sign_in.set_visible(False)
-    self._remote_settings = BigToggleBP(tr("Allow Remote Settings Changes"), toggle_callback=self._toggle_remote_settings)
+    self._remote_settings = BigToggleBP(tr("Remote\nSettings Changes"), toggle_callback=self._toggle_remote_settings)
     self._sign_out = BigButtonBP(tr("Sign out of Tailscale"))
     self._sign_out.set_click_callback(self._confirm_sign_out)
     self._scroller.add_widgets([self._bluetooth, self._pair_phone, self._connected, *self._phone_rows, self._places, self._live, self._camera,

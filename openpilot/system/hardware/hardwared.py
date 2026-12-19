@@ -30,9 +30,10 @@ from openpilot.system.hardware.fan_controller import FanController
 from openpilot.system.hardware.chestnut.monitoring import chestnut_state_thread
 from openpilot.system.hardware.chestnut.status import ChestnutStatus
 from openpilot.common.version import terms_version, training_version, get_build_metadata, terms_version_sp
-# BluePilot: JetLink's host powers off with the comma, and its offroad alert; the Companion's full-power hold
+# BluePilot: JetLink's host powers off with the comma, and its offroad alert; the Companion's full-power hold; the fan's
+# least speed set with the slider under the fan icon
 from openpilot.bluepilot.system.hardware.jetlink_shutdown import JetlinkShutdown
-from openpilot.bluepilot.system.hardware import companion_power
+from openpilot.bluepilot.system.hardware import companion_power, fan_speed
 # End BluePilot
 from openpilot.common.bluepilot import is_bluepilot  # BluePilot: a DC charge OBD session holds the device offroad
 
@@ -363,6 +364,10 @@ def hardware_thread(end_event, hw_queue) -> None:
     msg.deviceState.maxTempC = all_comp_temp
 
     msg.deviceState.fanSpeedPercentDesired = fan_controller.update(all_comp_temp, onroad_conditions["ignition"])
+    # BluePilot: never slower than the least speed set under the fan icon (fan_speed.py); the controller can still go faster
+    if is_bluepilot():
+      msg.deviceState.fanSpeedPercentDesired = fan_speed.at_least(params, msg.deviceState.fanSpeedPercentDesired)
+    # End BluePilot
 
     is_offroad_for_5_min = (started_ts is None) and ((not started_seen) or (off_ts is None) or (time.monotonic() - off_ts > 60 * 5))
     if is_offroad_for_5_min and offroad_comp_temp > OFFROAD_DANGER_TEMP:

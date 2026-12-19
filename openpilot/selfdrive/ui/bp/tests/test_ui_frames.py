@@ -141,7 +141,7 @@ class TestUiFrames(unittest.TestCase):
     # the Companion entry adds 7 (its press, the page and presses on its five rows) and replaces the BP Portal's 3 (the
     # web routes server toggle, the QR code button and its dialog): 4 more
     # the Companion page's connection and remote access rows add 5: presses on Connected now, Remote access, Sign in
-    # (hidden until there is a link), Allow Remote Settings Changes and Sign out (nothing to sign out of: no confirmation)
+    # (hidden until there is a link), Remote Settings Changes and Sign out (nothing to sign out of: no confirmation)
     # the Software panel adds its utilities page in each key state and install now's key backup before AGNOS, and its
     # repairs, reset page and submodules page in each state
     # the Remote Support entry adds 7 (its press, the page, presses on its four buttons and the start slider), and its
@@ -159,6 +159,11 @@ class TestUiFrames(unittest.TestCase):
   def test_dc_charge_screen_drawn_in_each_state(self):
     for family in ("tici", "mici"):
       self._check(family, "charge/", DC_CHARGE_STATES)
+
+  def test_fan_slider_drawn_at_auto_and_a_least_speed(self):
+    from openpilot.selfdrive.ui.bp.tests.ui_frames_fan import FAN_CASES
+    for family, cases in FAN_CASES.items():
+      self._check(family, "fan/", cases)
 
   def test_comma_utility_drawn_in_each_download_state(self):
     for family in ("tici", "mici"):

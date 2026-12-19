@@ -23,6 +23,8 @@ openpilot/cereal/log.capnp                                                      
 openpilot/cereal/messaging/tests/test_messaging.py                                     # test forks its subprocess, so it runs on macOS
 openpilot/cereal/services.py                                                           # controllerStateBP, carStateBP services; dcChargeBP
 openpilot/common/hardware/comma/hardware.py                                            # no core frequency cap; lifts the boot cap out of power save (thermal framework throttles)
+openpilot/common/params.cc                                                             # a non-blocking write can't be lost or abort the process when the object is freed (#743)
+openpilot/common/params.h                                                              # a non-blocking write can't be lost or abort the process when the object is freed (#743)
 openpilot/common/params_keys.h                                                         # BluePilot params
 openpilot/selfdrive/car/card.py                                                        # publishes controllerStateBP / carStateBP; crash reporting
 openpilot/selfdrive/car/cruise.py                                                      # ICBM target follows the Ford cluster set speed (#232)
@@ -84,7 +86,7 @@ openpilot/sunnypilot/system/params_migration.py                                 
 openpilot/system/athena/athenad.py                                                     # keeps vehicle RPCs working with an unreadable cache
 openpilot/system/athena/registration.py                                                # dongle ID per connect backend
 openpilot/system/hardware/fan_controller.py                                            # fan setpoint 77C
-openpilot/system/hardware/hardwared.py                                                 # JetLink's host powers off before the comma does; Companion full-power hold and onroad Wi-Fi power save; offroad while a DC charge OBD session (dcChargeBP) reads the OBD-II port
+openpilot/system/hardware/hardwared.py                                                 # JetLink's host powers off before the comma does; Companion full-power hold and onroad Wi-Fi power save; offroad while a DC charge OBD session (dcChargeBP) reads the OBD-II port; the fan never runs slower than the least speed set under the fan icon
 openpilot/system/loggerd/deleter.py                                                    # apply Companion recording priority and coordinate recording mutations
 openpilot/system/manager/manager.py                                                    # crash reporting; Companion process restart and stop
 openpilot/system/manager/process.py                                                    # crash reporting
