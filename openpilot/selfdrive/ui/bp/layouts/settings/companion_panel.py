@@ -150,7 +150,7 @@ class CompanionPanel(Widget):
                                        tr("Scan it with a phone signed in to the tailnet the comma should join."),
                                        callback=self._show_sign_in)
     permission = tr("A paired phone on your tailnet can change settings while parked. SSH, updates and repairs still require a nearby phone.")
-    self._remote_settings = toggle_item(tr("Allow Remote Settings Changes"), permission, callback=self._toggle_remote_settings)
+    self._remote_settings = toggle_item(tr("Remote Settings Changes"), permission, callback=self._toggle_remote_settings)
     self._remote_sign_out = button_item(tr("Sign out of Tailscale"), tr("Sign out"),
                                         tr("Removes the comma from your tailnet. Signing in again gives it a new address."),
                                         callback=self._sign_out)
