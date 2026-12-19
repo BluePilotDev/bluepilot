@@ -210,6 +210,11 @@ class SelfdriveD:
     self.events_bp = EventsBP()
     self.events_bp_prev = []
     self.jetlink = JetlinkEvents()
+    # Turn Signal Views: the truck's blind-spot monitoring off, on a Ford with the setting on at start (as the car reads it)
+    self.blind_spot_off_bp = None
+    if self.CP.brand == 'ford' and self.params.get_bool("BPTrailerLightSideView"):
+      from openpilot.bluepilot.selfdrive.selfdrived.blind_spot_off_bp import BlindSpotOffBP
+      self.blind_spot_off_bp = BlindSpotOffBP()
     # End BluePilot
 
     self.mads = ModularAssistiveDrivingSystem(self)
@@ -256,6 +261,9 @@ class SelfdriveD:
     # BluePilot: JetLink's big model joining or leaving mid-drive. In control: the adapter's engaged() rule,
     # openpilot or MADS, MADS paused included
     self.jetlink.update(self.sm, self.enabled or self.mads.enabled, self.events, self.events_sp, self.events_bp)
+    # Turn Signal Views: the truck's blind-spot monitoring is off; opendbc reads that side as occupied, and this says why
+    if self.blind_spot_off_bp is not None:
+      self.blind_spot_off_bp.update(self.events_bp)
     # End BluePilot
 
     if self.sm.recv_frame['lateralManeuverPlan'] > 0:

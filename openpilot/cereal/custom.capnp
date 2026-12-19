@@ -594,6 +594,7 @@ struct OnroadEventBP @0x9ccdc8676701b412 {
     bigModelAvailable @0;  # JetLink: the big model is ready while engaged; re-engage to switch to it
     bigModelLinkLost @1;   # JetLink: the big model's link fell while engaged; the small model drives on
     steerAtLimit @2;       # a Ford's steering module is at its torque limit in a turn the car is still making (#658)
+    blindSpotMonitoringOff @3;  # Turn Signal Views: the truck's blind-spot monitoring is off; lane changes held
   }
 }
 # End BluePilot
@@ -741,6 +742,9 @@ struct CarStateBP @0xb057204d7deadf3f {
   parkAid @4 :ParkAid;
   longitudinal @5 :Longitudinal;
   illumination @6 :Illumination;
+  # Turn Signal Views: the truck has blind-spot monitoring off on a side (not On), which openpilot reads as occupied
+  # (opendbc sunnypilot/car/ford/bluepilot/trailer_light.py blind_spot_off)
+  blindSpotMonitoringOff @7 :Bool;
 
   # Ford APIM GPS; ubloxd's fallback when the u-blox has no fix
   struct Gps {

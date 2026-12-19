@@ -1,4 +1,4 @@
-"""BluePilot MICI: Vehicle settings panel — vehicle picker, pinion yaw sensor, car GPS, DC charge screen, 12V battery limit, Report Firmware
+"""BluePilot MICI: Vehicle settings panel — vehicle picker, pinion yaw sensor, car GPS, DC charge screen, Turn Signal Views, 12V battery limit, Report Firmware
 Status (Fords only). The cluster's BlueCruise display is on the BlueCruise Emulation panel (bluecruise_mici.py)."""
 
 import threading
@@ -8,7 +8,7 @@ from openpilot.bluepilot.system.car_gps_bp import car_gps_supported
 from openpilot.bluepilot.system.fw_status import report as fw_status_report
 from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
-from openpilot.selfdrive.ui.bp.lib.vehicle_support import cabin_brightness_supported, dc_charge_supported
+from openpilot.selfdrive.ui.bp.lib.vehicle_support import cabin_brightness_supported, dc_charge_supported, trailer_light_supported
 from openpilot.selfdrive.ui.bp.mici.widgets.button_bp import BigButtonBP, BigMultiParamToggleBP, BigParamControlBP
 from openpilot.selfdrive.ui.bp.mici.widgets.floatbutton import BigParamFloatControl
 from openpilot.selfdrive.ui.bp.mici.widgets.vehicle_select_mici import (VEHICLE_ICON, VEHICLE_ICON_SIZE, VehicleMakeSelectMici,
@@ -73,6 +73,10 @@ class VehicleLayoutMici(NavScroller):
     # reads the charge module over the OBD-II port (optional comma power), with BluePilot offroad for the charge
     self.dc_charge_screen = BigMultiParamToggleBP("DC Charge Screen", "BPDcChargeMode", ["off", "can", "can + obd"])
     self.dc_charge_screen.set_enabled(lambda: dc_charge_supported(ui_state.CP))
+    # Turn Signal Views, a CAN FD Ford (not TRON): its trailer side view while the turn signal is held (opendbc trailer_light.py).
+    # Read at car start for the panda's bit: changed offroad only, the reason as the value onroad
+    self.trailer_side_view = BigParamControlBP("Turn Signal Views", "BPTrailerLightSideView")
+    self.trailer_side_view.set_enabled(lambda: trailer_light_supported(ui_state.CP) and ui_state.is_offroad())
     self.vbatt_pause_charging = BigParamFloatControl("12V Battery Limit", "vbatt_pause_charging", min=11.0, max=14.0, step=0.1)
 
     # Report Firmware Status: the steering module's part numbers to the BluePilot developers (fw_status/report.py), the
@@ -93,6 +97,7 @@ class VehicleLayoutMici(NavScroller):
       self.car_gps,
       self.cabin_brightness,
       self.dc_charge_screen,
+      self.trailer_side_view,
       self.vbatt_pause_charging,
       self.fw_report_btn,
     ])
@@ -101,6 +106,7 @@ class VehicleLayoutMici(NavScroller):
       ("FordPrefSteerAngleCurvature", self.steer_angle_curvature),
       ("BPCarGps", self.car_gps),
       ("BPCabinBrightness", self.cabin_brightness),
+      ("BPTrailerLightSideView", self.trailer_side_view),
     )
 
     ui_state.add_offroad_transition_callback(self._update_toggles)
@@ -125,6 +131,7 @@ class VehicleLayoutMici(NavScroller):
       item.set_checked(ui_state.params.get_bool(key))
     self.dc_charge_screen._load_value()
     self.steer_angle_curvature.set_value("" if ui_state.is_offroad() else "Offroad only")
+    self.trailer_side_view.set_value("" if ui_state.is_offroad() else "Offroad only")
     self._refresh_vehicle()
 
   def _refresh_vehicle(self):

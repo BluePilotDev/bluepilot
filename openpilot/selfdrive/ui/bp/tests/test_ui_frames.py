@@ -152,9 +152,10 @@ class TestUiFrames(unittest.TestCase):
     # the Companion page's BP view toggles add their presses: Screen off, Hide status, Warnings only and Metered Wi-Fi
     # in BP view
     # Drive place names adds its switch, the disclosure page and presses on the title, text and Allow lookups.
+    # Turn Signal Views on the Vehicle page adds its press: 1
     self._check("mici", "settings/", 102 + 1 + 1 + 3 + 4 + JETSON_STATS_STATES + 1 + 7 + 2 + 4 + 4 + UPDATER_STATES +
                 COMMA_UTILITY_STATES + UTILITIES_KEY_STATES + 1 + MICI_REPAIR_STATES + MICI_RESET_PHASES +
-                MICI_SUBMODULE_STATES + 7 + MICI_REMOTE_SUPPORT_STATES + 2 + 5 + 1 + 4 + 5)
+                MICI_SUBMODULE_STATES + 7 + MICI_REMOTE_SUPPORT_STATES + 2 + 5 + 1 + 4 + 5 + 1)
 
   def test_dc_charge_screen_drawn_in_each_state(self):
     for family in ("tici", "mici"):
