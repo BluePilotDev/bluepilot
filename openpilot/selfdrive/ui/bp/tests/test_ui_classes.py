@@ -121,7 +121,7 @@ class TestUIClasses(unittest.TestCase):
           mock.patch.object(gui_app, "push_widget"), mock.patch.object(gui_app, "pop_widget")):
       page.request_drive_places(True, refresh)
       self.assertFalse(page.setup.drive_places_enabled())
-      self.assertIn("OpenStreetMap Nominatim", confirm.call_args.args[0])
+      self.assertRegex(confirm.call_args.args[0], "OpenStreetMap Nominatim")
       parked.return_value = False
       confirm.call_args.args[-1]()
       self.assertFalse(page.setup.drive_places_enabled())
@@ -153,7 +153,7 @@ class TestUIClasses(unittest.TestCase):
       push.assert_called_once_with(details.return_value)
       change.assert_not_called()
     for capability in ("driving data", "logs", "mirror", "settings", "bookmarks", "hotspot", "Cameras need separate"):
-      self.assertIn(capability, description)
+      self.assertTrue(capability in description, f"Missing live permission detail: {capability}")
 
   def test_comma_four_home_layout(self):
     from openpilot.selfdrive.ui.bp.mici.layouts.home import BpMiciHomeLayout

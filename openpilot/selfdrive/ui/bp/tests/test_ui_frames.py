@@ -41,7 +41,7 @@ COMPANION_BLUETOOTH_STATES = {
   "car on, no phone": ("Off while the car is on. Pair a phone with the car off.", True, True),
   "car on, live view off": ("Bluetooth is on", True, True),
 }
-# the Companion page with this many phones paired, on each device (ui_frames_child.draw_companion_phones)
+# the Companion page with this many phones paired, on each device (ui_frames_companion_pairing.draw_companion_phones)
 COMPANION_PHONE_COUNTS = (0, 1, 2, 3)
 # the prompt for a phone's Wi-Fi change, on each device (ui_frames_child.draw_companion_wifi_approval): case, change, network,
 # whether the comma knows the phone's name
