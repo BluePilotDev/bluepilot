@@ -102,13 +102,12 @@ def _count(text, maximum):
 
 
 def wifi_power_report():
-  from bluepilot.system.bluetooth import wifi_awake
+  from bluepilot.system.bluetooth import wifi_awake, wifi_readback
   phase = {"0": "driving", "1": "parked"}.get(setup.read(wifi_awake.OFFROAD), "unknown")
   paired = wifi_awake.companion_paired()
   held = wifi_awake.bp_view_streaming(wifi_awake.CAMERA_HOLD)
   policy = "camera" if held else "pairedDrive" if paired and phase == "driving" else "system" if phase != "unknown" else "unknown"
-  measured = {"Power save: on": True, "Power save: off": False}.get(_probe("iw", "dev", "wlan0", "get", "power_save"))
-  return {"powerSave": measured, "policy": policy, "phase": phase, "pairedEnabled": paired}
+  return {"powerSave": wifi_readback.power_save(), "policy": policy, "phase": phase, "pairedEnabled": paired}
 
 
 def support_report(params):

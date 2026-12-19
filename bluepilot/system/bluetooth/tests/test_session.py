@@ -915,7 +915,8 @@ class TestBluetoothSession(unittest.TestCase):
     with (patch.object(bond, "phones", return_value=(credential,)),
           patch("bluepilot.system.bluetooth.big_model.Paths.swaglog_root", return_value=log_root),
           patch("bluepilot.system.bluetooth.diagnostics._probe",
-                side_effect=[units, "b true", "y 1", "GENERAL.STATE:100 (private Wi-Fi)\nWIFI-PROPERTIES.AP:yes", "Power save: off"]),
+                side_effect=[units, "b true", "y 1", "GENERAL.STATE:100 (private Wi-Fi)\nWIFI-PROPERTIES.AP:yes"]),
+          patch("bluepilot.system.bluetooth.wifi_readback.power_save", return_value=False),
           patch("bluepilot.system.bluetooth.diagnostics.subprocess.check_output", return_value=journal)):
       _, data = self.document(1, 53, 0)
     self.assertEqual(data["services"]["companion"], {"state": "active", "result": "success", "restarts": 2})
