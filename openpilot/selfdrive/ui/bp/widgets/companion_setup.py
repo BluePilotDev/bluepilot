@@ -76,7 +76,7 @@ class QRCode(Widget):
 # (ui_frames_child.draw_companion_bluetooth checks each fits)
 SHORT_STATUS = {
   "Bluetooth is on": "Ready",
-  "Starting Bluetooth": "On · starting",
+  "Starting Bluetooth": "Starting",
   "Waiting for Companion": "Service not ready",
   "Bluetooth needs sunnypilot AGNOS": "No AGNOS radio",
   "Could not start Bluetooth service": "Radio won't start",
@@ -97,7 +97,7 @@ def can_toggle_bluetooth() -> bool:
 def live_permissions() -> str:
   return tr("Paired phones can read driving data and logs, mirror the screen and change allowed driving settings. " +
             "They can add bookmarks and ask the comma to join a saved phone hotspot. " +
-            "Cameras need separate permission. Change with the car off.")
+            "Cameras need separate permission. Turning off live view also clears camera access.")
 
 
 def show_notice(message: str) -> None:
@@ -120,6 +120,20 @@ def confirm_action(message: str, action: str, slide: str, callback: Callable[[],
 def request_bluetooth(enabled: bool, refresh: Callable[[], None]) -> None:
   setup.request(enabled, ui_state.is_offroad())
   refresh()
+
+
+def request_live(enabled: bool, refresh: Callable[[], None]) -> None:
+  def save() -> None:
+    setup.set_live_preview(enabled, ui_state.is_offroad())
+    refresh()
+
+  if not enabled and setup.camera_preview_enabled():
+    refresh()
+    if ui_state.is_offroad():
+      confirm_action(tr("Turning off live view also clears camera access for paired phones."), tr("Turn both off"),
+                     tr("Slide to turn\noff live view\nand cameras"), save)
+    return
+  save()
 
 
 def place_details() -> str:
@@ -253,9 +267,6 @@ class CompanionSetup(NavScroller):
     self._phones = bond.listing()
     full = len(self._phones) >= bond.MAX_PHONES
     self._pair_phone.set_enabled(can_pair_phone())
-    pair_value = tr("Forget one first") if full else tr("{} of {} paired").format(len(self._phones), bond.MAX_PHONES)
-    if pair_value != self._pair_phone.value:
-      self._pair_phone.set_value(pair_value)
     can_forget = can_forget_phone()
     # A greyed-out Forget says why: the comma forgets a phone only with the car off
     forget_value = tr("Forget") if can_forget else tr("Car off to forget")
@@ -284,7 +295,8 @@ class CompanionSetup(NavScroller):
     self._live.set_enabled(parked and setup.enabled())
     self._camera.set_checked(setup.camera_preview_enabled())
     live_state, camera_state = setup.preview_status(radio, setup.live_preview_enabled(), setup.camera_preview_enabled())
-    self._live.set_value(tr(live_state))
+    hint = tr("Hold for info") if live_state == "Off" else tr("Hold")
+    self._live.set_value(tr("{} / {}").format(tr(live_state), hint))
     self._camera.set_value(tr(camera_state))
     self._camera.set_enabled(parked and setup.live_preview_enabled())
     self._bpview_off.set_checked(ui_state.params.get_bool(SCREEN_OFF))
@@ -311,6 +323,10 @@ class CompanionSetup(NavScroller):
     self._remote.set_value(remote.address if connected_at else blocked[0] if blocked else remote.short)
     self._remote.set_enabled(status.can_change_remote(parked, setup.enabled()) or (parked and remote.enabled))
     self._sign_in.set_visible(bool(remote.sign_in_url))
+    # Count only visible cards, including any saved phones and sign-in choices.
+    count = sum(bool(item.is_visible) for item in self._scroller.items)
+    slots = tr("Forget one first") if full else tr("{}/{} paired").format(len(self._phones), bond.MAX_PHONES)
+    self._pair_phone.set_value(tr("2/{}  |  {}").format(count, slots))
     self._sign_in.set_enabled(parked and bool(remote.sign_in_url))
     self._remote_settings.set_checked(remote.settings)
     self._remote_settings.set_value(tr("phones may change them") if remote.settings else tr("read only"))
@@ -336,8 +352,7 @@ class CompanionSetup(NavScroller):
     request_bluetooth(enabled, self._refresh)
 
   def _toggle_live(self, enabled):
-    setup.set_live_preview(enabled, ui_state.is_offroad())
-    self._refresh()
+    request_live(enabled, self._refresh)
 
   def _toggle_camera(self, enabled):
     setup.set_camera_preview(enabled, ui_state.is_offroad())

@@ -17,7 +17,7 @@ from openpilot.selfdrive.ui.bp.lib.bpview_screen import HIDE_STATUS, SCREEN_OFF,
 from openpilot.selfdrive.ui.bp.lib.bp_icon import bp_icon
 from openpilot.selfdrive.ui.bp.widgets.companion_setup import (
   QRCode, can_forget_phone, can_pair_phone, can_toggle_bluetooth, confirm_action, forget_phone, phone_label, request_bluetooth,
-  live_permissions, place_details, request_drive_places, start_pairing,
+  live_permissions, place_details, request_drive_places, request_live, start_pairing,
 )
 from openpilot.selfdrive.ui.bp.widgets.section_header import CollapsibleSectionHeader, SectionScroller
 from openpilot.selfdrive.ui.ui_state import ui_state
@@ -332,8 +332,7 @@ class CompanionPanel(Widget):
     request_bluetooth(enabled, self._refresh)
 
   def _toggle_live(self, enabled: bool) -> None:
-    setup.set_live_preview(enabled, ui_state.is_offroad())
-    self._refresh()
+    request_live(enabled, self._refresh)
 
   def _toggle_camera(self, enabled: bool) -> None:
     setup.set_camera_preview(enabled, ui_state.is_offroad())

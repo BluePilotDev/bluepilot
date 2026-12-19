@@ -1686,6 +1686,10 @@ def draw_companion_bluetooth(layout, draw, attempt, snap=lambda name: None) -> N
           try:
             draw(page, 20, last_frame=lambda: snap(f"companion {name}"))  # past the push animation
             row = page._bluetooth
+            if status == "Starting Bluetooth" and row.get_value() != "Starting":
+              raise AssertionError("Use a plain starting label supported by the comma four font")
+            if " / Hold" not in page._live.get_value() or not page._pair_phone.value.startswith("2/"):
+              raise AssertionError("Refresh lost the permissions hint or the pairing card position")
             if row.get_value() != short_status(status) or row.enabled != (enabled or available):
               raise AssertionError(f"bluetooth row {row.get_value()!r} enabled={row.enabled} for {status!r}")
             # one line, as tall as a one-word value: a wrapped value shrinks the row's title

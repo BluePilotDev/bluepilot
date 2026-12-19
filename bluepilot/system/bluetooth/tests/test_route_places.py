@@ -116,6 +116,39 @@ class TestRoutePlaces(unittest.TestCase):
         self.assertEqual(written["total_distance_meters"], 1200)
         self.assertEqual(written["start_location"], "Exampleton, Example State")
 
+    def test_clear_preserves_statistics_freshness_and_recordings(self):
+        self.enterContext(patch.object(setup, "drive_places_enabled", return_value=False))
+        root = self.root / "cache"
+        root.mkdir()
+        route = root / "route.json"
+        route.write_text(json.dumps({"start_location": "A", "end_location": "B", "total_distance_meters": 23}))
+        route.chmod(0o640)
+        stamp = route.stat().st_mtime_ns
+        (root / "geocoding_cache.json").write_text('{"x":"A"}')
+        recording = self.root / "recording"
+        recording.write_bytes(b"original")
+        (root / "external.json").symlink_to(recording)
+        with route_places._exclusive_cache(), self.assertRaises(BlockingIOError):
+            route_places.clear_labels()
+        self.assertEqual(route_places.clear_labels(), 1)
+        self.assertEqual(route.stat().st_mtime_ns, stamp)
+        self.assertEqual(route.stat().st_mode & 0o777, 0o640)
+        self.assertEqual(json.loads(route.read_text()), {"total_distance_meters": 23})
+        self.assertFalse((root / "geocoding_cache.json").exists())
+        self.assertEqual(recording.read_bytes(), b"original")
+        self.assertEqual(route_places.clear_labels(), 0)
+
+    def test_unreadable_cache_is_preserved_and_reported_after_other_routes_are_cleared(self):
+        self.enterContext(patch.object(setup, "drive_places_enabled", return_value=False))
+        root = self.root / "cache"
+        root.mkdir()
+        (root / "broken.json").write_text("{")
+        (root / "good.json").write_text('{"end_location":"B","distance":5}')
+        with self.assertRaisesRegex(ValueError, "route caches"):
+            route_places.clear_labels()
+        self.assertEqual((root / "broken.json").read_text(), "{")
+        self.assertEqual(json.loads((root / "good.json").read_text()), {"distance": 5})
+
     def test_a_route_still_being_written_waits(self):
         clips = self.route()
         os.utime(self.root / "route--2")

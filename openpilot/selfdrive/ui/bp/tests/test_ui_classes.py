@@ -137,6 +137,25 @@ class TestUIClasses(unittest.TestCase):
       self.assertFalse(page.setup.drive_places_enabled())
       self.assertEqual(cards.call_count, 1)
 
+  def test_live_off_waits_for_confirmation_and_rechecks_parked(self):
+    from openpilot.selfdrive.ui.bp.widgets import companion_setup as page
+    refresh = mock.Mock()
+    with (mock.patch.object(page.setup, "camera_preview_enabled", return_value=True) as cameras,
+          mock.patch.object(page.ui_state, "is_offroad", return_value=True) as parked,
+          mock.patch.object(page, "confirm_action") as dialog, mock.patch.object(page.setup, "set_live_preview") as save):
+      page.request_live(False, refresh)
+      save.assert_not_called()
+      self.assertIn("camera", dialog.call_args.args[0])
+      self.assertIn("camera", dialog.call_args.args[2])
+      parked.return_value = False
+      dialog.call_args.args[3]()
+      save.assert_called_once_with(False, False)  # setup refuses the change
+      parked.return_value = True
+      cameras.return_value = False
+      page.request_live(False, refresh)
+      save.assert_called_with(False, True)
+      dialog.assert_called_once()
+
   def test_live_view_permissions_on_both_devices(self):
     from openpilot.selfdrive.ui.bp.layouts.settings.companion_panel import CompanionPanel
     from openpilot.selfdrive.ui.bp.widgets import companion_setup
