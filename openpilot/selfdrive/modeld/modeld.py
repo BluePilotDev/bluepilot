@@ -333,6 +333,12 @@ def main(demo=False):
     model = HOOKS.attach(model, small_model, vipc_client_main.width, vipc_client_main.height)
   # End BluePilot
 
+  # BluePilot: stop tinygrad's compile pool and drop load-time garbage before entering realtime (#585)
+  if is_bluepilot():
+    from openpilot.bluepilot.selfdrive.modeld.compile_pool import release_startup_resources
+    release_startup_resources(loader_running=CHESTNUT and loader.is_alive())
+  # End BluePilot
+
   config_realtime_process(7, 54)
 
   # messaging
