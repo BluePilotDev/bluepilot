@@ -25,6 +25,7 @@ def view_with_icons(home, actions: dict[str, Any], big_model_shown: bool = True)
   view._shortcut_icons = {home.BLUEPILOT: FakeIcon(80.0), home.COMPANION: FakeIcon(142.0),
                           home.BIG_MODEL: FakeIcon(204.0, visible=big_model_shown)}
   view._shortcut_actions = actions
+  view._fan_icon = FakeIcon(484.0)  # the fan at the row's right end (test_fan_control.py)
   return view
 
 
