@@ -24,6 +24,10 @@ The stock loop, overlay and install path run unchanged: main() hands off to the 
   left it "checking" until TCP gave up.
 - Each failure is named (failure_reason): an SSH key origin refuses, no DNS, origin not answering, a branch origin
   doesn't have, and so on, shown in the Software panel and the history instead of git's last line.
+- No internet is not a failure (is_offline): when origin can't be reached at all (no DNS, no route, no answer, a
+  download that stalls) the attempt is recorded as offline. No failure in the history, no LastUpdateException, no
+  "Update failed" alert; the panel says the device is offline. The stock loop still counts the attempt (its retry
+  every 5 minutes and its connectivity-needed prompts are unchanged).
 
 The UI signals the updater by its process title (pkill -f openpilot.system.updated.updated), so this one takes the
 stock module's name as its title. Every addition is wrapped: if one raises, it is logged and the stock path goes on.
@@ -67,6 +71,7 @@ FAILURE_REASONS = (
   ("could not resolve host", "Can't look up origin's address: is the device online?"),
   ("temporary failure in name resolution", "Can't look up origin's address: is the device online?"),
   ("network is unreachable", "No network route to origin"),
+  ("no route to host", "No network route to origin"),
   ("connection timed out", "Origin didn't answer: the connection timed out"),
   ("timeout, server", "Origin stopped answering"),
   ("operation too slow", "The download stalled"),
@@ -77,6 +82,20 @@ FAILURE_REASONS = (
   ("repository not found", "Origin's repository wasn't found, or this device can't see it"),
   ("couldn't find remote ref", "The branch isn't on origin"),
   ("no space left on device", "The device is out of space"),
+)
+# what git or ssh says (case ignored) when the device can't reach origin: no internet, not a problem with the updater
+OFFLINE_SIGNS = (
+  "could not resolve host",  # also ssh's "could not resolve hostname"
+  "temporary failure in name resolution",
+  "name or service not known",
+  "network is unreachable",
+  "no route to host",
+  "connection timed out",
+  "timeout, server",
+  "operation too slow",
+  "connection reset",
+  TIMED_OUT.lower(),
+  FETCH_TIMED_OUT.lower(),
 )
 ORPHAN_STOP_S = 5.0
 OWNERSHIP_TIMEOUT = 120.0
@@ -190,6 +209,12 @@ def failure_reason(text: str) -> str:
     if needle in low:
       return reason
   return _first_line(text)
+
+
+def is_offline(text: str | None) -> bool:
+  """Whether a failure only says origin couldn't be reached (OFFLINE_SIGNS)."""
+  low = (text or "").lower()
+  return any(sign in low for sign in OFFLINE_SIGNS)
 
 
 def git_subcommand(cmd: list[str]) -> str:
@@ -402,7 +427,8 @@ class UpdaterBP(up.Updater):
     self.writer.add_event(st.DOWNLOADED, "Ready to install", f"{self.get_branch(up.FINALIZED)} {new[:7]}")
 
   def set_params(self, update_success: bool, failed_count: int, exception: str | None) -> None:
-    super().set_params(update_success, failed_count, exception)
+    # offline: no LastUpdateException and no "Update failed" alert. The count stays the stock loop's.
+    super().set_params(update_success, failed_count, None if is_offline(exception) else exception)
     self._record(lambda: self._after_attempt(update_success, failed_count, exception))
 
   def _after_attempt(self, update_success: bool, failed_count: int, exception: str | None) -> None:
@@ -410,6 +436,10 @@ class UpdaterBP(up.Updater):
     if exception is not None:
       text = exception.strip()[-1200:]
       reason = failure_reason(text)
+      if is_offline(text):
+        # the failures and the last error are left as they were: being offline says nothing about them
+        w.update(check={**w.status.check, "at": st.wall_time(), "result": st.OFFLINE, "online": False, "reason": reason})
+        return
       if w.status.failures == 0 or reason != w.status.error.get("reason"):  # a streak's first, or a new cause
         w.add_event(st.FAILURE, "Update failed", reason)
       w.update(failures=w.status.failures + 1, error={"at": st.wall_time(), "text": text, "reason": reason},
