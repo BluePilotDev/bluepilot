@@ -400,8 +400,9 @@ class TestLiveTelemetry(unittest.TestCase):
       joiner.request.assert_called_with("phone", connection._live_authorized)
       self.assertEqual(reply(2, live.CAMERA_HOTSPOT)["code"], "phone_hotspot")
       worker.assert_not_called()
+      # A shared-Wi-Fi probe cannot imply permission to switch to the saved hotspot.
       self.assertEqual(reply(3, live.CAMERA_START)["code"], "wifi_unavailable")
-      joiner.request.assert_called_with("camera", connection._camera_authorized)
+      joiner.request.assert_called_once_with("phone", connection._live_authorized)
       with self.assertRaises(PermissionError):
         connection.command(self.request(4, live.PHONE_HOTSPOT_JOIN, 1))
 
