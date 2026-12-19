@@ -15,7 +15,7 @@ The job never rebuilds or merges a branch that carries someone's commits, and me
 the merge it computes in that run. A PR the job may merge merges on green unless the review says "Do not merge" (or the
 review is missing and files overlap); a failed required check holds it too.
 usage: bpx_sync.py target | sync | request | review-prompt <prompt file> <incomplete.json> | post <review file> | merge   (env: see bpx-sync.yml)
-`request` serves both a review request comment and a resolve PR being opened (step 2 only); `target` only checks the target."""
+`request` serves both a review request comment and a resolve PR being opened (step 1's forwarded by ford-op/opendbc); `target` only checks the target."""
 import json
 import os
 import re
@@ -614,7 +614,7 @@ def env_sha(name: str) -> str:
 
 def env_number(name: str) -> str:
   value = os.environ[name]
-  require(value.isdigit(), f"{name} isn't a number")
+  require(value.isascii() and value.isdigit(), f"{name} isn't a number")
   return value
 
 
@@ -962,14 +962,36 @@ def sync(target: str) -> int:
 
 
 def request(target: str) -> int:
-  """A fresh review of a step 2 PR as it stands now (its head merged with the current base), for `@bluepilot-sync review` on the
-  sync or a resolve PR from someone with write access, or for a hand resolve PR being opened. Never merges anything. A comment
-  from anyone else, or on another PR, does nothing. Reads only the event and git: the PR's code is never checked out or run."""
-  st, token = step_two(target), token_for(REPO)
+  """A fresh review of a sync or resolve PR as it stands now (its head merged with the current base), for `@bluepilot-sync review`
+  on it from someone with write access, or for a hand resolve PR being opened. Never merges anything. A comment from anyone
+  else, or on another PR, does nothing. Reads only the event and git: the PR's code is never checked out or run.
+  Step 2's PRs send their events here. Step 1's are in ford-op/opendbc, whose sync job forwards them as a repository_dispatch
+  that names only the comment or the PR: everything is checked again here, on what GitHub says."""
+  st = step_two(target)
   event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
+  if os.environ.get("GITHUB_EVENT_NAME") == "repository_dispatch":
+    st, token = step_one(), token_for(ODBC)
+    if os.environ.get("PAYLOAD_COMMENT"):
+      cid = env_number("PAYLOAD_COMMENT")
+      c = json.loads(gh(token, "api", f"repos/{ODBC}/issues/comments/{cid}"))
+      # a request is served once: anyone who can send this repo a dispatch could name an old comment again, and the job's
+      # own reaction marks the ones it already answered
+      seen = json.loads(gh(token, "api", f"repos/{ODBC}/issues/comments/{cid}/reactions?per_page=100") or "[]")
+      if any(r["user"]["login"] == BOT_LOGIN and r["content"] == "eyes" for r in seen):
+        print(f"{ODBC} comment {cid} was already answered")
+        return 0
+      issue = {"number": c["issue_url"].rsplit("/", 1)[-1], **({"pull_request": {}} if "/pull/" in c["html_url"] else {})}
+      event = {"comment": {**c, "id": cid}, "issue": issue}
+    else:
+      pr = json.loads(gh(token, "api", f"repos/{ODBC}/pulls/{env_number('PAYLOAD_PR')}"))
+      if pr["state"] != "open":
+        print(f"{ODBC}#{pr['number']} isn't open")
+        return 0
+      event = {"pull_request": pr}
+  token = token_for(st.repo)
   if "comment" not in event:  # pull_request_target, opened
     if not opened_allowed(event["pull_request"], st):
-      print("not a hand resolve PR from this repo")
+      print(f"not a hand resolve PR from {st.repo}")
       return 0
     num, head_ref = str(event["pull_request"]["number"]), st.resolve
   else:
@@ -978,20 +1000,20 @@ def request(target: str) -> int:
       print("not a review request")
       return 0
     num = str(issue["number"])
-    permission, _ = gh_api(token, f"repos/{REPO}/collaborators/{comment['user']['login']}/permission", ".permission")
-    view = json.loads(gh(token, "pr", "view", num, "-R", REPO, "--json", "baseRefName,headRefName,isCrossRepository,state"))
+    permission, _ = gh_api(token, f"repos/{st.repo}/collaborators/{comment['user']['login']}/permission", ".permission")
+    view = json.loads(gh(token, "pr", "view", num, "-R", st.repo, "--json", "baseRefName,headRefName,isCrossRepository,state"))
     if not request_allowed(comment["body"], permission, view, st):
-      print(f"ignored: #{num} isn't this repo's open sync or resolve PR, or {comment['user']['login']} can't write here")
+      print(f"ignored: #{num} isn't {st.repo}'s open sync or resolve PR, or {comment['user']['login']} can't write there")
       return 0
-    gh(token, "api", "-X", "POST", f"repos/{REPO}/issues/comments/{comment['id']}/reactions", "-f", "content=eyes")
+    gh(token, "api", "-X", "POST", f"repos/{st.repo}/issues/comments/{comment['id']}/reactions", "-f", "content=eyes")
     head_ref = view["headRefName"]
-  git = Git(".")
-  integration, mirror_sha, head = remote_branch(git, st.integration), remote_branch(git, MIRROR), remote_branch(git, head_ref)
-  require(bool(integration and mirror_sha and head), f"{st.integration}, {MIRROR} or {head_ref} is gone")
+  git = opendbc() if st.repo == ODBC else Git(".")
+  integration, mirror_sha, head = remote_branch(git, st.integration), remote_branch(git, st.mirror), remote_branch(git, head_ref)
+  require(bool(integration and mirror_sha and head), f"{st.integration}, {st.mirror} or {head_ref} is gone")
   assert integration and mirror_sha and head
   resolve = head_ref == st.resolve
-  up = git("merge-base", head, mirror_sha) if resolve else head  # a resolve: the mirror commit it merged
-  output(review=json.dumps({"on": num, "head": head, **review_inputs(git, REPO, integration, up, resolved=head if resolve else "")}))
+  up = git("merge-base", head, mirror_sha) if resolve else head  # a resolve: the mirror (or pointer) commit it merged
+  output(review=json.dumps({"on": num, "head": head, **review_inputs(git, st.repo, integration, up, resolved=head if resolve else "")}))
   return 0
 
 

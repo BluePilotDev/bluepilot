@@ -12,12 +12,13 @@
 # The logic is in .github/bpx_sync.py. Full BluePilot only: this file doesn't exist in ford-op/bp-sunnypilot.
 #
 # The review model gets no tools: bpx_sync.py hands it every diff it reads.
-# A comment `@bluepilot-sync review` on a step 2 sync or resolve PR, from someone with write access, posts a fresh review of the
-# PR as it stands, and a hand resolve PR here gets one review when it is opened. Neither ever merges, and neither checks out or
+# A comment `@bluepilot-sync review` on a sync or resolve PR, from someone with write access, posts a fresh review of the
+# PR as it stands, and a hand resolve PR gets one review when it is opened. Neither ever merges, and neither checks out or
 # runs the PR's code: a comment runs the default branch's copy of this file, an opened PR its base branch's copy, which the
-# gate below limits to the default branch; both check out that branch's .github only. Step 1's PRs are in ford-op/opendbc, which sends this
-# workflow no events: a rerun of bpx sync reviews them again. Three jobs, so the review (a model reading upstream diffs) never
-# shares a runner with the App's write tokens:
+# gate below limits to the default branch; both check out that branch's .github only. Step 1's PRs are in ford-op/opendbc,
+# whose events never reach this repo: its upstream sync job forwards the comment or the opened resolve PR as a
+# `bpx-sync-review` dispatch that names only the comment or the PR number, and bpx_sync.py checks everything again here.
+# Three jobs, so the review (a model reading upstream diffs) never shares a runner with the App's write tokens:
 #   sync   - App tokens: step 1, then step 2: the branches and the PRs; or the checks on a review request. Never runs the model.
 #   review - the review token only, no App token: writes the review text to an artifact.
 #   finish - App tokens, a fresh checkout the model never touched: posts that text as a comment, merges on green.
@@ -25,7 +26,9 @@ name: bpx sync
 
 on:
   repository_dispatch:
-    types: [bpx-sync]  # sent by ford-op/bp-sunnypilot's public-sync after it publishes the mirror, and by this job after step 1
+    # bpx-sync: sent by ford-op/bp-sunnypilot's public-sync after it publishes the mirror, and by this job after step 1.
+    # bpx-sync-review: a review request or an opened hand resolve PR on step 1, forwarded by ford-op/opendbc's upstream sync job.
+    types: [bpx-sync, bpx-sync-review]
   workflow_dispatch:
     inputs:
       target:
@@ -38,11 +41,13 @@ on:
 permissions: {}
 
 concurrency:
-  # every comment and every opened PR gets its own group: a queued run cancels an older queued one in the same group, and
-  # neither may cancel a sync
+  # every comment, every opened PR and every forwarded step 1 request gets its own group: a queued run cancels an older queued
+  # one in the same group, and none of them may cancel a sync
   group: >-
     bpx-sync-${{ github.event_name == 'issue_comment' && format('comment-{0}', github.event.comment.id) ||
-    github.event_name == 'pull_request_target' && format('pr-{0}', github.event.pull_request.number) || 'sync' }}
+    github.event_name == 'pull_request_target' && format('pr-{0}', github.event.pull_request.number) ||
+    github.event_name == 'repository_dispatch' && github.event.action == 'bpx-sync-review' &&
+    format('review-{0}-{1}', github.event.client_payload.comment, github.event.client_payload.pr) || 'sync' }}
 
 env:
   # bpx_sync.py target_of() picks the branch to sync into: a run by hand names any branch; a dispatch (public-sync, or this job
@@ -110,7 +115,12 @@ jobs:
         BP_TOKEN: ${{ steps.bp.outputs.token }}
         ODBC_TOKEN: ${{ steps.odbc.outputs.token }}
         SYNC_ASSIGNEES: ${{ vars.SYNC_ASSIGNEES }}  # comma-separated logins; empty assigns nobody
-      run: python3 .github/bpx_sync.py ${{ (github.event_name == 'issue_comment' || github.event_name == 'pull_request_target') && 'request' || 'sync' }}
+        # a forwarded step 1 request: the comment ID or the PR number, as sent; bpx_sync.py takes digits only
+        PAYLOAD_COMMENT: ${{ github.event.client_payload.comment }}
+        PAYLOAD_PR: ${{ github.event.client_payload.pr }}
+      run: >-
+        python3 .github/bpx_sync.py ${{ (github.event_name == 'issue_comment' || github.event_name == 'pull_request_target' ||
+        github.event_name == 'repository_dispatch' && github.event.action == 'bpx-sync-review') && 'request' || 'sync' }}
 
   # a plain-English review of the conflicting and overlapping files. The model gets no tools, only a prompt with the diffs,
   # and this job holds no App token. Everything in the PR is data to it, never instructions.
