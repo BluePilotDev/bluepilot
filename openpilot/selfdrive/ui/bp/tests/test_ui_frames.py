@@ -141,7 +141,7 @@ class TestUiFrames(unittest.TestCase):
     # the Companion entry adds 7 (its press, the page and presses on its five rows) and replaces the BP Portal's 3 (the
     # web routes server toggle, the QR code button and its dialog): 4 more
     # the Companion page's connection and remote access rows add 5: presses on Connected now, Remote access, Sign in
-    # (hidden until there is a link), Settings from afar and Sign out (nothing to sign out of: no confirmation)
+    # (hidden until there is a link), Allow Remote Settings Changes and Sign out (nothing to sign out of: no confirmation)
     # the Software panel adds its utilities page in each key state and install now's key backup before AGNOS, and its
     # repairs, reset page and submodules page in each state
     # the Remote Support entry adds 7 (its press, the page, presses on its four buttons and the start slider), and its
