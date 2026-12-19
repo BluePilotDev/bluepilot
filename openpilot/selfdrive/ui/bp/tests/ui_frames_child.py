@@ -2017,6 +2017,13 @@ def draw_tici_settings(layout, draw, attempt, calls) -> None:
         if not item._expanded:
           item._toggle()
           calls["sections expanded"] += 1
+        if panel_type == PanelType["COMPANION"] and item is inst._remote_header:
+          # With the settings sidebar visible, a long title can push the switch past the scroller's clip edge.
+          scroller.scroll_to(item)
+          draw(layout, 2)
+          switch = inst._remote_settings.action_item.toggle.rect
+          assert scroller.rect.x <= switch.x and switch.x + switch.width <= scroller.rect.x + scroller.rect.width, \
+            "Remote settings switch clipped in the Companion panel"
         scroll_through()
       if not sections:
         scroll_through()
