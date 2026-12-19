@@ -22,6 +22,7 @@ STATE = Path("/data/bluepilot-bluetooth")
 ENABLED = STATE / "enabled"
 LIVE_PREVIEW = STATE / "live-preview"
 CAMERA_PREVIEW = STATE / "camera-preview"
+DRIVE_PLACES = STATE / "drive-places"
 BOOT_ID = Path("/proc/sys/kernel/random/boot_id")
 ERROR = STATE / "error"
 # Left by the boot image installer BluePilot used before AGNOS had Bluetooth; removed when the radio starts
@@ -77,6 +78,28 @@ def live_preview_enabled() -> bool:
 
 def camera_preview_enabled() -> bool:
   return live_preview_enabled() and read(CAMERA_PREVIEW) == "1"
+
+
+def drive_places_enabled() -> bool:
+  """Device-local permission, independent of pairing and the live view switches."""
+  try:
+    return DRIVE_PLACES.read_bytes() == b"1"
+  except OSError:
+    return False
+
+
+def set_drive_places(allow: bool, parked: bool) -> None:
+  if not parked:
+    return
+  if allow:
+    put(DRIVE_PLACES, "1")
+  else:
+    DRIVE_PLACES.unlink(missing_ok=True)
+
+
+def can_name_drives() -> bool:
+  from bluepilot.system.bluetooth import bond, pairing
+  return drive_places_enabled() and pairing.parked() and bond.paired()
 
 
 def pairing_available() -> bool:

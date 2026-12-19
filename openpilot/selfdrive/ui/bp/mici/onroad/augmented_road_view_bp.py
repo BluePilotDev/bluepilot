@@ -2,7 +2,7 @@ import time
 
 import raylib_nb as rl
 from opendbc.car.structs import car
-from openpilot.bluepilot.system.bluetooth.bpview_streaming import bp_view_streaming
+from openpilot.bluepilot.system.bluetooth.bpview_streaming import bp_view_presenting
 from openpilot.cereal import log
 from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.common.params import Params
@@ -203,7 +203,7 @@ class MiciAugmentedRoadViewBP(MiciCameraViewBP, AugmentedRoadView, BlindspotRend
     if self._on_phone_counter <= 0:
       self._on_phone_counter = ON_PHONE_CHECK_FRAMES
       was_on_phone = self._on_phone
-      self._on_phone = bp_view_streaming()
+      self._on_phone = bp_view_presenting()
       if self._on_phone != was_on_phone:
         self._on_phone_param_counter = 0
         self._refresh_bp_params()

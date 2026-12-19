@@ -14,7 +14,7 @@ class TestBpViewRender(OpenpilotTestCase):
     view._bp_params.get_bool.return_value = False
     rect = rl.Rectangle(0, 0, 2160, 1080)
     with (mock.patch.object(road, "ui_state", started=True), mock.patch.object(road, "bp_ui_log"),
-          mock.patch.object(road, "bp_view_streaming", side_effect=[True, False]),
+          mock.patch.object(road, "bp_view_presenting", side_effect=[True, False]),
           mock.patch.object(road.rl, "begin_scissor_mode"), mock.patch.object(road.rl, "end_scissor_mode"),
           mock.patch.object(road.CameraViewBP, "_render") as camera,
           mock.patch.object(road.theme_scene, "active_scene", return_value=None)):
@@ -82,7 +82,7 @@ class TestBpViewRenderFour(OpenpilotTestCase):
     view._alert_renderer.will_render.return_value = (None, True)
     view._side_panel_width.return_value = 0
     with (mock.patch.object(road, "ui_state", started=True), mock.patch.object(road, "bp_ui_log"),
-          mock.patch.object(road, "bp_view_streaming", side_effect=[True, False]),
+          mock.patch.object(road, "bp_view_presenting", side_effect=[True, False]),
           mock.patch.object(road.rl, "begin_scissor_mode"), mock.patch.object(road.rl, "end_scissor_mode"),
           mock.patch.object(road.MiciCameraViewBP, "_render") as camera):
       for _ in range(road.ON_PHONE_CHECK_FRAMES):

@@ -37,10 +37,11 @@ os.environ.setdefault("SCALE", "1")
 
 import numpy as np
 
-from openpilot.selfdrive.ui.bp.tests.test_ui_frames import COMPANION_BLUETOOTH_STATES, COMPANION_PHONE_COUNTS, NO_WINDOW
+from openpilot.selfdrive.ui.bp.tests.test_ui_frames import COMPANION_BLUETOOTH_STATES, NO_WINDOW
 from openpilot.selfdrive.ui.bp.tests import ui_frames_egpu as egpu
 from openpilot.selfdrive.ui.bp.tests.ui_frames_cases import onroad_cases
 from openpilot.selfdrive.ui.bp.tests.ui_frames_charge import draw_dc_charge_screen
+from openpilot.selfdrive.ui.bp.tests.ui_frames_companion_pairing import check_pairing_qr, draw_companion_phones
 from openpilot.selfdrive.ui.bp.tests.ui_frames_companion_wifi import draw_companion_wifi_approval
 from openpilot.selfdrive.ui.bp.tests.ui_frames_repairs import draw_mici_repairs, draw_tici_repairs
 from openpilot.selfdrive.ui.bp.tests.ui_frames_remote_support import draw_mici_remote_support
@@ -333,7 +334,7 @@ def bluetooth_flags(folder: str) -> None:
   """The Companion page's switches write their flags under folder instead of /data."""
   from openpilot.bluepilot.system.bluetooth import setup
   setup.STATE = Path(folder)
-  for name in ("ENABLED", "LIVE_PREVIEW", "CAMERA_PREVIEW", "ERROR"):
+  for name in ("ENABLED", "LIVE_PREVIEW", "CAMERA_PREVIEW", "DRIVE_PLACES", "ERROR"):
     setattr(setup, name, setup.STATE / getattr(setup, name).name)
 
 
@@ -589,7 +590,7 @@ def main() -> None:
           if PNG_DIR:
             save_png(PNG_DIR, name)
         # BP view streaming to the phone: the road view's marker check says so for the case
-        streaming = (mock.patch.object(sys.modules[view_cls.__module__], "bp_view_streaming", return_value=True)
+        streaming = (mock.patch.object(sys.modules[view_cls.__module__], "bp_view_presenting", return_value=True)
                      if opts.get("bp_view") else contextlib.nullcontext())
         with streaming:
           draw(view, FRAMES, before_frame, last_frame)
@@ -753,7 +754,9 @@ def main() -> None:
     else:
       draw_mici_software_panel(layout, draw, attempt, lambda name: save_png(PNG_DIR, name) if PNG_DIR else None)
     draw_companion_bluetooth(layout, draw, attempt, lambda name: save_png(PNG_DIR, name) if PNG_DIR else None)
-    draw_companion_phones(layout, draw, attempt, lambda name: save_png(PNG_DIR, name) if PNG_DIR else None)
+    draw_companion_phones(FAMILY, layout, draw, attempt, lambda name: save_png(PNG_DIR, name) if PNG_DIR else None)
+    if FAMILY == "mici":
+      attempt("companion/qr, pairing", lambda: check_pairing_qr(layout, draw))
     draw_companion_wifi_approval(FAMILY, layout, draw, attempt, lambda name: save_png(PNG_DIR, name) if PNG_DIR else None)
 
     # #285: the lateral settings with Blendful running (both Lanefull toggles locked off, with the reason), both modes
@@ -1693,53 +1696,6 @@ def draw_companion_bluetooth(layout, draw, attempt, snap=lambda name: None) -> N
           finally:
             gui_app.pop_widgets_to(layout, instant=True)
     attempt(f"companion/bluetooth, {name}", run)
-
-
-def draw_companion_phones(layout, draw, attempt, snap=lambda name: None) -> None:
-  """The Companion page with one to bond.MAX_PHONES phones paired: a row with its own Forget for each, named or
-  numbered, and Pair phone off once the comma keeps no more."""
-  from unittest import mock
-  from openpilot.bluepilot.system.bluetooth import bond, links, setup
-  from openpilot.selfdrive.ui.ui_state import ui_state
-  from openpilot.system.ui.lib.application import gui_app
-
-  named = [bond.Phone("a" * 16, "Sam's iPhone", 1.0), bond.Phone("b" * 16, "", 2.0), bond.Phone("c" * 16, "Pat's Pixel", 3.0)]
-  for count in COMPANION_PHONE_COUNTS:
-    def run(count=count):
-      phones = named[:count]
-      with (mock.patch.object(setup, "status", return_value="Bluetooth is on"), mock.patch.object(setup, "enabled", return_value=True),
-            mock.patch.object(setup, "available", return_value=True), mock.patch.object(setup, "pairing_available", return_value=True),
-            mock.patch.object(bond, "listing", return_value=phones), mock.patch.object(bond, "paired", return_value=True),
-            # no phone connected: the real links file can name these ids (another test's, or one left on the machine)
-            mock.patch.object(links, "read", return_value=[]),
-            mock.patch.object(ui_state, "is_offroad", return_value=True)):
-        if FAMILY == "tici":
-          from openpilot.selfdrive.ui.bp.layouts.settings.companion_panel import CompanionPanel
-          panel = CompanionPanel()
-          draw(panel, 3, last_frame=lambda: snap(f"companion {count} phones"))
-          rows, pair_enabled = panel._phone_rows, panel._pair_phone.action_item.enabled
-          titles = [panel._phone_title(place) for place in range(count)]
-        else:
-          from openpilot.selfdrive.ui.bp.widgets.companion_setup import CompanionSetup
-          page = CompanionSetup()
-          gui_app.push_widget(page)
-          try:
-            draw(page, 20)  # past the push animation
-            # The rows sit to the right of Bluetooth and Pair phone: scroll to the first phone for the picture
-            page._scroller.scroll_to(page._phone_rows[0].rect.x - page._scroller.rect.x)
-            draw(page, 3, last_frame=lambda: snap(f"companion {count} phones"))
-            rows, pair_enabled = page._phone_rows, page._pair_phone.enabled
-            titles = [row.text for row in rows[:count]]
-          finally:
-            gui_app.pop_widgets_to(layout, instant=True)
-        shown = [row.is_visible for row in rows]
-        if shown != [place < count for place in range(bond.MAX_PHONES)]:
-          raise AssertionError(f"{count} phones paired, rows shown {shown}")
-        if titles != [phone.name or f"Phone {place + 1}" for place, phone in enumerate(phones)]:
-          raise AssertionError(f"phone rows titled {titles}")
-        if pair_enabled != (count < bond.MAX_PHONES):
-          raise AssertionError(f"Pair phone enabled={pair_enabled} with {count} phones paired")
-    attempt(f"companion/phones, {count}", run)
 
 
 def draw_mici_software_panel(layout, draw, attempt, snap=lambda name: None) -> None:

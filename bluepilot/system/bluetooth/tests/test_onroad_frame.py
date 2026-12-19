@@ -383,6 +383,10 @@ class FakeChannel:
     self.open = True
     self.accept = accept
     self.sent = []
+    self.incoming = []
+
+  def receive(self):
+    return self.incoming.pop(0) if self.incoming else None
 
   def is_open(self):
     return self.open
@@ -415,7 +419,7 @@ def video(first=None, start=0, cameras=False):
 
 
 class TestOnroadSender(unittest.TestCase):
-  def test_only_recent_unqueued_data_can_keep_the_local_view_dimmed(self):
+  def test_stream_health_is_independent_of_phone_presentation(self):
     channel, source = FakeChannel(), FakeSource()
     sender = camera.OnroadSender(channel, source)
     with patch.object(camera.time, "monotonic", return_value=42.):
@@ -424,6 +428,7 @@ class TestOnroadSender(unittest.TestCase):
       source.camera_time = 1
       sender.tick(video())
       self.assertTrue(sender.fresh(42.99))
+      self.assertFalse(sender.presenting(42.99))  # an older app, or a hidden one
       self.assertFalse(sender.fresh(43.))
       channel.accept = False
       sender.tick(video())
@@ -433,6 +438,44 @@ class TestOnroadSender(unittest.TestCase):
       channel.open = False
       sender.tick(video())
       self.assertFalse(sender.fresh(42.))
+
+  def test_only_recent_displayed_frames_renew_presentation_and_hiding_invalidates_in_flight_replies(self):
+    channel, source = FakeChannel(), FakeSource()
+    sender = camera.OnroadSender(channel, source)
+    source.camera_time = 1
+    with patch.object(camera.time, "monotonic", return_value=42.) as now:
+      def send():
+        sender.tick(video(0))
+        return f"shown:{channel.sent[-1]['displaySeq']}"
+
+      first, second = send(), send()
+      channel.incoming.extend([b"shown:1", "shown:999", "shown:01", "other"])
+      self.assertFalse(sender.presenting(42.))
+      channel.incoming.append(first)
+      self.assertTrue(sender.presenting(42.1))
+      channel.incoming.extend(["hidden", second])
+      self.assertFalse(sender.presenting(42.2))
+      self.assertTrue(sender.fresh(42.2))
+      now.return_value = 43.
+      shown = send()
+      channel.incoming.append(shown)
+      self.assertTrue(sender.presenting(43.1))
+      now.return_value = 44.6
+      send()  # new outgoing frames but no new display acknowledgement
+      channel.incoming.append(shown)
+      self.assertFalse(sender.presenting(44.6))
+      self.assertTrue(sender.fresh(44.6))
+
+  def test_failed_presentation_poll_does_not_stop_the_camera_or_overlay(self):
+    channel, source = FakeChannel(), FakeSource()
+    sender = camera.OnroadSender(channel, source)
+    source.camera_time = 1
+    sender.tick(video(0))
+    channel.receive = Mock(side_effect=RuntimeError("closing"))
+    self.assertFalse(sender.presenting(camera.time.monotonic()))
+    sender.tick(video(0))
+    self.assertEqual(len(channel.sent), 2)
+    self.assertFalse(sender.stopped)
 
   def test_sidebar_status_only_reports_states_and_expires_pings(self):
     now = 100_000_000_000
@@ -481,7 +524,7 @@ class TestOnroadSender(unittest.TestCase):
     source.camera_time = 2_000_000_000
     sender.tick(video(start=7))
     sender.tick(video(1_000_000_000, 0xFFFFFFFF))
-    self.assertEqual(channel.sent, [{"v": 1, "rtp": None}, {"v": 1, "rtp": 89_999}])
+    self.assertEqual(channel.sent, [{"v": 1, "rtp": None, "displaySeq": 1}, {"v": 1, "rtp": 89_999, "displaySeq": 2}])
     channel.open = False
     sender.tick(video(1_000_000_000, 7))
     self.assertEqual(len(channel.sent), 2)
@@ -497,22 +540,22 @@ class TestOnroadSender(unittest.TestCase):
       self.assertEqual(channel.sent, [])  # the model is ahead of the video
       wide = frames.send(2 * second + 300_000, "wide")  # the wide camera's frame of that moment
       sender.tick(frames)
-      self.assertEqual(channel.sent, [{"v": 1, "rtp": wide, "video": "wide"}])
+      self.assertEqual(channel.sent, [{"v": 1, "rtp": wide, "video": "wide", "displaySeq": 1}])
       self.assertEqual(wide & 1, 1)
       # A model frame whose video frame never goes out waits HOLD_SECONDS at most, then goes on the video's clock.
       source.camera_time = 2 * second + 50_000_000
       sender.tick(frames)
       now.return_value = 50. + camera.HOLD_SECONDS
       sender.tick(frames)
-      self.assertEqual(channel.sent[-1], {"v": 1, "rtp": frames.rtp(source.camera_time, "wide"), "video": "wide"})
+      self.assertEqual(channel.sent[-1], {"v": 1, "rtp": frames.rtp(source.camera_time, "wide"), "video": "wide", "displaySeq": 2})
       # The video gone on past a moment without a frame of it: no waiting.
       road = frames.send(2 * second + 150_000_000, "road")
       source.camera_time = 2 * second + 100_000_000
       sender.tick(frames)
-      self.assertEqual(channel.sent[-1], {"v": 1, "rtp": frames.rtp(source.camera_time, "road"), "video": "road"})
+      self.assertEqual(channel.sent[-1], {"v": 1, "rtp": frames.rtp(source.camera_time, "road"), "video": "road", "displaySeq": 3})
       source.camera_time = 2 * second + 150_000_000
       sender.tick(frames)
-      self.assertEqual(channel.sent[-1], {"v": 1, "rtp": road, "video": "road"})
+      self.assertEqual(channel.sent[-1], {"v": 1, "rtp": road, "video": "road", "displaySeq": 4})
       self.assertEqual(len(channel.sent), 4)
 
   def test_the_wide_camera_is_chosen_from_the_data_and_never_without_it(self):

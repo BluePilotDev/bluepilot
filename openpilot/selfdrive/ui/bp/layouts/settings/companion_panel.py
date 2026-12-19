@@ -17,7 +17,7 @@ from openpilot.selfdrive.ui.bp.lib.bpview_screen import HIDE_STATUS, SCREEN_OFF,
 from openpilot.selfdrive.ui.bp.lib.bp_icon import bp_icon
 from openpilot.selfdrive.ui.bp.widgets.companion_setup import (
   QRCode, can_forget_phone, can_pair_phone, can_toggle_bluetooth, confirm_action, forget_phone, phone_label, request_bluetooth,
-  start_pairing,
+  live_permissions, place_details, request_drive_places, start_pairing,
 )
 from openpilot.selfdrive.ui.bp.widgets.section_header import CollapsibleSectionHeader, SectionScroller
 from openpilot.selfdrive.ui.ui_state import ui_state
@@ -106,13 +106,14 @@ class CompanionPanel(Widget):
                                     lambda place=place: self._phone_description(place),
                                     callback=lambda place=place: self._forget(place)) for place in range(bond.MAX_PHONES)]
     self._phones_header = CollapsibleSectionHeader(tr("Phones"), initially_expanded=True, icon=bp_icon("qr"))
-    self._phones_header.set_items([self._bluetooth, self._pair_phone, *self._phone_rows])
+    self._places = toggle_item(tr("Drive place names"), place_details(), initial_state=setup.drive_places_enabled(),
+                               callback=lambda on: request_drive_places(on, self._refresh))
+    self._phones_header.set_items([self._bluetooth, self._pair_phone, *self._phone_rows, self._places])
     for row in self._phone_rows:
       self._phones_header.set_item_visible(row, False)
 
     # While driving
-    self._live = toggle_item(tr("Live view while driving"),
-                             tr("Allows driving data, screen mirroring and onroad settings on a paired phone. Change with the car off."),
+    self._live = toggle_item(tr("Live view while driving"), live_permissions(),
                              initial_state=setup.live_preview_enabled(), callback=self._toggle_live)
     self._camera = toggle_item(tr("Cameras in live view"),
                                tr("Adds the cameras to the phone's live view while driving, over Wi-Fi."),
@@ -122,8 +123,8 @@ class CompanionPanel(Widget):
 
     # BP view: this screen while the phone shows the drive (bpview_screen.py)
     self._bpview_off = toggle_item(tr("Screen off"),
-                                   tr("This screen goes dark while BP view shows the drive. An alert it shows lights it, " +
-                                      "and it comes back when BP view stops."),
+                                   tr("This screen goes dark while the app shows the drive. Alerts light it. The normal view returns " +
+                                      "when the app is hidden, including during picture in picture."),
                                    callback=lambda on: self._set_bpview(SCREEN_OFF, on))
     self._bpview_status = toggle_item(tr("Hide driver monitor and border"),
                                       tr("Leaves out the driver monitor icon and the status border. Driver monitoring " +
@@ -158,7 +159,7 @@ class CompanionPanel(Widget):
     self._remote_header.set_item_visible(self._remote_sign_in, False)
 
     self._scroller = self._child(SectionScroller([
-      self._phones_header, self._bluetooth, self._pair_phone, *self._phone_rows,
+      self._phones_header, self._bluetooth, self._pair_phone, *self._phone_rows, self._places,
       self._driving_header, self._live, self._camera,
       self._bpview_header, self._bpview_off, self._bpview_status, self._bpview_warnings, self._bpview_metered,
       self._remote_header, self._remote, self._remote_sign_in, self._remote_settings, self._remote_sign_out,
@@ -177,6 +178,8 @@ class CompanionPanel(Widget):
 
     # Phones
     self._bluetooth.action_item.set_state(bluetooth)
+    self._places.action_item.set_state(setup.drive_places_enabled())
+    self._places.action_item.set_enabled(parked)
     self._bluetooth.action_item.set_enabled(can_toggle_bluetooth())
     self._pair_phone.action_item.set_enabled(can_pair_phone())
     can_forget = can_forget_phone()
@@ -302,8 +305,8 @@ class CompanionPanel(Widget):
     gui_label(rl.Rectangle(x, rect.y + 30, width, 64), tr("Connected now"), font_size=52, font_weight=FontWeight.BOLD)
     y = rect.y + 120
     if not self._phones:
-      gui_label(rl.Rectangle(x, y, width, 100), tr("No phone is paired. Open Phones and pair one."), font_size=40,
-                color=BPColors.TEXT_SECONDARY)
+      gui_label(rl.Rectangle(x, y, width, 52), tr("No phones paired."), font_size=40, color=BPColors.TEXT_SECONDARY)
+      gui_label(rl.Rectangle(x, y + 56, width, 52), tr("Choose Pair phone."), font_size=40, color=BPColors.TEXT_SECONDARY)
     for place, phone in enumerate(self._phones):
       vias = self._links.get(phone.id)
       rl.draw_circle(int(x + 12), int(y + 32), 11, BPColors.GOOD if vias else BPColors.DISABLED)
