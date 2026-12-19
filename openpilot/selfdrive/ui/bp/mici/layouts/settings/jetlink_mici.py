@@ -8,6 +8,7 @@ from openpilot.bluepilot import jetlink_adapter
 from openpilot.selfdrive.ui.bp.lib import jetlink_settings, jetlink_status, jetson_stats
 from openpilot.selfdrive.ui.bp.mici.widgets.button_bp import BigButtonBP, BigParamControlBP
 from openpilot.selfdrive.ui.mici.widgets.button import GreyBigButton
+from openpilot.selfdrive.ui.mici.widgets.dialog import BigConfirmationCircleButton
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.system.ui.widgets.scroller import NavScroller
@@ -31,11 +32,40 @@ class JetlinkLinkSelect(NavScroller):
       self._scroller.add_widget(button)
 
   def _select(self, index: int):
-    current = jetlink_settings.selected_index(ui_state.params)
-    if index != current and not jetlink_settings.write_link(ui_state.params, index, ui_state.is_offroad()):
-      index = current
     gui_app.pop_widget()
+    if index != jetlink_settings.selected_index(ui_state.params) and jetlink_settings.asks_adb_off(ui_state.params, index):
+      gui_app.push_widget(AdbOffConfirmPage(lambda: self._store(index, adb_off=True)))
+    else:
+      self._store(index)
+
+  def _store(self, index: int, adb_off: bool = False):
+    current = jetlink_settings.selected_index(ui_state.params)
+    if index != current and not jetlink_settings.write_link(ui_state.params, index, ui_state.is_offroad(), adb_off):
+      index = current
     self._on_done(index)
+
+
+class AdbOffConfirmPage(NavScroller):
+  """jetlink_settings.ADB_PROMPT, as upstream's AlphaLongConfirmPage asks: Yes is the slider, No is back."""
+
+  def __init__(self, on_confirm: Callable[[], None]):
+    super().__init__()
+    self._scroller.add_widgets([
+      GreyBigButton("big model link", jetlink_settings.ADB_PROMPT, gui_app.texture("icons_mici/setup/warning.png", 64, 64)),
+      BigConfirmationCircleButton("turn off\nADB", gui_app.texture("icons_mici/adb_short.png", 64, 64),
+                                  lambda: self.dismiss(on_confirm)),
+    ])
+
+
+def lock_adb(scroller, toggle) -> None:
+  """Upstream's comma four ADB toggle (its developer panel's hook): locked while the link holds the USB port, with
+  jetlink_settings.ADB_LOCKED on a card after it. It shows off."""
+  toggle.set_enabled(lambda: ui_state.is_offroad() and not jetlink_settings.lock_adb(ui_state.params, toggle.set_checked))
+  reason = GreyBigButton("adb", jetlink_settings.ADB_LOCKED)
+  reason.set_visible(lambda: jetlink_settings.adb_locked(ui_state.params))
+  scroller.add_widget(reason)
+  items = scroller.items
+  items.insert(items.index(toggle) + 1, items.pop())
 
 
 class JetlinkStatusCard(GreyBigButton):

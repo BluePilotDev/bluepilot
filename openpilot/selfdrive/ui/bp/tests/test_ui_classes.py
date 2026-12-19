@@ -111,6 +111,87 @@ class TestUIClasses(unittest.TestCase):
       patch.start()
       self.addCleanup(patch.stop)
 
+  def test_drive_place_names_require_confirmation_and_recheck_parking(self):
+    from openpilot.selfdrive.ui.bp.widgets import companion_setup as page
+    refresh = mock.Mock()
+    with (tempfile.TemporaryDirectory() as folder, mock.patch.object(page.ui_state, "is_offroad", return_value=True) as parked,
+          mock.patch.multiple(page.setup, STATE=Path(folder), DRIVE_PLACES=Path(folder) / "drive-places"),
+          mock.patch.object(gui_app, "big_ui", return_value=True) as big,
+          mock.patch.object(page, "confirm_action") as confirm, mock.patch.object(page, "SettingDescriptionDialog") as cards,
+          mock.patch.object(gui_app, "push_widget"), mock.patch.object(gui_app, "pop_widget")):
+      page.request_drive_places(True, refresh)
+      self.assertFalse(page.setup.drive_places_enabled())
+      self.assertRegex(confirm.call_args.args[0], "OpenStreetMap Nominatim")
+      parked.return_value = False
+      confirm.call_args.args[-1]()
+      self.assertFalse(page.setup.drive_places_enabled())
+      parked.return_value = True
+      big.return_value = False
+      page.request_drive_places(True, refresh)
+      self.assertEqual(cards.call_args.args[1], confirm.call_args.args[0])
+      self.assertFalse(page.setup.drive_places_enabled())
+      action = cards.return_value._scroller.add_widget.call_args.args[0]
+      action._click_callback()
+      self.assertTrue(page.setup.drive_places_enabled())
+      page.request_drive_places(False, refresh)
+      self.assertFalse(page.setup.drive_places_enabled())
+      self.assertEqual(cards.call_count, 1)
+
+  def test_live_off_waits_for_confirmation_and_rechecks_parked(self):
+    from openpilot.selfdrive.ui.bp.widgets import companion_setup as page
+    refresh = mock.Mock()
+    with (mock.patch.object(page.setup, "camera_preview_enabled", return_value=True) as cameras,
+          mock.patch.object(page.ui_state, "is_offroad", return_value=True) as parked,
+          mock.patch.object(page, "confirm_action") as dialog, mock.patch.object(page.setup, "set_live_preview") as save):
+      page.request_live(False, refresh)
+      save.assert_not_called()
+      self.assertRegex(dialog.call_args.args[0], "clears camera access")
+      self.assertEqual(" ".join(dialog.call_args.args[2].split()), "Slide to turn off live view and cameras")
+      parked.return_value = False
+      dialog.call_args.args[3]()
+      save.assert_called_once_with(False, False)  # setup refuses the change
+      parked.return_value = True
+      cameras.return_value = False
+      page.request_live(False, refresh)
+      save.assert_called_with(False, True)
+      dialog.assert_called_once()
+
+  def test_live_view_permissions_on_both_devices(self):
+    from openpilot.selfdrive.ui.bp.layouts.settings.companion_panel import CompanionPanel
+    from openpilot.selfdrive.ui.bp.widgets import companion_setup
+    with mock.patch("raylib_nb.get_time", return_value=0.0):
+      description = CompanionPanel()._live.description
+      toggle = companion_setup.CompanionSetup()._live
+    self.assertEqual(toggle.get_value(), "Hold for details")
+    with (mock.patch.object(companion_setup, "SettingDescriptionDialog") as details,
+          mock.patch.object(gui_app, "push_widget") as push,
+          mock.patch.object(companion_setup.setup, "set_live_preview") as change):
+      assert toggle._long_press_callback
+      toggle._long_press_callback()
+      details.assert_called_once_with(toggle.text, description)
+      push.assert_called_once_with(details.return_value)
+      change.assert_not_called()
+    for capability in ("driving data", "logs", "mirror", "settings", "bookmarks", "hotspot", "Cameras need separate"):
+      self.assertTrue(capability in description, f"Missing live permission detail: {capability}")
+
+  def test_remote_settings_permission_on_both_devices(self):
+    from openpilot.selfdrive.ui.bp.layouts.settings.companion_panel import CompanionPanel
+    from openpilot.selfdrive.ui.bp.widgets import companion_setup
+    with mock.patch("raylib_nb.get_time", return_value=0.0):
+      panel, page = CompanionPanel(), companion_setup.CompanionSetup()
+    self.assertEqual(panel._remote_settings.title, "Remote Settings Changes")
+    # Keep the first line clear of the indicator in the top right of the comma four card.
+    self.assertEqual(page._remote_settings.text, "Remote\nSettings Changes")
+    for screen in (panel, page):
+      with (self.subTest(screen=type(screen).__name__), mock.patch.object(screen, "_refresh"),
+            mock.patch.object(companion_setup.status, "set_remote_settings") as save,
+            mock.patch.object(companion_setup.ui_state, "is_offroad", return_value=False) as parked):
+        screen._toggle_remote_settings(True)
+        save.assert_not_called()
+        parked.return_value = True
+        screen._toggle_remote_settings(True)
+        save.assert_called_once_with(companion_setup.ui_state.params, True)
+
   def test_comma_four_home_layout(self):
     from openpilot.selfdrive.ui.bp.mici.layouts.home import BpMiciHomeLayout
     home = BpMiciHomeLayout()
@@ -159,7 +240,7 @@ class TestComma4SettingsPages(OpenpilotTestCase):
                mock.patch("raylib_nb.get_time", return_value=0.0),
                mock.patch("subprocess.run"), mock.patch("subprocess.Popen"), mock.patch("os.system"),
                mock.patch.multiple(bluetooth_setup, STATE=flags, ENABLED=flags / "enabled", LIVE_PREVIEW=flags / "live-preview",
-                                   CAMERA_PREVIEW=flags / "camera-preview", ERROR=flags / "error"))
+                                   CAMERA_PREVIEW=flags / "camera-preview", DRIVE_PLACES=flags / "drive-places", ERROR=flags / "error"))
     for patch in patches:
       patch.start()
       self.addCleanup(patch.stop)

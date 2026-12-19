@@ -101,6 +101,15 @@ def _count(text, maximum):
   return None
 
 
+def wifi_power_report():
+  from bluepilot.system.bluetooth import wifi_awake, wifi_readback
+  phase = {"0": "driving", "1": "parked"}.get(setup.read(wifi_awake.OFFROAD), "unknown")
+  paired = wifi_awake.companion_paired()
+  held = wifi_awake.bp_view_streaming(wifi_awake.CAMERA_HOLD)
+  policy = "camera" if held else "pairedDrive" if paired and phase == "driving" else "system" if phase != "unknown" else "unknown"
+  return {"powerSave": wifi_readback.power_save(), "policy": policy, "phase": phase, "pairedEnabled": paired}
+
+
 def support_report(params):
   from bluepilot.system.bluetooth.big_model import support_snapshot
 
@@ -130,7 +139,7 @@ def support_report(params):
     "revision": 1, "services": services,
     "bluetooth": {"powered": {"b true": True, "b false": False}.get(powered),
                   "advertisements": _count(active_instances, 255) if advertising_type == "y" else None},
-    "wifi": {"state": wifi_state, "hotspotSupported": {"yes": True, "no": False}.get(wifi_fields.get("WIFI-PROPERTIES.AP"))},
+    "wifi": {**wifi_power_report(), "state": wifi_state, "hotspotSupported": {"yes": True, "no": False}.get(wifi_fields.get("WIFI-PROPERTIES.AP"))},
     "events": sorted(events, key=lambda event: event["time"])[-SUPPORT_EVENTS:] if events is not None else None,
     "accelerator": support_snapshot(params),
   }

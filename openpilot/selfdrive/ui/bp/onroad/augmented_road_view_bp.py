@@ -1,4 +1,5 @@
 import math
+import time
 from enum import IntEnum
 import raylib_nb as rl
 from openpilot.cereal import log
@@ -27,7 +28,11 @@ from openpilot.selfdrive.ui.onroad.driver_state import BTN_SIZE
 from openpilot.selfdrive.ui.sunnypilot.onroad.developer_ui import DeveloperUiState, get_bottom_dev_ui_offset
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.selfdrive.ui.bp.lib.ui_debug_logger import bp_ui_log
-from openpilot.bluepilot.system.bluetooth.bpview_streaming import bp_view_streaming
+from openpilot.bluepilot.system.bluetooth.bpview_streaming import bp_view_presenting
+from openpilot.selfdrive.ui.bp.lib.bpview_screen import (HIDE_STATUS, ON_PHONE_BACKGROUND, ON_PHONE_CHECK_FRAMES,
+                                                          ON_PHONE_DETAIL, ON_PHONE_DETAIL_COLOR, ON_PHONE_DETAIL_WARNINGS,
+                                                          ON_PHONE_TITLE, ON_PHONE_TITLE_COLOR, WARNINGS_ONLY,
+                                                          message_drift, shows_alert)
 from openpilot.system.ui.lib.application import gui_app, FontWeight
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 # BluePilot: unified theme selector (BPThemePack param)
@@ -63,16 +68,11 @@ EGPU_BADGE_SCALE = 0.6  # of egpu_badge_bp's sizes: 1 is too big beside the spee
 FULL_CONTENT_WIDTH = 2100.0
 
 # BluePilot: while BP view shows the drive on the Companion phone, this screen dims to a still message (alerts, blind
-# spots, the driver monitor and the border stay). Frames between checks of the camera stream's marker.
-ON_PHONE_CHECK_FRAMES = 10
-ON_PHONE_TITLE = "BP view is on your phone"
-ON_PHONE_DETAIL = "Alerts still show here"
+# spots, the driver monitor and the border stay, unless BP view's screen settings leave them out: bpview_screen.py,
+# which has the message's words and colors). Its sizes on this screen:
 ON_PHONE_TITLE_SIZE = 64
 ON_PHONE_DETAIL_SIZE = 40
 ON_PHONE_LINE_GAP = 18
-ON_PHONE_BACKGROUND = rl.Color(0, 0, 0, 255)
-ON_PHONE_TITLE_COLOR = rl.Color(255, 255, 255, 80)
-ON_PHONE_DETAIL_COLOR = rl.Color(255, 255, 255, 50)
 
 
 class AugmentedRoadViewBP(CameraViewBP, AugmentedRoadView, BlindspotRendererMixin):
@@ -108,6 +108,10 @@ class AugmentedRoadViewBP(CameraViewBP, AugmentedRoadView, BlindspotRendererMixi
     self._hybrid_gauge_style = GaugeStyle(self._bp_params.get("FordPrefGaugeStyle", return_default=True) or 0)
     # BluePilot: Cache param to avoid per-frame disk I/O (refreshed in existing 60-frame block)
     self._hide_onroad_border = self._bp_params.get_bool("BPHideOnroadBorder")
+    # BluePilot: BP view's screen settings, refreshed with the border's
+    self._bpview_hide_status = self._bp_params.get_bool(HIDE_STATUS)
+    self._bpview_warnings_only = self._bp_params.get_bool(WARNINGS_ONLY)
+    self.alert_renderer.shows = self._shows_alert
     try:
       self._cached_gauge_size = int(self._bp_params.get("FordPrefHybridDriveGaugeSize", return_default=True))
     except (TypeError, ValueError):
@@ -142,7 +146,7 @@ class AugmentedRoadViewBP(CameraViewBP, AugmentedRoadView, BlindspotRendererMixi
     if self._on_phone_counter <= 0:
       self._on_phone_counter = ON_PHONE_CHECK_FRAMES
       was_on_phone = self._on_phone
-      self._on_phone = bp_view_streaming()
+      self._on_phone = bp_view_presenting()
       if was_on_phone and not self._on_phone:
         self._param_counter = 60
 
@@ -156,6 +160,8 @@ class AugmentedRoadViewBP(CameraViewBP, AugmentedRoadView, BlindspotRendererMixi
     if self._param_counter >= 60:
       self._param_counter = 0
       self._hide_onroad_border = self._bp_params.get_bool("BPHideOnroadBorder")
+      self._bpview_hide_status = self._bp_params.get_bool(HIDE_STATUS)
+      self._bpview_warnings_only = self._bp_params.get_bool(WARNINGS_ONLY)
       if not self._on_phone:
         self._refresh_gauges()
 
@@ -361,29 +367,42 @@ class AugmentedRoadViewBP(CameraViewBP, AugmentedRoadView, BlindspotRendererMixi
 
   def _render_on_phone(self, rect: rl.Rectangle):
     """BP view shows the drive on the phone: a dim still message in place of the camera, road and gauges. What warns
-    the driver stays: blind spot edges, the driver monitor, alerts (last, over everything) and the status border.
+    the driver stays: blind spot edges, the driver monitor, alerts (last, over everything) and the status border. BP
+    view's screen settings may leave out the driver monitor icon and the border (BPViewHideStatus), and info alerts
+    (BPViewWarningsOnly, through _shows_alert).
 
     Called from _render with scissor mode on the content rect; ends it and draws the border, as the stock path does.
     """
     content = self._content_rect
     rl.draw_rectangle_rec(content, ON_PHONE_BACKGROUND)
+    detail_text = ON_PHONE_DETAIL_WARNINGS if self._bpview_warnings_only else ON_PHONE_DETAIL
     title = measure_text_cached(self._on_phone_font, ON_PHONE_TITLE, ON_PHONE_TITLE_SIZE)
-    detail = measure_text_cached(self._on_phone_font, ON_PHONE_DETAIL, ON_PHONE_DETAIL_SIZE)
-    top = content.y + (content.height - title.y - ON_PHONE_LINE_GAP - detail.y) / 2
-    rl.draw_text_ex(self._on_phone_font, ON_PHONE_TITLE, rl.Vector2(content.x + (content.width - title.x) / 2, top),
+    detail = measure_text_cached(self._on_phone_font, detail_text, ON_PHONE_DETAIL_SIZE)
+    # Drifts against OLED burn-in: it stands for the whole drive (bpview_screen.message_drift)
+    dx, dy = message_drift(time.monotonic())
+    top = content.y + (content.height - title.y - ON_PHONE_LINE_GAP - detail.y) / 2 + dy
+    rl.draw_text_ex(self._on_phone_font, ON_PHONE_TITLE, rl.Vector2(content.x + (content.width - title.x) / 2 + dx, top),
                     ON_PHONE_TITLE_SIZE, 0, ON_PHONE_TITLE_COLOR)
-    rl.draw_text_ex(self._on_phone_font, ON_PHONE_DETAIL,
-                    rl.Vector2(content.x + (content.width - detail.x) / 2, top + title.y + ON_PHONE_LINE_GAP),
+    rl.draw_text_ex(self._on_phone_font, detail_text,
+                    rl.Vector2(content.x + (content.width - detail.x) / 2 + dx, top + title.y + ON_PHONE_LINE_GAP),
                     ON_PHONE_DETAIL_SIZE, 0, ON_PHONE_DETAIL_COLOR)
 
     self._draw_blindspot_screen_edges(content, self.BLIND_SPOT_WIDTH)
-    self.driver_state_renderer.render(content)
+    if not self._bpview_hide_status:
+      self.driver_state_renderer.render(content)
     self.alert_renderer.render(content)
+    # The eGPU badge and icon aren't drawn here, but BP view shows them: keep the phone's copy current
+    self._egpu_badge.update()
+    self._egpu_icon.update_share()
 
     bp_ui_log.scissor("AugRoadView", "end (on phone)")
     rl.end_scissor_mode()
-    if not self._hide_onroad_border:
+    if not (self._hide_onroad_border or self._bpview_hide_status):
       self._draw_border(rect)
+
+  def _shows_alert(self, alert) -> bool:
+    """The alert renderer's filter: every alert, except info alerts on BP view's screen with BPViewWarningsOnly."""
+    return shows_alert(alert, self._on_phone and self._bpview_warnings_only)
 
   def _render_egpu_badge(self, rect: rl.Rectangle) -> None:
     """The external GPU badge in the bottom-right corner, clear of the developer UI's right column and bottom bar,

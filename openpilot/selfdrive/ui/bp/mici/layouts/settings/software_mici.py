@@ -1,8 +1,8 @@
 """
 BluePilot: the comma four Software panel. Upstream's (version, check for update, install, branch, uninstall) with a
 status card after the version: what the updater is doing with the step's progress, or how this build stands against
-origin, or the last failure's reason. A tap on it opens the history. Submodules and repair & tools sit before
-uninstall: submodules opens a page per submodule with a sync (repair_mici.py); repair & tools opens the repairs, the
+origin, or the last failure's reason. A tap on it opens the updater's history. History (earlier commits, history_mici.py),
+submodules and repair & tools sit before uninstall: submodules opens a page per submodule with a sync (repair_mici.py); repair & tools opens the repairs, the
 GitHub SSH key's backup and restore and the Comma Utility download (utilities_mici.py), and reads "restore ssh key"
 when the key is gone and a backup can bring it back, or a repair's state. Install now backs the key up first when the
 update flashes AGNOS.
@@ -23,6 +23,7 @@ from openpilot.selfdrive.ui.bp.lib.updater_draw import TONES, draw_badge
 from openpilot.selfdrive.ui.bp.lib.updater_reader import UpdaterReader
 from openpilot.selfdrive.ui.bp.lib import software_cards as sc
 from openpilot.selfdrive.ui.bp.mici.layouts.settings import repair_mici as rm
+from openpilot.selfdrive.ui.bp.mici.layouts.settings.history_mici import HistoryMici
 from openpilot.selfdrive.ui.bp.mici.layouts.settings.utilities_mici import InstallUpdateButtonBP, UtilitiesMici
 from openpilot.selfdrive.ui.mici.layouts.settings.software import InstallUpdateButton, SoftwareLayoutMici
 from openpilot.selfdrive.ui.mici.widgets.button import BigButton
@@ -131,13 +132,15 @@ class SoftwareLayoutMiciBP(SoftwareLayoutMici):
     super().__init__()
     self._status = UpdaterStatusMici(self._open_history)
     self._repairs = sc.RepairReader()
+    self._history_button = BigButton(tr("history"), tr("earlier commits"))
+    self._history_button.set_click_callback(lambda: gui_app.push_widget(HistoryMici()))
     self._submodules_button = BigButton(tr("submodules"), "")
     self._submodules_button.set_click_callback(lambda: gui_app.push_widget(rm.SubmodulesMici()))
     self._utility_button = BigButton(tr("repair & tools"), tr("reset, rebuild, key"))
     self._utility_button.set_click_callback(lambda: gui_app.push_widget(UtilitiesMici()))
     items = [InstallUpdateButtonBP() if isinstance(i, InstallUpdateButton) else i for i in self._scroller._items]
     items.insert(1, self._status)                # after the version
-    items[-1:-1] = [self._submodules_button, self._utility_button]  # before uninstall
+    items[-1:-1] = [self._history_button, self._submodules_button, self._utility_button]  # before uninstall
     self._scroller._items.clear()
     for item in items:
       self._scroller.add_widget(item)

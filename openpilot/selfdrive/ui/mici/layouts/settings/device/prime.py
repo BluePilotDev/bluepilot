@@ -1,8 +1,6 @@
 import raylib_nb as rl
 import time
 
-from openpilot.common.api import Api
-from openpilot.common.swaglog import cloudlog
 from openpilot.common.params import Params
 from openpilot.selfdrive.ui.mici.widgets.button import BigButton, GreyBigButton
 from openpilot.selfdrive.ui.mici.widgets.info import InfoLayoutMici
@@ -102,7 +100,6 @@ class PrimeScroller(NavScroller):
 
   def __init__(self):
     super().__init__()
-    self._params = Params()
     self.initial_is_paired = ui_state.prime_state.is_paired()
     self._last_pairing_qr_generation = float("-inf")
 
@@ -120,31 +117,15 @@ class PrimeScroller(NavScroller):
         self._manage_prime,
       ])
     else:
-      self._qr = QR(self._get_pairing_url())
+      self._qr = QR(ui_state.prime_state.get_pairing_url())
+      self._last_pairing_qr_generation = time.monotonic()
       self._scroller.scroll_indicator_start_after = self._qr
       self._scroller.add_widgets([
         self._qr,
-        GreyBigButton("finish setup", f"scan QR code or visit {self._pairing_host()}",  # BluePilot: selected backend
+        GreyBigButton("finish setup", f"scan QR code or visit {ui_state.prime_state.pairing_host()}",  # BluePilot: selected backend
                       gui_app.texture("icons_mici/settings/device/green_settings.png", 64, 64)),
         GreyBigButton("", "connect lets you review recent driving footage and bookmark events."),
       ])
-
-  def _get_pairing_url(self) -> str:
-    try:
-      dongle_id = self._params.get("DongleId") or ""
-      token = Api(dongle_id).get_token({'pair': True})
-    except Exception as e:
-      cloudlog.warning(f"Failed to get pairing token: {e}")
-      token = ""
-    return f"https://{self._pairing_host()}/?pair={token}"  # BluePilot: pair on the selected connect backend
-
-  def _pairing_host(self) -> str:
-    # BluePilot: comma / Konik / offline connect backend (bluepilot/backend_switch.py)
-    try:
-      from bluepilot.backend_switch import get_connect_backend, pairing_host
-      return pairing_host(get_connect_backend(self._params))
-    except Exception:
-      return "connect.comma.ai"
 
   def _update_layout_rects(self):
     super()._update_layout_rects()
@@ -155,7 +136,7 @@ class PrimeScroller(NavScroller):
     if not self.initial_is_paired:
       current_time = time.monotonic()
       if current_time - self._last_pairing_qr_generation >= self.QR_REFRESH_INTERVAL:
-        self._qr._url = self._get_pairing_url()
+        self._qr._url = ui_state.prime_state.get_pairing_url()
         if self._qr._texture and self._qr._texture.id != 0:
           rl.unload_texture(self._qr._texture)
         self._qr._texture = self._qr._generate_qr_code()

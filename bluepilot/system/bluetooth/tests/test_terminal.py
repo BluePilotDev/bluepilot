@@ -232,10 +232,21 @@ class TestTerminal(unittest.TestCase):
 
     shell.write(b"printf '%s_%s\\n' HELLO PTY\n")
     read_until(b"HELLO_PTY")
+
+    def wait_for_foreground(shell_active):
+      # The PTY can echo a command before sh has started the job or transferred the terminal to it.
+      until = time.monotonic() + 3
+      while time.monotonic() < until:
+        foreground = os.tcgetpgrp(master)
+        if foreground > 0 and (foreground == child.pid) == shell_active:
+          return
+        time.sleep(0.01)
+      self.fail(f"Expected {'shell' if shell_active else 'sleep'} in foreground, got process group {foreground}")
+
+    wait_for_foreground(True)
     shell.write(b"sleep 15\n")
-    read_until(b"sleep 15")
-    time.sleep(0.08)
+    wait_for_foreground(False)
     shell.write(b"\x03")
-    time.sleep(0.08)
+    wait_for_foreground(True)
     shell.write(b"printf '%s_%s\\n' STILL HERE\n")
     read_until(b"STILL_HERE")

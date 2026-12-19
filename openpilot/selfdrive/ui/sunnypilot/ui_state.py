@@ -308,6 +308,16 @@ class DeviceSP:
     if not awake or not _ui_state.started:
       return cur_brightness
 
+    # BluePilot: BP view on the phone with the comma's screen set off: dark, unless an alert this screen shows
+    from openpilot.common.bluepilot import is_bluepilot
+    if is_bluepilot():
+      from openpilot.selfdrive.ui.bp.lib.bpview_screen import bpview_screen
+      from openpilot.selfdrive.ui.onroad.alert_renderer import get_alert
+      dark = bpview_screen.dark(lambda: get_alert(_ui_state.sm))
+      if dark is not None:
+        return 0.0 if dark else max(auto_floor, cur_brightness)
+    # End BluePilot
+
     if _ui_state.sm['selfdriveState'].alertSize != log.SelfdriveState.AlertSize.none:
       return max(auto_floor, cur_brightness)
 

@@ -2,20 +2,51 @@
 
 Runs as its own process while parked: `python -m bluepilot.backend.companion_onroad FFMPEG OUTPUT CAMERA SEGMENT:START:END...`,
 with each segment's directory and its start and end frame at 20 Hz. The drive's log is replayed into the UI state
-frame by frame and its road camera into a private camera stream, and the BluePilot road view is drawn offscreen at
-half size, which is what the phone shows. Everything runs under a private openpilot prefix, with a copy of the
-comma's settings so units and display choices match the car.
+frame by frame and its road camera into a private camera stream, and the comma's own BluePilot road view is drawn
+offscreen: the comma 3X's at half size, the comma four's at its screen's own size (the phone scales it up). Everything
+runs under a private openpilot prefix, with a copy of the comma's settings so units and display choices match the car.
 """
+from contextlib import contextmanager
+import importlib
 import os
 import shutil
 import subprocess
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 
+# The UI state's device loop sets the screen as the replayed drive would have it; offscreen, those calls would reach the
+# parked comma's own screen and leave it at the drive's brightness after the export
+SCREEN_CALLS = ("set_screen_brightness", "set_display_power")
+
 FRAME_RATE = 20
-WIDTH, HEIGHT = 1080, 540
 BITRATE = "1800k"  # a full minute stays under the 16 MiB download limit
 CAMERAS = {"front": "fcamera.hevc", "lq": "qcamera.ts"}
+
+
+@dataclass(frozen=True)
+class Screen:
+  """The road view a comma draws, and how: its module and class, the size it is encoded at (its screen, scaled by the
+  environment's SCALE) and the UI's environment."""
+  module: str
+  view: str
+  width: int
+  height: int
+  environment: dict[str, str]
+
+
+SCREENS = {
+  "tizi": Screen("openpilot.selfdrive.ui.bp.onroad.augmented_road_view_bp", "AugmentedRoadViewBP", 1080, 540,
+                 {"BIG": "1", "SCALE": "0.5"}),
+  "mici": Screen("openpilot.selfdrive.ui.bp.mici.onroad.augmented_road_view_bp", "MiciAugmentedRoadViewBP", 536, 240,
+                 {"SCALE": "1"}),
+}
+
+
+def screen_for(device_type: str) -> Screen:
+  """The drive is drawn as the comma that recorded it shows it, which is this comma: a comma four's road view on a comma
+  four, the 3X's on anything else."""
+  return SCREENS.get(device_type, SCREENS["tizi"])
 
 
 def parse_parts(arguments):
@@ -43,7 +74,8 @@ def _copy_settings(source: Path):
 def _size(ffprobe, video):
   output = subprocess.check_output([ffprobe, "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height",
                                     "-of", "csv=p=0", str(video)], text=True)
-  width, height = (int(value) for value in output.strip().split(",")[:2])
+  # the first line: ffprobe lists a qcamera.ts stream once for each MPEG-TS program it is in
+  width, height = (int(value) for value in output.strip().splitlines()[0].split(",")[:2])
   return width, height
 
 
@@ -81,23 +113,43 @@ def _messages(parts):
     yield from [{}] * (end - start - len(chunks))
 
 
-def render(ffmpeg: str, output: Path, camera: str, parts) -> None:
-  os.environ.update({"OFFSCREEN": "1", "BIG": "1", "SCALE": "0.5"})
+def render(ffmpeg: str, output: Path, camera: str, parts, device_type: str | None = None) -> None:
+  if device_type is None:
+    from openpilot.common.hardware import HARDWARE
+    device_type = HARDWARE.get_device_type()
+  screen = screen_for(device_type)
+  # the UI reads its layout (BIG) and scale at import
+  os.environ.pop("BIG", None)
+  os.environ.update({"OFFSCREEN": "1", **screen.environment})
   os.environ.pop("RECORD", None)
   from openpilot.common.params import Params
   from openpilot.common.prefix import OpenpilotPrefix
 
   settings = Path(Params().get_param_path())
-  with OpenpilotPrefix():
+  with OpenpilotPrefix(), _screen_untouched():
     _copy_settings(settings)
-    _render(ffmpeg, output, camera, parts)
+    _render(ffmpeg, output, camera, parts, screen)
 
 
-def _render(ffmpeg, output, camera, parts):
+@contextmanager
+def _screen_untouched():
+  """The comma's screen keeps its brightness and power while the drive is drawn offscreen."""
+  from openpilot.common.hardware import HARDWARE
+
+  saved = {name: getattr(HARDWARE, name) for name in SCREEN_CALLS if hasattr(HARDWARE, name)}
+  for name in saved:
+    setattr(HARDWARE, name, lambda *_args, **_kwargs: None)
+  try:
+    yield
+  finally:
+    for name, call in saved.items():
+      setattr(HARDWARE, name, call)
+
+
+def _render(ffmpeg, output, camera, parts, screen: Screen):
   import raylib_nb as rl
   from msgq.visionipc import VisionIpcServer
   from openpilot.cereal.visionipc import VisionStreamType
-  from openpilot.selfdrive.ui.bp.onroad.augmented_road_view_bp import AugmentedRoadViewBP
   from openpilot.selfdrive.ui.ui_state import ui_state
   from openpilot.system.ui.lib.application import gui_app
   from openpilot.tools.clip.run import patch_submaster
@@ -112,11 +164,12 @@ def _render(ffmpeg, output, camera, parts):
   patch_submaster(chunks, ui_state)
   rl.set_config_flags(rl.ConfigFlags.FLAG_WINDOW_HIDDEN)
   gui_app.init_window("Companion onroad", fps=FRAME_RATE)
-  view = AugmentedRoadViewBP()
+  view = getattr(importlib.import_module(screen.module), screen.view)()
   view.set_rect(rl.Rectangle(0, 0, gui_app.width, gui_app.height))
+  width_out, height_out = screen.width, screen.height
 
   encoder = subprocess.Popen([
-    ffmpeg, "-nostdin", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", f"{WIDTH}x{HEIGHT}",
+    ffmpeg, "-nostdin", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", f"{width_out}x{height_out}",
     "-r", str(FRAME_RATE), "-i", "pipe:0", "-vf", "vflip,format=yuv420p", "-c:v", "libx264", "-preset", "veryfast",
     "-b:v", BITRATE, "-maxrate", BITRATE, "-bufsize", BITRATE, "-movflags", "+faststart", "-y", "-f", "mp4", str(output),
   ], stdin=subprocess.PIPE)
@@ -131,9 +184,9 @@ def _render(ffmpeg, output, camera, parts):
       ui_state.update()
       if should_render:
         view.render()
-        screen = rl.cpu.screen()
-        # The framebuffer's rows run bottom up, and the half-size screen fills its bottom-left corner.
-        encoder.stdin.write(screen[screen.shape[0] - HEIGHT:, :WIDTH].tobytes())
+        pixels = rl.cpu.screen()
+        # The framebuffer's rows run bottom up, and the drawn screen fills its bottom-left corner.
+        encoder.stdin.write(pixels[pixels.shape[0] - height_out:, :width_out].tobytes())
       index += 1
       frame = next(frames, (width, height, frame))[2]
   finally:

@@ -75,34 +75,33 @@ Each layer of code has three public stages. Upstream changes enter only through 
 | Car code | ford-op/opendbc `master`: an exact copy of sunnypilot's opendbc | `bp-opendbc`: sunnypilot's opendbc plus BluePilot's hooks and the library | `bp-full`: `bp-opendbc` plus BluePilot's Ford car code |
 | Openpilot | ford-op/bp-sunnypilot `sunnypilot-clean`: an exact copy of sunnypilot | `bp-sunnypilot`: sunnypilot plus Ford steering, pinning `bp-opendbc` | this repo's `bp-sunnypilot` (an exact copy), merged into `bp-dev`, which pins `bp-full` |
 
-The exact-copy branches (`master`, `sunnypilot-clean` and this repo's `bp-sunnypilot`) are written only by their sync
-jobs. Four jobs move the code, in this order:
+The exact-copy branches (`master`, `sunnypilot-clean` and this repo's `bp-sunnypilot`) and ford-op/opendbc's
+`sync/bp-sunnypilot-pin` are written only by their sync jobs. Every sync follows one flow (a sync PR, a bot review, a
+resolve PR when it conflicts), described once in [Syncs](contributing/syncs.md). Four jobs move the code, in this order:
 
 1. **Car code upstream sync** (nightly, ford-op/opendbc). Fast-forwards `master` to sunnypilot's opendbc, then opens
-   a sync PR into `bp-opendbc`. It merges the PR itself when it is clean and the required checks pass; a conflict waits
-   for a person.
+   a sync PR into `bp-opendbc` and merges it on green, unless something holds it: the review says "Do not merge", the review is missing or could not read every diff in full while files overlap, or a required check failed or was canceled. A conflict waits for a maintainer's
+   resolve PR.
 2. **Openpilot upstream sync** (nightly, four hours after step 1, ford-op/bp-sunnypilot). Fast-forwards
-   `sunnypilot-clean` to sunnypilot, then opens a sync PR into `bp-sunnypilot` with `opendbc_repo` at the `bp-opendbc`
-   commit that carries sunnypilot's opendbc pin. It merges itself when clean and green; any other sync waits for a
-   maintainer.
+   `sunnypilot-clean` to sunnypilot, then opens a sync PR into `bp-sunnypilot`, with `opendbc_repo` at the `bp-opendbc`
+   commit that carries sunnypilot's opendbc pin (the job sets it on its own resolve PR), and merges on green under the
+   same rule. A conflict waits for a maintainer's resolve PR.
 3. **public-sync** (checks every three hours, ford-op/bp-sunnypilot). Copies `bp-sunnypilot` to this repo's
    `bp-sunnypilot`, only when every check on its tip is green and no sync is pending.
-4. **bpx sync** (triggered by step 3, this repo). Merges the new car-code pin into `bp-full` when it isn't there, then
-   opens the sync PR into `bp-dev` with `opendbc_repo` at the `bp-full` commit that has it, and `panda` at the
-   BluePilotDev/bluepilot-panda `bp-panda` commit that has bp-sunnypilot's panda pin. It merges on green with a merge
-   commit; a conflict or a red check goes into one issue. When upstream changed a file on the hook list, a review
-   comment reads those files first, and a review that doesn't start with "Good to merge", or no review, holds the PR:
-   it gets the `sync-hold` label and the issue says what to look at. A held sync stays held through later upstream
-   commits. To release it, a maintainer checks what the review names and merges the PR by hand with a merge commit;
-   closing it is the no, and the next run starts a new sync PR from `bp-dev`. The job closes the issue once `bp-dev`
-   has the sync. Removing the `sync-hold` label also releases the hold: the next run decides again from the current
-   review. A sync that moves the `panda` pin is always held, whatever the review says: every device flashes the new
-   panda firmware, so a maintainer merges it by hand.
+4. **bpx sync** (triggered by step 3, this repo). Step 1: a sync PR in ford-op/opendbc from the job's
+   `sync/bp-sunnypilot-pin` branch (bp-sunnypilot's opendbc pin) into `bp-full`. Step 2, once `bp-full` has the pin: the
+   sync PR from this repo's `bp-sunnypilot` into `bp-dev`, with `opendbc_repo` at the `bp-full` commit that has the pin and
+   `panda` at the BluePilotDev/bluepilot-panda `bp-panda` commit that has bp-sunnypilot's panda pin. The job sets those
+   pins on `sync/resolve-bp-dev` with its own resolve PR and merges it on green, unless something holds it: the review says "Do not merge", the review is missing or could not read every diff in full while files overlap, or a required check failed or was canceled. A real
+   conflict waits on the sync PR (`sync-conflict`) for a maintainer's resolve on `sync/resolve-bp-dev`. The job runs
+   when bp-sunnypilot is published, after it merges step 1 itself, or by hand (Actions → bpx sync → Run workflow): after a
+   maintainer merges a step 1 resolve or a fresh review clears a hold, nothing runs it until then.
 
 A library release reaches the build separately: publishing it moves `release` and opens the pin-bump PRs in
 ford-op/opendbc and ford-op/bp-sunnypilot.
 
-Resolve an upstream conflict in its sync PR, nowhere else.
+Resolve an upstream conflict on its sync's resolve branch (`sync/resolve-<integration branch>`) with a resolve PR,
+nowhere else: [a hand resolve](contributing/syncs.md#a-hand-resolve).
 
 ### Private safety work
 
@@ -153,7 +152,7 @@ commit you pin must be on `bp-full`, and the library commit inside it must be on
   it). If `bp-panda` doesn't have it yet, the job pushes nothing and opens its issue: a maintainer merges exactly the
   sunnypilot panda commit bp-sunnypilot pins (not sunnypilot/panda's `master` tip) into `bp-panda` with a PR in
   BluePilotDev/bluepilot-panda, the issue gives the commands, and the next run picks it up. The sync PR that then
-  moves `panda` is held for a maintainer to merge by hand.
+  moves `panda` says so (every device flashes new panda firmware); the move doesn't hold it.
 - **Every other submodule** (`msgq_repo`, `rednose_repo`, `teleoprtc_repo`, `tinygrad_repo`) is set by upstream and
   arrives through the sync. `jetlink_repo` moves only in its own bump PR.
 

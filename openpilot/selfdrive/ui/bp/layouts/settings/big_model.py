@@ -41,7 +41,7 @@ from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.lib.wrap_text import wrap_text
 from openpilot.system.ui.widgets import DialogResult, Widget
-from openpilot.system.ui.widgets.confirm_dialog import ConfirmDialog, alert_dialog
+from openpilot.selfdrive.ui.bp.widgets.confirm_dialog_bp import ConfirmDialogBP, alert_dialog_bp
 from openpilot.system.ui.widgets.option_dialog import MultiOptionDialog
 import itertools
 
@@ -373,8 +373,16 @@ class BigModelLayout(Widget):
         action()
         return
 
-  def _set_link(self, index: int) -> None:
-    if index != self._link and jetlink_settings.write_link(self._params, index, self._parked()):
+  def _set_link(self, index: int, adb_off: bool = False) -> None:
+    if index == self._link:
+      return
+    if not adb_off and jetlink_settings.asks_adb_off(self._params, index):
+      def on_result(result: DialogResult) -> None:
+        if result == DialogResult.CONFIRM:
+          self._set_link(index, adb_off=True)
+
+      gui_app.push_widget(ConfirmDialogBP(tr(jetlink_settings.ADB_PROMPT), tr("Turn off ADB"), callback=on_result))
+    elif jetlink_settings.write_link(self._params, index, self._parked(), adb_off):
       self._link = index
 
   def _set_charge(self, on: bool) -> None:
@@ -411,7 +419,7 @@ class BigModelLayout(Widget):
     if not self._parked():
       return
     if self._pick_model is None:
-      gui_app.push_widget(alert_dialog(tr("Pick the big model in the Models panel.")))
+      gui_app.push_widget(alert_dialog_bp(tr("Pick the big model in the Models panel.")))
       return
     try:
       self._pick_model()
@@ -450,7 +458,7 @@ class BigModelLayout(Widget):
       if result == DialogResult.CONFIRM:
         self._set_charge(not on)
 
-    gui_app.push_widget(ConfirmDialog(self._help_text(CHARGE), tr("Turn off" if on else "Turn on"), rich=True,
+    gui_app.push_widget(ConfirmDialogBP(self._help_text(CHARGE), tr("Turn off" if on else "Turn on"), rich=True,
                                       callback=on_result))
 
   def _act(self, action: str) -> None:
@@ -466,7 +474,7 @@ class BigModelLayout(Widget):
     return f"<h1>{tr(title)}</h1><br><p>{tr(text)}</p>"
 
   def _help(self, key: str) -> None:
-    gui_app.push_widget(ConfirmDialog(self._help_text(key), tr("OK"), cancel_text="", rich=True))
+    gui_app.push_widget(ConfirmDialogBP(self._help_text(key), tr("OK"), cancel_text="", rich=True))
 
   # -- drawing ------------------------------------------------------------------------------------------------------
 

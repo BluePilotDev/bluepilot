@@ -19,6 +19,19 @@ class TestWifiAwake(unittest.TestCase):
     self.power = WifiPower(send=self.send, clock=lambda: self.now, note=self.notes.append)
     self.awake = CameraHolds(lambda held: self.power.update(False, held), background=False)
 
+  def test_reassociation_policy_and_readback_are_independent(self):
+    from bluepilot.system.bluetooth import diagnostics
+    with (patch.object(diagnostics.setup, "read", return_value="0"), patch.object(wifi_awake, "companion_paired", return_value=True),
+          patch.object(wifi_awake, "bp_view_streaming", return_value=False),
+          patch("bluepilot.system.bluetooth.wifi_readback.power_save", side_effect=[True, False, None])):
+      self.power.update(True, False)
+      self.now += 301
+      self.assertEqual(diagnostics.wifi_power_report(), {"phase": "driving", "policy": "pairedDrive", "powerSave": True, "pairedEnabled": True})
+      self.power.update(True, False)
+      self.assertEqual(self.sent, ["SET ps 0", "SET ps 0"])
+      self.assertFalse(diagnostics.wifi_power_report()["powerSave"])
+      self.assertIsNone(diagnostics.wifi_power_report()["powerSave"])
+
   def send(self, command):
     self.sent.append(command)
     return self.answer

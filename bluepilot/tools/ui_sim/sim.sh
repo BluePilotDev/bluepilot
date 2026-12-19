@@ -4,8 +4,8 @@
 #
 #   sim.sh start <route> <first seg> <last seg> [replay.py options]   e.g. start <route> 2 4 --loop
 #                            --bpview also sends the road video and opens BP view's driving link to the phone
-#                            --phone-hotspot[=minutes] also takes the comma off Wi-Fi, as on the road, until the
-#                            phone asks it to join its hotspot (default 15 minutes, then Wi-Fi is put back)
+#                            --phone-hotspot[=minutes] also takes the comma off Wi-Fi, as on the road, until it
+#                            joins the phone's hotspot (default 15 minutes, then Wi-Fi is put back)
 #   sim.sh restart-ui        after copying changed UI files over; the replay keeps going
 #   sim.sh restart-replay <route> <first seg> <last seg> [replay options]   a new replay, the UI keeps running
 #   sim.sh stats [seconds]   fps and CPU ms per frame, from uiDebug (default 60 s)
@@ -120,8 +120,8 @@ case "$1" in
     exec "$PY" -m openpilot.selfdrive.ui.ui > /tmp/uisim_ui.log 2>&1
     ;;
   _offline)
-    # as on the road: no Wi-Fi, and none joined on its own. Only an explicit activation (the phone's join request,
-    # op 11) brings Wi-Fi up. The timer, sim.sh stop or a reboot (NetworkManager doesn't keep this) puts it back.
+    # as on the road: no Wi-Fi, and none joined on NetworkManager's own. Only an explicit activation (the comma's own
+    # join in a drive's first minutes, or the phone's join request, op 11) brings Wi-Fi up. The timer, sim.sh stop or a reboot (NetworkManager doesn't keep this) puts it back.
     trap wifi_back EXIT
     sleep 5  # the ssh command that started this returns first
     link_note "off Wi-Fi for up to $2 minutes"

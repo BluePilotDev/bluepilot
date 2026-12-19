@@ -65,9 +65,21 @@ def remote(params, record: dict | None = None, now: float | None = None, has_log
                 login or state in tailnet.ACTIVE_STATES)
 
 
+def remote_blocked(parked: bool, bluetooth: bool) -> tuple[str, str] | None:
+  """Why remote access can't be turned on now, in the order the owner meets it: a few lower-case words for the comma
+  four's row and a sentence for the comma 3X's, or None when it can. Its grayed switch says this instead of "off"."""
+  if not parked:
+    return tr("car off to turn on"), tr("Turn the car off to turn on remote access.")
+  if not bluetooth:
+    return tr("turn on Bluetooth first"), tr("Turn on Bluetooth first. Remote access runs with the Companion service.")
+  if not bond.paired():
+    return tr("pair a phone first"), tr("Pair a phone first. Remote access needs a paired phone.")
+  return None
+
+
 def can_change_remote(parked: bool, bluetooth: bool) -> bool:
   """Remote access rides on the Companion service, which runs while Bluetooth is on, and it needs a paired phone."""
-  return parked and bluetooth and bond.paired()
+  return remote_blocked(parked, bluetooth) is None
 
 
 def can_sign_out(params, parked: bool) -> bool:

@@ -34,9 +34,11 @@ jobs:
     timeout-minutes: 10
     steps:
     # Read and execute only the reviewed base branch. The PR's files and workflow never run here.
+    # When a fork PR merges, the bp-dev tip is that PR's merge commit, and checkout refuses it as fork code (seen on #697).
+    # A merged PR's closed event only rechecks the open PRs, so it runs from the PR's base commit: bp-dev before the merge.
     - uses: actions/checkout@v7
       with:
-        ref: ${{ github.sha }}
+        ref: ${{ (github.event.action == 'closed' && github.event.pull_request.merged && github.event.pull_request.base.sha) || github.sha }}
         sparse-checkout: .github
         persist-credentials: false
     - name: Validate live PR metadata

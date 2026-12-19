@@ -18,13 +18,13 @@ import secrets
 import subprocess
 import time
 
-from bluepilot.system.bluetooth import pairing
+from bluepilot.system.bluetooth import pairing, setup
 from bluepilot.system.bluetooth.log_sources import crash_files
 from bluepilot.system.hardware import companion_power
 from bluepilot.system.manager import companion_restart
 
 ACTIONS = ("restart_openpilot", "restart_ui", "reboot", "clear_crashes", "restart_process", "reset_calibration",
-           "power_save_off", "power_save_on", "stop_process", "start_process")
+           "power_save_off", "power_save_on", "stop_process", "start_process", "clear_places")
 PROCESS_ACTIONS = frozenset(("restart_process", "stop_process", "start_process"))
 PROCESS_ACTION = ACTIONS.index("restart_process") + 1
 RESTART_REQUEST = "BPCompanionRestartProcess"
@@ -78,6 +78,7 @@ def availability(params):
     "power_save_on": POWER_REASON if not power else None if held else "Power save is already automatic.",
     "stop_process": None if stop else STOP_REASON,
     "start_process": None if stop else STOP_REASON,
+    "clear_places": "Turn off Drive place names on the comma first." if setup.drive_places_enabled() else None,
   }
 
 
@@ -135,7 +136,13 @@ class Actions:
     reason = availability(self.params)[action] or (process_reason(self.params, action, process) if process else None)
     if reason is not None:
       return {"action": action, "error": reason, **({"process": process} if process else {})}
-    return {"action": action, "done": True, "detail": self._run(action, process), **({"process": process} if process else {})}
+    try:
+      detail = self._run(action, process)
+    except (OSError, ValueError):
+      if action != "clear_places":
+        raise
+      return {"action": action, "error": "Could not clear all names. Leave lookups off and try again."}
+    return {"action": action, "done": True, "detail": detail, **({"process": process} if process else {})}
 
   def _run(self, action, process=None):
     if action == "restart_openpilot":
@@ -166,6 +173,10 @@ class Actions:
     if action == "reboot":
       self.params.put_bool("DoReboot", True)
       return "The comma is rebooting."
+    if action == "clear_places":
+      from bluepilot.backend.route_places import clear_labels
+      count = clear_labels()
+      return f"Cleared place names for {count} drives. Reconnect to refresh the drive list."
     if action == "clear_crashes":
       removed = 0
       for path in crash_files():

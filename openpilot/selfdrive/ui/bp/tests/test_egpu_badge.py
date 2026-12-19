@@ -203,5 +203,32 @@ class TestBadgeReader(unittest.TestCase):
       self.assertIsNone(self.reader.update())
 
 
+
+class TestEgpuIconView(unittest.TestCase):
+  """egpu_watts.icon_view: the eGPU icon as BP view reads it (bluetooth/egpu_share.py IconShare)."""
+
+  def test_running_loading_and_failed(self):
+    from openpilot.selfdrive.ui.bp.lib.egpu_watts import icon_view
+    self.assertIsNone(icon_view(None, None, 140., 70., 50., "MODEL"))
+    self.assertEqual(icon_view("watts", None, 141.6, 71.2, 55., "MODEL"),
+                     {"mode": "running", "link": False, "text": "142W", "temp": "71°", "tempColor": "#ffd200", "usage": .55,
+                      "caption": ""})
+    self.assertEqual((icon_view("watts", None, None, None, None, "MODEL") or {}).get("text"), "--W")
+    self.assertEqual(icon_view("loading", None, None, None, None, "MODEL"),
+                     {"mode": "loading", "link": False, "text": "", "temp": "", "tempColor": "#ffffff", "usage": None,
+                      "caption": "LOADING"})
+    self.assertEqual((icon_view("failed", None, None, None, None, "NO 12V") or {}).get("caption"), "NO 12V")
+
+  def test_jetlink(self):
+    from openpilot.selfdrive.ui.bp.lib.egpu_watts import icon_view
+    from types import SimpleNamespace
+    usb3 = SimpleNamespace(level=Level.GOOD, label="USB3")
+    self.assertEqual(icon_view("link", usb3, 140., 70., 50., "MODEL"),
+                     {"mode": "running", "link": True, "text": "LINK", "temp": "USB3", "tempColor": "#3cdc64", "usage": None,
+                      "caption": ""})
+    connecting = SimpleNamespace(level=Level.READY, label="CONNECTING")
+    self.assertEqual((icon_view("loading", connecting, None, None, None, "MODEL") or {}).get("caption"), "CONNECTING")
+
+
 if __name__ == '__main__':
   unittest.main()

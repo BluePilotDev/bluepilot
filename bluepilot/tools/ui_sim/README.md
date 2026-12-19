@@ -86,10 +86,11 @@ bash /data/openpilot/bluepilot/tools/ui_sim/sim.sh start <route> 2 4 --bpview --
 
 ### The phone's hotspot, as on the road
 
-In the car the comma has no Wi-Fi of its own: the phone shares its hotspot, and the comma joins it when BP view asks
-(Device > Phone hotspot in the Companion). `--phone-hotspot` reproduces that parked: 5 s after the start, the comma
-leaves Wi-Fi and doesn't join any saved network by itself. Only the phone's join request brings it onto the phone's
-hotspot.
+In the car the comma has no Wi-Fi of its own: the phone shares its hotspot (Device > Phone hotspot in the Companion).
+The comma joins it by itself while it sees it in the drive's first 5 minutes, and whenever BP view asks. `--phone-hotspot`
+reproduces that parked: 5 s after the start, the comma leaves Wi-Fi and doesn't join any saved network on
+NetworkManager's own. Only those joins bring it onto the phone's hotspot. The replay's drive start opens the 5 minutes,
+so a hotspot already on is joined again within seconds of the comma leaving Wi-Fi.
 
 ```bash
 bash /data/openpilot/bluepilot/tools/ui_sim/sim.sh start <route> 2 4 --bpview --loop --phone-hotspot

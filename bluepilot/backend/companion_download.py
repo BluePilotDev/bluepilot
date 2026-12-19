@@ -18,7 +18,8 @@ import time
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from bluepilot.backend.companion import QLOG_NAMES, RLOG_NAMES, ROUTE, external_recording_root, full_log, recorded_clip, recording_directory
+from bluepilot.backend.companion import (QLOG_NAMES, RLOG_NAMES, ROUTE, display_aspect, external_recording_root, full_log, recorded_clip,
+                                         recording_directory)
 from bluepilot.backend.companion_preview_cache import PREVIEWS, PreviewKey
 from bluepilot.backend.config import CAMERA_FILES, FFMPEG_BINARY, FFPROBE_BINARY, ROUTES_DIR
 from bluepilot.system.bluetooth import bond, pairing, setup
@@ -408,6 +409,13 @@ def _camera_preview(clip, preview, output, transcode):
     raise ValueError("The camera preview has invalid frame timing")
 
 
+def _road_aspect(clip):
+  """The road camera's frame shape from the clip's log (companion._road_aspect), or None when unknown."""
+  directory = recording_directory(ROUTES_DIR, clip, external=external_recording_root())
+  data = recorded_clip(directory) if directory is not None else None
+  return data.road_aspect if data is not None else None
+
+
 def package_clip(clip, mp4, bounds=None, overlay_units=None, *, can_continue=None):
   if FFMPEG_BINARY is None:
     raise RuntimeError("Video packaging is unavailable")
@@ -423,26 +431,31 @@ def package_clip(clip, mp4, bounds=None, overlay_units=None, *, can_continue=Non
     _full_resolution_clip(bounds, mp4, transcode)
   elif isinstance(bounds, ClipSpan):
     units = overlay_units or "camera"
+    aspect = _road_aspect(bounds.parts[0][0])
     command = [sys.executable, "-m", "bluepilot.backend.companion_overlay", "parts", FFMPEG_BINARY,
-               str(mp4), units, str(MAX_CLIP_BYTES)]
+               str(mp4), units, str(MAX_CLIP_BYTES), "-" if aspect is None else str(aspect)]
     for name, start, end in bounds.parts:
       command.extend((str(_camera_video(name)), str(start), str(end)))
     transcode(command, worker=True)
   elif overlay_units is not None:
     source = _camera_video(clip)
     start, end = bounds
+    aspect = _road_aspect(clip)
     command = [sys.executable, "-m", "bluepilot.backend.companion_overlay", FFMPEG_BINARY,
-               str(source), str(mp4), str(start), str(end), overlay_units, str(MAX_CLIP_BYTES)]
+               str(source), str(mp4), str(start), str(end), overlay_units, str(MAX_CLIP_BYTES),
+               "-" if aspect is None else str(aspect)]
     transcode(command, worker=True)
   elif bounds is not None:
     source = _camera_video(clip)
     start, end = bounds
     command = [FFMPEG_BINARY, "-nostdin", "-v", "error", "-abort_on", "empty_output", "-i", str(source),
                "-ss", str(start / 8), "-t", str((end - start) / 8), "-map", "0:v:0",
-               "-c:v", "libx264", "-preset", "ultrafast", "-crf", "24", "-pix_fmt", "yuv420p", "-threads", "2"]
+               "-c:v", "libx264", "-preset", "ultrafast", "-crf", "24", "-pix_fmt", "yuv420p", "-threads", "2",
+               *display_aspect(_road_aspect(clip))]
   else:
     source = _camera_video(clip)
-    command = [FFMPEG_BINARY, "-nostdin", "-v", "error", "-i", str(source), "-map", "0:v:0", "-c", "copy"]
+    command = [FFMPEG_BINARY, "-nostdin", "-v", "error", "-i", str(source), "-map", "0:v:0", "-c", "copy",
+               *display_aspect(_road_aspect(clip))]
   if overlay_units is None and not isinstance(bounds, (ClipSpan, CameraPreview)):
     transcode([*command, "-movflags", "+faststart", "-fs", str(MAX_CLIP_BYTES), str(mp4)])
   with mp4.open("rb") as file:

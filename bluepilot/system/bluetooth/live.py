@@ -16,10 +16,19 @@ Op 9 opens a mirror of the comma's screen on its shared Wi-Fi (screen.py) and re
 "key"} or {"error", "code"}; op 10 closes it. Apps learn the comma has them from the parked hello
 (session.SCREEN_CAPABILITY).
 
+If op 2 cannot use shared Wi-Fi, it returns wifi_unavailable without requesting a network switch.
 Op 11 asks the comma to join the phone's own hotspot now (phone_hotspot.py), when the phone saved it parked; it returns
 phone_hotspot.Joiner.request's reply and never waits on the radio. With a phone hotspot saved, op 4 is refused: the comma
 starting its own hotspot would drop the phone's, and a phone whose Wi-Fi radio serves wireless CarPlay cannot join it. Apps
 learn the comma has op 11 from the live ping or the parked hello (session.PHONE_HOTSPOT_CAPABILITY).
+
+Op 12 is BP view's bookmark button (BOOKMARK); apps learn the comma has it from the live ping's "bookmark".
+
+Ops 80 to 83 read the comma's logs while driving, as the parked session's Diagnostics do (diagnostic_tools.py, same
+numbers): 80 the list of logs, 81 opens the log its argument indexes, 82 the next lines, 83 older ones. Read only, in
+the parked session's Bluetooth-sized pages, each a document read on with op 7, and only with Live view while driving on.
+Nothing else from Diagnostics (health, params, device actions) runs while driving. Apps learn the comma has them from
+the live ping's "logs".
 """
 import hmac
 from ipaddress import IPv4Address
@@ -31,7 +40,7 @@ import time
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from bluepilot.system.bluetooth import bond, link_log, pairing, phone_hotspot, setup
+from bluepilot.system.bluetooth import bond, link_log, pairing, phone_bookmark, phone_hotspot, setup
 
 DOMAIN = b"BluePilot Companion live v1"
 CHALLENGE_VERSION = 1
@@ -40,11 +49,17 @@ SETTINGS_LIST, SETTINGS_WRITE, SETTINGS_PAGE, SETTINGS_WRITE_CONFIRMED = 5, 6, 7
 SETTINGS_WRITES = (SETTINGS_WRITE, SETTINGS_WRITE_CONFIRMED)
 SCREEN_START, SCREEN_STOP = 9, 10
 PHONE_HOTSPOT_JOIN = 11
+# BP view's bookmark button: the comma's UI bookmarks this moment of the drive (phone_bookmark.py). Changes nothing the
+# car does. Returns {"ok": true}, or {"error", "code"} when one came in the last phone_bookmark.MIN_GAP_SECONDS.
+BOOKMARK = 12
+# Logs while driving: diagnostic_tools.LOG_SOURCES, LOG_OPEN, LOG_FOLLOW and LOG_OLDER
+LOG_SOURCES, LOG_OPEN, LOG_FOLLOW, LOG_OLDER = 80, 81, 82, 83
+LOG_READS = (LOG_SOURCES, LOG_OPEN, LOG_FOLLOW, LOG_OLDER)
 CAMERA_START, CAMERA_STOP, CAMERA_HOTSPOT = 2, 3, 4
 LIVE_CAMERAS = ("road", "wide", "driver")
 ALL_CAMERAS = 255
 OPERATIONS = (0, 1, 2, 3, 4, SETTINGS_LIST, SETTINGS_WRITE, SETTINGS_PAGE, SETTINGS_WRITE_CONFIRMED, SCREEN_START, SCREEN_STOP,
-              PHONE_HOTSPOT_JOIN)
+              PHONE_HOTSPOT_JOIN, BOOKMARK, *LOG_READS)
 MAX_REPLY = 496  # one Bluetooth reply, less the AES-GCM tag
 DOCUMENT_LIMIT = 60_000  # the 2-byte length in front of a document
 WRITE_INTERVAL = .25
@@ -130,6 +145,8 @@ class LiveSession:
     self._document = b""
     self._last_write = -math.inf
     self._last_join_state = None
+    self._last_bookmark = -math.inf
+    self._logs = None
     self.expires = time.monotonic() + IDLE_SECONDS
 
   def credential_valid(self):
@@ -145,7 +162,7 @@ class LiveSession:
     body, tag = request[:-12], request[-12:]
     sequence, word = struct.unpack(">II", body[:8])
     operation, argument, data = word >> 24, word & 0xFFFFFF, body[8:]
-    takes_argument = operation in (*SETTINGS_WRITES, SETTINGS_PAGE, CAMERA_START, CAMERA_STOP)
+    takes_argument = operation in (*SETTINGS_WRITES, SETTINGS_PAGE, CAMERA_START, CAMERA_STOP, LOG_OPEN)
     if (not hmac.compare_digest(tag, hmac.digest(self._key, body, "sha256")[:12]) or sequence <= self._sequence
         or operation not in OPERATIONS or (argument and not takes_argument)
         or len(data) != (4 if operation in SETTINGS_WRITES else 0)
@@ -156,15 +173,16 @@ class LiveSession:
     result = b""
     if operation == 0:
       enabled = setup.live_preview_enabled()
-      profile = {"v": 1, "livePreview": enabled, "cameraPreview": enabled and setup.camera_preview_enabled(), "phoneHotspot": enabled}
+      profile = {"v": 1, "livePreview": enabled, "cameraPreview": enabled and setup.camera_preview_enabled(), "phoneHotspot": enabled,
+                 "bookmark": enabled, "logs": enabled}
       if enabled:
         # BP view gets video and overlays together, without the road model's separate telemetry poll.
         profile["metric"] = setup.read(pairing.PARAMS / "IsMetric") == "1"
       result = json.dumps(profile, separators=(",", ":")).encode()
-    elif operation in (1, SCREEN_START, PHONE_HOTSPOT_JOIN) and not setup.live_preview_enabled():
+    elif operation in (1, SCREEN_START, PHONE_HOTSPOT_JOIN, BOOKMARK) and not setup.live_preview_enabled():
       self._streams = None
       result = b'{"error":"Live view while driving is off on this comma.","code":"live_disabled"}'
-    elif operation in (SETTINGS_LIST, SETTINGS_PAGE, *SETTINGS_WRITES) and not setup.live_preview_enabled():
+    elif operation in (SETTINGS_LIST, SETTINGS_PAGE, *SETTINGS_WRITES, *LOG_READS) and not setup.live_preview_enabled():
       # Keeping a paired radio up must not expand access to the driving controls.
       raise PermissionError("Live view while driving is off")
     elif operation == 1:
@@ -193,6 +211,8 @@ class LiveSession:
       result = self._poll_camera_hotspot()
     elif operation == PHONE_HOTSPOT_JOIN:
       result = self._join_phone_hotspot()
+    elif operation == BOOKMARK:
+      result = self._bookmark(now)
     elif operation == SCREEN_START:
       result = self._start_screen()
     elif operation == SCREEN_STOP:
@@ -203,6 +223,8 @@ class LiveSession:
       if not 0 < argument < len(self._document):
         raise PermissionError("Invalid live settings page")
       result = self._document[argument:argument + MAX_REPLY]
+    elif operation in LOG_READS:
+      result = self._start_document(self._read_log(operation, argument))
     elif operation in SETTINGS_WRITES:
       result = self._write_setting(argument, int.from_bytes(data, "big", signed=True), now,
                                    confirmed=operation == SETTINGS_WRITE_CONFIRMED)
@@ -211,6 +233,31 @@ class LiveSession:
     self._sequence = sequence
     self.expires = now + IDLE_SECONDS
     return self._reply(result)
+
+  def _bookmark(self, now):
+    if now - self._last_bookmark < phone_bookmark.MIN_GAP_SECONDS:
+      return b'{"error":"Bookmarked a moment ago.","code":"too_soon"}'
+    if not phone_bookmark.request():
+      return b'{"error":"The comma could not bookmark.","code":"failed"}'
+    self._last_bookmark = now
+    link_log.note("live: bookmark from BP view")
+    return b'{"ok":true}'
+
+  def _read_log(self, operation, argument):
+    if self._logs is None:
+      from openpilot.common.params import Params
+
+      from bluepilot.system.bluetooth.diagnostic_tools import LogSession
+      from bluepilot.system.bluetooth.log_redaction import device_identifiers
+
+      self._logs = LogSession(device_identifiers(Params()))
+    if operation == LOG_SOURCES:
+      return self._logs.catalog()
+    if operation == LOG_OPEN:
+      return self._logs.open(argument, "ble")
+    if operation == LOG_FOLLOW:
+      return self._logs.follow("ble")
+    return self._logs.older("ble")
 
   def _catalog(self):
     from openpilot.common.params import Params
@@ -222,7 +269,7 @@ class LiveSession:
   def _start_document(self, value):
     body = json.dumps(value, separators=(",", ":"), allow_nan=False).encode()
     if len(body) > DOCUMENT_LIMIT:
-      raise ValueError("Live settings exceed the transfer limit")
+      raise ValueError("Live document exceeds the transfer limit")
     self._document = body
     return len(body).to_bytes(2, "big") + body[:MAX_REPLY - 2]
 
@@ -297,12 +344,8 @@ class LiveSession:
     except (OSError, ValueError, RuntimeError) as error:
       grant.close()
       self._release_cameras()
-      if phone_hotspot.configured():
-        # Start joining now: the phone's next request, op 11, then finds it under way.
-        joining = phone_hotspot.JOINER.request("camera", self._camera_authorized)
-        link_log.note(f"live: {name} camera, no Wi-Fi address ({error}); phone hotspot {joining.get('state', joining.get('code'))}")
-      else:
-        link_log.note(f"live: {name} camera, no Wi-Fi address ({error}); no phone hotspot saved")
+      # Only op 11 requests a switch. A shared-network probe can fail while the phone is keeping its current Wi-Fi.
+      link_log.note(f"live: {name} camera, no Wi-Fi address ({error})")
       return b'{"error":"The comma has no shared Wi-Fi connection.","code":"wifi_unavailable"}'
     self._camera_servers[name] = server
     link_log.note(f"live: {name} camera granted on {server.origin}")
@@ -392,6 +435,8 @@ class LiveSession:
     self._streams = None
     self._stop_camera()
     self._stop_screen()
+    if self._logs is not None:
+      self._logs.close()
 
 
 def reconnect(candidates, offered, request):

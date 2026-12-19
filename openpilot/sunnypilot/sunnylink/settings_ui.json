@@ -591,7 +591,7 @@
               "key": "LongitudinalPersonality",
               "widget": "multiple_button",
               "title": "Driving Personality",
-              "description": "Standard is recommended. In aggressive mode, sunnypilot will follow lead cars closer and be more aggressive with the gas and brake. In relaxed mode sunnypilot will stay further away from lead cars. YOLO (1.0 s) and Texas (0.75 s) follow closer still. On supported cars, you can cycle through these personalities with your steering wheel distance button.",
+              "description": "Standard is recommended. Aggressive follows closer, with firmer gas and braking. Relaxed follows at the same distance as Standard, with gentler acceleration. YOLO (1.0 s) and Texas (0.75 s) follow closer still. On supported cars, you can cycle through these personalities with your steering wheel distance button.",
               "options": [
                 {
                   "value": 4,
@@ -2921,7 +2921,7 @@
           "key": "JetlinkLink",
           "widget": "multiple_button",
           "title": "[JetLink] Big Model Link",
-          "description": "Run the big driving model on a device running JetLink on the comma's USB-C port. USB: a Jetson, Mac or PC, or an Android phone through a USB 3 hub. iOS: an iPhone or iPad. Phones are experimental. The comma must be powered from the car harness, not that port. While the link holds the port, ADB over USB is unavailable; the Companion app over Bluetooth and Wi-Fi still works. Change offroad only.",
+          "description": "Run the big driving model on a device running JetLink on the comma's USB-C port. USB: a Jetson, Mac or PC, or an Android phone through a USB 3 hub. iOS: an iPhone or iPad. Phones are experimental. The comma must be powered from the car harness, not that port. Turning the link on turns ADB off, over USB and the network; SSH and the Companion app still work. Change offroad only.",
           "options": [
             {
               "value": 0,

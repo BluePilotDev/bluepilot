@@ -8,6 +8,7 @@ from pathlib import Path
 import secrets
 import signal
 import sys
+import threading
 import time
 
 if __name__ == "__main__":
@@ -25,7 +26,7 @@ from dbus_next.errors import InterfaceNotFoundError
 from dbus_next.service import ServiceInterface, dbus_property, method
 
 from bluepilot.backend.companion_preview_cache import PREVIEWS
-from bluepilot.system.bluetooth import bond, lan, live, pairing, session, setup
+from bluepilot.system.bluetooth import bond, heap, lan, live, pairing, phone_hotspot, session, setup
 
 logger = logging.getLogger(__name__)
 
@@ -91,8 +92,10 @@ class SettingCharacteristic(ServiceInterface):
       raise DBusError("org.bluez.Error.NotPermitted", "Open a new pairing window")
     try:
       if self.session is not None and peer.value == self.peer:
-        # Cereal subscriptions stay on this event loop's thread.
-        inline = self.onroad or (len(value) > 4 and value[4] == session.ACCELERATOR_OVERVIEW)
+        # Cereal subscriptions stay on this event loop's thread. A log read while driving is file work: off it, so the
+        # loop goes on answering the rest. The write lock keeps it from overlapping another command.
+        operation = value[4] if len(value) > 4 else None
+        inline = (self.onroad and operation not in live.LOG_READS) or operation == session.ACCELERATOR_OVERVIEW
         self.reply = self.session.command(value) if inline else await asyncio.to_thread(self.session.command, value)
         self.reply_until = self.session.expires
         self.read_until = time.monotonic() + live.STALE_MS / 1000 if self.onroad else self.reply_until
@@ -198,6 +201,7 @@ async def publish(identity: pairing.Grant | tuple[bond.Bond, ...], stopped: asyn
     advertisements = adapter.get_interface(AD_MANAGER)
     await gatt.call_register_application(ROOT, {})
     await advertisements.call_register_advertisement(ADVERTISEMENT, {})
+    setup.radio_beat()
     checked = time.monotonic()
     while not stopped.is_set() and characteristic.available():
       if time.monotonic() - checked >= ADAPTER_CHECK:
@@ -206,6 +210,7 @@ async def publish(identity: pairing.Grant | tuple[bond.Bond, ...], stopped: asyn
         # this service or the advertisement. Raises DBusError while it is gone; either way serve() registers again.
         if not await controller.get_powered():
           break
+        setup.radio_beat()
       current = None if onroad else pairing.active_grant()
       if characteristic.reply is None:
         if isinstance(identity, pairing.Grant) and current != identity:
@@ -267,10 +272,69 @@ async def announce_on_wifi(stopped: asyncio.Event) -> None:
       except Exception:
         logger.exception("Companion Wi-Fi session unavailable")
         await asyncio.to_thread(announcer.stop)
+      # Whatever else freed memory (sessions, downloads, logs): keep it from piling up against the 128 MiB cap
+      await asyncio.to_thread(heap.release_now_and_then)
       with suppress(TimeoutError):
         await asyncio.wait_for(stopped.wait(), 1)
   finally:
     await asyncio.to_thread(announcer.stop)
+
+
+DRIVE_JOIN_POLL_SECONDS = 2.
+
+
+async def join_phone_hotspot_on_drive(stopped: asyncio.Event, drive=None) -> None:
+  """Each drive's first minutes: join the saved phone hotspot without waiting for the app (phone_hotspot.DriveJoin)."""
+  drive = drive or phone_hotspot.DriveJoin()
+  while not stopped.is_set():
+    try:
+      await asyncio.to_thread(lambda: drive.update(pairing.drive_phase()))
+    except Exception:
+      logger.exception("Companion phone hotspot join at drive start failed")
+    with suppress(TimeoutError):
+      await asyncio.wait_for(stopped.wait(), DRIVE_JOIN_POLL_SECONDS)
+
+
+METERED_POLL_SECONDS = 3.
+
+
+async def meter_wifi_for_bp_view(stopped: asyncio.Event, metering=None, enabled=None, streaming=None) -> None:
+  """While a drive has BP view streaming, the comma's Wi-Fi is metered when BP view's setting says so, and put back after
+  the drive (bpview_metered.py)."""
+  from bluepilot.system.bluetooth import bpview_metered
+
+  if metering is None:
+    metering = bpview_metered.Metering()
+  if enabled is None:
+    from openpilot.common.params import Params
+
+    params = Params()
+
+    def enabled():
+      return params.get_bool(bpview_metered.PARAM)
+  if streaming is None:
+    from bluepilot.system.bluetooth.bpview_streaming import bp_view_streaming as streaming
+  while not stopped.is_set():
+    try:
+      await asyncio.to_thread(lambda: metering.update(pairing.drive_phase(), streaming(), enabled()))
+    except Exception:
+      logger.exception("Companion metered Wi-Fi for BP view failed")
+    with suppress(TimeoutError):
+      await asyncio.wait_for(stopped.wait(), METERED_POLL_SECONDS)
+
+
+def warm_settings() -> None:
+  """Build the settings catalog once, as the service starts. The first build parses the comma's settings panels (about
+  4 s parked, longer while driving), and a settings command while driving runs on this event loop: built then, it held
+  the Bluetooth link past the app's timeout, and the app dropped the link. Later builds reuse the parse."""
+  try:
+    from openpilot.common.params import Params
+
+    from bluepilot.backend import companion_settings
+
+    companion_settings.build(Params(), setup.read(setup.MODEL).rstrip("\x00"))
+  except Exception:
+    logger.exception("Companion settings warm-up failed")
 
 
 async def run() -> None:
@@ -279,12 +343,17 @@ async def run() -> None:
   loop.set_exception_handler(_report_callback_error)
   for signum in (signal.SIGTERM, signal.SIGINT):
     loop.add_signal_handler(signum, stopped.set)
+  threading.Thread(target=warm_settings, name="companion-settings-warm", daemon=True).start()
   wifi = asyncio.create_task(announce_on_wifi(stopped))
+  hotspot = asyncio.create_task(join_phone_hotspot_on_drive(stopped))
+  metered = asyncio.create_task(meter_wifi_for_bp_view(stopped))
   try:
     await serve(stopped)
   finally:
     stopped.set()
     await wifi
+    await hotspot
+    await metered
 
 
 async def serve(stopped: asyncio.Event) -> None:

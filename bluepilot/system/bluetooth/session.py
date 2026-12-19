@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from bluepilot.system.bluetooth import bond, diagnostic_tools, links, mount_level, pairing, repairs, setup, terminal
+from bluepilot.system.bluetooth import bond, diagnostic_tools, history, links, mount_level, pairing, repairs, setup, terminal
 from bluepilot.system.companion_tailnet import tailnet
 
 if TYPE_CHECKING:
@@ -56,9 +56,12 @@ CAMERA_START, CAMERA_STOP = 104, 105
 WEB_BUNDLE = 106
 # The phone's own hotspot, for the comma to join while driving (phone_hotspot.py). PHONE_HOTSPOT reads its status
 # (argument 0) or forgets it (1). A status with picker=true also supports listing recent names (2) and requesting
-# a fresh scan (3). Neither action joins a network. PHONE_HOTSPOT_SAVE starts a sealed save, its argument
-# the sealed size, and PHONE_HOTSPOT_MORE continues it, as route searches do (48 and 49): AES-GCM under PHONE_HOTSPOT_KEY,
-# its nonce the first command's sequence, over {"ssid", "password"}. The reply is the status, or {"error"}.
+# a fresh scan (3). Neither action joins a network. A status with trial=true also supports trying the saved hotspot
+# parked (phone_hotspot.Trial): 4 starts the trial or polls it and returns the join reply, 5 ends it, returning the
+# comma to the Wi-Fi it was on, with {"restored"}. Both are refused on a session over Wi-Fi, which the join would cut.
+# PHONE_HOTSPOT_SAVE starts a sealed save, its argument the sealed size, and PHONE_HOTSPOT_MORE continues it, as route
+# searches do (48 and 49): AES-GCM under PHONE_HOTSPOT_KEY, its nonce the first command's sequence, over
+# {"ssid", "password"}. The reply is the status, or {"error"}.
 PHONE_HOTSPOT, PHONE_HOTSPOT_SAVE, PHONE_HOTSPOT_MORE = 107, 108, 109
 # The comma's Wi-Fi (wifi.py). WIFI reads the networks in range and the saved ones (argument 0), or scans first (1).
 # WIFI_CHANGE starts a sealed change, its argument the sealed size, and WIFI_MORE continues it, as PHONE_HOTSPOT_SAVE does:
@@ -86,7 +89,7 @@ REMOTE_COMMANDS = frozenset({
   34, 35, 36, 37, 38, 39, 40, 41, 42, ONROAD_EXPORT,    # spans and exports
   43, 44, 45, 46, 56,                                   # the export list, export downloads and receipts
   17, 61,                                               # the settings catalog and values, read only
-  19, 21, 22, 52, 53, MAPS, SUBMODULES,                 # software, model, accelerator, support, map and submodule status
+  19, 21, 22, 52, 53, MAPS, SUBMODULES, history.HISTORY,  # software, model, accelerator, support, map, submodule status, history
   28, 33, 72, 48, 49, 62, 63, 64, 65,                   # thumbnails, timing, search, logs and storage of a drive
   50, 51, 66, 67,                                       # keeping drives, and removing one through its review
   *diagnostic_tools.READ_COMMANDS, diagnostic_tools.WIFI_GRANT,  # logs, health and params, read only, and their listener
@@ -125,7 +128,8 @@ PHONE_HOTSPOT_CAPABILITY = 128  # PHONE_HOTSPOT, PHONE_HOTSPOT_SAVE and PHONE_HO
 WIFI_CAPABILITY = 1  # WIFI to WIFI_CANCEL
 MOUNT_LEVEL_CAPABILITY = 2
 TAILNET_CAPABILITY = 4  # TAILNET
-MORE_CAPABILITIES = WIFI_CAPABILITY | MOUNT_LEVEL_CAPABILITY | TAILNET_CAPABILITY
+HISTORY_CAPABILITY = 8  # Software History: history.HISTORY to history.HISTORY_CONFIRM
+MORE_CAPABILITIES = WIFI_CAPABILITY | MOUNT_LEVEL_CAPABILITY | TAILNET_CAPABILITY | HISTORY_CAPABILITY
 EXTENDED_CAPABILITIES = (MAPS_CAPABILITY | REPAIRS_CAPABILITY | SCREEN_CAPABILITY | PARKED_CAMERAS_CAPABILITY |
                          LIVE_CAMERAS_CAPABILITY | WEB_BUNDLE_CAPABILITY | RETIRE_CAPABILITY | PHONE_HOTSPOT_CAPABILITY)
 PARKED_CAPABILITIES = (HOTSPOT_POLL_CAPABILITY | STORAGE_CAPABILITY | ROUTE_REFRESH_CAPABILITY | DIAGNOSTICS_CAPABILITY |
@@ -144,7 +148,7 @@ SETTINGS_WRITES = (SETTINGS_WRITE, SETTINGS_RESTORE, SETTINGS_COLOR, SETTINGS_TE
 # (tailnet.REMOTE_SETTINGS): the display settings, the display preferences, and the settings catalog's armed writes.
 REMOTE_SETTINGS_COMMANDS = frozenset({*range(1, len(SETTINGS) + 1), 13, 60, *SETTINGS_WRITES})
 FRAGMENT_OPERATIONS = (6, 48, 49, 70, PHONE_NAME, MAPS_SELECT, *SETTINGS_WRITES, PHONE_HOTSPOT_SAVE, PHONE_HOTSPOT_MORE, WIFI_CHANGE,
-                       WIFI_MORE)
+                       WIFI_MORE, history.HISTORY_ARM)
 CAMERAS = ("lq", "front", "wide", "driver")
 SPAN_CAMERAS = {34: "lq", 37: "front", 38: "wide", 39: "driver"}
 MODEL_COMMANDS = (22, 23, 24, 25)
@@ -273,6 +277,7 @@ class Session:
     self._terminal = None
     self._diagnostics = None
     self._repairs = None
+    self._history = None
     self._screen = None
     self._level = mount_level.MountLevel()
     self._parked_cameras: dict[str, Any] = {}
@@ -413,7 +418,16 @@ class Session:
           if not self.credential_valid():
             raise PermissionError("Pair before forgetting the hotspot")
           return self._start_document(phone_hotspot.forget())
-      return self._start_document({**phone_hotspot.status(), "picker": True})
+      if argument in (4, 5):
+        if self.over_wifi:
+          return self._start_document({"error": "Try the hotspot over Bluetooth: joining it moves the comma off this Wi-Fi.",
+                                       "code": "bluetooth_only"})
+        if not self.credential_valid():
+          raise PermissionError("Pair before trying the hotspot")
+        if argument == 5:
+          return self._start_document(phone_hotspot.TRIAL.end())
+        return self._start_document(phone_hotspot.TRIAL.step(self.credential_valid))
+      return self._start_document({**phone_hotspot.status(), "picker": True, "trial": True})
     except (OSError, EOFError):
       return self._start_document({"error": "The comma could not read its Wi-Fi settings."})
 
@@ -1397,6 +1411,12 @@ class Session:
       if self._repairs is None:
         self._repairs = repairs.Repairs(self._params, self._media_authorized)
       result = self._repairs.command(operation, argument, self._start_document)
+    elif operation in history.COMMANDS:
+      if self._trusted is None:
+        raise PermissionError("Pair before using History")
+      if self._history is None:
+        self._history = history.History(self._params, self._media_authorized)
+      result = self._history.command(operation, argument, fragment, self._start_document)
     elif operation == TAILNET and argument in (0, 1, 2, 3):
       result = self._start_document(self._tailnet(argument))
     elif operation == MOUNT_LEVEL and argument in (0, 1):
@@ -1427,7 +1447,7 @@ class Session:
       result = self._start_document(self._screen_grant())
     elif operation == WEB_BUNDLE and argument in (0, 1):
       result = self._start_document(self._web_bundle(download=argument == 1))
-    elif operation == PHONE_HOTSPOT and argument in (0, 1, 2, 3):
+    elif operation == PHONE_HOTSPOT and argument in (0, 1, 2, 3, 4, 5):
       result = self._phone_hotspot(argument)
     elif operation in (PHONE_HOTSPOT_SAVE, PHONE_HOTSPOT_MORE):
       result = self._phone_hotspot_save(sequence, operation, argument, fragment)

@@ -3,16 +3,46 @@
 The comma 3X draws its own full-screen dialog. The comma four's 536x240 screen gets a row of big buttons, swiped through
 sideways, where swiping the screen down declines, as the terminal's approval does (companion_terminal.py)."""
 import time
+from bisect import bisect_right
 
 import raylib_nb as rl
 
 from openpilot.bluepilot.system.bluetooth import wifi
 from openpilot.selfdrive.ui.ui_state import ui_state
-from openpilot.system.ui.lib.application import FontWeight, gui_app
+from openpilot.system.ui.lib.application import FontWeight, TextAlignment, TextAlignmentVertical, gui_app
 from openpilot.system.ui.lib.multilang import tr
+from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.widgets import Widget
 from openpilot.system.ui.widgets.button import Button
-from openpilot.system.ui.widgets.label import Label
+from openpilot.system.ui.widgets.label import UnifiedLabel
+
+
+def _fit(text, weight, size, width, height, *, center=False):
+  """Lay out the request once. SSIDs may contain repeated spaces or differ only at the last byte."""
+  font = gui_app.font(weight)
+  label = UnifiedLabel(text, size, weight, alignment=TextAlignment.CENTER if center else TextAlignment.LEFT,
+                       alignment_vertical=TextAlignmentVertical.MIDDLE, wrap_text=False, elide=False)
+  while size > 0:
+    lines = []
+    for part in text.split("\n"):
+      while part:
+        # Prefer a word boundary. A single wide name may need more than one line.
+        def measure(end, part=part, size=size):
+          return measure_text_cached(font, part[:end], size).x
+
+        end = max(1, bisect_right(range(1, len(part) + 1), width, key=measure))
+        if end < len(part):
+          space = part.rfind(" ", 0, end)
+          if space >= 0:
+            end = space + 1
+        lines.append(part[:end])
+        part = part[end:]
+    label.set_font_size(size)
+    label.set_text("\n".join(lines))
+    if label.get_content_height(width) <= height:
+      break
+    size -= 1
+  return label
 
 
 def question(request) -> str:
@@ -41,8 +71,10 @@ class WifiApproval(Widget):
     super().__init__()
     self.token = request["key"]
     scale = min(gui_app.width / 536, gui_app.height / 240)
-    self.title = Label(question(request), round(22 * scale), FontWeight.BOLD)
-    self.detail = Label(tr("Your phone asked for this over Bluetooth. Nothing changes unless you allow it."), round(14 * scale))
+    width = int(gui_app.width * 0.76)
+    self.title = _fit(question(request), FontWeight.BOLD, round(22 * scale), width, gui_app.height * 0.30, center=True)
+    self.detail = _fit(tr("Your phone asked for this over Bluetooth. Nothing changes unless you allow it."),
+                       FontWeight.NORMAL, round(14 * scale), width, gui_app.height * 0.12, center=True)
     self.buttons = [
       Button(tr("Decline"), lambda: self._answer("deny"), font_size=round(16 * scale)),
       Button(tr("Allow"), lambda: self._answer("allow"), font_size=round(16 * scale)),
@@ -60,8 +92,8 @@ class WifiApproval(Widget):
   def _render(self, rect):
     rl.draw_rectangle_rec(rect, rl.Color(16, 20, 27, 255))
     x, width = rect.x + rect.width * 0.12, rect.width * 0.76
-    self.title.render(rl.Rectangle(x, rect.y + rect.height * 0.08, width, rect.height * 0.26))
-    self.detail.render(rl.Rectangle(x, rect.y + rect.height * 0.35, width, rect.height * 0.12))
+    self.title.render(rl.Rectangle(x, rect.y + rect.height * 0.04, width, rect.height * 0.30))
+    self.detail.render(rl.Rectangle(x, rect.y + rect.height * 0.36, width, rect.height * 0.12))
     for index, button in enumerate(self.buttons):
       if gui_app.get_active_widget() is not self:
         return
@@ -71,6 +103,16 @@ class WifiApproval(Widget):
 def _mici_approval(request):
   from openpilot.selfdrive.ui.mici.widgets.button import BigButton, GreyBigButton
   from openpilot.system.ui.widgets.scroller import NavScroller
+
+  class WifiQuestion(GreyBigButton):
+    def __init__(self, title, value):
+      super().__init__(title, value, gui_app.texture("icons_mici/settings/network/wifi_strength_full.png", 64, 56))
+      width = self._title_width_hint()
+      self._label = _fit(title, FontWeight.BOLD, 36, width, 48)
+      available = self.rect.height - 2 * self.LABEL_VERTICAL_PADDING - self._label.get_content_height(width)
+      self._sub_label = _fit(value, FontWeight.DISPLAY_REGULAR, 36, self._subtitle_width_hint(), available)
+      self._label.set_alignment_vertical(TextAlignmentVertical.TOP)
+      self._sub_label.set_alignment_vertical(TextAlignmentVertical.BOTTOM)
 
   class WifiApprovalMici(NavScroller):
     def __init__(self):
@@ -83,8 +125,7 @@ def _mici_approval(request):
       action = {"connect": tr("connect to"), "forget": tr("forget")}.get(request["action"])
       value = f"{action}\n{request['ssid']}?" if action else tr("reorder saved networks?")
       self._scroller.add_widgets([
-        GreyBigButton(tr("{} wi-fi").format(phone) if phone else tr("phone wi-fi"), value,
-                      gui_app.texture("icons_mici/settings/network/wifi_strength_full.png", 64, 56)),
+        WifiQuestion(tr("{} wi-fi").format(phone) if phone else tr("phone wi-fi"), value),
         self._button(tr("decline"), "icons_mici/setup/cancel.png", "deny"),
         self._button(tr("allow"), "icons_mici/setup/driver_monitoring/dm_check.png", "allow"),
       ])

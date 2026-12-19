@@ -2,7 +2,7 @@ import os
 import tempfile
 import unittest
 
-from bluepilot.system.bluetooth.bpview_streaming import BEAT_SECONDS, FRESH_SECONDS, StreamingBeat, bp_view_streaming
+from bluepilot.system.bluetooth.bpview_streaming import BEAT_SECONDS, FRESH_SECONDS, MARKER, PRESENTING, StreamingBeat, bp_view_presenting, bp_view_streaming
 
 
 class TestBpViewStreaming(unittest.TestCase):
@@ -20,6 +20,21 @@ class TestBpViewStreaming(unittest.TestCase):
 
   def test_no_marker_is_no_stream(self):
     self.assertFalse(bp_view_streaming(self.path))
+
+  def test_pip_keeps_the_metered_stream_but_releases_the_screen_even_if_the_sender_dies(self):
+    self.assertNotEqual(MARKER, PRESENTING)
+    path = os.path.join(self.folder.name, "presenting")
+    display = StreamingBeat(path)
+    self.beat.beat(now=100.)
+    self.assertFalse(bp_view_presenting(path, now=100.))
+    display.beat(now=100.)
+    self.assertTrue(bp_view_presenting(path, now=101.9))
+    self.assertFalse(bp_view_presenting(path, now=102.))
+    self.assertTrue(bp_view_streaming(self.path, now=102.))
+    display.beat(now=102.)
+    display.end()
+    self.assertFalse(bp_view_presenting(path, now=102.1))
+    self.assertTrue(bp_view_streaming(self.path, now=102.1))
 
   def test_a_frame_sent_marks_the_stream_until_it_ends(self):
     self.beat.beat()

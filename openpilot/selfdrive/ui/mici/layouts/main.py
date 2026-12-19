@@ -73,6 +73,10 @@ class MiciMainLayout(Scroller):
       self._scroller.add_widget(self._models_page)
       pages = self._scroller.items
       pages.insert(pages.index(self._home_layout) + 1, pages.pop())
+      # the home row's BluePilot, Companion and Big Model shortcuts, as the comma 3X sidebar has them, open these panels
+      from openpilot.selfdrive.ui.bp.mici.layouts.home import BpMiciHomeLayout
+      if isinstance(self._home_layout, BpMiciHomeLayout):
+        self._home_layout.set_shortcut_panels(getattr(self._settings_layout, 'bluepilot_panel', None))
       # the update alert backs the GitHub SSH key up before an install that flashes AGNOS
       from openpilot.selfdrive.ui.bp.mici.layouts.settings.utilities_mici import guard_update_alert
       guard_update_alert(self._alerts_layout)
@@ -87,12 +91,15 @@ class MiciMainLayout(Scroller):
 
     gui_app.add_nav_stack_tick(self._handle_transitions)
     gui_app.push_widget(self)
-    # BluePilot: receive parked Companion terminal and Wi-Fi approval requests anywhere in the UI.
+    # BluePilot: receive parked Companion terminal and Wi-Fi approval requests anywhere in the UI, and BP view's bookmark
+    # button, which presses this screen's own bookmark (only the UI may publish bookmarks).
     if is_bluepilot():
       from openpilot.selfdrive.ui.bp.widgets.companion_terminal import register_terminal_prompt
       from openpilot.selfdrive.ui.bp.widgets.companion_wifi import register_wifi_prompt
+      from openpilot.selfdrive.ui.bp.widgets.companion_bookmark import register_phone_bookmarks
       register_terminal_prompt()
       register_wifi_prompt()
+      register_phone_bookmarks(self._on_bookmark_clicked)
     # End BluePilot
     # BluePilot: the F-150 Lightning DC charge screen covers the UI while a DC charge session runs
     if is_bluepilot():
@@ -158,6 +165,7 @@ class MiciMainLayout(Scroller):
       if ui_state.started:
         self._onroad_time_delay = rl.get_time()
       else:
+        self._onroad_time_delay = None
         self._scroll_to(self._home_layout)
 
     # FIXME: these two pops can interrupt user interacting in the settings

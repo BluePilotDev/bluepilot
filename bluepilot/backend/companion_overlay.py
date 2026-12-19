@@ -13,7 +13,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 from zstandard import ZstdDecompressor
 
-from bluepilot.backend.companion import MAX_FULL_LOG_BYTES, full_log
+from bluepilot.backend.companion import MAX_FULL_LOG_BYTES, display_aspect, full_log
 from bluepilot.backend.config import FFPROBE_BINARY
 from openpilot.common.transformations.camera import DEVICE_CAMERAS, get_view_frame_from_calib_frame
 
@@ -229,14 +229,14 @@ def _video_process(command, **streams):
         process.kill()
 
 
-def render_parts(ffmpeg, parts, output, metric, max_bytes):
+def render_parts(ffmpeg, parts, output, metric, max_bytes, aspect=None):
   if FFPROBE_BINARY is None:
     raise RuntimeError("Clip verification is unavailable")
   common = [ffmpeg, "-nostdin", "-v", "error"]
   pixel_format, frame_bytes = ("rgb24", FRAME_BYTES) if metric is not None else ("yuv420p", WIDTH * HEIGHT * 3 // 2)
   encode = [*common, "-f", "rawvideo", "-pix_fmt", pixel_format, "-s", f"{WIDTH}x{HEIGHT}", "-r", str(FPS), "-i", "pipe:0",
             "-c:v", "libx264", "-preset", "ultrafast", "-crf", "23", "-pix_fmt", "yuv420p", "-threads", "2",
-            "-movflags", "+faststart", "-fs", str(max_bytes), str(output)]
+            *display_aspect(aspect), "-movflags", "+faststart", "-fs", str(max_bytes), str(output)]
   with _video_process(encode, stdin=subprocess.PIPE) as encoder:
     for video, start, end in parts:
       if metric is not None:
@@ -267,17 +267,22 @@ def render_parts(ffmpeg, parts, output, metric, max_bytes):
     raise ValueError("The exported clip is incomplete")
 
 
-def render(ffmpeg, video: Path, output: Path, start_tick, end_tick, metric, max_bytes):
+def render(ffmpeg, video: Path, output: Path, start_tick, end_tick, metric, max_bytes, aspect=None):
   start = (start_tick * FPS + 7) // 8
   end = (end_tick * FPS + 7) // 8
-  render_parts(ffmpeg, [(video, start, end)], output, metric, max_bytes)
+  render_parts(ffmpeg, [(video, start, end)], output, metric, max_bytes, aspect)
+
+
+def _aspect_argument(value):
+  return None if value == "-" else float(value)
 
 
 if __name__ == "__main__":
+  # aspect: the road camera's frame, width over height, or "-" (companion_download.package_clip)
   if sys.argv[1] == "parts":
-    _, binary, output, units, limit, *sources = sys.argv[1:]
+    _, binary, output, units, limit, aspect, *sources = sys.argv[1:]
     parts = [(Path(path), int(start), int(end)) for path, start, end in zip(sources[::3], sources[1::3], sources[2::3], strict=True)]
-    render_parts(binary, parts, Path(output), None if units == "camera" else units == "metric", int(limit))
+    render_parts(binary, parts, Path(output), None if units == "camera" else units == "metric", int(limit), _aspect_argument(aspect))
   else:
-    binary, source, target, start, end, units, limit = sys.argv[1:]
-    render(binary, Path(source), Path(target), int(start), int(end), units == "metric", int(limit))
+    binary, source, target, start, end, units, limit, aspect = sys.argv[1:]
+    render(binary, Path(source), Path(target), int(start), int(end), units == "metric", int(limit), _aspect_argument(aspect))
