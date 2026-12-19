@@ -27,8 +27,10 @@ the Wi-Fi media session. This package has no server of its own.
 
 ## Drive place names
 
-`bp_route_places` (in the BluePilot block of `openpilot/system/manager/process_config.py`) runs while parked, and only
-once a phone is paired. For each finished drive it reads the first and last GPS fix from the qlogs and asks
+`bp_route_places` runs only after someone enables **Drive place names** in Companion on the comma. This is off by
+default, including after an upgrade. The car must be off with Companion Bluetooth enabled and a phone paired.
+Turning it off stops new requests and preserves the cached names. For each finished drive, including older
+recordings, the comma reads the first and last GPS fix from the qlogs and asks
 OpenStreetMap Nominatim for a place name. Coordinates are rounded to 0.01° (about 1 km) before they leave the comma,
 requests are spaced at least a second apart, and names are cached by the rounded key. The result is written to
 `/data/bluepilot/routes/metrics_cache/<route>.json`, which `companion.py` reads for the drive list.

@@ -9,7 +9,7 @@ from openpilot.bluepilot.system.bluetooth.bpview_metered import PARAM as METERED
 from openpilot.selfdrive.ui.bp.lib import companion_status as status
 from openpilot.selfdrive.ui.bp.lib.bpview_screen import HIDE_STATUS, SCREEN_OFF, WARNINGS_ONLY
 from openpilot.selfdrive.ui.bp.mici.widgets.button_bp import BigButtonBP, BigParamControlBP, BigToggleBP
-from openpilot.selfdrive.ui.mici.widgets.dialog import BigConfirmationDialog, BigDialog
+from openpilot.selfdrive.ui.mici.widgets.dialog import BigConfirmationDialog, BigDialog, SettingDescriptionDialog
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.lib.application import FontWeight, gui_app
 from openpilot.system.ui.lib.multilang import tr
@@ -27,19 +27,49 @@ class QRCode(Widget):
     self._url = url
     self._size = size
     self._texture = None
+    self._runs: list[tuple[int, int, int]] = []
+    self._side = 0
+
+  def _prepare_fallback(self):
+    # A failed texture upload returns id 0. Use the same encoder and four-module border as make_texture,
+    # caching horizontal runs so a blank square never replaces a pairing or sign-in code.
+    data = self._url.encode()
+    version = next(v for v in range(1, 21) if len(data) + (2 if v <= 9 else 3) <= qrcode._capacity(v))
+    code = qrcode._Qr(version, data)
+    self._side = code.size + 8
+    for y, row in enumerate(code.modules, 4):
+      start = None
+      for x, dark in enumerate([*row, False], 4):
+        if dark and start is None:
+          start = x
+        elif not dark and start is not None:
+          self._runs.append((start, x, y))
+          start = None
 
   def _render(self, rect):
     if self._texture is None:
       self._texture = qrcode.make_texture(self._url)
+      if not self._texture.id:
+        self._prepare_fallback()
     size = min(rect.height, rect.width, self._size)
     qr = rl.Rectangle(rect.x + (rect.width - size) / 2, rect.y, size, size)
+    if not self._texture.id:
+      rl.draw_rectangle_rec(qr, rl.WHITE)
+      step = size / self._side
+      xs = [round(qr.x + i * step) for i in range(self._side + 1)]
+      ys = [round(qr.y + i * step) for i in range(self._side + 1)]
+      for start, end, y in self._runs:
+        rl.draw_rectangle(xs[start], ys[y], xs[end] - xs[start], ys[y + 1] - ys[y], rl.BLACK)
+      return
     src = rl.Rectangle(0, 0, self._texture.width, self._texture.height)
     rl.draw_texture_pro(self._texture, src, qr, rl.Vector2(0, 0), 0, rl.WHITE)
 
   def hide_event(self):
     if self._texture is not None:
-      rl.unload_texture(self._texture)
+      if self._texture.id:
+        rl.unload_texture(self._texture)
       self._texture = None
+      self._runs.clear()
 
 
 # The comma four's Bluetooth row shows setup.status() on one line: its longer statuses, shortened to fit
@@ -59,6 +89,12 @@ def short_status(status: str) -> str:
 
 def can_toggle_bluetooth() -> bool:
   return ui_state.is_offroad() and (setup.enabled() or setup.available())
+
+
+def live_permissions() -> str:
+  return tr("Paired phones can read driving data and logs, mirror the screen and change allowed driving settings. " +
+            "They can add bookmarks and ask the comma to join a saved phone hotspot. " +
+            "Cameras need separate permission. Change with the car off.")
 
 
 def show_notice(message: str) -> None:
@@ -81,6 +117,40 @@ def confirm_action(message: str, action: str, slide: str, callback: Callable[[],
 def request_bluetooth(enabled: bool, refresh: Callable[[], None]) -> None:
   setup.request(enabled, ui_state.is_offroad())
   refresh()
+
+
+def place_details() -> str:
+  return tr("While parked, the comma sends approximate drive start and end locations to OpenStreetMap Nominatim for place names. " +
+            "This includes saved drives. Coordinates are rounded to 0.01 degrees. Turning this off keeps names already saved.")
+
+
+def request_drive_places(enabled: bool, refresh: Callable[[], None]) -> None:
+  def save() -> None:
+    try:
+      setup.set_drive_places(enabled, ui_state.is_offroad())
+    except OSError:
+      show_notice(tr("Could not save the drive place names setting."))
+    refresh()
+
+  if not enabled:
+    save()
+    return
+  refresh()  # leave the switch off until the user agrees
+  if not ui_state.is_offroad():
+    return
+  if gui_app.big_ui():
+    confirm_action(place_details(), tr("Allow lookups"), "", save)
+  else:
+    # On the four the slider alone cannot fit the disclosure. Put the action after the measured text cards.
+    def allow() -> None:
+      gui_app.pop_widget()
+      save()
+
+    page = SettingDescriptionDialog(tr("Drive place names"), place_details())
+    action = BigButtonBP(tr("Allow lookups"), tr("Drive place names"))
+    action.set_click_callback(allow)
+    page._scroller.add_widget(action)
+    gui_app.push_widget(page)
 
 
 def phones_full() -> bool:
@@ -144,7 +214,10 @@ class CompanionSetup(NavScroller):
       row.set_click_callback(lambda place=place: self._forget(place))
       row.set_visible(False)
       self._phone_rows.append(row)
-    self._live = BigToggleBP(tr("Live view while driving"), toggle_callback=self._toggle_live)
+    self._places = BigToggleBP(tr("Drive place names"), tr("Nominatim"), toggle_callback=lambda on: request_drive_places(on, self._refresh))
+    self._places.set_long_press_callback(lambda: gui_app.push_widget(SettingDescriptionDialog(self._places.text, place_details())))
+    self._live = BigToggleBP(tr("Live view while driving"), tr("Hold for details"), toggle_callback=self._toggle_live)
+    self._live.set_long_press_callback(lambda: gui_app.push_widget(SettingDescriptionDialog(self._live.text, live_permissions())))
     self._camera = BigToggleBP(tr("Cameras in live view"), toggle_callback=self._toggle_camera)
     # This screen goes dark while BP view shows the drive on the phone (bpview_screen.py)
     self._bpview_off = BigParamControlBP(tr("Screen off in BP view"), SCREEN_OFF)
@@ -165,7 +238,7 @@ class CompanionSetup(NavScroller):
     self._remote_settings = BigToggleBP(tr("Settings from afar"), toggle_callback=self._toggle_remote_settings)
     self._sign_out = BigButtonBP(tr("Sign out of Tailscale"))
     self._sign_out.set_click_callback(self._confirm_sign_out)
-    self._scroller.add_widgets([self._bluetooth, self._connected, self._pair_phone, *self._phone_rows, self._live, self._camera,
+    self._scroller.add_widgets([self._bluetooth, self._pair_phone, self._connected, *self._phone_rows, self._places, self._live, self._camera,
                                 self._bpview_off, self._bpview_status, self._bpview_warnings, self._bpview_metered,
                                 self._remote, self._sign_in, self._remote_settings, self._sign_out])
     if (url := setup.app_url()):
@@ -201,8 +274,9 @@ class CompanionSetup(NavScroller):
     self._bluetooth.set_value(tr(short_status(setup.status())))
     self._bluetooth.set_enabled(can_toggle_bluetooth())
     parked = ui_state.is_offroad()
+    self._places.set_checked(setup.drive_places_enabled())
+    self._places.set_enabled(parked)
     self._live.set_checked(setup.live_preview_enabled())
-    self._live.set_value(tr("Live data and driving settings"))
     self._live.set_enabled(parked and setup.enabled())
     self._camera.set_checked(setup.camera_preview_enabled())
     self._camera.set_value(tr("Needs live view") if not setup.live_preview_enabled() else tr("Over Wi-Fi"))

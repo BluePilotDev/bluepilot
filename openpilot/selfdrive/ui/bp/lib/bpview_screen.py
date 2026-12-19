@@ -1,7 +1,7 @@
 """BluePilot: what the comma's own screen shows while BP view shows the drive on the paired phone.
 
-Three display settings, each off by default, that hold only while BP view streams (bpview_streaming.py: the marker goes
-stale FRESH_SECONDS after the stream stops, and the screen is back to its usual self):
+Three display settings, each off by default, that hold only while the phone acknowledges showing BP view.
+The normal view returns in PiP, on display receipt timeout or when the presentation marker expires:
 
 - BPViewScreenOff: the backlight off. An alert this screen still shows lights it (DeviceSP.set_onroad_brightness).
 - BPViewHideStatus: the "BP view is on your phone" screen leaves out the driver monitor icon and the engagement status:
@@ -21,7 +21,7 @@ from collections.abc import Callable
 
 import raylib_nb as rl
 
-from openpilot.bluepilot.system.bluetooth.bpview_streaming import bp_view_streaming
+from openpilot.bluepilot.system.bluetooth.bpview_streaming import bp_view_presenting
 from openpilot.cereal import log
 from openpilot.common.params import Params
 
@@ -78,7 +78,7 @@ def shows_alert(alert, warnings_only: bool) -> bool:
 class BpViewScreen:
   """The brightness hook's view of the settings and the stream, each read on a timer, never in the per-frame path."""
 
-  def __init__(self, params: Params | None = None, streaming: Callable[[], bool] = bp_view_streaming,
+  def __init__(self, params: Params | None = None, streaming: Callable[[], bool] = bp_view_presenting,
                clock: Callable[[], float] = time.monotonic):
     self._params = params
     self._streaming_check = streaming
@@ -99,7 +99,7 @@ class BpViewScreen:
       self._warnings_only = self._params.get_bool(WARNINGS_ONLY)
 
   def dark(self, alert_now: Callable[[], object]) -> bool | None:
-    """None when the screen-off setting doesn't hold (no BP view stream, or the setting off). Otherwise True for a dark
+    """None when the screen-off setting doesn't hold (no foreground BP view, or the setting off). Otherwise True for a dark
     screen, False under an alert this screen shows. alert_now gives the alert the screen would draw now."""
     self._update()
     if not (self._streaming and self._screen_off):

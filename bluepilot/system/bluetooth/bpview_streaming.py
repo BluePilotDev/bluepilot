@@ -1,7 +1,7 @@
-"""Whether BP view is showing the drive on the paired phone, for the comma's own screen.
+"""Whether BP view is streaming, and separately whether the paired phone is showing the drive.
 
-The camera stream (camera.py, in the Companion's root service) refreshes a marker while it sends BP view's frames, and
-removes it when the stream ends; the onroad view (comma user) reads it. The marker holds the time of its last refresh on
+The camera stream (camera.py, in the Companion's root service) refreshes one marker while sending frames. The onroad
+view reads a second marker refreshed only with recent foreground receipts. Each holds the time of its last refresh on
 the monotonic clock, which every process on the comma shares, and one older than FRESH_SECONDS counts as no stream: a
 worker that dies mid-stream can't leave the screen dimmed. It is in /dev/shm, memory: refreshing it every second never
 writes to the comma's storage.
@@ -11,6 +11,7 @@ import stat
 import time
 
 MARKER = "/dev/shm/bp_view_streaming"
+PRESENTING = "/dev/shm/bp_view_presenting"
 BEAT_SECONDS = 1.
 FRESH_SECONDS = 3.
 
@@ -60,8 +61,13 @@ class StreamingBeat:
       pass
 
 
-def bp_view_streaming(path=MARKER, now=None) -> bool:
-  """The onroad view's side: True while the marker was refreshed in the last FRESH_SECONDS."""
+def bp_view_presenting(path=PRESENTING, now=None) -> bool:
+  """A stopped sender cannot keep the display hidden even if it never cleans up its marker."""
+  return bp_view_streaming(path, now, fresh_seconds=2.)
+
+
+def bp_view_streaming(path=MARKER, now=None, *, fresh_seconds=FRESH_SECONDS) -> bool:
+  """True while the marker was refreshed in the freshness window."""
   try:
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
   except OSError:
@@ -75,4 +81,4 @@ def bp_view_streaming(path=MARKER, now=None) -> bool:
   finally:
     os.close(fd)
   age = (time.monotonic() if now is None else now) - refreshed
-  return 0. <= age < FRESH_SECONDS
+  return 0. <= age < fresh_seconds

@@ -24,6 +24,7 @@ SIGNAL_DOMAIN = b"BluePilot Companion camera v1 "
 OVERLAY_LABEL = "overlay"
 MAX_OVERLAY_QUEUED = 4  # about 20 KB of frames waiting (one is about 5 KB)
 OVERLAY_RETRY_SECONDS = 1.
+DISPLAY_SECONDS = 1.5  # measured from sending the displayed frame, never from receiving a delayed reply
 FRAMES_KEPT = 40  # two seconds of sent video frames, at 20 a second
 MATCH_NS = 25_000_000  # half a frame at 20 Hz; the road and wide cameras' frames of one moment are much closer
 HOLD_SECONDS = .25  # how long a model frame's data waits for its video frame to go out
@@ -268,7 +269,7 @@ class VideoFrames:
 
 class OnroadSender:
   """BP view's onroad data on the data channel the phone opened, one message per new model frame, keyed to the video
-  frame's RTP timestamp. Display only: nothing comes back from the phone.
+  frame's RTP timestamp. The only replies used are display receipts for recent frames and a hidden notice.
 
   With cameras, a model frame's message waits (up to HOLD_SECONDS) for its video frame to go out, then takes that
   frame's RTP timestamp and names its camera: the wide camera's frame of a moment has its own camera time, a little off
@@ -286,11 +287,44 @@ class OnroadSender:
     self.retry_at = 0.
     self.stopped = False
     self.sent_at = None
+    self._display_seq = 0
+    self._receipts = deque(maxlen=FRAMES_KEPT)
+    self._shown_at = None
     self._waiting = None  # (camera time, give up at) of a model frame waiting for its video frame
 
   def fresh(self, now):
     # This is sender health, not proof of presentation on the remote display.
     return not self.stopped and not self.queued and self.sent_at is not None and 0 <= now - self.sent_at < 1.
+
+  def presenting(self, now):
+    """Poll on the sending thread. Never install a Python callback that can contend with send().
+
+    Receipts are specific to this channel and single use. A hidden page, a missing receipt or an
+    older app leaves the comma's normal view on. Limit work per video frame even on a noisy channel.
+    """
+    if not self.fresh(now):
+      self._receipts.clear()
+      self._shown_at = None
+      return False
+    try:
+      for _ in range(4):
+        reply = self.channel.receive()
+        if reply is None:
+          break
+        if reply == "hidden":
+          self._receipts.clear()
+          self._shown_at = None
+        elif isinstance(reply, str) and len(reply) <= 16:
+          for index, (expected, sent_at) in enumerate(self._receipts):
+            if reply == expected:
+              self._shown_at = sent_at
+              for _ in range(index + 1):
+                self._receipts.popleft()
+              break
+    except Exception:  # an unavailable receive path must never interrupt live video or telemetry
+      self._receipts.clear()
+      self._shown_at = None
+    return self._shown_at is not None and 0 <= now - self._shown_at < DISPLAY_SECONDS
 
   def wide_road(self, wide):
     """Whether the video should be the wide road camera's now, by the comma's own rule (onroad_frame.wide_road), given
@@ -336,7 +370,10 @@ class OnroadSender:
       message = self.source.message(rtp, camera) if video.cameras else self.source.message(rtp)
       if message is None:
         return
+      self._display_seq += 1
+      message["displaySeq"] = self._display_seq
       if self.channel.send(json.dumps(message, separators=(",", ":"))):
+        self._receipts.append((f"shown:{self._display_seq}", now))
         self.queued = 0
         self.sent_at = now
       else:
@@ -383,9 +420,10 @@ async def stream_road(offer, payload, profile, address, authorized, answer, topi
   peer.on_data_channel(on_data_channel)
   started = time.monotonic()
   sent = 0
-  # BP view is on the phone while its frames go out: the comma's own screen dims (bpview_streaming.py)
-  from bluepilot.system.bluetooth.bpview_streaming import StreamingBeat
-  showing = StreamingBeat()
+  # Metering and the eGPU badge follow the stream, even in PiP. Only display receipts change the local screen.
+  from bluepilot.system.bluetooth.bpview_streaming import PRESENTING, StreamingBeat
+  streaming = StreamingBeat()
+  showing = StreamingBeat(PRESENTING)
   ending = "not negotiated"
   try:
     description = Description(offer, Description.Type.Offer)
@@ -460,8 +498,13 @@ async def stream_road(offer, payload, profile, address, authorized, answer, topi
           timestamp, data = frame
           track.send_frame(data, FrameInfo(video.send(timestamp, source.camera)))
           sent += 1
-          if overlay and overlay[0].fresh(time.monotonic()):
-            showing.beat()
+          now = time.monotonic()
+          if overlay and overlay[0].fresh(now):
+            streaming.beat(now)
+          else:
+            streaming.end()
+          if overlay and overlay[0].presenting(now):
+            showing.beat(now)
           else:
             showing.end()
           ending = "no new frame for 3s"
@@ -474,6 +517,7 @@ async def stream_road(offer, payload, profile, address, authorized, answer, topi
     from bluepilot.system.bluetooth import link_log
 
     showing.end()
+    streaming.end()
     try:
       state = str(peer.state()).rsplit(".", 1)[-1]
       track_open = track.is_open() if "track" in locals() else False

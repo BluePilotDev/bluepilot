@@ -42,12 +42,15 @@ COMPANION_BLUETOOTH_STATES = {
   "car on, live view off": ("Bluetooth is on", True, True),
 }
 # the Companion page with this many phones paired, on each device (ui_frames_child.draw_companion_phones)
-COMPANION_PHONE_COUNTS = (1, 2, 3)
+COMPANION_PHONE_COUNTS = (0, 1, 2, 3)
 # the prompt for a phone's Wi-Fi change, on each device (ui_frames_child.draw_companion_wifi_approval): case, change, network,
 # whether the comma knows the phone's name
 COMPANION_WIFI_PROMPTS = (
   ("connect", "connect", "Home network 5G", True),
   ("connect, longest name", "connect", "W" * 32, True),
+  ("long phone", "connect", "W" * 31 + "A", True),
+  ("forget, different suffix", "forget", "W" * 31 + "B", True),
+  ("repeated spaces", "connect", "Test  network", False),
   ("forget", "forget", "Coffee shop", True),
   ("order", "order", "", True),
   ("unnamed phone", "connect", "Home network 5G", False),
@@ -147,9 +150,10 @@ class TestUiFrames(unittest.TestCase):
     # Steering at Limit on Lateral another (#680)
     # the Companion page's BP view toggles add their presses: Screen off, Hide status, Warnings only and Metered Wi-Fi
     # in BP view
+    # Drive place names adds its switch, the disclosure page and presses on the title, text and Allow lookups.
     self._check("mici", "settings/", 102 + 1 + 1 + 3 + 4 + JETSON_STATS_STATES + 1 + 7 + 2 + 4 + 4 + UPDATER_STATES +
                 COMMA_UTILITY_STATES + UTILITIES_KEY_STATES + 1 + MICI_REPAIR_STATES + MICI_RESET_PHASES +
-                MICI_SUBMODULE_STATES + 7 + MICI_REMOTE_SUPPORT_STATES + 2 + 5 + 1 + 4)
+                MICI_SUBMODULE_STATES + 7 + MICI_REMOTE_SUPPORT_STATES + 2 + 5 + 1 + 4 + 5)
 
   def test_dc_charge_screen_drawn_in_each_state(self):
     for family in ("tici", "mici"):
@@ -182,6 +186,9 @@ class TestUiFrames(unittest.TestCase):
   def test_companion_lists_each_paired_phone(self):
     for family in ("tici", "mici"):
       self._check(family, "companion/phones, ", len(COMPANION_PHONE_COUNTS))
+
+  def test_mici_pairing_code_is_visible(self):
+    self._check("mici", "companion/qr, ", 1)
 
   def test_companion_wifi_prompt_drawn_for_each_change(self):
     for family in ("tici", "mici"):

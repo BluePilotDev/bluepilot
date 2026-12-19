@@ -1,6 +1,6 @@
 """Name where each drive started and ended, for the Companion's drive list.
 
-Runs while parked once a phone is paired. Each route's first and last GPS fix comes from its qlogs; OpenStreetMap
+Runs when enabled, while parked with a paired phone. Each route's first and last GPS fix comes from its qlogs. OpenStreetMap
 Nominatim names them ("Springfield, IL"). Coordinates are rounded to 0.01 degrees (about 1 km) before they leave the
 comma, and names are cached by that rounded key, so a place is looked up once. The result goes in the route's
 metrics_cache file, which companion.cached_route_summary reads; older caches with other fields are kept and merged.
@@ -17,6 +17,7 @@ from pathlib import Path
 
 from bluepilot.backend.companion import QLOG_NAMES, external_recording_root, recording_index, route_clips
 from bluepilot.backend.config import METRICS_CACHE, ROUTES_DIR
+from bluepilot.system.bluetooth import setup
 
 PROCESS = "bp_route_places"
 GEOCODE_CACHE = Path(METRICS_CACHE) / "geocoding_cache.json"
@@ -52,6 +53,10 @@ class Geocoder:
             return self.cache[key]
         if (wait := REQUEST_SPACING - (self.clock() - self.last_request)) > 0:
             self.sleep(wait)
+        # Manager can still be stopping this process. Check again after the rate-limit
+        # wait, including between the two endpoints of the same drive.
+        if not setup.can_name_drives():
+            raise PermissionError("Drive place lookup is off")
         request = urllib.request.Request(NOMINATIM.format(lat=f"{lat:.2f}", lon=f"{lon:.2f}"), headers={"User-Agent": USER_AGENT})
         try:
             with self.opener(request, timeout=5) as response:
@@ -142,7 +147,7 @@ def run_pass(geocoder, retry_after, now=time.time, monotonic=time.monotonic):  #
     external = external_recording_root()
     looked_up = 0
     for route in recording_index(ROUTES_DIR, external=external):
-        if looked_up >= ROUTES_PER_PASS:
+        if looked_up >= ROUTES_PER_PASS or not setup.can_name_drives():
             break
         name = route["baseName"]
         if retry_after.get(name, 0) > monotonic():

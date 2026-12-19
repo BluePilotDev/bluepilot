@@ -269,8 +269,8 @@ BP_ITEMS: tuple[tuple[str, str, str, tuple[dict, ...]], ...] = (
   # The comma's own screen while BP view shows the drive on the phone (openpilot/selfdrive/ui/bp/lib/bpview_screen.py)
   ("display", "bp_view", "BP view", (
     _bp("BPViewScreenOff", "toggle", "Comma screen off",
-        "The comma's screen goes dark while BP view shows the drive. An alert it shows lights it, and it comes back " +
-        "when BP view stops."),
+        "The screen goes dark while the app shows the drive. Alerts light it. The normal view returns when the app " +
+        "is hidden, including during picture in picture."),
     _bp("BPViewHideStatus", "toggle", "Hide driver monitor and status",
         "The comma's screen leaves out the driver monitor icon and the engagement status (the comma 3X's border, the " +
         "comma four's confidence ball) while BP view shows the drive. Driver monitoring still runs, and its alerts " +

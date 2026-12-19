@@ -28,7 +28,7 @@ from openpilot.selfdrive.ui.onroad.driver_state import BTN_SIZE
 from openpilot.selfdrive.ui.sunnypilot.onroad.developer_ui import DeveloperUiState, get_bottom_dev_ui_offset
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.selfdrive.ui.bp.lib.ui_debug_logger import bp_ui_log
-from openpilot.bluepilot.system.bluetooth.bpview_streaming import bp_view_streaming
+from openpilot.bluepilot.system.bluetooth.bpview_streaming import bp_view_presenting
 from openpilot.selfdrive.ui.bp.lib.bpview_screen import (HIDE_STATUS, ON_PHONE_BACKGROUND, ON_PHONE_CHECK_FRAMES,
                                                           ON_PHONE_DETAIL, ON_PHONE_DETAIL_COLOR, ON_PHONE_DETAIL_WARNINGS,
                                                           ON_PHONE_TITLE, ON_PHONE_TITLE_COLOR, WARNINGS_ONLY,
@@ -146,7 +146,7 @@ class AugmentedRoadViewBP(CameraViewBP, AugmentedRoadView, BlindspotRendererMixi
     if self._on_phone_counter <= 0:
       self._on_phone_counter = ON_PHONE_CHECK_FRAMES
       was_on_phone = self._on_phone
-      self._on_phone = bp_view_streaming()
+      self._on_phone = bp_view_presenting()
       if was_on_phone and not self._on_phone:
         self._param_counter = 60
 

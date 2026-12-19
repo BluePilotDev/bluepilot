@@ -187,17 +187,17 @@ procs += [
   PythonProcess("gps_fuser", "openpilot.sunnypilot.selfdrive.locationd.gps_fuser", only_onroad),
 ]
 
-# BluePilot: Companion drive place names, while parked once a phone is paired
+# BluePilot: optional Companion drive place names, only while paired and parked.
 if is_bluepilot():
+  from openpilot.bluepilot.system.bluetooth import setup as bluetooth_setup
+
   def _bp_route_places_enabled(started, params, CP):
-    from openpilot.bluepilot.system.bluetooth import bond
-    return only_offroad(started, params, CP) and bond.paired()
+    return only_offroad(started, params, CP) and bluetooth_setup.can_name_drives()
   procs += [
     PythonProcess("bp_route_places", "bluepilot.backend.route_places", _bp_route_places_enabled),
   ]
 
   # BluePilot: paired phones can reconnect onroad. The live profile enforces the separate preview permissions.
-  from openpilot.bluepilot.system.bluetooth import setup as bluetooth_setup
   procs += [PythonProcess("bp_bluetooth", bluetooth_setup.__name__, bluetooth_setup.should_run, enabled=COMMA_HARDWARE)]
   # End BluePilot
 
