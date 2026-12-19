@@ -23,7 +23,7 @@ class TestWifiAwake(unittest.TestCase):
     from bluepilot.system.bluetooth import diagnostics
     with (patch.object(diagnostics.setup, "read", return_value="0"), patch.object(wifi_awake, "companion_paired", return_value=True),
           patch.object(wifi_awake, "bp_view_streaming", return_value=False),
-          patch.object(diagnostics, "_probe", side_effect=["Power save: on", "Power save: off", ""])):
+          patch("bluepilot.system.bluetooth.wifi_readback.power_save", side_effect=[True, False, None])):
       self.power.update(True, False)
       self.now += 301
       self.assertEqual(diagnostics.wifi_power_report(), {"phase": "driving", "policy": "pairedDrive", "powerSave": True, "pairedEnabled": True})
