@@ -224,6 +224,45 @@ class TestPhoneHotspot(unittest.TestCase):
       self.assertEqual(joiner.request(), {"state": "joining"})
       self.wait(joiner)
 
+  def test_drive_preserves_router_until_it_disconnects(self):
+    phone_hotspot.save("Test", "test-pass", self.manager)
+    self.manager.visible_ssids.add("Test")
+    self.manager.add("router", "Router")
+    self.manager.active = "router"
+    joiner = phone_hotspot.Joiner(self.manager, lambda: "172.20.10.3", Lock())
+    joiner.request("drive")
+    self.wait(joiner)
+    self.assertNotIn("RequestScan", self.manager.calls)
+    self.assertNotIn("ActivateConnection", self.manager.calls)
+    self.assertEqual(self.manager.active, "router")
+
+    self.manager.active = None
+    joiner.request("drive")
+    self.wait(joiner)
+    self.assertEqual(self.manager.active, phone_hotspot.CONNECTION_ID)
+
+  def test_drive_does_not_interrupt_a_router_associating_during_the_scan(self):
+    phone_hotspot.save("Test", "test-pass", self.manager)
+    router = self.manager.add("router", "Router")
+    joiner = phone_hotspot.Joiner(self.manager, lambda: "172.20.10.3", Lock())
+    # The router starts connecting but is not yet activated, so active_id is still None.
+    with (patch.object(self.manager, "active_connection", side_effect=[None, router]),
+          patch.object(self.manager, "visible", return_value=True)):
+      joiner.request("drive")
+      self.wait(joiner)
+    self.assertEqual(self.manager.calls.count("RequestScan"), 1)
+    self.assertNotIn("ActivateConnection", self.manager.calls)
+
+  def test_requested_phone_hotspot_can_still_replace_a_router(self):
+    phone_hotspot.save("Test", "test-pass", self.manager)
+    self.manager.visible_ssids.add("Test")
+    self.manager.add("router", "Router")
+    self.manager.active = "router"
+    joiner = phone_hotspot.Joiner(self.manager, lambda: "172.20.10.3", Lock())
+    joiner.request("phone")
+    self.wait(joiner)
+    self.assertEqual(self.manager.active, phone_hotspot.CONNECTION_ID)
+
   def test_automatic_association_during_scan_is_not_restarted(self):
     phone_hotspot.save("Test", "test-pass", self.manager)
     joiner = phone_hotspot.Joiner(self.manager, lambda: "172.20.10.3", Lock())

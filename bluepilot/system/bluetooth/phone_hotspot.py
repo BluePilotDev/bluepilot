@@ -10,8 +10,8 @@ off is what stops uploads while driving.
 While driving the phone asks the comma to join now (live.PHONE_HOTSPOT_JOIN). NetworkManager's own scans slow to minutes
 when no saved network is in range; a phone that has just turned its hotspot on wants the comma there in seconds. The
 reply says what the comma saw, so the phone can tell its driver the hotspot is not broadcasting rather than wait. For the
-first minutes of a drive the comma also tries by itself (DriveJoin), so a hotspot that the phone's CarPlay automation
-turned on is joined while it broadcasts, before anyone opens the app.
+first minutes of a drive the comma also tries by itself (DriveJoin) when Wi-Fi is idle, so a hotspot that the phone's
+CarPlay automation turned on can be joined before anyone opens the app.
 
 Parked, the app can try the saved hotspot as a drive would (Trial): the comma joins it, reports its address and goes back
 to the Wi-Fi it was on.
@@ -356,6 +356,10 @@ class Joiner:
           link_log.note(f"phone hotspot join ({reason}): the saved connection is gone; set the hotspot up again")
           return "missing", None
         if manager.active_id(device) != CONNECTION_ID:
+          # An unprompted drive join must leave an active or still associating router alone. A requested
+          # switch (op 11) and the parked test can use the radio even when another network is selected.
+          if reason == "drive" and manager.active_connection(device) is not None:
+            return None, None
           with suppress(OSError):  # NetworkManager refuses a scan right after another: the last results stand
             manager.call(device, WIRELESS, "RequestScan", "a{sv}", ({},))
           deadline = time.monotonic() + SCAN_SECONDS
@@ -375,6 +379,9 @@ class Joiner:
               return None, None
             try:
               if generation != self._generation or (authorized and not authorized()):
+                return None, None
+              # The router may have appeared during the scan.
+              if reason == "drive" and manager.active_connection(device) is not None:
                 return None, None
               manager.call(NM_PATH, NM, "ActivateConnection", "ooo", (path, device, "/"))
             finally:
@@ -434,7 +441,7 @@ class DriveJoin:
     if now >= self._until:
       self._done = True
       if not self._joined:
-        link_log.note("phone hotspot join (drive): not joined in the drive's first minutes; the app asks when it opens")
+        link_log.note("phone hotspot join (drive): not joined in the drive's first minutes")
       return None
     if saved_name() is None or not self._enabled():
       self._done = True
