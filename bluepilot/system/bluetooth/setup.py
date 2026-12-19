@@ -106,13 +106,38 @@ def pairing_available() -> bool:
   return enabled() and ADAPTER.exists()
 
 
+# Registration survives while the GATT loop is alive. hci0 alone can outlive the service.
+RADIO_BEAT = Path('/dev/shm/bp_companion_radio')
+
+
+def radio_beat() -> None:
+  try:
+    RADIO_BEAT.write_text(str(time.monotonic()))
+  except OSError:
+    pass
+
+
+def radio_ready() -> bool:
+  try:
+    return 0 <= time.monotonic() - float(read(RADIO_BEAT)) < 10
+  except ValueError:
+    return False
+
+
+def preview_status(radio: str, live: bool, cameras: bool) -> tuple[str, str]:
+  if radio != "Bluetooth is on":
+    inactive = "Bluetooth off" if radio == "Off" or radio.startswith("Off while") else "Starting" if radio.startswith("Starting") else "Unavailable"
+    return inactive, inactive
+  return ("Allowed" if live else "Off", ("Over Wi-Fi" if cameras else "Off") if live else "Needs live view")
+
+
 def status() -> str:
   if error := read(ERROR):
     return error
   if not available():
     return "Bluetooth needs sunnypilot AGNOS"
   if enabled() and ADAPTER.exists():
-    return "Bluetooth is on"
+    return "Bluetooth is on" if radio_ready() else "Waiting for Companion"
   if enabled():
     from bluepilot.system.bluetooth import bond, pairing
 

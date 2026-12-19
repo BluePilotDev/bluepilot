@@ -201,6 +201,7 @@ async def publish(identity: pairing.Grant | tuple[bond.Bond, ...], stopped: asyn
     advertisements = adapter.get_interface(AD_MANAGER)
     await gatt.call_register_application(ROOT, {})
     await advertisements.call_register_advertisement(ADVERTISEMENT, {})
+    setup.radio_beat()
     checked = time.monotonic()
     while not stopped.is_set() and characteristic.available():
       if time.monotonic() - checked >= ADAPTER_CHECK:
@@ -209,6 +210,7 @@ async def publish(identity: pairing.Grant | tuple[bond.Bond, ...], stopped: asyn
         # this service or the advertisement. Raises DBusError while it is gone; either way serve() registers again.
         if not await controller.get_powered():
           break
+        setup.radio_beat()
       current = None if onroad else pairing.active_grant()
       if characteristic.reply is None:
         if isinstance(identity, pairing.Grant) and current != identity:

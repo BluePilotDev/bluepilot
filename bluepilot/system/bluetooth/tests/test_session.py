@@ -915,13 +915,15 @@ class TestBluetoothSession(unittest.TestCase):
     with (patch.object(bond, "phones", return_value=(credential,)),
           patch("bluepilot.system.bluetooth.big_model.Paths.swaglog_root", return_value=log_root),
           patch("bluepilot.system.bluetooth.diagnostics._probe",
-                side_effect=[units, "b true", "y 1", "GENERAL.STATE:100 (private Wi-Fi)\nWIFI-PROPERTIES.AP:yes"]),
+                side_effect=[units, "b true", "y 1", "GENERAL.STATE:100 (private Wi-Fi)\nWIFI-PROPERTIES.AP:yes", "Power save: off"]),
           patch("bluepilot.system.bluetooth.diagnostics.subprocess.check_output", return_value=journal)):
       _, data = self.document(1, 53, 0)
     self.assertEqual(data["services"]["companion"], {"state": "active", "result": "success", "restarts": 2})
     self.assertEqual(data["services"]["network"]["state"], "unknown")
     self.assertEqual(data["bluetooth"], {"powered": True, "advertisements": 1})
-    self.assertEqual(data["wifi"], {"state": "connected", "hotspotSupported": True})
+    self.assertEqual(data["wifi"]["state"], "connected")
+    self.assertTrue(data["wifi"]["hotspotSupported"])
+    self.assertIs(data["wifi"]["powerSave"], False)
     self.assertEqual([row["time"] for row in data["events"]], list(range(9, 21)))
     self.assertEqual(data["accelerator"], {
       "logAvailable": True,
