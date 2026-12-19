@@ -1373,8 +1373,8 @@ class TestAntiSurge(unittest.TestCase):
         self.assertTrue(all(t < t_clear for t in decs), tx)    # all of it before the lead leaves
         self.assertEqual(clus, 45)                             # and back to the driver's speed
         self.assertEqual(TestRuns11And12Hysteresis._fast_reversals(tx), 0, tx)
-        # gentle: never more than 2 Set+ inside any 2 s (stock Ford: the whole 10 mph at once)
-        self.assertLessEqual(max(sum(1 for u in incs if t <= u < t + 2.0) for t in incs), 2, incs)
+        # gentle: at most 3 Set+ inside any 2 s (one catch-up pair after the 3 s dwell; stock Ford: 10 at once)
+        self.assertLessEqual(max(sum(1 for u in incs if t <= u < t + 2.0) for t in incs), 3, incs)
 
     def test_without_antisurge_the_set_speed_stays_at_45(self) -> None:
         """Proves the test bites: off (as on the truck), nothing caps the set speed, so the Ford surges."""
@@ -1442,6 +1442,26 @@ class TestAntiSurge(unittest.TestCase):
         t, clus, tx = self._drive(tr, t, clus, 3.0, 30.0, lead=lambda _t: (20.0, 0.0), extra=bl)
         self.assertEqual(clus, 30)
         self.assertEqual(tx[-1][1], "set_dec")
+
+    def test_ramp_rate_interpolates_with_set_speed(self) -> None:
+        """Ramp-back rate: 1 mph/s up to 45 saved, +0.05/mph above (70 -> 2.25), capped at 2.5."""
+        r = self._tr().arbitrator._antisurge_rate_mph_s
+        self.assertAlmostEqual(r(30), 1.0)
+        self.assertAlmostEqual(r(45), 1.0)
+        self.assertAlmostEqual(r(60), 1.75)
+        self.assertAlmostEqual(r(70), 2.25)
+        self.assertAlmostEqual(r(90), 2.5)
+
+    def test_fast_ramp_at_70_mph(self) -> None:
+        """Set 70, doing 60, signal then clear: the climb runs ~2.25 mph/s, not the flat 1 mph/s."""
+        tr = self._tr()
+        t, clus, _ = self._drive(tr, 0.0, 70, 1.0, 60.0)
+        t, clus, _ = self._drive(tr, t, clus, 3.0, 60.0, extra=lambda _t: dict(left_blinker=True))
+        self.assertEqual(clus, 60)
+        _, clus, tx = self._drive(tr, t, clus, 5.0, 60.0)
+        incs = [b for _, b in tx]
+        self.assertGreaterEqual(len(incs), 7, tx)      # ~2.25 mph/s after the 3 s dwell: 0.4 s between Set+
+        self.assertGreaterEqual(clus, 66, tx)
 
 
 class ToyDrive:

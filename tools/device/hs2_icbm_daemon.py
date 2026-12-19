@@ -408,6 +408,10 @@ class DaemonConfig:
     antisurge_lead_max_d_m: float = 100.0
     antisurge_lead_jump_m: float = 8.0
     antisurge_lead_left_persist_s: float = 0.25
+    # Ramp-back rate interpolation: 1 mph/s at <= 45 mph saved, +0.05 mph/s per mph above that, max 2.5 mph/s.
+    antisurge_ramp_ref_mph: float = 45.0
+    antisurge_ramp_slope_mph_s_per_mph: float = 0.05
+    antisurge_ramp_max_mph_s: float = 2.5
     # Auto-resume tuning
     auto_resume_standstill_s: float = 2.5
     auto_resume_lead_v_ms: float = 0.7
@@ -497,6 +501,12 @@ class TargetArbitrator:
         else:
             self._pb_target_mph = max(float(tgt), self._pb_target_mph - rate * dt)
         return int(math.floor(self._pb_target_mph))
+
+    def _antisurge_rate_mph_s(self, saved_mph: int) -> float:
+        """Ramp-back rate: 1 mph/s at <= 45 mph saved, +0.05 mph/s per mph above, capped at 2.5 mph/s."""
+        base = 1.0 / self.cfg.antisurge_ramp_interval_s
+        rate = base + max(0.0, float(saved_mph) - self.cfg.antisurge_ramp_ref_mph) * self.cfg.antisurge_ramp_slope_mph_s_per_mph
+        return min(rate, self.cfg.antisurge_ramp_max_mph_s)
 
     def compute(self, snap: VehicleSnapshot, saved_mph: int) -> TargetDecision:
         v_ego_mph = snap.v_ego_ms * MS_TO_MPH
@@ -647,8 +657,8 @@ class TargetArbitrator:
                 elif catching:
                     self._antisurge_last_step_t = snap.now
                 elif self._antisurge_cap_mph > snap.cluster_mph:
-                    self._antisurge_last_step_t = snap.now
-                elif (snap.now - self._antisurge_last_step_t) >= self.cfg.antisurge_ramp_interval_s:
+                    pass  # wait for the cluster ACK; the step timer keeps running so the rate stays honest
+                elif (snap.now - self._antisurge_last_step_t) >= (1.0 / self._antisurge_rate_mph_s(saved_mph)):
                     self._antisurge_cap_mph += 1.0
                     self._antisurge_last_step_t = snap.now
                 cap_int = int(self._antisurge_cap_mph)
