@@ -79,8 +79,8 @@ class SidebarBP(Widget):
   - Network card with carrier/SSID and signal bars
   - CPU, GPU, Memory metric cards (compact layout)
   - Vehicle, Connect, SunnyLink metric cards (standard layout)
-  - Animated fan icon, with an icon under it for each link a paired phone is connected over (Bluetooth, Wi-Fi,
-    Tailscale)
+  - Animated fan icon, which opens the fan slider, with an icon under it for each link a paired phone is connected over
+    (Bluetooth, Wi-Fi, Tailscale)
   - Settings, Flag/Home, Info, BluePilot, Companion and Big Model settings shortcuts, Debug buttons
   """
 
@@ -174,8 +174,9 @@ class SidebarBP(Widget):
     self._big_model_shown = False
     self._big_model_at = -float('inf')
 
-    # Fan widget - rotates continuously based on fan speed
+    # Fan widget - rotates continuously based on fan speed; a tap opens the fan slider (its least speed)
     self._fan_widget = FanWidget()
+    self._fan_widget.set_click_callback(self._handle_fan_click)
 
     # The links paired phones are connected over now, in LINK_ICONS order
     self._links: tuple[str, ...] = ()
@@ -257,6 +258,11 @@ class SidebarBP(Widget):
     if self._on_big_model_click:
       self._on_big_model_click()
 
+  @staticmethod
+  def _handle_fan_click():
+    from openpilot.selfdrive.ui.bp.widgets.fan_control_tici import open_fan_control
+    open_fan_control()
+
   def _handle_network_click(self):
     if self._on_network_click:
       self._on_network_click()
@@ -275,6 +281,9 @@ class SidebarBP(Widget):
       self._update_network_status(device_state)
       self._update_connection_status(device_state)
       self._update_performance_metrics(device_state)
+      # the fan every message (2 Hz), not with the slower metrics, so a change from its slider shows at once
+      self._fan_demand = f"{device_state.fanSpeedPercentDesired:.0f}%"
+      self._fan_widget.set_fan_speed(int(device_state.fanSpeedPercentDesired))
 
       # Update widget states
       self._network_card.update_network(self._net_type, self._net_carrier_ssid, self._net_strength)
@@ -451,11 +460,6 @@ class SidebarBP(Widget):
       # Memory
       mem_usage = device_state.memoryUsagePercent
       self._memory_usage = f"{mem_usage:.0f}%"
-
-      # Fan - update both string and numeric speed
-      fan_demand = device_state.fanSpeedPercentDesired
-      self._fan_demand = f"{fan_demand:.0f}%"
-      self._fan_widget.set_fan_speed(int(fan_demand))
     except Exception:
       # Gracefully handle missing data
       pass

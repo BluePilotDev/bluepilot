@@ -350,6 +350,9 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"BPCompanionFullPower", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, BOOL}},
     // BluePilot: the Companion page has been shown once at boot (openpilot/selfdrive/ui/bp/widgets/companion_intro.py)
     {"BPCompanionIntroShown", {PERSISTENT, BOOL, "0"}},
+    // BluePilot: the least fan speed in percent, 0 for automatic, set with the slider under the fan icon; hardwared
+    // never runs the fan slower than its own controller asks (bluepilot/system/hardware/fan_speed.py)
+    {"BPFanMinSpeed", {PERSISTENT, INT, "0"}},
     // BluePilot: the F-150 Lightning DC charge screen (bluepilot/selfdrive/dc_charge): 0 off (default), 1 bus 0 only,
     // 2 bus 0 and the OBD-II port (optional comma power)
     {"BPDcChargeMode", {PERSISTENT | BACKUP, INT, "0"}},

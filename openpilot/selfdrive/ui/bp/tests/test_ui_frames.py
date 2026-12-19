@@ -160,6 +160,11 @@ class TestUiFrames(unittest.TestCase):
     for family in ("tici", "mici"):
       self._check(family, "charge/", DC_CHARGE_STATES)
 
+  def test_fan_slider_drawn_at_auto_and_a_least_speed(self):
+    from openpilot.selfdrive.ui.bp.tests.ui_frames_fan import FAN_CASES
+    for family, cases in FAN_CASES.items():
+      self._check(family, "fan/", cases)
+
   def test_comma_utility_drawn_in_each_download_state(self):
     for family in ("tici", "mici"):
       self._check(family, "settings/software comma utility, ", COMMA_UTILITY_STATES)
