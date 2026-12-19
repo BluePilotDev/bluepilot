@@ -145,8 +145,8 @@ class TestUIClasses(unittest.TestCase):
           mock.patch.object(page, "confirm_action") as dialog, mock.patch.object(page.setup, "set_live_preview") as save):
       page.request_live(False, refresh)
       save.assert_not_called()
-      self.assertIn("camera", dialog.call_args.args[0])
-      self.assertIn("camera", dialog.call_args.args[2])
+      self.assertRegex(dialog.call_args.args[0], "clears camera access")
+      self.assertEqual(" ".join(dialog.call_args.args[2].split()), "Slide to turn off live view and cameras")
       parked.return_value = False
       dialog.call_args.args[3]()
       save.assert_called_once_with(False, False)  # setup refuses the change
