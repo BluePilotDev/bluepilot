@@ -16,6 +16,7 @@ Op 9 opens a mirror of the comma's screen on its shared Wi-Fi (screen.py) and re
 "key"} or {"error", "code"}; op 10 closes it. Apps learn the comma has them from the parked hello
 (session.SCREEN_CAPABILITY).
 
+If op 2 cannot use shared Wi-Fi, it returns wifi_unavailable without requesting a network switch.
 Op 11 asks the comma to join the phone's own hotspot now (phone_hotspot.py), when the phone saved it parked; it returns
 phone_hotspot.Joiner.request's reply and never waits on the radio. With a phone hotspot saved, op 4 is refused: the comma
 starting its own hotspot would drop the phone's, and a phone whose Wi-Fi radio serves wireless CarPlay cannot join it. Apps
@@ -343,12 +344,8 @@ class LiveSession:
     except (OSError, ValueError, RuntimeError) as error:
       grant.close()
       self._release_cameras()
-      if phone_hotspot.configured():
-        # Start joining now: the phone's next request, op 11, then finds it under way.
-        joining = phone_hotspot.JOINER.request("camera", self._camera_authorized)
-        link_log.note(f"live: {name} camera, no Wi-Fi address ({error}); phone hotspot {joining.get('state', joining.get('code'))}")
-      else:
-        link_log.note(f"live: {name} camera, no Wi-Fi address ({error}); no phone hotspot saved")
+      # Only op 11 requests a switch. A shared-network probe can fail while the phone is keeping its current Wi-Fi.
+      link_log.note(f"live: {name} camera, no Wi-Fi address ({error})")
       return b'{"error":"The comma has no shared Wi-Fi connection.","code":"wifi_unavailable"}'
     self._camera_servers[name] = server
     link_log.note(f"live: {name} camera granted on {server.origin}")
