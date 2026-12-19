@@ -15,7 +15,6 @@ the Wi-Fi media session. This package has no server of its own.
 | `companion_exports.py` | Durable clip exports, each owned by the paired phone that made it. |
 | `companion_overlay.py` | Draws recorded BluePilot driving data on low-bandwidth road video. |
 | `companion_preview_cache.py` | Recent camera previews held by the parked Companion process. |
-| `companion_web.py` | The app's web bundle as this comma ships it, below. |
 | `companion_settings.py` | The app's device settings, generated from sunnylink's settings schema and the params metadata. |
 | `companion_params.py` | Titles, types and flags for params that sunnylink's schema does not describe, read from `params_keys.h` and the on-device settings panels. |
 | `recording_storage.py` | Measures the physical copies of one parked recording. |
@@ -41,15 +40,8 @@ The Bluetooth service serves previews, downloads and exports from its own listen
 Companion session: on shared Wi-Fi at a random port, on the comma's hotspot at `172.29.165.1:8089`, or for a remote
 access session on loopback at a random port, which the phone reaches at the comma's tailnet address.
 
-## Web bundle
-
-The app ships a copy of its screens (a web bundle) and falls back to it. When `companion_web/` holds `bundle.zip`,
-`manifest.json` and `manifest.sig`, the comma offers that build too, so the app's screens match the backend they talk
-to. Bluetooth command 106 (`WEB_BUNDLE`) returns the manifest and signature as shipped; with argument 1 it also
-returns the media listener's address, which serves the zip at `/api/companion/web/bundle.zip` while parked. The app
-checks the signature with a public key built into it, and the zip's SHA-256 and size against the manifest, before
-it loads the bundle. The comma only checks that the zip matches its manifest and never signs anything; a bundle
-that doesn't match is not offered.
+Companion runs the screens included in the installed phone app. Command 106 and bit 32 of the second
+capability byte are reserved for compatibility with older phones.
 
 ## Parked mounting level
 

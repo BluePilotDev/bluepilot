@@ -274,7 +274,7 @@ class TestBluetoothSession(unittest.TestCase):
     # out what the comma refuses from afar: change both together.
     self.assertEqual(sorted(session.REMOTE_COMMANDS), [
       4, 8, 9, 10, 11, 12, 14, 15, 16, 17, 19, 21, 22, 28, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 48, 49, 50,
-      51, 52, 53, 54, 56, 61, 62, 63, 64, 65, 66, 67, 72, 80, 81, 82, 83, 84, 85, 88, 96, 99, 100, 101, 103, 105, 106, 119,
+      51, 52, 53, 54, 56, 61, 62, 63, 64, 65, 66, 67, 72, 80, 81, 82, 83, 84, 85, 88, 96, 99, 100, 101, 103, 105, 119,
       120])
     self.assertEqual({operation: list(arguments) for operation, arguments in session.REMOTE_ARGUMENTS.items()},
                      {0: [0], 24: [0], 27: [0, 1], 55: [0, 1], 107: [0, 2], 110: [0]})
@@ -1167,41 +1167,34 @@ class TestBluetoothSession(unittest.TestCase):
     self.assertNotIn(bytes.fromhex(grant["token"]), screen._GRANTS)
     self.assertTrue(session.EXTENDED_CAPABILITIES & session.SCREEN_CAPABILITY)
 
-  def test_web_bundle_reads_the_manifest_and_opens_the_listener_only_to_download(self):
-    from bluepilot.backend import companion_web
-
-    shipped = {"manifest": "{}", "signature": "c2ln"}
-    with self.assertRaises(PermissionError):
-      self.connection.command(self.request(1, session.WEB_BUNDLE, 0))
-    trusted = bond.Bond(uuid4(), self.secret)
-    self.connection._trusted = trusted
-    with (patch.object(bond, "phones", return_value=(trusted,)),
-          patch.object(companion_web, "current", return_value={"path": None}),
-          patch.object(companion_web, "document", side_effect=lambda peer=None: {**shipped, **({"address": peer[0]} if peer else {})}),
-          patch.object(self.connection, "_download_peer", return_value=("http://192.168.1.21:22000", bytes(32))) as peer):
-      sequence, reply = self.document(2, session.WEB_BUNDLE, 0)
-      self.assertEqual(reply, shipped)
-      peer.assert_not_called()
-      with patch.object(self.connection, "_media_authorized", return_value=False), self.assertRaises(PermissionError):
-        self.connection.command(self.request(sequence, session.WEB_BUNDLE, 1))
-      with patch.object(self.connection, "_media_authorized", return_value=True):
-        _, reply = self.document(sequence + 1, session.WEB_BUNDLE, 1)
-      self.assertEqual(reply["address"], "http://192.168.1.21:22000")
-      peer.assert_called_once()
-    self.assertTrue(session.EXTENDED_CAPABILITIES & session.WEB_BUNDLE_CAPABILITY)
-
-  def test_web_bundle_without_a_shipped_bundle_opens_no_listener(self):
-    from bluepilot.backend import companion_web
-
+  def test_retired_command_is_not_advertised_or_served_to_a_paired_phone(self):
+    extended = self.decode(0, self.connection.hello())[2]
+    self.assertEqual(extended & 32, 0)
+    # Older clients still use the same two high bits for pairing retirement and phone hotspots.
+    self.assertEqual((session.RETIRE_CAPABILITY, session.PHONE_HOTSPOT_CAPABILITY), (64, 128))
+    self.assertEqual(extended & (64 | 128), 64 | 128)
+    self.assertNotIn(106, session.REMOTE_COMMANDS)
     trusted = bond.Bond(uuid4(), self.secret)
     self.connection._trusted = trusted
     with (patch.object(bond, "phones", return_value=(trusted,)),
           patch.object(self.connection, "_media_authorized", return_value=True),
-          patch.object(companion_web, "WEB_DIR", Path(self.enterContext(tempfile.TemporaryDirectory()))),
           patch.object(self.connection, "_download_peer") as peer):
-      _, reply = self.document(1, session.WEB_BUNDLE, 1)
-    self.assertEqual(reply, {"manifest": None})
-    peer.assert_not_called()
+      for argument in (0, 1):
+        with self.subTest(argument=argument), self.assertRaisesRegex(ValueError, "Unknown Bluetooth command"):
+          self.connection.command(self.request(argument + 1, 106, argument))
+      peer.assert_not_called()
+
+  def test_retired_archive_is_unavailable_on_an_active_media_listener(self):
+    from bluepilot.system.bluetooth.media import MediaServer
+
+    server = MediaServer(("127.0.0.1", 0), lambda: True, 10, bytes(32))
+    self.addCleanup(server.close)
+    client = HTTPConnection(*server.server_address, timeout=2)
+    self.addCleanup(client.close)
+    client.request("GET", "/api/companion/web/bundle.zip")
+    response = client.getresponse()
+    self.assertEqual(response.status, 404)
+    self.assertEqual(json.loads(response.read()), {"error": "Unavailable"})
 
   def test_parked_cameras_need_the_paired_phone_and_shared_wifi_not_the_driving_switch(self):
     from bluepilot.system.bluetooth import camera, parked_cameras

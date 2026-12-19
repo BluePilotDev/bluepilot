@@ -50,11 +50,6 @@ class MediaRequest(BaseHTTPRequestHandler):
 
       send_companion_download(self)
       return
-    elif url.path == "/api/companion/web/bundle.zip" and not url.query and self.server.camera is None:
-      from bluepilot.backend.companion_web import send_bundle
-
-      send_bundle(self)
-      return
     elif url.path == "/api/companion/logs" and self.server.camera is None:
       from bluepilot.system.bluetooth.diagnostic_tools import serve_http
 
