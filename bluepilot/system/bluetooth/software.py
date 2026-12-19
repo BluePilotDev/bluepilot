@@ -93,8 +93,9 @@ def snapshot(params, service=None):
     receipt = {"action": last_request["action"], "at": last_request["at"], "waiting": waiting}
   if isinstance(at, datetime.datetime) and at.tzinfo is None:
     at = at.replace(tzinfo=datetime.UTC)
-  failures = _number(params.get("UpdateFailedCount"), maximum=10000) or 0
   relation = status.check.get("result") if status else None
+  offline = relation == updater.OFFLINE  # origin couldn't be reached: not a failure
+  failures = 0 if offline else _number(params.get("UpdateFailedCount"), maximum=10000) or 0
   commit = params.get("GitCommit")
   return {
     "revision": 1,
@@ -107,7 +108,7 @@ def snapshot(params, service=None):
     "targetBranch": _branch(params.get("UpdaterTargetBranch")),
     "candidateCommit": _ready_commit(params.get("UpdaterNewDescription")) if prepared else "",
     "running": running, "disabled": disabled, "busy": busy,
-    "phase": phase, "available": available, "prepared": prepared, "failures": failures,
+    "phase": phase, "available": available, "prepared": prepared, "failures": failures, "offline": offline,
     "lastCheck": at.isoformat() if isinstance(at, datetime.datetime) else None,
     "request": receipt,
     "relation": relation if relation in (updater.KEPT_LOCAL, updater.DIVERGED) else None,

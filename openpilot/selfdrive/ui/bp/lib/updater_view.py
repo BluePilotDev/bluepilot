@@ -202,7 +202,8 @@ def panel_view(p: hc.UpdaterParams, s: st.Status | None, events: list[st.Event],
   version, branch, commit, _ = hc.installed_parts(p)
   branch = branch or p.git_branch
   check = s.check if s is not None else {}
-  failures = max(p.failed_count, s.failures if s is not None else 0)
+  offline = check.get("result") == st.OFFLINE  # the last attempt couldn't reach origin: not a failure
+  failures = 0 if offline else max(p.failed_count, s.failures if s is not None else 0)
   error = (s.error.get("text", "") if s is not None and s.error else "") or ""
 
   if p.disabled:
@@ -227,6 +228,8 @@ def panel_view(p: hc.UpdaterParams, s: st.Status | None, events: list[st.Event],
     facts.append(rel)
   if failures:
     facts.append(Fact("Failures", f"{failures} in a row", BAD))
+  if offline and check.get("reason"):
+    facts.append(Fact("Last try", check["reason"]))
 
   title, tone, detail = base.status, base.tone, ""
   action, text, enabled = base.action, base.action_text, base.action_enabled
@@ -253,6 +256,10 @@ def panel_view(p: hc.UpdaterParams, s: st.Status | None, events: list[st.Event],
     text = title + (f" {s.percent:.0f}%" if s.percent is not None and s.phase != st.AGNOS else "...")
   elif base.action == hc.REVIEW:
     pass
+  elif offline:
+    title, tone = "Offline", IDLE
+    detail = "Can't reach origin. Checks again when online"
+    action, text, enabled = hc.CHECK, "Waiting..." if waiting else "Check again", not waiting
   elif failures:
     title, tone = "Check failed", BAD
     detail = (s.error.get("reason") if s is not None and s.error else "") or _first_line(error) or "The last attempt failed"
