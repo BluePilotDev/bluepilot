@@ -1175,6 +1175,8 @@ class TestForwardedRequest(unittest.TestCase):
   VIEW = {"baseRefName": "bp-full", "headRefName": bpx.POINTER, "isCrossRepository": False, "state": "OPEN"}
   COMMENT = f"repos/{bpx.ODBC}/issues/comments/77"
   PR = f"repos/{bpx.ODBC}/pulls/141"
+  HEADS = {"bp-full": "f" * 40, bpx.POINTER: "c" * 40, "sync/resolve-bp-full": "d" * 40}
+  MERGED = "e" * 40  # the pointer commit the hand resolve merged
 
   def setUp(self):
     tmp = tempfile.TemporaryDirectory()
@@ -1182,8 +1184,9 @@ class TestForwardedRequest(unittest.TestCase):
     self.event, self.out = os.path.join(tmp.name, "event.json"), os.path.join(tmp.name, "out")
     Path(self.event).write_text(json.dumps({"action": "bpx-sync-review", "client_payload": {}}))
 
-  def comment(self, body="@bluepilot-sync review"):
-    return {"body": body, "user": {"login": "someone"}, "issue_url": f"https://api.github.com/{bpx.ODBC}/issues/140"}
+  def comment(self, body="@bluepilot-sync review", on="pull"):
+    return {"body": body, "user": {"login": "someone"}, "issue_url": f"https://api.github.com/repos/{bpx.ODBC}/issues/140",
+            "html_url": f"https://github.com/{bpx.ODBC}/{on}/140#issuecomment-77"}
 
   def pr(self, **change):
     return {"number": 141, "state": "open", "head": {"ref": "sync/resolve-bp-full", "repo": {"full_name": bpx.ODBC}},
@@ -1194,11 +1197,13 @@ class TestForwardedRequest(unittest.TestCase):
     fake, asked, branches = FakeGh(view=view or self.VIEW, api=api or {}), [], []
     self.review_inputs = mock.Mock(return_value={"files": []})
 
+    self.odbc = mock.Mock(return_value=self.MERGED)  # the clone of ford-op/opendbc; called for the merge base
+
     def remote_branch(git, b):
       branches.append(b)
-      return "a" * 40
+      return self.HEADS[b]
     with mock.patch.multiple(bpx, gh=fake, gh_api=lambda tok, path, q: asked.append(path) or (permission, True), remote_branch=remote_branch,
-                             review_inputs=self.review_inputs, Git=mock.Mock(), opendbc=mock.Mock()), \
+                             review_inputs=self.review_inputs, Git=mock.Mock(), opendbc=mock.Mock(return_value=self.odbc)), \
          mock.patch.dict(os.environ, {"GITHUB_EVENT_NAME": "repository_dispatch", "GITHUB_EVENT_PATH": self.event, "GITHUB_OUTPUT": self.out,
                                       "ODBC_TOKEN": "tok", "BP_TOKEN": "tok", "PAYLOAD_COMMENT": "", "PAYLOAD_PR": "", **payload}):
       self.assertEqual(bpx.request("main"), 0)
@@ -1211,9 +1216,10 @@ class TestForwardedRequest(unittest.TestCase):
     self.assertTrue(fake.did("pr", "view", "140", "-R", bpx.ODBC))
     self.assertTrue(fake.did("api", "-X", "POST", f"{self.COMMENT}/reactions", "-f", "content=eyes"))
     self.assertEqual(json.loads(out["review"])["on"], "140")
-    self.assertIn(bpx.POINTER, self.branches)
-    self.assertEqual(self.review_inputs.call_args.args[1:], (bpx.ODBC, "a" * 40, "a" * 40))
+    # read from the clone of ford-op/opendbc: the pointer's head against bp-full
+    self.assertEqual(self.review_inputs.call_args.args, (self.odbc, bpx.ODBC, "f" * 40, "c" * 40))
     self.assertEqual(self.review_inputs.call_args.kwargs, {"resolved": ""})
+    self.assertEqual(json.loads(out["review"])["head"], "c" * 40)
     self.assertNotIn("pr", out)
     self.assertFalse(fake.did("pr", "merge"))
 
@@ -1231,23 +1237,29 @@ class TestForwardedRequest(unittest.TestCase):
         self.assertFalse(fake.did("api", "-X", "POST"))
 
   def test_a_comment_on_an_issue_does_nothing(self):
-    fake = FakeGh(api={self.COMMENT: self.comment()})
-    view = mock.Mock(side_effect=lambda tok, *a, check=True: "" if a[:2] == ("pr", "view") else fake(tok, *a, check=check))
-    Path(self.out).write_text("")
-    with mock.patch.multiple(bpx, gh=view, gh_api=lambda *a: ("admin", True), opendbc=mock.Mock()), \
-         mock.patch.dict(os.environ, {"GITHUB_EVENT_NAME": "repository_dispatch", "GITHUB_EVENT_PATH": self.event, "GITHUB_OUTPUT": self.out,
-                                      "ODBC_TOKEN": "tok", "PAYLOAD_COMMENT": "77", "PAYLOAD_PR": ""}):
-      self.assertEqual(bpx.request("main"), 0)  # gh pr view finds no PR on an issue number
-    self.assertEqual(outputs(self.out), {})
+    fake, out = self.forwarded({"PAYLOAD_COMMENT": "77"}, {self.COMMENT: self.comment(on="issues")}, "admin")
+    self.assertEqual(out, {})
+    self.assertFalse(fake.did("pr", "view"))
     self.assertFalse(fake.did("api", "-X", "POST"))
+
+  def test_a_request_is_served_once(self):
+    # anyone who can send this repo a dispatch could name an old request again: the job's own reaction marks it as served
+    seen = [{"user": {"login": "someone"}, "content": "eyes"}, {"user": {"login": bpx.BOT_LOGIN}, "content": "eyes"}]
+    fake, out = self.forwarded({"PAYLOAD_COMMENT": "77"}, {self.COMMENT: self.comment(), f"{self.COMMENT}/reactions?per_page=100": seen}, "admin")
+    self.assertEqual(out, {})
+    self.assertFalse(fake.did("api", "-X", "POST"))
+    for other in ([{"user": {"login": "someone"}, "content": "eyes"}], [{"user": {"login": bpx.BOT_LOGIN}, "content": "rocket"}]):
+      with self.subTest(other=other):
+        _, out = self.forwarded({"PAYLOAD_COMMENT": "77"}, {self.COMMENT: self.comment(), f"{self.COMMENT}/reactions?per_page=100": other})
+        self.assertEqual(json.loads(out["review"])["on"], "140")
 
   def test_an_opened_hand_resolve_pr_is_reviewed_as_a_resolve(self):
     fake, out = self.forwarded({"PAYLOAD_PR": "141"}, {self.PR: self.pr()})
     self.assertEqual(json.loads(out["review"])["on"], "141")
-    self.assertIn(bpx.POINTER, self.branches)
-    self.assertIn("sync/resolve-bp-full", self.branches)
-    self.assertEqual(self.review_inputs.call_args.args[1], bpx.ODBC)
-    self.assertEqual(self.review_inputs.call_args.kwargs, {"resolved": "a" * 40})
+    # upstream is the pointer commit the resolve merged, not the resolve's head
+    self.odbc.assert_called_once_with("merge-base", "d" * 40, "c" * 40)
+    self.assertEqual(self.review_inputs.call_args.args, (self.odbc, bpx.ODBC, "f" * 40, self.MERGED))
+    self.assertEqual(self.review_inputs.call_args.kwargs, {"resolved": "d" * 40})
     self.assertFalse(fake.did("api", "-X", "POST"))  # no reaction: there is no comment
     self.assertNotIn("pr", out)
 
@@ -1261,7 +1273,7 @@ class TestForwardedRequest(unittest.TestCase):
         self.assertEqual(out, {})
 
   def test_a_malformed_payload_stops_the_run(self):
-    for payload in ({}, {"PAYLOAD_COMMENT": "77; true"}, {"PAYLOAD_COMMENT": "../77"}, {"PAYLOAD_PR": "141x"}, {"PAYLOAD_PR": "-1"}):
+    for payload in ({}, {"PAYLOAD_COMMENT": "77; true"}, {"PAYLOAD_COMMENT": "../77"}, {"PAYLOAD_PR": "141x"}, {"PAYLOAD_PR": "-1"}, {"PAYLOAD_PR": "\u00b2"}):
       with self.subTest(payload=payload), self.assertRaises(SystemExit):
         self.forwarded(payload)
 

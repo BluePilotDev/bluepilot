@@ -614,7 +614,7 @@ def env_sha(name: str) -> str:
 
 def env_number(name: str) -> str:
   value = os.environ[name]
-  require(value.isdigit(), f"{name} isn't a number")
+  require(value.isascii() and value.isdigit(), f"{name} isn't a number")
   return value
 
 
@@ -974,8 +974,14 @@ def request(target: str) -> int:
     if os.environ.get("PAYLOAD_COMMENT"):
       cid = env_number("PAYLOAD_COMMENT")
       c = json.loads(gh(token, "api", f"repos/{ODBC}/issues/comments/{cid}"))
-      # the comment's issue may not be a PR: the PR view below then finds nothing and the request is refused
-      event = {"comment": {**c, "id": cid}, "issue": {"number": c["issue_url"].rsplit("/", 1)[-1], "pull_request": {}}}
+      # a request is served once: anyone who can send this repo a dispatch could name an old comment again, and the job's
+      # own reaction marks the ones it already answered
+      seen = json.loads(gh(token, "api", f"repos/{ODBC}/issues/comments/{cid}/reactions?per_page=100") or "[]")
+      if any(r["user"]["login"] == BOT_LOGIN and r["content"] == "eyes" for r in seen):
+        print(f"{ODBC} comment {cid} was already answered")
+        return 0
+      issue = {"number": c["issue_url"].rsplit("/", 1)[-1], **({"pull_request": {}} if "/pull/" in c["html_url"] else {})}
+      event = {"comment": {**c, "id": cid}, "issue": issue}
     else:
       pr = json.loads(gh(token, "api", f"repos/{ODBC}/pulls/{env_number('PAYLOAD_PR')}"))
       if pr["state"] != "open":
@@ -995,7 +1001,7 @@ def request(target: str) -> int:
       return 0
     num = str(issue["number"])
     permission, _ = gh_api(token, f"repos/{st.repo}/collaborators/{comment['user']['login']}/permission", ".permission")
-    view = json.loads(gh(token, "pr", "view", num, "-R", st.repo, "--json", "baseRefName,headRefName,isCrossRepository,state", check=False) or "{}")
+    view = json.loads(gh(token, "pr", "view", num, "-R", st.repo, "--json", "baseRefName,headRefName,isCrossRepository,state"))
     if not request_allowed(comment["body"], permission, view, st):
       print(f"ignored: #{num} isn't {st.repo}'s open sync or resolve PR, or {comment['user']['login']} can't write there")
       return 0
