@@ -17,7 +17,7 @@ Every driving feature has its own `--<feature>` / `--no-<feature>` CLI toggle:
 |---|---|---|
 | Vision curve slow-down (VTSC) | `--vtsc` / `--no-vtsc` (default: on) | reads `longitudinalPlanSP.smartCruiseControl.vision.vTarget`, converts a target below the saved set speed into `Set−` clicks |
 | Map curve slow-down (MTSC) | `--mtsc` / `--no-mtsc` (default: off) | reads `longitudinalPlanSP.smartCruiseControl.map.vTarget` through the same curve pipeline |
-| Lead pre-braking | `--lead-prebrake` / `--no-lead-prebrake` (default: off) | `radarState.leadOne` closing-rate + 18 s TTC gate → early `Set−` steps, plus 25 s TTC recovery hold, 3 s dwell, and closing-lead recovery cap |
+| Lead pre-braking | `--lead-prebrake` / `--no-lead-prebrake` (default: off) | `radarState.leadOne` closing-rate + 22 s TTC gate → early `Set−` steps whose target glides down (≤ 2.5 mph/s at the threshold, faster with higher `a_req`), plus 30 s TTC recovery hold, 3 s dwell, and closing-lead recovery cap |
 | Anti-surge | `--antisurge` / `--no-antisurge` (default: off) | when signalling or after a slower limiting lead clears, caps set speed near ego speed and ramps `+1 mph/s` back to saved |
 | Standstill auto-resume | `--auto-resume` / `--no-auto-resume` (default: off) | forwards `carControl.cruiseControl.resume` or lead departure at standstill onto the `Res+` button (`dual_hold`) |
 | Saved-speed restore after brake | `--saved-restore` / `--no-saved-restore` (default: off) | if you brake while the daemon has lowered the set speed, a `Res` within 180 s climbs back to your pre-slowdown speed (`Set+` engage still sets current speed) |
@@ -78,9 +78,11 @@ Idle frame is `00e0000002980000`, 10.0 Hz, 100 ms median period.
    a debounced downward ratchet (0.5 s) keeps one speed through the bend.
 4. Recovery is blocked while lateral acceleration is above `0.75 m/s²`, at standstill, and for 3 s after
    the daemon's last `Set−`. When `--lead-prebrake` is enabled, recovery is also held while a lead is limiting
-   or closing inside 25 s TTC (pre-braking starts at 18 s, so the two never meet), for 3 s after the last
-   closing-lead reading inside 25 s TTC, and capped at a closing lead's speed + 3 mph. None of this ever
-   delays a `Set−`.
+   or closing inside 30 s TTC (pre-braking starts at 22 s, so the two never meet), for 3 s after the last
+   closing-lead reading inside 30 s TTC, and capped at a closing lead's speed + 3 mph. None of this ever
+   delays a `Set−`. The pre-brake target itself is rate-limited: it starts one press below the saved speed
+   and falls at most `lead_prebrake_max_drop_mph_s` (2.5 mph/s) scaled by `max(1, a_req / a_req_thresh)`,
+   so a gentle closure trims and a hard one (`a_req` ≥ 1.9) still falls at the 5 mph/s press pace.
 5. Every physical steering-wheel button press seen on the bus wins instantly: TX is yielded for 2 s.
 
 ## Transport: why a click is not just a frame

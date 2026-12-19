@@ -201,10 +201,13 @@ class TestBoundedButtonTransport(unittest.TestCase):
         self.assertEqual(dec_kink.target_mph, 32)
         self.assertEqual(dec_kink.source, "sccMap")
 
-        # Stopped car ahead from 46 mph -> leadPrebrake still goes all the way down to 15 mph
+        # Stopped car ahead from 46 mph -> leadPrebrake glides all the way down to the 15 mph floor
         arb.reset()
-        arb.compute(make_snap(now=3.0, v_mph=46, cluster_mph=46, lead_status=True, lead_d_rel_m=30.0, lead_v_ms=0.0), saved_mph=46)
-        dec_stop = arb.compute(make_snap(now=3.3, v_mph=46, cluster_mph=46, lead_status=True, lead_d_rel_m=28.0, lead_v_ms=0.0), saved_mph=46)
+        t = 3.0
+        dec_stop = arb.compute(make_snap(now=t, v_mph=46, cluster_mph=46, lead_status=True, lead_d_rel_m=30.0, lead_v_ms=0.0), saved_mph=46)
+        for _ in range(60):
+            t = round(t + 0.1, 2)
+            dec_stop = arb.compute(make_snap(now=t, v_mph=46, cluster_mph=46, lead_status=True, lead_d_rel_m=28.0, lead_v_ms=0.0), saved_mph=46)
         self.assertEqual(dec_stop.target_mph, 15)
         self.assertEqual(dec_stop.source, "leadPrebrake")
 
@@ -356,18 +359,24 @@ class TestBoundedButtonTransport(unittest.TestCase):
         ), saved_mph=48)
         self.assertEqual(dec_steady.source, "cruise")
 
-        # Hard-braking close lead (v=38, vLead=28, d=22m, saved=48) -> tracks lead down, never below lead speed
+        # Hard-braking close lead (v=38, vLead=28, d=22m, saved=48) -> glides down to the lead speed, never below it
         arb.reset()
-        arb.compute(make_snap(
-            now=5.0, v_mph=38, cluster_mph=48,
+        t = 5.0
+        dec_slow = arb.compute(make_snap(
+            now=t, v_mph=38, cluster_mph=48,
             lead_status=True, lead_d_rel_m=22.0, lead_v_ms=28.0 * d.MPH_TO_MS,
         ), saved_mph=48)
-        dec_slow = arb.compute(make_snap(
-            now=5.25, v_mph=38, cluster_mph=48,
-            lead_status=True, lead_d_rel_m=21.0, lead_v_ms=28.0 * d.MPH_TO_MS,
-        ), saved_mph=48)
+        targets = []
+        for _ in range(60):
+            t = round(t + 0.1, 2)
+            dec_slow = arb.compute(make_snap(
+                now=t, v_mph=38, cluster_mph=48,
+                lead_status=True, lead_d_rel_m=21.0, lead_v_ms=28.0 * d.MPH_TO_MS,
+            ), saved_mph=48)
+            targets.append(dec_slow.target_mph)
         self.assertEqual(dec_slow.source, "leadPrebrake")
         self.assertEqual(dec_slow.target_mph, 28)
+        self.assertEqual(min(targets), 28)  # never below lead speed
 
         # Anti-surge: cruising 69 behind lead with set=76, turns on left blinker
         arb.reset()
@@ -1207,7 +1216,8 @@ class TestRun10Fixes(unittest.TestCase):
 class TestRuns11And12Hysteresis(unittest.TestCase):
     """Runs 11-12 (2026-12-13): Set-/Set+ chatter at the 18 s recovery-hold edge (11 fast reversals)."""
 
-    OLD = dict(recovery_hold_lead_ttc_s=18.0, recovery_dwell_s=0.0, recovery_cap_to_closing_lead=False)
+    OLD = dict(recovery_hold_lead_ttc_s=18.0, recovery_dwell_s=0.0, recovery_cap_to_closing_lead=False,
+               lead_prebrake_max_ttc_s=18.0)
 
     @staticmethod
     def _tr(**kw) -> "d.BoundedButtonTransport":
@@ -1240,13 +1250,19 @@ class TestRuns11And12Hysteresis(unittest.TestCase):
     def _fast_reversals(tx, window_s: float = 1.0) -> int:
         return sum(1 for (t0, b0), (t1, b1) in zip(tx, tx[1:]) if b0 != b1 and (t1 - t0) < window_s)
 
-    def _jitter(self, tr):
-        """4709 shape: 55 mph, lead 50 m; closing 3.0 m/s (TTC 16.7, prebrake fires) and 2.4 m/s (TTC 20.8,
-        no prebrake) alternating each second, as the logged TTC did."""
-        t, clus, _ = self._drive(tr, 0.0, 57, 0.5, 55.0)
-        return self._drive(tr, t, clus, 12.0, 55.0, lead=lambda t: (50.0, 3.0 if int(t) % 2 == 0 else 2.4))
+    def _jitter(self, tr, max_ttc_s: float = 22.0):
+        """4709 shape: 55 mph, closing 3.0 m/s, TTC alternating each second across the pre-brake gate.
 
-    def test_ttc_jitter_across_18_s_no_longer_chatters(self) -> None:
+        The distances sit just inside (max_ttc - 1.3 s) and just outside (max_ttc + 2.8 s); at the old 18 s gate
+        that reproduces the logged pair (16.7 s fires, 20.8 s does not).
+        """
+        t, clus, _ = self._drive(tr, 0.0, 57, 0.5, 55.0)
+        d_in = 3.0 * (max_ttc_s - 1.3)
+        d_out = 3.0 * (max_ttc_s + 2.8)
+        return self._drive(tr, t, clus, 12.0, 55.0,
+                           lead=lambda t: (d_in if int(t) % 2 == 0 else d_out, 3.0))
+
+    def test_ttc_jitter_across_the_gate_no_longer_chatters(self) -> None:
         _, _, tx = self._jitter(self._tr())
         self.assertIn("set_dec", [b for _, b in tx])
         self.assertEqual(self._fast_reversals(tx), 0, tx)
@@ -1254,7 +1270,7 @@ class TestRuns11And12Hysteresis(unittest.TestCase):
 
     def test_pre_fix_rules_chatter_on_the_same_drive(self) -> None:
         """Proves the test bites: the run-10 rules alternate Set-/Set+ on this input."""
-        _, _, tx = self._jitter(self._tr(**self.OLD))
+        _, _, tx = self._jitter(self._tr(**self.OLD), 18.0)
         self.assertGreater(self._fast_reversals(tx), 0, tx)
 
     def test_band_between_18_and_25_s_holds_recovery(self) -> None:
@@ -1789,6 +1805,64 @@ class TestAuditHardening(unittest.TestCase):
         self.assertEqual(d._fmt_v_target(True, 255.0), "1/-")
         self.assertEqual(d._fmt_v_target(False, 255.0), "0/-")
         self.assertEqual(d._fmt_v_target(True, 35.0 * d.MPH_TO_MS), "1/35")
+
+
+class TestPrebrakeFeel(unittest.TestCase):
+    """Pre-brake feel: 22 s TTC gate (was 18) and a glided target instead of a step straight to v_safe."""
+
+    @staticmethod
+    def _snap(now: float, v_mph: float, d_m: float, lead_mph: float, saved_mph: int = 48) -> "d.VehicleSnapshot":
+        return make_snap(now=now, v_mph=v_mph, cluster_mph=saved_mph, lead_status=True,
+                         lead_d_rel_m=d_m, lead_v_ms=lead_mph * d.MPH_TO_MS)
+
+    def test_gate_admits_a_real_closure_between_18_and_22_s_ttc(self) -> None:
+        """13.jsonl 1084.83: 43.9 mph, d 66 m, lead 36.9 mph -> TTC 21.0 s; the old 18 s gate refused it."""
+        arb = d.TargetArbitrator(d.DaemonConfig(enable_lead_prebrake=True))
+        arb.compute(self._snap(1.0, 43.9, 66.0, 36.9), saved_mph=48)
+        dec = arb.compute(self._snap(1.3, 43.9, 66.0, 36.9), saved_mph=48)
+        self.assertEqual(dec.source, "leadPrebrake")
+        old = d.TargetArbitrator(d.DaemonConfig(enable_lead_prebrake=True, lead_prebrake_max_ttc_s=18.0))
+        old.compute(self._snap(1.0, 43.9, 66.0, 36.9), saved_mph=48)
+        dec_old = old.compute(self._snap(1.3, 43.9, 66.0, 36.9), saved_mph=48)
+        self.assertEqual(dec_old.source, "cruise")
+        self.assertEqual(dec_old.candidate["suppressed"], "ttc_gate")
+
+    def test_target_glides_instead_of_stepping_to_v_safe(self) -> None:
+        """13.jsonl 1086.3 shape: saved 48, 43.7 mph, d 66 m, lead 33 mph -> the old first target was 37."""
+        arb = d.TargetArbitrator(d.DaemonConfig(enable_lead_prebrake=True))
+        arb.compute(self._snap(1.0, 43.7, 66.0, 33.0), saved_mph=48)
+        dec = arb.compute(self._snap(1.3, 43.7, 66.0, 33.0), saved_mph=48)
+        self.assertEqual(dec.source, "leadPrebrake")
+        self.assertEqual(dec.target_mph, 47)  # one press, not the v_safe step to 37
+        t = 1.3
+        targets = []
+        for _ in range(60):  # 3 s at 50 ms
+            t = round(t + 0.05, 3)
+            targets.append(arb.compute(self._snap(t, 43.7, 66.0, 33.0), saved_mph=48).target_mph)
+        self.assertGreater(targets[19], 41)  # after 1 s: ~4 mph trimmed (rate ~3.7 mph/s), not 11
+        self.assertTrue(all(a - b <= 1 for a, b in zip(targets, targets[1:])))  # never more than one press per tick
+
+    def test_glide_falls_faster_when_more_decel_is_needed(self) -> None:
+        """Hard closure (a_req ~4.7) scales the rate up, so the target still gets down quickly."""
+        arb = d.TargetArbitrator(d.DaemonConfig(enable_lead_prebrake=True))
+        dec = arb.compute(self._snap(1.0, 38.0, 22.0, 28.0), saved_mph=48)
+        t = 1.0
+        for _ in range(20):  # 1 s at 50 ms
+            t = round(t + 0.05, 3)
+            dec = arb.compute(self._snap(t, 38.0, 22.0, 28.0), saved_mph=48)
+        self.assertEqual(dec.source, "leadPrebrake")
+        self.assertLessEqual(dec.target_mph, 39)  # ~10 mph in under a second at a_req ~4.7
+
+    def test_glide_restarts_from_the_saved_speed_after_a_gap(self) -> None:
+        """Demand ending resets the glide, so a second closure again starts one press below saved."""
+        arb = d.TargetArbitrator(d.DaemonConfig(enable_lead_prebrake=True))
+        arb.compute(self._snap(1.0, 43.7, 66.0, 33.0), saved_mph=48)
+        arb.compute(self._snap(1.3, 43.7, 66.0, 33.0), saved_mph=48)
+        arb.compute(make_snap(now=1.5, v_mph=43.7, cluster_mph=48), saved_mph=48)  # lead gone
+        arb.compute(self._snap(2.0, 43.7, 66.0, 33.0), saved_mph=48)
+        dec = arb.compute(self._snap(2.3, 43.7, 66.0, 33.0), saved_mph=48)
+        self.assertEqual(dec.source, "leadPrebrake")
+        self.assertEqual(dec.target_mph, 47)
 
 
 if __name__ == "__main__":

@@ -365,8 +365,8 @@ class DaemonConfig:
     max_ack_timeout_retries: int = 3
     driver_yield_s: float = 2.0
     recovery_max_lat_accel_ms2: float = 0.75
-    # C1 (hysteresis): pre-brake fires at <= 18 s TTC; recovery waits until > 25 s TTC.
-    recovery_hold_lead_ttc_s: float = 25.0
+    # C1 (hysteresis): pre-brake fires at <= 22 s TTC; recovery waits until > 30 s TTC.
+    recovery_hold_lead_ttc_s: float = 30.0
     # C2 (dwell): wait 3 s after last Set- or closing-lead inside recovery_hold_lead_ttc_s before Set+.
     recovery_dwell_s: float = 3.0
     # C3 (lead-speed cap): while a slower lead is closing, cap recovery to lead speed + margin.
@@ -389,13 +389,17 @@ class DaemonConfig:
     saved_restore_expiry_s: float = 180.0
     saved_restore_res_window_s: float = 1.0
     saved_restore_cluster_tol_mph: int = 1
-    # Lead pre-brake & traffic-speed recovery cap tuning
+    # Lead pre-brake & traffic-speed recovery cap tuning. The TTC gate is 22 s (was 18: the 18-22 s band held 20
+    # candidate groups in the daemon logs, nearly all of which fired again within a second anyway) and the target
+    # glides down instead of stepping straight to v_safe: the drop rate is lead_prebrake_max_drop_mph_s at the
+    # threshold, scaled up with a_req so a hard closure still falls at the 5 mph/s press pace.
     lead_prebrake_max_d_m: float = 145.0
-    lead_prebrake_max_ttc_s: float = 18.0
+    lead_prebrake_max_ttc_s: float = 22.0
     lead_prebrake_min_v_rel_ms: float = 3.0
     lead_prebrake_a_req_thresh: float = 0.95
     lead_prebrake_comfort_decel: float = 0.95
     lead_prebrake_persist_s: float = 0.20
+    lead_prebrake_max_drop_mph_s: float = 2.5
     lead_follow_cap_max_d_m: float = 70.0
     lead_follow_cap_margin_mph: int = 3
     # Anti-surge tuning
@@ -448,6 +452,8 @@ class TargetArbitrator:
         self._curve_last_seen_t: float = -1e9
         self._curve_active: bool = False
         self._lead_prebrake_start_t: float | None = None
+        self._pb_target_mph: float | None = None
+        self._pb_last_t: float = -1e9
         self._antisurge_active: bool = False
         self._antisurge_cap_mph: float = 255.0
         self._antisurge_last_step_t: float = 0.0
@@ -461,6 +467,8 @@ class TargetArbitrator:
         self._curve_last_seen_t = -1e9
         self._curve_active = False
         self._lead_prebrake_start_t = None
+        self._pb_target_mph = None
+        self._pb_last_t = -1e9
         self._antisurge_active = False
         self._antisurge_cap_mph = 255.0
         self._antisurge_last_step_t = 0.0
@@ -468,6 +476,27 @@ class TargetArbitrator:
         self._antisurge_saved_mph = 0
         self._limit_ref_t = -1e9
         self._lead_left_since = None
+
+    def _prebrake_glide(self, tgt: int, saved_mph: int, a_req: float, now: float) -> int:
+        """Rate-limit the pre-brake target so a gentle closure trims the set speed instead of taking a bite.
+
+        Starting from the set speed, the presented target falls no faster than lead_prebrake_max_drop_mph_s scaled
+        by max(1, a_req / lead_prebrake_a_req_thresh): at the threshold the set speed trims ~2.5 mph/s, and by
+        a_req 1.9 it is back at the 5 mph/s press pace the old step to v_safe hit at once. The first tick always
+        offers one press (saved - 1) so the ramp starts immediately.
+        """
+        if self._pb_target_mph is None:
+            self._pb_target_mph = max(float(tgt), float(saved_mph) - 1.0)
+            self._pb_last_t = now
+            return int(self._pb_target_mph)
+        dt = min(max(now - self._pb_last_t, 0.0), 0.5)
+        self._pb_last_t = now
+        rate = self.cfg.lead_prebrake_max_drop_mph_s * max(1.0, a_req / max(self.cfg.lead_prebrake_a_req_thresh, 1e-6))
+        if tgt >= self._pb_target_mph:
+            self._pb_target_mph = float(tgt)
+        else:
+            self._pb_target_mph = max(float(tgt), self._pb_target_mph - rate * dt)
+        return int(math.floor(self._pb_target_mph))
 
     def compute(self, snap: VehicleSnapshot, saved_mph: int) -> TargetDecision:
         v_ego_mph = snap.v_ego_ms * MS_TO_MPH
@@ -556,11 +585,15 @@ class TargetArbitrator:
                     if v_safe_mph <= v_ego_mph + 1.0:
                         tgt = max(lead_floor_mph, int(math.floor(v_safe_mph)))
                         if tgt < saved_mph:
-                            candidates.append((tgt, "leadPrebrake", f"d={snap.lead_d_rel_m:.0f}m a_req={a_req:.2f}"))
+                            tgt = self._prebrake_glide(tgt, saved_mph, a_req, snap.now)
+                            if tgt < saved_mph:
+                                candidates.append((tgt, "leadPrebrake", f"d={snap.lead_d_rel_m:.0f}m a_req={a_req:.2f}"))
             else:
                 self._lead_prebrake_start_t = None
+                self._pb_target_mph = None
         else:
             self._lead_prebrake_start_t = None
+            self._pb_target_mph = None
 
         # 3. Lane-change / lead-clear anti-surge ramp
         if self.cfg.enable_antisurge:
