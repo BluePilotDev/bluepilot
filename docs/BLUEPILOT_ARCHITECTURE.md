@@ -141,8 +141,10 @@ by scanning a one-time code, and then connects over Bluetooth.
   BP view and live cameras also require **Cameras in live view**. Both switches are changed only while parked.
   While parked, paired phones can request a scan and read recent WPA personal network names (operation 107).
   Scanning leaves saved profiles and the current association alone. A paired phone can also have the comma try its
-  saved hotspot parked (operation 107, arguments 4 and 5), and the comma joins it by itself in a drive's first 5
-  minutes, with Live view while driving on. During an authenticated session the
+  saved hotspot parked (operation 107, arguments 4 and 5). With Live view while driving on, the comma tries the
+  saved hotspot in a drive's first 5 minutes only when Wi-Fi is idle. It leaves an active or connecting router
+  alone. The phone can explicitly request a switch to the saved hotspot with live operation 11.
+  During an authenticated session the
   preferred Wi-Fi manager defers automatic switches until the network hold expires.
   Video and other large files go over a separate
   listener for the paired session: on shared Wi-Fi at a random port, or on the comma's hotspot at `172.29.165.1:8089`.
