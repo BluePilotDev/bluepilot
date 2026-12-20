@@ -1373,8 +1373,8 @@ class TestAntiSurge(unittest.TestCase):
         self.assertTrue(all(t < t_clear for t in decs), tx)    # all of it before the lead leaves
         self.assertEqual(clus, 45)                             # and back to the driver's speed
         self.assertEqual(TestRuns11And12Hysteresis._fast_reversals(tx), 0, tx)
-        # gentle: at most 4 Set+ inside any 2 s (~1.5 mph/s + one catch-up pair after the 3 s dwell; stock Ford: 10 at once)
-        self.assertLessEqual(max(sum(1 for u in incs if t <= u < t + 2.0) for t in incs), 4, incs)
+        # gentle: at most 6 Set+ inside any 2 s (~3 mph/s ramp at saved 45; stock Ford: 10 at once)
+        self.assertLessEqual(max(sum(1 for u in incs if t <= u < t + 2.0) for t in incs), 6, incs)
 
     def test_without_antisurge_the_set_speed_stays_at_45(self) -> None:
         """Proves the test bites: off (as on the truck), nothing caps the set speed, so the Ford surges."""
@@ -1444,24 +1444,43 @@ class TestAntiSurge(unittest.TestCase):
         self.assertEqual(tx[-1][1], "set_dec")
 
     def test_ramp_rate_interpolates_with_set_speed(self) -> None:
-        """Ramp-back rate: 1.5 mph/s up to 45 saved, +0.04/mph above (70 -> 2.5), capped at 2.5."""
+        """Ramp-back rate: 3 mph/s up to 45 saved, +0.04/mph above (70 -> 4.0), capped at 4."""
         r = self._tr().arbitrator._antisurge_rate_mph_s
-        self.assertAlmostEqual(r(30), 1.5)
-        self.assertAlmostEqual(r(45), 1.5)
-        self.assertAlmostEqual(r(60), 2.1)
-        self.assertAlmostEqual(r(70), 2.5)
-        self.assertAlmostEqual(r(90), 2.5)
+        self.assertAlmostEqual(r(30), 3.0)
+        self.assertAlmostEqual(r(45), 3.0)
+        self.assertAlmostEqual(r(60), 3.6)
+        self.assertAlmostEqual(r(70), 4.0)
+        self.assertAlmostEqual(r(90), 4.0)
 
     def test_fast_ramp_at_70_mph(self) -> None:
-        """Set 70, doing 60, signal then clear: the climb runs ~2.5 mph/s, not the flat 1.5 mph/s."""
+        """Set 70, doing 60, signal then clear: the climb runs ~4 mph/s, not the flat 3 mph/s."""
         tr = self._tr()
         t, clus, _ = self._drive(tr, 0.0, 70, 1.0, 60.0)
         t, clus, _ = self._drive(tr, t, clus, 3.0, 60.0, extra=lambda _t: dict(left_blinker=True))
         self.assertEqual(clus, 60)
         _, clus, tx = self._drive(tr, t, clus, 5.0, 60.0)
         incs = [b for _, b in tx]
-        self.assertGreaterEqual(len(incs), 7, tx)      # ~2.25 mph/s after the 3 s dwell: 0.4 s between Set+
+        self.assertGreaterEqual(len(incs), 7, tx)      # ~4 mph/s after the blinker clears
         self.assertGreaterEqual(clus, 66, tx)
+
+    def test_lead_left_after_a_hard_prebrake_recovers_fast(self) -> None:
+        """Route-27 shape: lead closes hard (prebrake + hold latch), then vanishes (lead_left anti-surge).
+        Recovery must follow the anti-surge ramp: no 3 s dwell, no pin from the old leadPrebrake hold,
+        and the climb runs at the interpolated rate (~3 mph/s at saved 47) back to saved."""
+        tr = self._tr()
+        t, clus, _ = self._drive(tr, 0.0, 47, 0.5, 47.0)
+        for i in range(8):
+            k = (i + 1) / 8.0
+            t, clus, _ = self._drive(tr, t, clus, 0.25, 47.0 - 26.0 * k,
+                                     lead=lambda _t, kk=k: (35.0 - 16.0 * kk, 4.0))
+        t_gone = t
+        t, clus, tx = self._drive(tr, t, clus, 14.0, 21.0)
+        decs = [x for x in tx if x[1] == "set_dec"]
+        incs = [x for x in tx if x[1] == "set_inc" and x[0] > t_gone]
+        self.assertTrue(decs and incs, tx)
+        self.assertEqual(clus, 47)
+        self.assertLessEqual(incs[0][0] - decs[-1][0], 1.0, tx)   # anti-surge skips the 3 s dwell
+        self.assertLessEqual(incs[-1][0] - t_gone, 12.0, incs)     # ~3 mph/s ramp, was ~22 s
 
 
 class ToyDrive:

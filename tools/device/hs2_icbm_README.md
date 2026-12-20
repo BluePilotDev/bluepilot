@@ -18,7 +18,7 @@ Every driving feature has its own `--<feature>` / `--no-<feature>` CLI toggle:
 | Vision curve slow-down (VTSC) | `--vtsc` / `--no-vtsc` (default: on) | reads `longitudinalPlanSP.smartCruiseControl.vision.vTarget`, converts a target below the saved set speed into `Set−` clicks |
 | Map curve slow-down (MTSC) | `--mtsc` / `--no-mtsc` (default: off) | reads `longitudinalPlanSP.smartCruiseControl.map.vTarget` through the same curve pipeline |
 | Lead pre-braking | `--lead-prebrake` / `--no-lead-prebrake` (default: off) | `radarState.leadOne` closing-rate + 22 s TTC gate → early `Set−` steps whose target glides down (≤ 2.5 mph/s at the threshold, faster with higher `a_req`), plus 30 s TTC recovery hold, 3 s dwell, and closing-lead recovery cap |
-| Anti-surge | `--antisurge` / `--no-antisurge` (default: off) | on turn-signal (while set speed is ≥ 3.5 mph above current speed, lead or no lead) or after a slower limiting lead clears: drops set speed to current speed, holds while signalling (tracking down if traffic slows), then ramps back to saved: 1.5 mph/s at ≤ 45 mph, +0.04 mph/s per mph above (2.5 mph/s at 70, cap 2.5) |
+| Anti-surge | `--antisurge` / `--no-antisurge` (default: off) | on turn-signal (while set speed is ≥ 3.5 mph above current speed, lead or no lead) or after a slower limiting lead clears: drops set speed to current speed, holds while signalling (tracking down if traffic slows), then ramps back to saved: 3 mph/s at ≤ 45 mph, +0.04 mph/s per mph above (4 mph/s at 70, cap 4); Set+ paced at 0.20 s (5 mph/s) so the ramp can run, anti-surge takes the hold latch over and skips the 3 s recovery dwell |
 | Standstill auto-resume | `--auto-resume` / `--no-auto-resume` (default: off) | forwards `carControl.cruiseControl.resume` or lead departure at standstill onto the `Res+` button (`dual_hold`) |
 | Saved-speed restore after brake | `--saved-restore` / `--no-saved-restore` (default: off) | if you brake while the daemon has lowered the set speed, a `Res` within 180 s climbs back to your pre-slowdown speed (`Set+` engage still sets current speed) |
 | Dynamic follow gap | `--dynamic-gap` / `--no-dynamic-gap` (default: off) | cycles `Gap` from 3 speed bands (`--gap-band-edges` `35,55`, `--gap-band-bars` `1,2,2`) + rain wiper `+1` bar + highway same-speed close cut-in drop to Bar 1; no presses below 15 mph |
@@ -77,7 +77,7 @@ Idle frame is `00e0000002980000`, 10.0 Hz, 100 ms median period.
 3. A curve entry must exceed a minimum drop (2 mph), persist (0.15 s), and tolerate a short flicker gap (0.25 s);
    a debounced downward ratchet (0.5 s) keeps one speed through the bend.
 4. Recovery is blocked while lateral acceleration is above `0.75 m/s²`, at standstill, and for 3 s after
-   the daemon's last `Set−`. When `--lead-prebrake` is enabled, recovery is also held while a lead is limiting
+   the daemon's last `Set−` (the anti-surge ramp is exempt: its own rate limit meters the climb). When `--lead-prebrake` is enabled, recovery is also held while a lead is limiting
    or closing inside 30 s TTC (pre-braking starts at 22 s, so the two never meet), for 3 s after the last
    closing-lead reading inside 30 s TTC, and capped at a closing lead's speed + 3 mph. None of this ever
    delays a `Set−`. The pre-brake target itself is rate-limited: it starts one press below the saved speed

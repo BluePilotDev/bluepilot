@@ -360,7 +360,7 @@ class DaemonConfig:
     curve_entry_gap_tol_s: float = 0.25
     max_burst: int = 3
     set_minus_interval_s: float = 0.20
-    set_plus_interval_s: float = 0.38
+    set_plus_interval_s: float = 0.20
     ack_timeout_s: float = 1.2
     max_ack_timeout_retries: int = 3
     driver_yield_s: float = 2.0
@@ -407,11 +407,11 @@ class DaemonConfig:
     antisurge_lead_max_d_m: float = 100.0
     antisurge_lead_jump_m: float = 8.0
     antisurge_lead_left_persist_s: float = 0.25
-    # Ramp-back rate interpolation: 1.5 mph/s at <= 45 mph saved, +0.04 mph/s per mph above that, max 2.5 mph/s.
-    antisurge_ramp_base_mph_s: float = 1.5
+    # Ramp-back rate interpolation: 3 mph/s at <= 45 mph saved, +0.04 mph/s per mph above that, max 4 mph/s.
+    antisurge_ramp_base_mph_s: float = 3.0
     antisurge_ramp_ref_mph: float = 45.0
     antisurge_ramp_slope_mph_s_per_mph: float = 0.04
-    antisurge_ramp_max_mph_s: float = 2.5
+    antisurge_ramp_max_mph_s: float = 4.0
     # Auto-resume tuning
     auto_resume_standstill_s: float = 2.5
     auto_resume_lead_v_ms: float = 0.7
@@ -503,7 +503,7 @@ class TargetArbitrator:
         return int(math.floor(self._pb_target_mph))
 
     def _antisurge_rate_mph_s(self, saved_mph: int) -> float:
-        """Ramp-back rate: 1.5 mph/s at <= 45 mph saved, +0.04 mph/s per mph above, capped at 2.5 mph/s."""
+        """Ramp-back rate: 3 mph/s at <= 45 mph saved, +0.04 mph/s per mph above, capped at 4 mph/s."""
         base = self.cfg.antisurge_ramp_base_mph_s
         rate = base + max(0.0, float(saved_mph) - self.cfg.antisurge_ramp_ref_mph) * self.cfg.antisurge_ramp_slope_mph_s_per_mph
         return min(rate, self.cfg.antisurge_ramp_max_mph_s)
@@ -1038,7 +1038,9 @@ class BoundedButtonTransport:
         self.last_decision = decision
         if 0.0 < decision.ttc_s <= self.cfg.recovery_hold_lead_ttc_s:
             self._last_hold_band_t = snap.now
-        if decision.reduction_active and decision.source == "antiSurge" and self.hold_source in ("", "antiSurge"):
+        if decision.reduction_active and decision.source == "antiSurge":
+            # Anti-surge owns the hold (its cap moves are already rate-limited), even when it took over
+            # from a leadPrebrake hold — otherwise the old hold target pins the recovery stair-case slow.
             self.last_reduction_t = snap.now
             self.hold_target_mph = decision.target_mph
             self.hold_source = "antiSurge"
@@ -1229,7 +1231,7 @@ class BoundedButtonTransport:
                     saved_mph=self.v_cruise_saved_mph, source=decision.source,
                     pending_dec=self.pending_dec, pending_inc=self.pending_inc,
                 )
-            if self.cfg.recovery_dwell_s > 0.0 and (
+            if self.cfg.recovery_dwell_s > 0.0 and decision.source != "antiSurge" and (
                 snap.now - max(self._last_auto_dec_t, self._last_hold_band_t)
             ) < self.cfg.recovery_dwell_s:
                 return ActionCommand(
