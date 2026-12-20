@@ -6,6 +6,57 @@ from uuid import UUID
 from openpilot.selfdrive.ui.bp.tests.test_ui_frames import COMPANION_PHONE_COUNTS
 
 
+def draw_companion_pairing(family, layout, draw, attempt, snap) -> None:
+  from openpilot.bluepilot.system.bluetooth import pair_code, pairing
+  from openpilot.system.ui.lib.application import gui_app
+
+  grant = pairing.Grant(UUID(int=1), bytes(32), 120)
+  for state, code in (("select", None), ("digits", "001234"), ("locked", "locked")):
+    def run(state=state, code=code):
+      with (ready_radio([]), mock.patch.object(pairing, "active_grant", return_value=grant) as active, mock.patch.object(pairing, "close_window") as close,
+            mock.patch.object(pair_code, "sodium", return_value=True), mock.patch.object(pair_code, "display", return_value=code)):
+        if family == "tici":
+          from openpilot.selfdrive.ui.bp.layouts.settings import companion_panel
+          page = companion_panel.CompanionPanel()
+          with mock.patch.object(companion_panel, "start_pairing", return_value=grant):
+            page._show_pairing()
+          page._refresh()
+          draw(page, 3, last_frame=lambda: snap(f"pair phone {state}"))
+          card = page._qr_card()
+          if card is None:
+            raise AssertionError("Pair phone card missing")
+          title = card[0]
+          active.return_value = None
+          page._refresh()
+          if page._grant is not None:
+            raise AssertionError("Expired pairing code still visible")
+          if state == "digits":
+            draw(page, 3, last_frame=lambda: snap("pair phone expired"))
+          expected = "Choose New code" if code == "locked" else code or f"BP-{grant.tag()}"
+        else:
+          from openpilot.selfdrive.ui.bp.widgets.companion_setup import PhonePairing
+          page = PhonePairing(grant)
+          gui_app.push_widget(page)
+          try:
+            draw(page, 20, last_frame=lambda: snap(f"pair phone {state}"))
+            title = page._value._text
+            if state == "locked":
+              if page._instruction._text != "Reopen Pair phone" or len(page._instruction._text_size) != 1:
+                raise AssertionError("The retry instruction must name the Pair phone card and fit on one line")
+              if page._hint._text != "or scan QR":
+                raise AssertionError("The QR fallback must stay visible after code lockout")
+            active.return_value = None
+            page._last_poll = 0
+            draw(page, 1)
+          finally:
+            gui_app.pop_widgets_to(layout, instant=True)
+          expected = code if state == "digits" else f"BP-{grant.tag()}"
+        close.assert_called_with(grant)
+        if title != expected:
+          raise AssertionError(f"Pair phone displayed {title} instead of {expected}")
+    attempt(f"companion/pairing, {state}", run)
+
+
 @contextmanager
 def ready_radio(phones):
   """Use the real status and pairing predicates against a parked, registered adapter."""
@@ -68,40 +119,6 @@ def draw_companion_phones(family, layout, draw, attempt, snap=lambda name: None)
         if pair_enabled != (count < bond.MAX_PHONES):
           raise AssertionError(f"Pair phone enabled={pair_enabled} with {count} phones paired")
     attempt(f"companion/phones, {count}", run)
-
-
-def draw_companion_pairing(family, layout, draw, attempt, snap):
-  from openpilot.bluepilot.system.bluetooth import pairing
-  from openpilot.system.ui.lib.application import gui_app
-
-  def run():
-    grant = pairing.Grant(UUID(int=1), bytes(32), 120)
-    with (ready_radio([]), mock.patch.object(pairing, "active_grant", return_value=grant) as active,
-          mock.patch.object(pairing, "close_window") as close):
-      if family == "tici":
-        from openpilot.selfdrive.ui.bp.layouts.settings import companion_panel
-        page = companion_panel.CompanionPanel()
-        with mock.patch.object(companion_panel, "start_pairing", return_value=grant):
-          page._show_pairing()
-        draw(page, 3, last_frame=lambda: snap("pair phone QR test data"))
-        active.return_value = None
-        page._refresh()
-        if page._grant is not None:
-          raise AssertionError("Expired QR still visible")
-        draw(page, 3, last_frame=lambda: snap("pair phone expired"))
-      else:
-        from openpilot.selfdrive.ui.bp.widgets.companion_setup import PhonePairing
-        page = PhonePairing(grant)
-        gui_app.push_widget(page)
-        try:
-          draw(page, 20, last_frame=lambda: snap("pair phone QR test data"))
-          active.return_value = None
-          page._last_poll = 0
-          draw(page, 1)
-        finally:
-          gui_app.pop_widgets_to(layout, instant=True)
-      close.assert_called_with(grant)
-  attempt("companion/pairing, QR test data", run)
 
 
 def check_pairing_qr(layout, draw):
