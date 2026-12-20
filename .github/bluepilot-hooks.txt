@@ -28,7 +28,7 @@ openpilot/common/params.h                                                       
 openpilot/common/params_keys.h                                                         # BluePilot params
 openpilot/selfdrive/car/card.py                                                        # publishes controllerStateBP / carStateBP; crash reporting
 openpilot/selfdrive/car/cruise.py                                                      # ICBM target follows the Ford cluster set speed (#232)
-openpilot/selfdrive/controls/controlsd.py                                              # the Ford lateral accel cap on the plan; gap bars for five personalities (#572)
+openpilot/selfdrive/controls/controlsd.py                                              # the Ford lateral accel cap on the plan; gap bars for five personalities (#572); the lane change smoother on the plan
 openpilot/selfdrive/controls/lib/accel_boost.py                                        # YOLO and Texas take aggressive's accel boost (#572)
 openpilot/selfdrive/controls/lib/desire_helper.py                                      # blinker lane change pause, blinker hold, one-tap lane changes
 openpilot/selfdrive/controls/lib/drive_helpers.py                                      # clip_curvature takes the steering's lateral accel limit

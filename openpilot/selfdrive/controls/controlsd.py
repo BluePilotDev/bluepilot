@@ -26,6 +26,8 @@ from openpilot.selfdrive.locationd.helpers import PoseCalibrator, Pose
 from openpilot.sunnypilot.selfdrive.controls.controlsd_ext import ControlsExt
 # BluePilot: cluster gap bars for the five personalities (#572)
 from openpilot.bluepilot.selfdrive.controls.personality_bp import lead_distance_bars
+# BluePilot: ease the start of a lane change, as BlueCruise does
+from openpilot.bluepilot.selfdrive.controls.lane_change_smoother_bp import BPLaneChangeSmoother
 # End BluePilot
 
 State = log.SelfdriveState.OpenpilotState
@@ -56,6 +58,7 @@ class Controls(ControlsExt):
     self.steer_limited_by_safety = False
     self.curvature = 0.0
     self.desired_curvature = 0.0
+    self.bp_lane_change_smoother = BPLaneChangeSmoother(self.CP)  # BluePilot: eases the start of a lane change
 
     self.pose_calibrator = PoseCalibrator()
     self.calibrated_pose: Pose | None = None
@@ -150,6 +153,9 @@ class Controls(ControlsExt):
     # BluePilot: the plan stays inside the lateral acceleration the Ford steering module gives at this speed
     self.desired_curvature, curvature_limited = clip_curvature(CS.vEgo, self.desired_curvature, new_desired_curvature, lp.roll,
                                                                self.lateral_accel_limit(self.sm))
+    # the start of a lane change builds at BlueCruise's pace: what the car steers for and what latcontrol checks agree
+    self.desired_curvature = self.bp_lane_change_smoother.update(self.desired_curvature, CS.vEgo,
+                                                                 model_v2.meta.laneChangeState, CC.latActive)
     # End BluePilot
     lat_delay = self.sm["lateralDelay"].lateralDelay + LAT_SMOOTH_SECONDS
 

@@ -2993,6 +2993,12 @@
           ]
         },
         {
+          "key": "BPLaneChangeSmoother",
+          "widget": "toggle",
+          "title": "[BlueCruise Emulation] Ease Into Lane Changes",
+          "description": "Start each lane change gently, the way BlueCruise does, instead of with a snap. Above 34 mph the sideways push builds more slowly and, on a near-straight road, goes no further than BlueCruise's. Fords only. Off by default and still being road-tested."
+        },
+        {
           "key": "BPCarGps",
           "widget": "toggle",
           "title": "[Vehicle] Use Car GPS",
