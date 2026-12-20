@@ -9,7 +9,7 @@ from openpilot.cereal import log
 from openpilot.common.params import Params
 from openpilot.common.realtime import DT_MDL
 from openpilot.common.test import OpenpilotTestCase
-from openpilot.bluepilot.selfdrive.controls.bp_desire_helper import BPTargetLaneGap
+from openpilot.bluepilot.selfdrive.controls.bp_desire_helper import BPGapSlowdown, BPTargetLaneGap
 from openpilot.selfdrive.controls.lib.desire_helper import DesireHelper, LaneChangeState, LaneChangeDirection
 from openpilot.sunnypilot.selfdrive.controls.lib.auto_lane_change import AutoLaneChangeMode
 
@@ -38,14 +38,20 @@ class TestBPTargetLaneGap(OpenpilotTestCase):
         g.set_lane_nudge(nudge(left=(d, v)))
         self.assertEqual(g.blocked(LEFT), held)
 
-  def test_a_slow_car_holds_out_to_the_slow_distance(self):
+  def test_beyond_10_m_only_a_car_we_are_gaining_on_holds_it(self):
     g = gap()
-    g.set_lane_nudge(nudge(right=(15., 0.5)))
+    g.set_lane_nudge(nudge(right=(15., -1.7)))  # the 3:50 PM drive: a slower car 15 m ahead in the right lane
     self.assertTrue(g.blocked(RIGHT))
-    g.set_lane_nudge(nudge(right=(15., 2.0)))  # pulling away
+    g.set_lane_nudge(nudge(right=(12., 0.7)))  # keeping pace, a little faster: room enough, as BlueCruise went at 10 m
     self.assertFalse(g.blocked(RIGHT))
     g.set_lane_nudge(nudge(right=(21., -1.0)))  # past the slow distance: the blind spot takes it from here
     self.assertFalse(g.blocked(RIGHT))
+
+  def test_a_nudge_overrides_it(self):
+    g = gap()
+    g.set_lane_nudge(nudge(right=(7., -0.5)))
+    self.assertTrue(g.blocked(RIGHT))
+    self.assertFalse(g.blocked(RIGHT, torque_applied=True))
 
   def test_only_the_target_lane_counts(self):
     g = gap()
@@ -71,17 +77,17 @@ class TestBPTargetLaneGap(OpenpilotTestCase):
 
 
 class TestDesireHelper(OpenpilotTestCase):
-  def drive(self, seconds, DH, ahead, left_blinker=True):
+  def drive(self, seconds, DH, ahead, left_blinker=True, nudge_left=False, left_blindspot=False):
     for _ in range(round(seconds / DT_MDL)):
       DH._bp_gap.set_lane_nudge(nudge(left=ahead))
-      cs = NS(vEgo=V_EGO, leftBlinker=left_blinker, rightBlinker=False, steeringPressed=False, steeringTorque=0.,
-              brakePressed=False, leftBlindspot=False, rightBlindspot=False)
+      cs = NS(vEgo=V_EGO, leftBlinker=left_blinker, rightBlinker=False, steeringPressed=nudge_left,
+              steeringTorque=1.0 if nudge_left else 0., brakePressed=False, leftBlindspot=left_blindspot, rightBlindspot=False)
       DH.update(cs, True, 0.9 if DH.lane_change_state == LaneChangeState.laneChangeStarting else 0.)
     return DH.lane_change_state
 
-  def helper(self, gap_check: bool):
+  def helper(self, gap_check: bool, timer=AutoLaneChangeMode.NUDGELESS):
     params = Params()
-    params.put("AutoLaneChangeTimer", AutoLaneChangeMode.NUDGELESS)
+    params.put("AutoLaneChangeTimer", timer)
     params.put_bool("AutoLaneChangeBsmDelay", False)
     params.put_bool("BPLaneChangeBlinkerHold", False)
     params.put_bool("BPLaneChangeGapCheck", gap_check)
@@ -93,6 +99,14 @@ class TestDesireHelper(OpenpilotTestCase):
     self.assertEqual(self.drive(3., DH, (4.5, 0.)), LaneChangeState.preLaneChange)  # the blind spot is clear
     self.assertEqual(self.drive(0.5, DH, (12., 2.0)), LaneChangeState.laneChangeStarting)
 
+  def test_the_drivers_nudge_goes_but_not_into_a_blind_spot(self):
+    DH = self.helper(gap_check=True, timer=AutoLaneChangeMode.NUDGE)
+    self.drive(DT_MDL, DH, (99., 0.), left_blinker=False)
+    self.assertEqual(self.drive(1., DH, (6., 0.)), LaneChangeState.preLaneChange)
+    self.assertEqual(self.drive(0.3, DH, (6., 0.), nudge_left=True, left_blindspot=True), LaneChangeState.preLaneChange)
+    self.drive(0.2, DH, (6., 0.))  # let go, then a new nudge
+    self.assertEqual(self.drive(0.1, DH, (6., 0.), nudge_left=True), LaneChangeState.laneChangeStarting)
+
   def test_off_it_goes_on_the_blind_spot_alone(self):
     DH = self.helper(gap_check=False)
     self.drive(DT_MDL, DH, (99., 0.), left_blinker=False)
@@ -102,3 +116,64 @@ class TestDesireHelper(OpenpilotTestCase):
     DH = self.helper(gap_check=True)
     self.assertEqual(self.drive(2., DH, (99., 0.), left_blinker=False), LaneChangeState.off)
     self.assertEqual(log.LaneChangeState.off, DH.lane_change_state)
+
+
+class TestBPGapSlowdown(OpenpilotTestCase):
+  V_SET = 30.  # m/s
+
+  def slowdown(self, on=True):
+    params = Params()
+    params.put_bool("BPLaneChangeGapCheck", True)
+    params.put_bool("BPLaneChangeGapSlowdown", on)
+    return BPGapSlowdown()
+
+  def run_wait(self, s, seconds, ahead, v_ego=28., gas=False, state=log.LaneChangeState.preLaneChange, direction=LEFT):
+    out = None
+    for _ in range(round(seconds / DT_MDL)):
+      out = s.update(state, direction, nudge(left=ahead), v_ego, gas, self.V_SET, DT_MDL)
+    return out
+
+  def test_a_car_keeping_pace_beside_the_front_corner_eases_us_off(self):
+    s = self.slowdown()
+    v = self.run_wait(s, 1., (5., 0.))
+    self.assertTrue(s.active)
+    self.assertAlmostEqual(v, 28. - BPGapSlowdown.SLOWER_THAN_CAR)  # 3 mph below that car
+
+  def test_never_more_than_5_mph_below_the_set_speed(self):
+    s = self.slowdown()
+    self.assertAlmostEqual(self.run_wait(s, 1., (5., -3.)), self.V_SET - BPGapSlowdown.MAX_DROP)
+
+  def test_no_help_needed_room_or_a_car_already_pulling_away(self):
+    for ahead in ((5., 1.5), (12., 0.5), (99., 0.)):
+      with self.subTest(ahead=ahead):
+        s = self.slowdown()
+        self.assertEqual(self.run_wait(s, 1., ahead), self.V_SET)
+        self.assertFalse(s.active)
+
+  def test_the_gas_or_15_s_ends_it_for_that_wait(self):
+    s = self.slowdown()
+    self.run_wait(s, 1., (5., 0.))
+    self.assertEqual(self.run_wait(s, DT_MDL, (5., 0.), gas=True), self.V_SET)
+    self.assertEqual(self.run_wait(s, 1., (5., 0.)), self.V_SET)  # still off after the gas is released
+    s = self.slowdown()
+    self.assertLess(self.run_wait(s, 14., (5., 0.)), self.V_SET)
+    self.assertEqual(self.run_wait(s, 1.5, (5., 0.)), self.V_SET)
+
+  def test_only_while_a_lane_change_waits(self):
+    for state in (log.LaneChangeState.off, log.LaneChangeState.laneChangeStarting):
+      s = self.slowdown()
+      self.assertEqual(self.run_wait(s, 1., (5., 0.), state=state), self.V_SET)
+    s = self.slowdown()
+    self.assertLess(self.run_wait(s, 1., (5., 0.)), self.V_SET)
+    self.assertEqual(self.run_wait(s, DT_MDL, (5., 0.), state=log.LaneChangeState.laneChangeStarting), self.V_SET)
+
+  def test_off_by_default_and_needs_the_gap_check(self):
+    s = self.slowdown(on=False)
+    self.assertEqual(self.run_wait(s, 1., (5., 0.)), self.V_SET)
+    params = Params()
+    params.remove("BPLaneChangeGapSlowdown")
+    params.put_bool("BPLaneChangeGapCheck", True)
+    self.assertEqual(self.run_wait(BPGapSlowdown(), 1., (5., 0.)), self.V_SET)
+    params.put_bool("BPLaneChangeGapSlowdown", True)
+    params.put_bool("BPLaneChangeGapCheck", False)
+    self.assertEqual(self.run_wait(BPGapSlowdown(), 1., (5., 0.)), self.V_SET)

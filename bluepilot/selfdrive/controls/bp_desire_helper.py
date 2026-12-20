@@ -128,12 +128,14 @@ class BPTargetLaneGap:
   With BPLaneChangeGapCheck on, the target lane counts as occupied, as a lit blind spot does, while Move Over for
   Trucks' radar tracker (laneNudgeBP, which runs with BPLaneNudge on) has a moving vehicle in it ahead of the car:
   - closer than GAP_AHEAD_MIN, or
-  - closer than GAP_AHEAD_SLOW and not pulling away at PULL_AWAY_MIN or more.
-  It only holds a lane change that hasn't started; without a fresh laneNudgeBP (the tracker off, the radar's side not
-  known yet, a stale or invalid message) it holds nothing and the blind spot alone decides, as on stock."""
+  - closer than GAP_AHEAD_SLOW while the car is gaining on it.
+  A vehicle at about the car's speed 10-20 m ahead doesn't hold it: on a BluePilot drive that rule held a lane change
+  for 22 s behind a car that kept pace. The driver's nudge on the wheel overrides the gap check (the blind spot still
+  blocks it): the driver can see a car ahead. It only holds a lane change that hasn't started; without a fresh
+  laneNudgeBP (the tracker off, the radar's side not known yet, a stale or invalid message) it holds nothing and the
+  blind spot alone decides, as on stock."""
   GAP_AHEAD_MIN = 10.0  # m
   GAP_AHEAD_SLOW = 20.0  # m
-  PULL_AWAY_MIN = 1.5  # m/s
   NO_VEHICLE = 99.0  # laneNudgeBP's distance with no vehicle on that side
 
   def __init__(self, param: str = "BPLaneChangeGapCheck"):
@@ -159,9 +161,75 @@ class BPTargetLaneGap:
     self.ahead = {log.LaneChangeDirection.left: (float(lane_nudge.aheadLeft), float(lane_nudge.aheadLeftV)),
                   log.LaneChangeDirection.right: (float(lane_nudge.aheadRight), float(lane_nudge.aheadRightV))}
 
-  def blocked(self, direction) -> bool:
-    """True: a vehicle ahead in the target lane is too close; the lane change waits."""
-    if not self.enabled or direction not in self.ahead:
+  @classmethod
+  def too_close(cls, d: float, v: float) -> bool:
+    """d: the vehicle's distance ahead in the target lane, m; v: its speed relative to the car, m/s (+ pulling away)."""
+    return d < cls.GAP_AHEAD_MIN or (d < cls.GAP_AHEAD_SLOW and v < 0.0)
+
+  def blocked(self, direction, torque_applied: bool = False) -> bool:
+    """True: a vehicle ahead in the target lane is too close; the lane change waits. A nudge overrides it."""
+    if not self.enabled or torque_applied or direction not in self.ahead:
       return False
-    d, v = self.ahead[direction]
-    return d < self.GAP_AHEAD_MIN or (d < self.GAP_AHEAD_SLOW and v < self.PULL_AWAY_MIN)
+    return self.too_close(*self.ahead[direction])
+
+
+class BPGapSlowdown:
+  """BluePilot: ease off to open a gap behind a car in the target lane, as BlueCruise does.
+
+  BlueCruise, waiting to change lanes beside a car 4-5 m ahead at its speed, eased the truck from 64 to 62 mph until
+  that car was 10 m ahead, then changed lanes behind it. With BPLaneChangeGapSlowdown on (and the gap check), while a
+  lane change waits on the gap check (BPTargetLaneGap.too_close, not the blind spot) and that car isn't already
+  pulling away at PULLING_AWAY or more, the cruise speed is lowered to SLOWER_THAN_CAR below the car's speed, never
+  more than MAX_DROP below the set speed. The planner's cruise law brings the speed down at no more than its own
+  -0.5 m/s^2 (A_CRUISE_MIN): an easing off, not braking. It stops, and the set speed comes back, when the lane change
+  starts or ends, when the driver presses the gas (for the rest of that wait) or after MAX_TIME."""
+  SLOWER_THAN_CAR = 1.34  # m/s (3 mph)
+  MAX_DROP = 2.24  # m/s (5 mph) below the set speed
+  PULLING_AWAY = 1.0  # m/s: a car already opening the gap this fast needs no help
+  MAX_TIME = 15.0  # s
+
+  def __init__(self, param: str = "BPLaneChangeGapSlowdown", gap_param: str = "BPLaneChangeGapCheck"):
+    self.param, self.gap_param = param, gap_param
+    self.params = Params()
+    self.enabled = False
+    self.param_read_counter = 0
+    self.reset()
+
+  def reset(self) -> None:
+    self.wait = 0.0
+    self.cancelled = False
+    self.active = False
+    self.v_target = 0.0
+
+  def update_params(self) -> None:
+    if self.param_read_counter % 50 == 0:
+      try:
+        self.enabled = self.params.get_bool(self.param) and self.params.get_bool(self.gap_param)
+      except Exception:
+        self.enabled = False
+    self.param_read_counter += 1
+
+  def update(self, lane_change_state, direction, lane_nudge, v_ego: float, gas_pressed: bool, v_cruise: float,
+             dt: float) -> float:
+    """Every planner frame: the cruise speed to plan for (v_cruise unchanged unless easing off). lane_nudge: a valid
+    and fresh laneNudgeBP, else None."""
+    self.update_params()
+    if not self.enabled or lane_change_state != log.LaneChangeState.preLaneChange:
+      self.reset()
+      return v_cruise
+    self.wait += dt
+    self.cancelled = self.cancelled or gas_pressed or self.wait > self.MAX_TIME
+    self.active = False
+    if self.cancelled or lane_nudge is None:
+      return v_cruise
+    if direction == log.LaneChangeDirection.left:
+      d, v = float(lane_nudge.aheadLeft), float(lane_nudge.aheadLeftV)
+    elif direction == log.LaneChangeDirection.right:
+      d, v = float(lane_nudge.aheadRight), float(lane_nudge.aheadRightV)
+    else:
+      return v_cruise
+    if not BPTargetLaneGap.too_close(d, v) or v >= self.PULLING_AWAY:
+      return v_cruise
+    self.active = True
+    self.v_target = min(v_cruise, max(v_ego + v - self.SLOWER_THAN_CAR, v_cruise - self.MAX_DROP))
+    return self.v_target

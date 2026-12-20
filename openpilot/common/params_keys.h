@@ -423,6 +423,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"BPShowLaneShift", {PERSISTENT | BACKUP, BOOL, "1"}},  // BluePilot: show Move Over for Trucks' shift onroad (laneNudgeBP)
     {"BPLaneChangeOnTap", {PERSISTENT | BACKUP, BOOL, "0"}},  // BluePilot: with the hold, a tap changes lanes once the blind spot clears
     {"BPLaneChangeGapCheck", {PERSISTENT | BACKUP, BOOL, "0"}},  // BluePilot: wait for room ahead in the target lane (needs Move Over for Trucks' radar); off by default
+    {"BPLaneChangeGapSlowdown", {PERSISTENT | BACKUP, BOOL, "0"}},  // BluePilot: ease off to open a gap behind a car in the target lane (needs the gap check); off by default
     {"BPDisableLaneLineStatusColor", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"BPUIDebugLog", {PERSISTENT, BOOL, "0"}},
     {"BPEgpuBadge", {PERSISTENT | BACKUP, INT, "1"}},  // onroad external GPU badge (chestnut, JetLink): 0=off, 1=always, 2=warnings only

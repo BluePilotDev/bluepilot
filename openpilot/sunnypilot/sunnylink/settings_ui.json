@@ -2996,11 +2996,24 @@
           "key": "BPLaneChangeGapCheck",
           "widget": "toggle",
           "title": "[BlueCruise Emulation] Wait for Room Ahead in the Next Lane",
-          "description": "Before a lane change, wait while the front radar sees a vehicle in the next lane closer than 10 m (33 ft) ahead, or closer than 20 m (66 ft) and not pulling away, the way BlueCruise does. It only delays a lane change; the blind spot monitor still checks beside and behind. Needs Move Over for Trucks, whose radar tracker it reads. CAN FD Fords. Off by default and still being road-tested.",
+          "description": "Before a lane change, wait while the front radar sees a vehicle in the next lane closer than 10 m (33 ft) ahead, or closer than 20 m (66 ft) while you're gaining on it, the way BlueCruise does. It only delays a lane change, and a nudge on the wheel overrides it; the blind spot monitor still checks beside and behind. Needs Move Over for Trucks, whose radar tracker it reads. CAN FD Fords. Off by default and still being road-tested.",
           "enablement": [
             {
               "type": "param",
               "key": "BPLaneNudge",
+              "equals": true
+            }
+          ]
+        },
+        {
+          "key": "BPLaneChangeGapSlowdown",
+          "widget": "toggle",
+          "title": "[BlueCruise Emulation] Ease Off to Make Room",
+          "description": "While a lane change waits for room ahead in the next lane and the car there keeps pace, ease off to open a gap behind it, the way BlueCruise does. Slows to 3 mph below that car, at most 5 mph below your set speed, no harder than lifting off the pedal. Ends when the lane change starts, when you press the gas, or after 15 seconds. Needs Wait for Room Ahead in the Next Lane and openpilot longitudinal control. Off by default and still being road-tested.",
+          "enablement": [
+            {
+              "type": "param",
+              "key": "BPLaneChangeGapCheck",
               "equals": true
             }
           ]

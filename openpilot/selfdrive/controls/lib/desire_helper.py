@@ -90,8 +90,8 @@ class DesireHelper:
 
         blindspot_detected = ((carstate.leftBlindspot and self.lane_change_direction == LaneChangeDirection.left) or
                               (carstate.rightBlindspot and self.lane_change_direction == LaneChangeDirection.right))
-        # BluePilot: a vehicle too close ahead in the target lane holds the lane change as the blind spot does
-        if is_bluepilot() and self._bp_gap.blocked(self.lane_change_direction):
+        # BluePilot: a vehicle too close ahead in the target lane holds the lane change as the blind spot does; a nudge overrides it
+        if is_bluepilot() and self._bp_gap.blocked(self.lane_change_direction, torque_applied):
           blindspot_detected = True
         # End BluePilot
 
