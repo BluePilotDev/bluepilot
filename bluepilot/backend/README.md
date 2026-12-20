@@ -135,6 +135,32 @@ The node is apart from [remote support](../../docs/how-to/remote-support.md)'s: 
 socket, state, systemd unit or param in common, so the two run at once. It runs remote support's downloaded binaries
 when they are complete and otherwise downloads its own copy into its own folder.
 
+## Guided CAN discovery
+
+The authenticated live Bluetooth ping advertises `canDiscovery: 1` with **Live view while driving** enabled.
+Ignition keeps the live profile active. [The worker](../system/bluetooth/can_discovery.py) separately requires
+fresh, valid `carState`, `selfdriveState`, `selfdriveStateSP` and `carControl` messages, Park, standstill, valid CAN,
+and disengaged assistance and cruise. Losing those conditions, the credential or the live permission ends the run.
+
+| Live operation | Argument | Action |
+| --- | --- | --- |
+| 13 | Nonzero 23-bit run ID | Check vehicle readiness. No CAN subscription. |
+| 14 | Run ID | Renew the lease and read the current cue, result or refusal. |
+| 15 | Run ID | Stop only the matching run on this live connection. |
+| 16 | Run ID shifted left one bit, low bit set for a toggle | Begin after readiness. A clear low bit selects press and hold. |
+
+One worker owns the subscriptions. Its lease expires after 1.5 seconds without a request. The phone has 60 seconds
+to begin and the session lasts at most two minutes. The [matcher](../system/bluetooth/can_signals.py) uses the
+comma's monotonic timestamps. It ignores returned and rejected traffic, aborts on invalid batches or gaps over
+100 ms, and excludes individual streams with gaps over 250 ms. Limits are 1,024 bus/ID/length combinations
+and 65,536 bits. No DBC, raw payload transfer, additional recording or CAN transmission is involved.
+
+The JSON reply fits the 496-byte live limit. It carries `v`, `id` and a phase or error. Four rounds require eight
+changes within two seconds of their cues and no extra changes during quiet intervals. For toggles, tap pulses
+return within 600 ms. Results count every match and include up to five state rows and three pulse rows.
+Each row holds bus, arbitration ID, payload length, zero-based bit index (LSB first within each byte) and
+initial bit value. A match alone cannot identify the originating control.
+
 ## Tests
 
 ```bash
