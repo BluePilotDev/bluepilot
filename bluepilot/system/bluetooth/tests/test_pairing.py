@@ -1,3 +1,4 @@
+import asyncio
 import fcntl
 import hmac
 import os
@@ -6,9 +7,9 @@ import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
-from uuid import uuid4
+from uuid import UUID, uuid4
 
-from bluepilot.system.bluetooth import bond, pairing, setup
+from bluepilot.system.bluetooth import bond, companion_gatt, pair_code, pairing, session, setup
 
 
 class TestCompanionPairing(unittest.TestCase):
@@ -59,9 +60,92 @@ class TestCompanionPairing(unittest.TestCase):
     with self.assertRaises(PermissionError):
       pairing.open_window()
 
+  def test_pairing_name_and_code_are_confined_to_the_active_window(self):
+    grant = pairing.open_window()
+    ad = companion_gatt.PairingAdvertisement(grant)
+    self.assertEqual(ad.LocalName, f"BP-{grant.tag()}")
+    self.assertFalse(hasattr(companion_gatt.Advertisement(str(grant.service)), "LocalName"))
+    self.assertRegex(grant.digits(), r"^[0-9]{6}$")
+    self.assertIsNone(pair_code.display(grant))
+    exchange = pair_code.Exchange(grant)
+    with patch.object(pair_code, "sodium", return_value=True):
+      exchange.write("phone", b"\x01")
+      self.assertEqual(pair_code.display(grant), grant.digits())
+      with self.assertRaises(PermissionError):
+        exchange.read("other")
+      with self.assertRaises(PermissionError):
+        exchange.write("other", bytes([2]) + bytes(16))
+      (self.params / "IsOffroad").write_text("0")
+      with self.assertRaises(PermissionError):
+        exchange.read("phone")
+      (self.params / "IsOffroad").write_text("1")
+      with patch.object(time, "monotonic", return_value=grant.expires):
+        with self.assertRaises(PermissionError):
+          exchange.write("phone", b"\x01")
+      pairing.close_window(grant)
+      with self.assertRaises(PermissionError):
+        exchange.write("phone", b"\x01")
+
+  def test_bad_codes_lock_across_reconnections_but_leave_qr_available(self):
+    grant = pairing.open_window()
+    with (patch.object(pair_code, "sodium", return_value=True),
+          patch.object(pair_code, "respond", return_value=(bytes(32), b"x" * 32, bytes(32), bytes(32)))):
+      for _ in range(3):
+        exchange = pair_code.Exchange(grant)
+        exchange.write("phone", b"\x01")
+        for step in (2, 3, 4):
+          exchange.write("phone", bytes([step]) + bytes(16))
+        with self.assertRaises(PermissionError):
+          exchange.write("phone", bytes([5]) + bytes(16))
+        self.assertIsNone(exchange.key)
+      self.assertEqual(pair_code.display(grant), "locked")
+      with self.assertRaises(PermissionError):
+        pair_code.Exchange(grant).write("phone", b"\x01")
+      (self.params / pairing.SETTING).write_text("1")
+      self.assertTrue(pairing.read_setting(grant, self.request(grant)))
+      self.assertIsNone(pair_code.display(pairing.open_window()))
+
+  @unittest.skipUnless(pair_code.sodium(), "libsodium unavailable")
+  def test_phone_vector_through_gatt_and_one_use_session(self):
+    service = UUID("00000000-0000-4000-8000-000000000001")
+    with patch.object(bond, "pairing_service", return_value=service):
+      grant = pairing.open_window()
+    gatt = companion_gatt.SettingCharacteristic(grant)
+    options = {"device": companion_gatt.Variant("o", "/phone")}
+    read = gatt.ReadValue.__wrapped__
+
+    def write(packet):
+      asyncio.run(gatt._write(packet, options))
+
+    def send(step, value):
+      write(bytes([step]) + value[:16])
+      write(bytes([step + 1]) + value[16:])
+      return read(gatt, options)[:20] + read(gatt, dict(options, offset=companion_gatt.Variant("q", 20)))
+
+    write(b"\x01")
+    self.assertEqual(read(gatt, options)[2:], grant.tag().encode())
+    with (patch.object(pairing.Grant, "digits", return_value="000123"),
+          patch.object(pair_code.sodium(), "crypto_core_ed25519_scalar_random", lambda y: setattr(y, "raw", bytes([6]) * 32))):
+      server = send(2, bytes.fromhex("43824dbaff4d83e3d74f1c022f1337b622519b111f7d33ad59074476daa4f804"))
+      self.assertEqual(server.hex(), "348c3a8fa197f1e6e21c60ca28941664b7ed5c960432f8e2f6c2bffb1dfef6e1")
+      reply = send(4, bytes.fromhex("53459eb7d506aed9c07d93e1f942332123a1c6d8fc6f8e313964d937d380ac91"))
+      self.assertEqual(reply.hex(), "e1f4a30b95307cf48c2b5f89f71bb87180013c22a01ddb7580fbd3f6e13cc8f8")
+    key = bytes.fromhex("9cb0674c973e1cfe2b45a5349003bed7ee42eb31e28968a16d774aede01dd38e")
+    nonce = bytes(8)
+    proof = nonce + hmac.digest(key, session.SESSION_REQUEST + nonce, "sha256")[:12]
+    with self.assertRaises(companion_gatt.DBusError):
+      asyncio.run(gatt._write(proof, {"device": companion_gatt.Variant("o", "/other")}))
+    with patch("bluepilot.system.bluetooth.service_params.ServiceParams"), patch.object(session.Session, "settings", return_value=b"\x00"):
+      write(proof)
+    self.assertIsNotNone(gatt.session)
+    self.assertIsNone(pairing.active_grant())
+    with self.assertRaises(PermissionError):
+      session.authenticate(grant, proof, code_key=key)
+
   def test_closing_previous_code_leaves_new_code_available(self):
     old = pairing.open_window()
-    new = pairing.open_window()
+    with patch.object(bond, "pairing_service", return_value=old.service):
+      new = pairing.open_window()
     pairing.close_window(old)
     self.assertEqual(pairing.active_grant(), new)
     pairing.close_window(new)

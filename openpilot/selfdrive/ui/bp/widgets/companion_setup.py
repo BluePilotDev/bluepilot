@@ -4,7 +4,7 @@ from collections.abc import Callable
 import raylib_nb as rl
 
 from openpilot.common import qrcode
-from openpilot.bluepilot.system.bluetooth import bond, pairing, setup
+from openpilot.bluepilot.system.bluetooth import bond, pair_code, pairing, setup
 from openpilot.bluepilot.system.bluetooth.bpview_metered import PARAM as METERED_WIFI
 from openpilot.selfdrive.ui.bp.lib import companion_status as status
 from openpilot.selfdrive.ui.bp.lib.bpview_screen import HIDE_STATUS, SCREEN_OFF, WARNINGS_ONLY
@@ -405,7 +405,9 @@ class PhonePairing(NavWidget):
     super().__init__()
     self._grant = grant
     self._last_poll = 0.0
-    self._instruction = self._child(Label(tr("Scan in the BluePilot Companion app"), 42, FontWeight.MEDIUM))
+    self._instruction = self._child(Label("", 31, FontWeight.MEDIUM))
+    self._value = self._child(Label("", 48, FontWeight.BOLD))
+    self._hint = self._child(Label("", 28, FontWeight.MEDIUM))
     self._qr = self._child(QRCode(grant.qr()))
 
   def _render(self, rect):
@@ -415,9 +417,23 @@ class PhonePairing(NavWidget):
       if pairing.active_grant() != self._grant:
         gui_app.pop_widget()
         return
+      code = pair_code.display(self._grant)
+      self._instruction.set_font_size(28 if code == "locked" else 31)
+      self._instruction.set_text(tr("Enter in app") if code else tr("Select in app"))
+      self._value.set_text(code if code and code != "locked" else f"BP-{self._grant.tag()}")
+      self._hint.set_text(tr("or scan QR"))
+      if code == "locked":
+        self._instruction.set_text(tr("Reopen Pair phone"))
+      elif not pair_code.sodium():
+        self._instruction.set_text(tr("Scan QR in app"))
+        self._value.set_text("")
+        self._hint.set_text("")
     margin = 24
     split = rect.width * 0.52
-    self._instruction.render(rl.Rectangle(rect.x + margin, rect.y + margin, split - 2 * margin, rect.height - 2 * margin))
+    mid = rect.y + rect.height / 2
+    self._instruction.render(rl.Rectangle(rect.x + 8, mid - 83, split - 16, 46))
+    self._value.render(rl.Rectangle(rect.x + 8, mid - 37, split - 16, 74))
+    self._hint.render(rl.Rectangle(rect.x + 8, mid + 37, split - 16, 46))
     self._qr.render(rl.Rectangle(rect.x + split, rect.y + margin, rect.width - split - margin, rect.height - 2 * margin))
 
   def hide_event(self):

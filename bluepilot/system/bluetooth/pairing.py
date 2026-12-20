@@ -33,6 +33,16 @@ class Grant:
   secret: bytes
   expires: float
 
+  def window_id(self) -> str:
+    return hmac.digest(self.secret, b"BluePilot discovery v1", "sha256")[:16].hex()
+
+  def tag(self) -> str:
+    return self.window_id()[:4].upper()
+
+  def digits(self) -> str:
+    number = int.from_bytes(hmac.digest(self.secret, b"BluePilot display v1", "sha256"), "big")
+    return f"{number % 1_000_000:06d}"
+
   def qr(self) -> str:
     key = base64.urlsafe_b64encode(self.secret).decode().rstrip("=")
     return f"bluepilot-companion:v1:{self.service}:{key}"
@@ -87,6 +97,9 @@ def active_grant() -> Grant | None:
     payload = json.loads(PAIRING.read_text())
     if payload["boot_id"] != setup.read(setup.BOOT_ID) or time.monotonic() >= payload["expires"]:
       return None
+    # A crashed or restarted UI must not leave an invisible pairing window open.
+    if not Path(f"/proc/{payload['owner']}").exists() and Path("/proc/self").exists():
+      return None
     secret = bytes.fromhex(payload["secret"])
     if len(secret) != 32:
       return None
@@ -105,7 +118,7 @@ def open_window() -> Grant:
     # while bond.MAX_PHONES are paired.
     grant = Grant(bond.pairing_service(), secrets.token_bytes(32), time.monotonic() + WINDOW_SECONDS)
     payload = {"service": str(grant.service), "secret": grant.secret.hex(), "expires": grant.expires,
-               "boot_id": setup.read(setup.BOOT_ID)}
+               "boot_id": setup.read(setup.BOOT_ID), "owner": os.getpid()}
     # NamedTemporaryFile creates the QR credential with mode 0600 before any data is written.
     with tempfile.NamedTemporaryFile(mode="w", dir=setup.STATE, delete=False) as f:
       temporary = Path(f.name)
@@ -120,7 +133,7 @@ def open_window() -> Grant:
 def close_window(grant: Grant) -> None:
   with pairing_lock():
     try:
-      if json.loads(PAIRING.read_text())["service"] == str(grant.service):
+      if json.loads(PAIRING.read_text())["secret"] == grant.secret.hex():
         PAIRING.unlink(missing_ok=True)
     except (OSError, ValueError, TypeError, KeyError):
       return

@@ -26,7 +26,7 @@ from dbus_next.errors import InterfaceNotFoundError
 from dbus_next.service import ServiceInterface, dbus_property, method
 
 from bluepilot.backend.companion_preview_cache import PREVIEWS
-from bluepilot.system.bluetooth import bond, heap, lan, live, pairing, phone_hotspot, session, setup
+from bluepilot.system.bluetooth import bond, heap, lan, live, pair_code, pairing, phone_hotspot, session, setup
 
 logger = logging.getLogger(__name__)
 
@@ -58,6 +58,7 @@ class SettingCharacteristic(ServiceInterface):
     if onroad and not (_saved(identity) and identity):
       raise ValueError("Live telemetry requires a saved phone")
     self.identity = identity
+    self.code = pair_code.Exchange(identity) if isinstance(identity, pairing.Grant) else None
     self.onroad = onroad
     self.challenge = live.challenge() if onroad else secrets.token_bytes(16) if _saved(identity) else None
     self.reply: bytes | None = None
@@ -106,14 +107,21 @@ class SettingCharacteristic(ServiceInterface):
         reconnect = live.reconnect if self.onroad else session.reconnect
         self.session, self.reply = reconnect(self.identity, self.challenge, value)
         self.reply_until = self.session.expires
+      elif self.code is not None and len(value) in (1, 17):
+        self.code.write(peer.value, bytes(value))
+        return
       elif session.is_session_proof(self.identity, value):
         self.session, self.reply = session.authenticate(self.identity, value)
+        self.reply_until = self.session.expires
+      elif self.code is not None and self.code.key is not None and self.code.peer == peer.value:
+        self.session, self.reply = session.authenticate(self.identity, value, code_key=self.code.key)
         self.reply_until = self.session.expires
       else:
         self.reply = pairing.read_setting(self.identity, value)
         self.reply_until = time.monotonic() + 15
     except (OSError, ValueError) as error:
       raise DBusError("org.bluez.Error.NotPermitted", "Pairing failed") from error
+    self.code = None
     self.peer = peer.value
     self.read_until = self.reply_until
 
@@ -128,6 +136,11 @@ class SettingCharacteristic(ServiceInterface):
     offset = options.get("offset", Variant("q", 0)).value
     if self.reply is None and self.challenge is not None:
       response = self.challenge
+    elif self.reply is None and self.code is not None:
+      try:
+        response = self.code.read(peer.value)
+      except PermissionError as error:
+        raise DBusError("org.bluez.Error.NotPermitted", "Pairing unavailable") from error
     elif self.reply is not None and peer.value == self.peer and time.monotonic() < self.read_until:
       response = self.reply
     else:
@@ -169,6 +182,17 @@ class Advertisement(ServiceInterface):
     pass
 
 
+class PairingAdvertisement(Advertisement):
+  """Only the explicit parked Pair phone window has a recognizable local name."""
+  def __init__(self, grant: pairing.Grant):
+    super().__init__(str(grant.service))
+    self.tag = grant.tag()
+
+  @dbus_property(access=PropertyAccess.READ)
+  def LocalName(self) -> "s":
+    return f"BP-{self.tag}"
+
+
 async def peer_connected(bus: MessageBus, peer: str) -> bool:
   response = await asyncio.wait_for(bus.call(Message(
     destination=BLUEZ, path=peer, interface="org.freedesktop.DBus.Properties", member="Get", signature="ss",
@@ -187,7 +211,8 @@ async def publish(identity: pairing.Grant | tuple[bond.Bond, ...], stopped: asyn
   characteristic = SettingCharacteristic(identity, onroad)
   bus.export(SERVICE, SettingService(service))
   bus.export(CHARACTERISTIC, characteristic)
-  bus.export(ADVERTISEMENT, Advertisement(service))
+  discoverable = isinstance(identity, pairing.Grant) and pair_code.sodium() is not None
+  bus.export(ADVERTISEMENT, PairingAdvertisement(identity) if discoverable else Advertisement(service))
   try:
     node = await bus.introspect(BLUEZ, ADAPTER)
     adapter = bus.get_proxy_object(BLUEZ, ADAPTER, node)
@@ -200,6 +225,8 @@ async def publish(identity: pairing.Grant | tuple[bond.Bond, ...], stopped: asyn
     gatt = adapter.get_interface(GATT_MANAGER)
     advertisements = adapter.get_interface(AD_MANAGER)
     await gatt.call_register_application(ROOT, {})
+    if isinstance(identity, pairing.Grant) and pairing.active_grant() != identity:
+      return
     await advertisements.call_register_advertisement(ADVERTISEMENT, {})
     setup.radio_beat()
     checked = time.monotonic()
@@ -212,6 +239,10 @@ async def publish(identity: pairing.Grant | tuple[bond.Bond, ...], stopped: asyn
           break
         setup.radio_beat()
       current = None if onroad else pairing.active_grant()
+      if discoverable and characteristic.reply is not None:
+        # Stop advertising immediately on consumption, without dropping the new session.
+        await advertisements.call_unregister_advertisement(ADVERTISEMENT)
+        discoverable = False
       if characteristic.reply is None:
         if isinstance(identity, pairing.Grant) and current != identity:
           break
@@ -236,6 +267,8 @@ async def publish(identity: pairing.Grant | tuple[bond.Bond, ...], stopped: asyn
           await asyncio.to_thread(characteristic.session.maintain_terminal)
       await asyncio.sleep(0.2)
   finally:
+    if isinstance(identity, pairing.Grant) and not pairing.parked():
+      pairing.close_window(identity)
     if not onroad and characteristic.session is not None:
       async with characteristic.write_lock:
         await asyncio.to_thread(characteristic.session.close_terminal)

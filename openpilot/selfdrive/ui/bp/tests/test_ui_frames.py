@@ -189,6 +189,10 @@ class TestUiFrames(unittest.TestCase):
     for family in ("tici", "mici"):
       self._check(family, "companion/bluetooth, ", len(COMPANION_BLUETOOTH_STATES))
 
+  def test_companion_pairing_shows_name_then_code_and_lockout(self):
+    for family in ("tici", "mici"):
+      self._check(family, "companion/pairing, ", 3)
+
   def test_companion_lists_each_paired_phone(self):
     for family in ("tici", "mici"):
       self._check(family, "companion/phones, ", len(COMPANION_PHONE_COUNTS))

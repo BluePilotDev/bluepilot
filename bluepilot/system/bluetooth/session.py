@@ -188,11 +188,13 @@ def _review_route_storage(route, expected, opened_external_volume, cancelled):
   return review_storage(ROUTES_DIR, external_recording_root(), route, expected, check, opened_external_volume=opened_external_volume)
 
 
-def authenticate(grant, request):
+def authenticate(grant, request, *, code_key=None):
+  # A verified code exchange and the original QR grant use different proof keys for the same one-use window.
+  secret = grant.secret if code_key is None else code_key
   if len(request) != 20:
     raise PermissionError("Invalid session proof")
   nonce, tag = request[:8], request[8:]
-  expected = hmac.digest(grant.secret, SESSION_REQUEST + nonce, "sha256")[:12]
+  expected = hmac.digest(secret, SESSION_REQUEST + nonce, "sha256")[:12]
   if not hmac.compare_digest(expected, tag):
     raise PermissionError("Invalid session proof")
   from bluepilot.system.bluetooth.service_params import ServiceParams
@@ -200,7 +202,7 @@ def authenticate(grant, request):
   with pairing.pairing_lock():
     if pairing.active_grant() != grant:
       raise PermissionError("Pairing code is no longer available")
-    connection = Session(grant.secret, nonce, ServiceParams(), enrollment=grant.service)
+    connection = Session(secret, nonce, ServiceParams(), enrollment=grant.service)
     reply = connection.hello()
     pairing.PAIRING.unlink()
     return connection, reply
