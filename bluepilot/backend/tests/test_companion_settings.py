@@ -26,6 +26,28 @@ class TestCompanionSettingsCatalog(unittest.TestCase):
     capabilities = {**FORD_CAPABILITIES, "device_type": cs.DEVICE_TYPES[model], **caps}
     return params, cs.build(params, model, source=self.schema, caps=capabilities)
 
+  def test_phone_settings_have_help_on_both_devices(self):
+    for model in (cs.THREE_X, cs.FOUR):
+      with self.subTest(model=model):
+        _, catalog = self.build(model=model)
+        missing = []
+        for panel in catalog.panels:
+          _, items = items_of(catalog, panel["id"])
+          missing.extend(key for key, item in items.items() if not (item.get("description") or item.get("details")))
+        self.assertEqual(missing, [])
+        _, display = items_of(catalog, "display")
+        self.assertRegex(display["OnroadScreenOffTimer"]["description"], "brightness")
+        self.assertRegex(display["BPViewHideStatus"]["description"], "monitoring stays on")
+        self.assertRegex(display["BPViewHideStatus"]["details"], "alerts still appear")
+
+  def test_brand_specific_controls_have_explanations(self):
+    for brand in self.schema["vehicle_settings"]:
+      with self.subTest(brand=brand):
+        _, catalog = self.build(brand=brand, torque_allowed=True, has_icbm=True, icbm_available=True)
+        for panel in catalog.panels:
+          _, items = items_of(catalog, panel["id"])
+          self.assertEqual([k for k, v in items.items() if not (v.get("description") or v.get("details"))], [])
+
   def test_categories_are_every_schema_panel_the_brand_and_more(self):
     _, catalog = self.build()
     panels = sorted(self.schema["panels"], key=lambda panel: panel["order"])

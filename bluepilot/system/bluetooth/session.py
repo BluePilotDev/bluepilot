@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from bluepilot.system.bluetooth import bond, diagnostic_tools, history, links, mount_level, pairing, repairs, setup, terminal
+from bluepilot.system.bluetooth import bond, diagnostic_tools, history, links, mount_level, pairing, repairs, setup, software_tools, terminal
 from bluepilot.system.companion_tailnet import tailnet
 
 if TYPE_CHECKING:
@@ -126,7 +126,8 @@ WIFI_CAPABILITY = 1  # WIFI to WIFI_CANCEL
 MOUNT_LEVEL_CAPABILITY = 2
 TAILNET_CAPABILITY = 4  # TAILNET
 HISTORY_CAPABILITY = 8  # Software History: history.HISTORY to history.HISTORY_CONFIRM
-MORE_CAPABILITIES = WIFI_CAPABILITY | MOUNT_LEVEL_CAPABILITY | TAILNET_CAPABILITY | HISTORY_CAPABILITY
+SOFTWARE_TOOLS_CAPABILITY = 32  # third byte, commands 126-128. Leave 16 and commands 124-125 for pinned recordings.
+MORE_CAPABILITIES = WIFI_CAPABILITY | MOUNT_LEVEL_CAPABILITY | TAILNET_CAPABILITY | HISTORY_CAPABILITY | SOFTWARE_TOOLS_CAPABILITY
 EXTENDED_CAPABILITIES = (MAPS_CAPABILITY | REPAIRS_CAPABILITY | SCREEN_CAPABILITY | PARKED_CAMERAS_CAPABILITY |
                          LIVE_CAMERAS_CAPABILITY | RETIRE_CAPABILITY | PHONE_HOTSPOT_CAPABILITY)
 PARKED_CAPABILITIES = (HOTSPOT_POLL_CAPABILITY | STORAGE_CAPABILITY | ROUTE_REFRESH_CAPABILITY | DIAGNOSTICS_CAPABILITY |
@@ -274,6 +275,7 @@ class Session:
     self._terminal = None
     self._diagnostics = None
     self._repairs = None
+    self._software_tools = None
     self._history = None
     self._screen = None
     self._level = mount_level.MountLevel()
@@ -1391,6 +1393,12 @@ class Session:
         self._terminal = terminal.Terminal(lambda: self._media_authorized() and self._params.get_bool("IsOffroad"),
                                            identity=self._trusted)
       result = self._terminal.command(operation, argument, fragment)
+    elif operation in software_tools.COMMANDS:
+      if self._trusted is None or self.tailnet_host is not None:
+        raise PermissionError("Pair nearby to manage software")
+      if self._software_tools is None:
+        self._software_tools = software_tools.Tools(self._params, self._media_authorized, self._trusted.service)
+      result = self._start_document(self._software_tools.command(operation, argument))
     elif operation in repairs.COMMANDS:
       if self._trusted is None:
         raise PermissionError("Pair before repairing software")
