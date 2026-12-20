@@ -28,3 +28,4 @@ bluepilot/**/*.wav -filter -diff -merge
 bluepilot/**/*.onnx -filter -diff -merge
 openpilot/selfdrive/assets/bp_themes/** -filter -diff -merge
 openpilot/selfdrive/assets/sounds/bluepilot/*.wav -filter -diff -merge
+openpilot/common/tests/fixtures/qrcode_*.npz -filter -diff -merge
