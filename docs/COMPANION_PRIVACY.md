@@ -13,13 +13,39 @@ reporting or tracking code. No data from the app is sent to the BluePilot projec
 ## What stays between your phone and your comma
 
 The app talks directly to your comma over Bluetooth, your local Wi-Fi network or the comma's own Wi-Fi hotspot.
-Settings, diagnostics, camera views and recordings move only between the phone and the comma. Pairing keys and
-downloaded clips are kept on the phone. A video is saved to Photos only when you choose to save it.
+Settings, diagnostics, camera views and recordings move only between the phone and the comma, unless you turn on iCloud
+sync (below). Pairing keys and downloaded clips are kept on the phone. A video is saved to Photos only when you choose
+to save it.
 
 **Remote access** is off until you turn it on. When it is on, your comma, not the app, joins your own Tailscale
 network, and the app reaches the parked comma over it through the Tailscale app on your phone. The app sends nothing to
 Tailscale itself: the Tailscale sign-in page opens in your browser. Tailscale's own privacy policy covers your
 Tailscale account.
+
+## iCloud
+
+Only the iPhone and iPad app uses iCloud, and only for the items you turn on. Each one is off until you turn it on, in
+the setup guide or App settings › iCloud, and the choice applies to that phone or iPad only:
+
+- **Phone settings:** the app's theme, haptics, BP view's look and launch choice, console preferences and snippets, and
+  the screen mirroring choice.
+- **Network settings:** Auto-connect to hotspots and Wi-Fi for parked controls.
+- **Comma settings backups:** the backups of your comma's settings that you save in the app.
+- **Pinned routes:** every file of each drive you pin on your comma: the videos from its road cameras, the video from
+  its driver-facing camera if your comma records one (it shows the people in the front seats), and the drive's logs,
+  which include GPS positions and data from your car. The app copies them from your parked comma over its hotspot or
+  your local Wi-Fi, never over remote access, into a folder named after your comma.
+
+They go to your own iCloud account: settings to iCloud's key-value storage, files to the BluePilot Companion folder in
+iCloud Drive. Apple stores them under its iCloud terms and privacy policy. The BluePilot project has no access to them.
+
+A video you saved in the app goes to iCloud only when you choose **Export to iCloud** for that video. Pairing keys,
+your comma account sign-in, comma addresses and the app's CarPlay setup never go to iCloud.
+
+Turning an item off stops syncing it. What is already in iCloud stays there until you delete it in the Files app or in
+your Apple account's iCloud settings. When you unpin a drive, or delete a pinned drive from the comma, the app asks
+whether to keep its copy in iCloud or remove it. For each comma, you choose whether the phone keeps its own copy of
+pinned files once they are in iCloud.
 
 ## Your location
 
@@ -46,6 +72,7 @@ the BluePilot project does not see them. Each service's own privacy policy appli
   picture for it. The pictures are kept on the phone.
 - **GitHub** (`raw.githubusercontent.com`): to list the offline map regions you can choose, the app downloads the
   public region list from the openpilot-mapd project. No personal data is sent.
+- **Apple** (iCloud, iPhone and iPad): only the items you turn on, as described under iCloud above.
 - **Apple** (Apple Maps, iPhone only): BP view's map and navigation and the maps of your drives use Apple's MapKit,
   which sends Apple:
   - the area around your position, for the map under the rendered road;
@@ -77,7 +104,8 @@ The app is not directed at children under 13 and collects no data from anyone.
 ## Removing your data
 
 Deleting the app removes everything it kept on the phone. Data on your comma stays there until you delete it on the
-comma. Data in your comma account is managed by comma.
+comma. Data in your comma account is managed by comma. Copies in your iCloud stay there until you delete them in the
+Files app or in your Apple account's iCloud settings.
 
 ## Changes
 
