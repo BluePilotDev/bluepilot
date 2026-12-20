@@ -98,7 +98,7 @@ openpilot/system/ui/lib/application.py                                          
 openpilot/system/ui/lib/networkmanager.py                                              # WPA2/WPA3 cipher flags
 openpilot/system/ui/lib/wifi_manager.py                                                # WPA2/WPA3 networks
 openpilot/system/ui/spinner.py                                                         # loads BluePilot's spinner logo (#255)
-openpilot/system/ui/sunnypilot/widgets/screen_saver.py                                 # screensaver text is BluePilot (#255); BP letters logo in place of the text
+openpilot/system/ui/sunnypilot/widgets/screen_saver.py                                 # screensaver text is BluePilot (#255); BluePilot's "bp" logo in place of the text
 panda                                                                                  # points at BluePilotDev/bluepilot-panda bp-panda: sunnypilot's panda plus the 16-byte F-150's CAN-only ignition
 pyproject.toml                                                                         # lint and spelling skip bluepilot/vendor
 scripts/lint/lint.sh                                                                   # ruff also lints bluepilot/ (#306); sunnylink settings_ui.json checked at 256 KB, not 120

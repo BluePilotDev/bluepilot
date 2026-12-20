@@ -1,5 +1,5 @@
-"""The screensaver bounces the BP letters logo (bp/widgets/screen_saver_logo.py) in place of sunnypilot's text: the
-logo's box is the one that bounces, and the asset is the letters cropped tight."""
+"""The screensaver bounces BluePilot's "bp" logo (bp/widgets/screen_saver_logo.py) in place of sunnypilot's text: the
+logo's box is the one that bounces, and the asset is the mark cropped tight."""
 import os
 from unittest import mock
 
@@ -22,7 +22,7 @@ class TestScreenSaverLogo(OpenpilotTestCase):
       self.assertAlmostEqual(w / h, ssl.LOGO_SIZE[0] / ssl.LOGO_SIZE[1], places=2)
       self.assertLessEqual(h, ssl.LOGO_SIZE[1])
 
-  def test_the_screensaver_bounces_the_logo_and_draws_it_in_its_color(self):
+  def test_the_screensaver_bounces_the_logo_and_draws_it(self):
     from openpilot.system.ui.sunnypilot.widgets import screen_saver as ss
     with mock.patch.object(ss, "is_bluepilot", return_value=True):
       saver = ss.ScreenSaverSP(params=mock.Mock())
@@ -35,7 +35,7 @@ class TestScreenSaverLogo(OpenpilotTestCase):
     with mock.patch.object(logo, "draw") as draw, mock.patch.object(ss.rl, "clear_background"), \
          mock.patch.object(ss.rl, "draw_text_ex") as text:
       saver._render(saver.rect)
-    draw.assert_called_once_with(saver.x, saver.y, saver.color)
+    draw.assert_called_once_with(saver.x, saver.y)
     text.assert_not_called()
     with mock.patch.object(ss, "is_bluepilot", return_value=False):
       self.assertIsNone(ss.ScreenSaverSP(params=mock.Mock())._bp_logo)  # upstream's text

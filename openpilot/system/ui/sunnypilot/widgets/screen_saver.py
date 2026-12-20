@@ -11,7 +11,7 @@ import time
 import raylib_nb as rl
 
 from openpilot.common.bluepilot import NAME as BLUEPILOT_NAME  # BluePilot: screensaver text (#255)
-from openpilot.common.bluepilot import is_bluepilot  # BluePilot: the BP letters logo in place of the text
+from openpilot.common.bluepilot import is_bluepilot  # BluePilot: the "bp" logo in place of the text
 from openpilot.common.hardware import HARDWARE
 from openpilot.common.params import Params
 from openpilot.system.ui.lib.application import gui_app, FontWeight
@@ -35,7 +35,7 @@ class ScreenSaverSP(Widget):
 
     self.text = BLUEPILOT_NAME  # BluePilot: "BluePilot", not "sunnypilot" (#255)
     self.font_size = 50 if self._is_mici else 200
-    # BluePilot: the BP letters logo bounces in place of the text
+    # BluePilot: BluePilot's "bp" logo bounces in place of the text
     self._bp_logo = None
     if is_bluepilot():
       from openpilot.selfdrive.ui.bp.widgets.screen_saver_logo import ScreenSaverLogo
@@ -127,9 +127,9 @@ class ScreenSaverSP(Widget):
   def _render(self, rect: rl.Rectangle):
     self.set_rect(rect)
     rl.clear_background(rl.BLACK)
-    # BluePilot: the logo, tinted with the bounce color
+    # BluePilot: the logo, in its own colors
     if self._bp_logo is not None:
-      self._bp_logo.draw(self.x, self.y, self.color)
+      self._bp_logo.draw(self.x, self.y)
       return -1
     # End BluePilot
     rl.draw_text_ex(self.font, self.text, rl.Vector2(int(self.x), int(self.y)), self.font_size, 0, self.color)
