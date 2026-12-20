@@ -160,9 +160,13 @@ by scanning a one-time code, and then connects over Bluetooth.
   `setup.py` starts its `btattach` and `bluetooth` units while the service runs. dbus-next is vendored in
   `bluepilot/vendor/`.
 - **Wi-Fi power** is managed by the hardware state thread in `hardwared`. It requests power save off throughout
-  a drive while Companion Bluetooth is on and a phone is paired, and while a parked camera grant is active; a drive
+  a drive while Companion Bluetooth is on and a phone is paired, and during parked camera or route activity. A drive
   without a paired phone leaves power save as NetworkManager set it. It repeats the request every two seconds to
-  cover network changes. The parked CPU power control is separate.
+  cover network changes.
+- **Parked route activity** also keeps the CPU out of power save. The paired service refreshes a timestamp in RAM
+  while reading drives, playing video, encoding exports or transferring recordings. The request expires after
+  12 seconds without activity, including after a disconnect or worker crash. It never sets or clears the manual
+  full-power switch. Keepalives, export status and pinned file list polls do not extend it.
 - **Backend:** `bluepilot/backend/`, the drive, clip, export and settings code the service calls. Its
   [README](../bluepilot/backend/README.md) lists the modules.
 - **Drive place names:** `bp_route_places` runs while parked once a phone is paired, and names where each drive

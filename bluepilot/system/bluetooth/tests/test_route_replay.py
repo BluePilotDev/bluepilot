@@ -102,8 +102,9 @@ class TestRouteReplay(TestCase):
         self.assertEqual(prepared, ["a", "b"])
       sent.append((data, timestamp))
 
-    with patch.object(replay, "load_segment", load), patch.object(replay.link_log, "note"):
+    with patch.object(replay, "load_segment", load), patch.object(replay.link_log, "note"), patch.object(replay.route_power, "note") as activity:
       asyncio.run(asyncio.wait_for(player.stream(lambda: True, lambda: len(sent) < 7, Channel, send, 0, 90000), 3))
+    self.assertGreater(activity.call_count, 1)
     self.assertEqual([d for d, _ in sent[:7]], list("aaabbba"))
     self.assertTrue(all(b[1] > a[1] for a, b in pairwise(sent)))
     self.assertEqual(player._loads, {})
