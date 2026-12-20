@@ -406,6 +406,33 @@ class TestLiveTelemetry(unittest.TestCase):
       with self.assertRaises(PermissionError):
         connection.command(self.request(4, live.PHONE_HOTSPOT_JOIN, 1))
 
+  def test_discovery_is_scoped_to_the_live_session_and_revoked_with_permission(self):
+    directory = self.enterContext(tempfile.TemporaryDirectory())
+    connection = self.onroad_connection(directory)
+    can = live.can_discovery
+
+    def reply(sequence, operation, argument=0):
+      return json.loads(self.decode(sequence, connection.command(self.request(sequence, operation, argument))))
+
+    self.assertEqual(reply(1, 0)["canDiscovery"], 1)
+    with patch.object(can.Capture, "_listen") as listen:
+      self.assertEqual(reply(2, can.PREPARE, 34)["phase"], "checking")
+      worker = connection._discovery.capture
+      self.assertIsNotNone(worker)
+      worker.thread.join(1)
+      listen.assert_called_once()
+    (Path(directory) / "live-preview").unlink()
+    self.assertNotIn("canDiscovery", reply(3, 0))
+    for seq, op in enumerate((can.BEGIN, can.POLL, can.PREPARE), 4):
+      self.assertEqual(reply(seq, op, 34)["error"], "disabled")
+    self.assertEqual(reply(7, can.STOP, 34)["phase"], "stopped")
+    with self.assertRaises(PermissionError):
+      connection.command(self.request(7, can.PREPARE, 34))
+    with self.assertRaises(PermissionError):
+      connection.command(self.request(8, can.PREPARE, 34, data=bytes(4)))
+    connection.close()
+    self.assertIsNone(connection._discovery.capture)
+
   def test_bookmark_asks_the_comma_ui_once_per_press(self):
     with (patch.object(pairing, "onroad", return_value=True),
           patch.object(bond, "phones", return_value=(self.identity,)),
