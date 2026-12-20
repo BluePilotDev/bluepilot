@@ -80,6 +80,22 @@ class TestCanDiscovery(unittest.TestCase):
       time.sleep(.01)
     self.fail("Did not reach ready")
 
+  def test_dbc_pages_only_for_completed_evidence_and_each_page_requires_permission(self):
+    capture = self.ready()
+    failure = discovery.dbc_lookup.failure
+    with patch.object(capture.definitions, "page", return_value=b"ok") as page:
+      self.assertEqual(self.service.definitions(23, 0), failure(23, 0))
+      self.assertEqual(self.service.definitions(24, 0), failure(24, 0))
+      page.assert_not_called()
+      result = {"phase": "done", "matches": [[1, 0x456, 3, 18, 1]], "pulses": [[0, 0x321, 2, 13, 0]]}
+      with patch.object(capture, "poll", return_value=result), patch.object(discovery.dbc_brand, "current", return_value="ford"):
+        self.assertEqual(self.service.definitions(23, 0), b"ok")
+        page.assert_called_once_with(23, 0, "ford", frozenset({(0x456, 3), (0x321, 2)}))
+        self.allowed = False
+        self.assertEqual(self.service.definitions(23, 484), failure(23, 484))
+        self.assertEqual(page.call_count, 1)
+    capture.thread.join(1)
+
   def test_no_capture_without_authorization_or_explicit_start(self):
     self.allowed = False
     self.assertEqual(self.call(discovery.PREPARE)["error"], "disabled")

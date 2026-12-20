@@ -77,6 +77,27 @@ class TestBluetoothSession(unittest.TestCase):
       connection._active_clips[number] = path, cameras
     return connection._active_clips
 
+  def test_local_definition_lookup_is_paired_parked_and_not_remote(self):
+    self.assertTrue(session.MORE_CAPABILITIES & 128)
+    self.assertNotIn(session.CAN_DEFINITIONS, session.REMOTE_COMMANDS)
+    fragment = struct.pack(">IB", 0x1fffffff, 64) + b"ford"
+
+    def query(data=fragment):
+      return self.connection.command(self.request(1, session.CAN_DEFINITIONS, 0, data))
+
+    with self.assertRaises(PermissionError):
+      query()
+    self.connection._trusted = SimpleNamespace()
+    self.enterContext(patch.object(bond, "trusted", return_value=True))
+    with patch.object(self.params, "get_bool", return_value=False), self.assertRaises(PermissionError):
+      query()
+    for invalid in (b"", fragment[:-1], bytes(5), bytes([255]) * 5):
+      with self.assertRaises(ValueError):
+        query(invalid)
+    with patch.object(self.connection._can_definitions, "page", return_value=b"test") as page:
+      self.assertEqual(self.decode(1, query()), b"test")
+      page.assert_called_once_with(0x1fffffff, 0, "ford", frozenset({(0x1fffffff, 64)}))
+
   def test_only_paired_parked_route_commands_and_their_pages_request_full_power(self):
     activity = self.enterContext(patch.object(session.route_power, "note"))
     self.enterContext(patch.object(self.connection, "_route_page", return_value=b""))

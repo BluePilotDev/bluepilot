@@ -14,7 +14,8 @@ from typing import TYPE_CHECKING, Any
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from bluepilot.system.bluetooth import bond, diagnostic_tools, history, links, mount_level, pairing, repairs, route_power, setup, software_tools, terminal
+from bluepilot.system.bluetooth import (bond, dbc_brand, dbc_lookup, diagnostic_tools, history, links, mount_level, pairing, repairs, route_power, setup,
+                                      software_tools, terminal)
 from bluepilot.system.companion_tailnet import tailnet
 
 if TYPE_CHECKING:
@@ -82,6 +83,7 @@ PINNED_FILES, PINNED_FILE = 124, 125
 # Each grant selects a segment ordinal (12 bits), file slot (4 bits) and 4 MiB part (8 bits).
 ROUTE_FILES, ROUTE_PART = 129, 130
 MODEL_SIZES = 131
+CAN_DEFINITIONS = 132
 PARKED_CAMERAS = ("road", "wide", "driver")
 # What a remote access session (Session.tailnet_host) may send: reading the comma, its drives, clips, exports and logs,
 # and managing which drives it keeps. Everything else needs the phone beside the car, and a command added later stays
@@ -138,8 +140,9 @@ HISTORY_CAPABILITY = 8  # Software History: history.HISTORY to history.HISTORY_C
 PINNED_FILES_CAPABILITY = 16  # PINNED_FILES and PINNED_FILE: pinned recordings' raw files, for the phone's iCloud copy
 SOFTWARE_TOOLS_CAPABILITY = 32  # third byte, commands 126-128
 MODEL_SIZES_CAPABILITY = 64  # third byte, local parked catalog size lookup
+CAN_DEFINITIONS_CAPABILITY = 128  # local parked lookup by address and length
 MORE_CAPABILITIES = (WIFI_CAPABILITY | MOUNT_LEVEL_CAPABILITY | TAILNET_CAPABILITY | HISTORY_CAPABILITY |
-                     PINNED_FILES_CAPABILITY | SOFTWARE_TOOLS_CAPABILITY | MODEL_SIZES_CAPABILITY)
+                     PINNED_FILES_CAPABILITY | SOFTWARE_TOOLS_CAPABILITY | MODEL_SIZES_CAPABILITY | CAN_DEFINITIONS_CAPABILITY)
 EXTENDED_CAPABILITIES = (MAPS_CAPABILITY | REPAIRS_CAPABILITY | SCREEN_CAPABILITY | PARKED_CAMERAS_CAPABILITY |
                          LIVE_CAMERAS_CAPABILITY | RETIRE_CAPABILITY | PHONE_HOTSPOT_CAPABILITY)
 PARKED_CAPABILITIES = (HOTSPOT_POLL_CAPABILITY | STORAGE_CAPABILITY | ROUTE_REFRESH_CAPABILITY | DIAGNOSTICS_CAPABILITY |
@@ -158,7 +161,7 @@ SETTINGS_WRITES = (SETTINGS_WRITE, SETTINGS_RESTORE, SETTINGS_COLOR, SETTINGS_TE
 # (tailnet.REMOTE_SETTINGS): the display settings, the display preferences, and the settings catalog's armed writes.
 REMOTE_SETTINGS_COMMANDS = frozenset({*range(1, len(SETTINGS) + 1), 13, 60, *SETTINGS_WRITES})
 FRAGMENT_OPERATIONS = (6, 48, 49, 70, PHONE_NAME, MAPS_SELECT, *SETTINGS_WRITES, PHONE_HOTSPOT_SAVE, PHONE_HOTSPOT_MORE, WIFI_CHANGE,
-                       WIFI_MORE, history.HISTORY_ARM)
+                       WIFI_MORE, history.HISTORY_ARM, CAN_DEFINITIONS)
 CAMERAS = ("lq", "front", "wide", "driver")
 SPAN_CAMERAS = {34: "lq", 37: "front", 38: "wide", 39: "driver"}
 # Do not wake for background polls of ready exports (43) or pinned file listings (124).
@@ -304,6 +307,7 @@ class Session:
     self._level = mount_level.MountLevel()
     self._parked_cameras: dict[str, Any] = {}
     self._model_refresh: dict[str, float] = {}
+    self._can_definitions = dbc_lookup.Lookup()
     self._active_clips = {}
     self._active_route = None
     self._opened_external_volume = None
@@ -1277,6 +1281,16 @@ class Session:
         raise PermissionError("Park the comma before editing display settings")
       set_display_setting(self._params, SETTINGS[operation - 1], bool(argument))
       result = self.settings()
+    elif operation == CAN_DEFINITIONS:
+      if self._trusted is None or not self._params.get_bool("IsOffroad") or self.tailnet_host is not None:
+        raise PermissionError("Pair locally and park before reading definitions")
+      if not 6 <= len(fragment) <= 21:
+        raise ValueError("Invalid CAN query")
+      address, length = struct.unpack(">IB", fragment[:5])
+      brand = dbc_brand.normalize(fragment[5:].decode("ascii"))
+      if not brand or address > 0x1fffffff or not 1 <= length <= 64:
+        raise ValueError("Invalid CAN query")
+      result = self._can_definitions.page(address, argument, brand, frozenset({(address, length)}))
     elif operation == 4:
       result = self._route_page(argument)
     elif operation == 6 and len(fragment) == (16 if argument == 1 else 0) and argument in (0, 1) and self._enrollment is not None:

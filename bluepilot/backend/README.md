@@ -148,6 +148,7 @@ and disengaged assistance and cruise. Losing those conditions, the credential or
 | 14 | Run ID | Renew the lease and read the current cue, result or refusal. |
 | 15 | Run ID | Stop only the matching run on this live connection. |
 | 16 | Run ID shifted left one bit, low bit set for a toggle | Begin after readiness. A clear low bit selects press and hold. |
+| 17 | Run ID and a four-byte page offset | Read installed DBC definitions for completed candidates with `canDefinitions: 1`. |
 
 One worker owns the subscriptions. Its lease expires after 1.5 seconds without a request. The phone has 60 seconds
 to begin and the session lasts at most two minutes. The [matcher](../system/bluetooth/can_signals.py) uses the
@@ -160,6 +161,24 @@ changes within two seconds of their cues and no extra changes during quiet inter
 return within 600 ms. Results count every match and include up to five state rows and three pulse rows.
 Each row holds bus, arbitration ID, payload length, zero-based bit index (LSB first within each byte) and
 initial bit value. A match alone cannot identify the originating control.
+
+### Manufacturer DBC lookup
+
+The paired live profile advertises `canDefinitions: 1` only with Live view enabled. Operation 17 uses the
+existing completed run, its live vehicle checks and its current CarParams brand. The phone cannot supply live
+addresses. Parked command 132 (third capability byte, bit 128) takes a page offset and a fragment containing
+a four-byte address, one-byte payload length and the recorded manufacturer's ASCII brand. It requires a local
+paired session and offroad state. Remote sessions cannot use it.
+
+The lookup worker reads only matching manufacturer DBCs in the installed openDBC directory. It filters by
+address and payload length and returns signal layout, comments, value labels and source names. An unknown
+manufacturer never opens a wider search. Treat the files as possible definitions because models and buses
+can share IDs. The read-only scan is independent of CAN capture and never sends frames.
+
+Each reply starts with three unsigned big-endian words (run ID or parked address, offset, compressed size)
+and up to 484 bytes of zlib-compressed JSON. Size zero means preparing, and 0xffffffff means unavailable.
+Revision 1 carries brand, file and skip counts, a truncation flag and pairs of source name and DBC excerpt.
+The limits are 128 KiB compressed and 512 KiB expanded. One session retains one result in memory.
 
 ## Tests
 
