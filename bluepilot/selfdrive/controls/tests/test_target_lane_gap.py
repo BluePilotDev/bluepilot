@@ -135,9 +135,9 @@ class TestBPGapSlowdown(OpenpilotTestCase):
 
   def test_a_car_keeping_pace_beside_the_front_corner_eases_us_off(self):
     s = self.slowdown()
-    v = self.run_wait(s, 1., (5., 0.))
+    v = self.run_wait(s, 1., (5., 0.), v_ego=self.V_SET)
     self.assertTrue(s.active)
-    self.assertAlmostEqual(v, 28. - BPGapSlowdown.SLOWER_THAN_CAR)  # 3 mph below that car
+    self.assertAlmostEqual(v, self.V_SET - BPGapSlowdown.SLOWER_THAN_CAR)  # 3 mph below that car
 
   def test_never_more_than_5_mph_below_the_set_speed(self):
     s = self.slowdown()
