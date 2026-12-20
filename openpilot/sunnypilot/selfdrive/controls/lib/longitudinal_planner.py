@@ -71,13 +71,14 @@ class LongitudinalPlannerSP:
     long_enabled = sm['carControl'].enabled
     long_override = sm['carControl'].cruiseControl.override
 
-    # BluePilot: while a lane change waits for room ahead in the target lane, ease off to open it
+    # BluePilot: while a lane change waits for room ahead in the target lane, ease off to open it. The truck's own
+    # speed (CS.vEgo), not v_ego: with the car's own cruise, the planner's speed filter doesn't follow the truck
     if 'laneNudgeBP' in sm.data:
       meta = sm['modelV2'].meta
       fresh = sm.valid['laneNudgeBP'] and sm.seen['laneNudgeBP'] and sm.recv_frame['laneNudgeBP'] >= sm.frame - 6
       cruise_button = any(be.type in CRUISE_BUTTONS for be in CS.buttonEvents)
       v_cruise = self.bp_gap_slowdown.update(meta.laneChangeState, meta.laneChangeDirection,
-                                             sm['laneNudgeBP'] if fresh else None, v_ego, CS.gasPressed, v_cruise, DT_MDL,
+                                             sm['laneNudgeBP'] if fresh else None, CS.vEgo, CS.gasPressed, v_cruise, DT_MDL,
                                              cruise_button)
     # End BluePilot
 
