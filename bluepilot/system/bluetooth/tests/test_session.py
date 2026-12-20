@@ -295,7 +295,7 @@ class TestBluetoothSession(unittest.TestCase):
     self.assertEqual(sorted(session.REMOTE_COMMANDS), [
       4, 8, 9, 10, 11, 12, 14, 15, 16, 17, 19, 21, 22, 28, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 48, 49, 50,
       51, 52, 53, 54, 56, 61, 62, 63, 64, 65, 66, 67, 72, 80, 81, 82, 83, 84, 85, 88, 96, 99, 100, 101, 103, 105, 119,
-      120])
+      120, 129, 130])
     self.assertEqual({operation: list(arguments) for operation, arguments in session.REMOTE_ARGUMENTS.items()},
                      {0: [0], 24: [0], 27: [0, 1], 55: [0, 1], 107: [0, 2], 110: [0]})
     self.assertEqual(sorted(session.REMOTE_SETTINGS_COMMANDS), [1, 2, 3, 13, 60, 73, 74, 75, 76])
@@ -841,6 +841,38 @@ class TestBluetoothSession(unittest.TestCase):
       peer.assert_called_once_with()
       with patch.object(session.pairing, "parked", return_value=False), self.assertRaises(PermissionError):
         self.connection.command(self.request(sequence, 63, 5))
+
+  def test_whole_route_pages_and_grants_use_only_the_open_parked_recording(self):
+    sources = self.recording_sources(self.connection, {2 * n: [] for n in range(13)})
+    self.connection._active_route = "recording"
+    directory = sources[24][0]
+    for name in ("fcamera.hevc", "ecamera.hevc", "dcamera.hevc", "qcamera.ts", "qlog.zst", "rlog.bz2", "ignore"):
+      (directory / name).write_bytes(b"original")
+    with self.assertRaises(PermissionError):
+      self.connection.command(self.request(1, session.ROUTE_FILES, 0))
+    credential = bond.Bond(uuid4(), self.secret)
+    self.connection._trusted = credential
+    with (patch.object(bond, "phones", return_value=(credential,)),
+          patch.object(self.connection, "_download_peer", return_value=("http://192.168.0.54:8089", bytes(32))) as peer,
+          patch("bluepilot.backend.companion_download.grant_clip", return_value={"token": "example"}) as grant):
+      sequence, page = self.document(1, session.ROUTE_FILES, 0)
+      self.assertEqual((page["route"], page["nextOffset"], len(page["segments"])), ("recording", 12, 12))
+      sequence, page = self.document(sequence, session.ROUTE_FILES, 12)
+      self.assertIsNone(page["nextOffset"])
+      files = page["segments"][0]["files"]
+      self.assertEqual([f["name"] for f in files], ["qcamera.ts", "fcamera.hevc", "ecamera.hevc", "dcamera.hevc", "qlog.zst", "rlog.bz2"])
+      selector = (12 << 12) | (3 << 8)
+      sequence, reply = self.document(sequence, session.ROUTE_PART, selector)
+      self.assertEqual((reply["clip"], reply["file"], reply["part"]), (24, files[3], 0))
+      self.assertEqual(grant.call_args.args[0], directory)
+      self.assertEqual(grant.call_args.args[2].name, "dcamera.hevc")
+      sequence, changed = self.document(sequence, session.ROUTE_PART, selector + 1)
+      self.assertEqual(changed, {"error": "Recording changed"})
+      peer.assert_called_once_with()
+      with self.assertRaises(ValueError):
+        self.connection.command(self.request(sequence, session.ROUTE_PART, 13 << 12))
+      with patch.object(session.pairing, "parked", return_value=False), self.assertRaises(PermissionError):
+        self.connection.command(self.request(sequence, session.ROUTE_PART, selector))
 
   def test_overlay_trim_keeps_its_own_mode_and_recorded_range(self):
     self.connection._active_clips = {2: (Path("recording--2"), ["lq"])}
