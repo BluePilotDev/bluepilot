@@ -176,6 +176,26 @@ class TestBluetoothSession(unittest.TestCase):
       order = search({"names": [attached["baseName"], old["baseName"]], "oldest": True}, 0)["routes"]
       self.assertEqual([row["catalogIndex"] for row in order], [older["catalogIndex"], external[0]["catalogIndex"]])
 
+  def test_software_tools_are_local_paired_and_confirmed_in_the_same_session(self):
+    tools = session.software_tools
+    assert isinstance(self.params, Mock)
+    self.assertEqual(session.MORE_CAPABILITIES & 32, 32)
+    for operation in tools.COMMANDS:
+      self.assertFalse(session.remote_allowed(operation, 0))
+      with self.assertRaises(PermissionError):
+        self.connection.command(self.request(1, operation, 0))
+    self.params.get.side_effect = {"GitBranch": "bp-dev", "UpdaterState": "idle"}.get
+    self.connection._trusted = Mock()
+    with patch.object(bond, "trusted", return_value=True), patch.object(tools.software_repair, "busy", return_value=False):
+      n, listing = self.document(1, tools.TOOLS, 0)
+      self.assertEqual(listing["revision"], 1)
+      n, plan = self.document(n, tools.ARM, tools.ACTIONS.index("uninstall"))
+      self.params.put_bool.assert_not_called()
+      n, reply = self.document(n, tools.CONFIRM, plan["token"])
+      self.assertTrue(reply["accepted"])
+      self.params.put_bool.assert_called_once_with("DoUninstall", True, block=True)
+      self.assertRegex(self.document(n, tools.CONFIRM, plan["token"])[1]["error"], "Confirmation expired")
+
   def test_mount_level_is_for_a_paired_parked_phone_and_releases_on_close(self):
     self.assertTrue(self.decode(0, self.connection.hello())[3] & session.MOUNT_LEVEL_CAPABILITY)
     with self.assertRaises(PermissionError):

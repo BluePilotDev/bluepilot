@@ -16,6 +16,7 @@ the Wi-Fi media session. This package has no server of its own.
 | `companion_overlay.py` | Draws recorded BluePilot driving data on low-bandwidth road video. |
 | `companion_preview_cache.py` | Recent camera previews held by the parked Companion process. |
 | `companion_settings.py` | The app's device settings, generated from sunnylink's settings schema and the params metadata. |
+| `setting_help.py` | Descriptions for controls without help in the source schema. The parked catalog keeps existing descriptions and details. |
 | `companion_params.py` | Titles, types and flags for params that sunnylink's schema does not describe, read from `params_keys.h` and the on-device settings panels. |
 | `recording_storage.py` | Measures the physical copies of one parked recording. |
 | `recording_removal.py` | Reviews and removes the exact copies of one parked recording. |

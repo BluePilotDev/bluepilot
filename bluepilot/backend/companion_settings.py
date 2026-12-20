@@ -25,6 +25,7 @@ import math
 from dataclasses import dataclass, field
 from typing import Any
 
+from bluepilot.backend.setting_help import HELP
 from bluepilot.backend import companion_params
 from openpilot.common.swaglog import cloudlog
 
@@ -155,8 +156,10 @@ VALUE_ALIASES: dict[str, dict[Any, Any]] = {
 }
 
 
-def _bp(key, widget, title, description, *, options=None, enablement=(), visibility=()):
+def _bp(key, widget, title, description, *, details=None, options=None, enablement=(), visibility=()):
   item: dict[str, Any] = {"key": key, "widget": widget, "title": title, "description": description}
+  if details:
+    item["details"] = details
   if options is not None:
     item["options"] = [{"value": value, "label": label} for value, label in options]
   if enablement:
@@ -272,9 +275,9 @@ BP_ITEMS: tuple[tuple[str, str, str, tuple[dict, ...]], ...] = (
         "The screen goes dark while the app shows the drive. Alerts light it. The normal view returns when the app " +
         "is hidden, including during picture in picture."),
     _bp("BPViewHideStatus", "toggle", "Hide driver monitor and status",
-        "The comma's screen leaves out the driver monitor icon and the engagement status (the comma 3X's border, the " +
-        "comma four's confidence ball) while BP view shows the drive. Driver monitoring still runs, and its alerts " +
-        "still show."),
+        "Hides the driver icon and assist status during BP View. Driver monitoring stays on.",
+        details="The comma 3X hides the colored border. The comma four hides the round confidence indicator. " +
+                "Driver monitoring alerts still appear on the comma."),
     _bp("BPViewWarningsOnly", "toggle", "Warnings and critical alerts only",
         "The comma's screen leaves out info alerts while BP view shows the drive; BP view still shows them. Driver " +
         "monitoring alerts always show on the comma."),
@@ -724,7 +727,10 @@ class Item:
     title = _title(definition, ctx)
     result: dict[str, Any] = {"handle": self.handle, "key": self.key, "label": title, "kind": self.kind,
                               "value": self.value(ctx), "disabledReason": self.disabled_reason(ctx)}
-    if description := (definition.get("description") or "").strip():
+    if self.key == "InteractivityTimeout":
+      result["description"] = "Closes the comma’s settings after a period of inactivity."
+      result["details"] = "Touching the screen restarts the timer. Choose Default to use the comma’s usual timeout."
+    elif description := (definition.get("description") or "").strip() or HELP.get(self.key):
       result["description"] = description
     if details := (definition.get("details") or "").strip():
       result["details"] = details

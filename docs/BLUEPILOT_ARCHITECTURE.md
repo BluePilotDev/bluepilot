@@ -124,9 +124,17 @@ parked; the ones that touch the staging area stop the updater and hold its overl
 3X's Repair & Utilities page (`openpilot/selfdrive/ui/bp/layouts/settings/utilities_dialog.py`) and its Reset to
 Origin page (`reset_dialog.py`) start them, as do the comma four's repair & tools page and its reset and submodules
 pages (`openpilot/selfdrive/ui/bp/mici/layouts/settings/repair_mici.py`), which confirm with a slider instead of a
-hold. The Companion app's **Device → Software → Repair** starts them over Bluetooth through
+hold. The Companion app's **Device → Software → Repair & Utilities** starts them over Bluetooth through
 `bluepilot/system/bluetooth/repairs.py`, which arms each one and runs it on the phone's confirmation, as the
 Diagnostics device actions do.
+
+**Paired software controls.** `bluepilot/system/bluetooth/software_tools.py` exposes the parked Software panel to
+local paired sessions. The third capability byte reserves mask 32 for commands 126 (read), 127 (review) and 128
+(confirm). Branch choices use 256 plus the index in the device’s list. The phone supplies no shell text, file
+paths, branch strings or key material. A single-use confirmation expires after 30 seconds. The comma rechecks
+the session, offroad state, updater activity, staged build and selected branch. A required GitHub SSH key backup
+must succeed before requesting a reboot. Key operations and Comma Utility downloads run as the checkout owner.
+The download never runs the script. Commands 19 and 20 still supply updater status and check/download.
 
 ## The Companion
 
