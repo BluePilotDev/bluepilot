@@ -116,3 +116,52 @@ class BPLaneChangeHold:
     if lane_change_state != log.LaneChangeState.preLaneChange:
       self.wait = 0.0
       self.clear = 0.0
+
+
+class BPTargetLaneGap:
+  """BluePilot: wait for room ahead in the target lane before a lane change, as BlueCruise does.
+
+  BlueCruise 1.4 on an F-150 Lightning held a lane change at "pending" for 14 s with the blind spot clear: a car in
+  the target lane sat 4-5 m ahead of the front bumper at the same speed. It changed lanes once that car was 10 m ahead
+  and pulling away at 1.9 m/s (raw front radar, ford-op/opendbc#108's reader). openpilot checks the blind spot only.
+
+  With BPLaneChangeGapCheck on, the target lane counts as occupied, as a lit blind spot does, while Move Over for
+  Trucks' radar tracker (laneNudgeBP, which runs with BPLaneNudge on) has a moving vehicle in it ahead of the car:
+  - closer than GAP_AHEAD_MIN, or
+  - closer than GAP_AHEAD_SLOW and not pulling away at PULL_AWAY_MIN or more.
+  It only holds a lane change that hasn't started; without a fresh laneNudgeBP (the tracker off, the radar's side not
+  known yet, a stale or invalid message) it holds nothing and the blind spot alone decides, as on stock."""
+  GAP_AHEAD_MIN = 10.0  # m
+  GAP_AHEAD_SLOW = 20.0  # m
+  PULL_AWAY_MIN = 1.5  # m/s
+  NO_VEHICLE = 99.0  # laneNudgeBP's distance with no vehicle on that side
+
+  def __init__(self, param: str = "BPLaneChangeGapCheck"):
+    self.param = param
+    self.params = Params()
+    self.enabled = False
+    self.param_read_counter = 0
+    self.ahead = {log.LaneChangeDirection.left: (self.NO_VEHICLE, 0.0), log.LaneChangeDirection.right: (self.NO_VEHICLE, 0.0)}
+
+  def update_params(self) -> None:
+    if self.param_read_counter % 50 == 0:
+      try:
+        self.enabled = self.params.get_bool(self.param)
+      except Exception:
+        self.enabled = False
+    self.param_read_counter += 1
+
+  def set_lane_nudge(self, lane_nudge) -> None:
+    """Every model frame, before DesireHelper.update: modeld's laneNudgeBP if it is valid and fresh, else None."""
+    if lane_nudge is None:
+      self.ahead = dict.fromkeys(self.ahead, (self.NO_VEHICLE, 0.0))
+      return
+    self.ahead = {log.LaneChangeDirection.left: (float(lane_nudge.aheadLeft), float(lane_nudge.aheadLeftV)),
+                  log.LaneChangeDirection.right: (float(lane_nudge.aheadRight), float(lane_nudge.aheadRightV))}
+
+  def blocked(self, direction) -> bool:
+    """True: a vehicle ahead in the target lane is too close; the lane change waits."""
+    if not self.enabled or direction not in self.ahead:
+      return False
+    d, v = self.ahead[direction]
+    return d < self.GAP_AHEAD_MIN or (d < self.GAP_AHEAD_SLOW and v < self.PULL_AWAY_MIN)

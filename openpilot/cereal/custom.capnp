@@ -830,6 +830,12 @@ struct LaneNudgeBP @0xbd443b539493bc68 {
   largeLeft @8 :Bool;
   largeRight @9 :Bool;
   room @10 :Float32;       # m free on the far side
+  # BluePilot lane change gap check: the nearest moving vehicle ahead in each next lane (99 = none), and its speed
+  # relative to the car (m/s, + pulling away)
+  aheadLeft @11 :Float32;
+  aheadLeftV @12 :Float32;
+  aheadRight @13 :Float32;
+  aheadRightV @14 :Float32;
 }
 
 struct CustomReserved16 @0xfc6241ed8877b611 {

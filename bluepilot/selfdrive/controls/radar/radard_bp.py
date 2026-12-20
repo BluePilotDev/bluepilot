@@ -79,6 +79,8 @@ def main(CP, CP_SP) -> None:
         ln.threatSide, ln.state, ln.gate = int(o.threat_side), int(o.state), int(o.gate)
         ln.gapLeft, ln.gapRight = min(o.gap_left, 99.0), min(o.gap_right, 99.0)
         ln.largeLeft, ln.largeRight, ln.room = o.large_left, o.large_right, o.room
+        ln.aheadLeft, ln.aheadLeftV = min(o.ahead_left, 99.0), o.ahead_left_v
+        ln.aheadRight, ln.aheadRightV = min(o.ahead_right, 99.0), o.ahead_right_v
       except Exception:
         cloudlog.exception("bp radard: lane nudge failed, off until the car restarts")
         failed = True

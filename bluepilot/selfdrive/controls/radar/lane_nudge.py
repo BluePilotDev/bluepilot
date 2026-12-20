@@ -196,6 +196,12 @@ class Output:
   large_left: bool = False
   large_right: bool = False
   room: float = 0.0
+  # BluePilot lane change gap check (bp_desire_helper.BPTargetLaneGap): the nearest moving vehicle ahead in each next
+  # lane, its distance (m, radar dRel; NO_VEHICLE: none) and its speed relative to the car (m/s, + pulling away)
+  ahead_left: float = 99.0
+  ahead_left_v: float = 0.0
+  ahead_right: float = 99.0
+  ahead_right_v: float = 0.0
 
 
 @dataclass
@@ -315,6 +321,13 @@ class LaneNudge:
       if threat and (s.threat_frames >= ON_FRAMES or side == self.active_side):
         s.last_threat_t = t
     o.gap_left, o.gap_right = self.sides[Side.LEFT].gap, self.sides[Side.RIGHT].gap
+    for side in SIDES:  # the nearest vehicle ahead in each next lane, for the lane change gap check
+      ahead = min(per_side[side], key=lambda veh: veh[2], default=None)
+      if ahead is not None:
+        if side == Side.LEFT:
+          o.ahead_left, o.ahead_left_v = float(ahead[2]), float(ahead[3])
+        else:
+          o.ahead_right, o.ahead_right_v = float(ahead[2]), float(ahead[3])
     o.large_left, o.large_right = self.sides[Side.LEFT].large, self.sides[Side.RIGHT].large
 
     lw0 = float(inp.right_line[0] - inp.left_line[0]) if have_model else 0.0

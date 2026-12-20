@@ -6,7 +6,7 @@ from openpilot.sunnypilot.selfdrive.controls.lib.lane_turn_desire import LaneTur
 # BluePilot: blinker-based lane change pause during turn signals
 from openpilot.common.bluepilot import is_bluepilot
 if is_bluepilot():
-  from openpilot.bluepilot.selfdrive.controls.bp_desire_helper import BPBlinkerPause, BPLaneChangeHold
+  from openpilot.bluepilot.selfdrive.controls.bp_desire_helper import BPBlinkerPause, BPLaneChangeHold, BPTargetLaneGap
 
 LaneChangeState = log.LaneChangeState
 LaneChangeDirection = log.LaneChangeDirection
@@ -39,6 +39,8 @@ class DesireHelper:
       self._bp_blinker_pause = BPBlinkerPause()
       # BluePilot: a Ford that holds the blinker for the lane change, as BlueCruise does
       self._bp_hold = BPLaneChangeHold()
+      # BluePilot: wait for room ahead in the target lane, as BlueCruise does
+      self._bp_gap = BPTargetLaneGap()
       # End BluePilot
 
   @staticmethod
@@ -52,6 +54,7 @@ class DesireHelper:
     bp_hold = is_bluepilot() and self._bp_hold.active
     if is_bluepilot():
       self._bp_hold.update_params()
+      self._bp_gap.update_params()
     # End BluePilot
     v_ego = carstate.vEgo
     one_blinker = carstate.leftBlinker != carstate.rightBlinker
@@ -87,6 +90,10 @@ class DesireHelper:
 
         blindspot_detected = ((carstate.leftBlindspot and self.lane_change_direction == LaneChangeDirection.left) or
                               (carstate.rightBlindspot and self.lane_change_direction == LaneChangeDirection.right))
+        # BluePilot: a vehicle too close ahead in the target lane holds the lane change as the blind spot does
+        if is_bluepilot() and self._bp_gap.blocked(self.lane_change_direction):
+          blindspot_detected = True
+        # End BluePilot
 
         edge_detected = ((left_edge_detected and self.lane_change_direction == LaneChangeDirection.left) or
                          (right_edge_detected and self.lane_change_direction == LaneChangeDirection.right))

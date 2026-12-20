@@ -556,6 +556,11 @@ def main(demo=False):
       r_lane_change_prob = desire_state[log.Desire.laneChangeRight]
       lane_change_prob = l_lane_change_prob + r_lane_change_prob
       left_edge, right_edge = RELC.update_and_fill(modelv2_send.modelV2, mdv2sp_send.modelDataV2SP, v_ego)
+      # BluePilot: the radar's vehicles ahead in the next lanes, for the lane change gap check (valid and fresh only)
+      if hasattr(DH, '_bp_gap'):
+        DH._bp_gap.set_lane_nudge(ln if (sm.valid['laneNudgeBP'] and sm.seen['laneNudgeBP'] and
+                                         time.monotonic() - sm.recv_time['laneNudgeBP'] < 0.3) else None)
+      # End BluePilot
       DH.update(sm['carState'], sm['carControl'].latActive, lane_change_prob, left_edge, right_edge)
       modelv2_send.modelV2.meta.laneChangeState = DH.lane_change_state
       modelv2_send.modelV2.meta.laneChangeDirection = DH.lane_change_direction
