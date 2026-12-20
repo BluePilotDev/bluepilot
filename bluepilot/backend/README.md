@@ -41,6 +41,16 @@ The Bluetooth service serves previews, downloads and exports from its own listen
 Companion session: on shared Wi-Fi at a random port, on the comma's hotspot at `172.29.165.1:8089`, or for a remote
 access session on loopback at a random port, which the phone reaches at the comma's tailnet address.
 
+The parked drive overview advertises `routeArchive: 2` to paired phones. Operation 129 lists up to 12 segments
+from a zero-based position in the open drive. Operation 130 grants one original file part. Its 24-bit argument
+contains the segment position (12 bits), slot in `companion_download.ORIGINAL_NAMES` (4 bits) and 4 MiB part
+number (8 bits). Segment positions are independent of gaps in the recording. The phone checks the returned
+route, segment number, filename, file version, byte count and part before using the one-time download.
+Only the four camera filenames and the qlog and rlog variants are eligible. The file is checked again at
+redemption. An active download hotspot renews on each original-file grant while the comma stays parked and paired.
+The phone saves the originals and timeline metadata. It remuxes the selected camera locally on demand and
+can export a ZIP without a connection. Saving a route requires no MP4 export or encoder on the comma.
+
 Companion runs the screens included in the installed phone app. Command 106 and bit 32 of the second
 capability byte are reserved for compatibility with older phones.
 

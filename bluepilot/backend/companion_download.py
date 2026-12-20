@@ -1,7 +1,7 @@
 """One-time, encrypted low-bandwidth clip downloads for a parked Companion."""
 from contextlib import suppress
 from dataclasses import dataclass
-from hashlib import file_digest
+from hashlib import file_digest, sha256
 import hmac
 import json
 import os
@@ -33,6 +33,9 @@ ENCODE_SLOT = BoundedSemaphore(1)
 DOWNLOAD_AAD = b"BluePilot Companion v1 clip"
 LOG_AAD = b"BluePilot Companion v1 route log\0"
 LOG_NAMES = {"qlog": QLOG_NAMES, "rlog": RLOG_NAMES}
+# Fixed slots in the route archive protocol. The phone never supplies a path.
+ORIGINAL_NAMES = ("qcamera.ts", "fcamera.hevc", "ecamera.hevc", "dcamera.hevc", *QLOG_NAMES, *RLOG_NAMES)
+ORIGINAL_CHUNK = 4 * 1024 * 1024
 OVERLAY_RENDER_TIMEOUT = 85
 # The onroad screen: about 15 s to read each part's log, then 11 to 13 frames a second, for up to four parts.
 ONROAD_RENDER_TIMEOUT = 300
@@ -97,6 +100,70 @@ def route_log(directory, kind):
       if signature := _log_signature((directory / name).lstat()):
         return ClipLog(name, signature)
   return None
+
+
+def _original_signature(info):
+  if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= 256 * ORIGINAL_CHUNK:
+    raise ValueError("Invalid original recording file")
+  return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+@dataclass(frozen=True)
+class OriginalChunk:
+  """One bounded read of a particular version of an original file, without transcoding."""
+  name: str
+  signature: tuple[int, int, int, int, int]
+  part: int
+
+  def __post_init__(self):
+    if (self.name not in ORIGINAL_NAMES or len(self.signature) != 5 or not all(type(n) is int for n in self.signature)
+        or type(self.part) is not int or not 0 <= self.part * ORIGINAL_CHUNK < self.signature[2] <= 256 * ORIGINAL_CHUNK):
+      raise ValueError("Invalid recording chunk")
+
+  @property
+  def version(self):
+    return sha256(str(self.signature).encode()).hexdigest()[:32]
+
+  def metadata(self):
+    return {"name": self.name, "bytes": self.signature[2], "version": self.version}
+
+  def seal(self, clip, key):
+    directory = recording_directory(ROUTES_DIR, clip, external=external_recording_root())
+    if directory is None:
+      raise FileNotFoundError("Recording unavailable")
+    offset = self.part * ORIGINAL_CHUNK
+    size = min(ORIGINAL_CHUNK, self.signature[2] - offset)
+    try:
+      parent = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+      try:
+        source = os.open(self.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+      finally:
+        os.close(parent)
+      with os.fdopen(source, "rb") as file:
+        if _original_signature(os.fstat(source)) != self.signature:
+          raise FileNotFoundError("Recording changed")
+        file.seek(offset)
+        data = file.read(size)
+        if len(data) != size or _original_signature(os.fstat(source)) != self.signature:
+          raise FileNotFoundError("Recording changed")
+    except (OSError, ValueError) as error:
+      raise FileNotFoundError("Recording unavailable") from error
+    aad = f"BluePilot Companion v1 original\0{clip}/{self.name}\0{self.version}\0{self.part}".encode()
+    return _seal_bytes(data, key, aad)
+
+
+def original_chunk(directory, name, part=0):
+  if name not in ORIGINAL_NAMES:
+    raise ValueError("Unknown recording file")
+  return OriginalChunk(name, _original_signature((directory / name).lstat()), part)
+
+
+def original_files(directory):
+  files = []
+  for name in ORIGINAL_NAMES:
+    with suppress(FileNotFoundError):
+      files.append(original_chunk(directory, name).metadata())
+  return files
 
 
 @dataclass(frozen=True)
@@ -205,7 +272,7 @@ def validate_overlay(clip, bounds, overlay_units):
   if overlay_units is not None:
     external = external_recording_root()
     sources = [recording_directory(ROUTES_DIR, part[0], external=external) for part in bounds.parts] if isinstance(bounds, ClipSpan) else [clip]
-    if (bounds is None or isinstance(bounds, (CameraPreview, ClipLog)) or overlay_units not in ("metric", "imperial") or
+    if (bounds is None or isinstance(bounds, (CameraPreview, ClipLog, OriginalChunk)) or overlay_units not in ("metric", "imperial") or
         (isinstance(bounds, ClipSpan) and bounds.camera != "lq") or any(path is None or full_log(path) is None for path in sources)):
       raise ValueError("Driving overlay is unavailable for this recording")
 
@@ -235,6 +302,8 @@ def grant_clip(clip: Path, identity: bond.Bond, bounds=None, overlay_units=None,
       issued["previewCamera"] = bounds.camera
     elif isinstance(bounds, ClipLog):
       issued["log"] = {"name": bounds.name, "signature": bounds.signature}
+    elif isinstance(bounds, OriginalChunk):
+      issued["original"] = {"name": bounds.name, "signature": bounds.signature, "part": bounds.part}
     elif bounds is not None:
       issued["range"] = validate_range(*bounds)
     if overlay_units is not None:
@@ -317,11 +386,14 @@ def redeem_clip(header):
       elif "log" in issued:
         log = issued["log"]
         bounds = ClipLog(log["name"], tuple(log["signature"]))
+      elif "original" in issued:
+        original = issued["original"]
+        bounds = OriginalChunk(original["name"], tuple(original["signature"]), original["part"])
       elif bounds is not None:
         bounds = validate_range(*bounds)
       units = issued.get("overlayUnits")
       if (units is not None and (units not in ("metric", "imperial") or bounds is None or
-                                isinstance(bounds, (CameraPreview, ClipLog)) or
+                                isinstance(bounds, (CameraPreview, ClipLog, OriginalChunk)) or
                                 (isinstance(bounds, ClipSpan) and bounds.camera != "lq"))):
         raise ValueError("Invalid recording overlay")
       return clip, bytes.fromhex(issued["key"]), bounds, units
@@ -490,7 +562,7 @@ def _preview_key(clip, camera) -> PreviewKey:
 def encrypted_clip(clip, key, bounds=None, overlay_units=None):
   if isinstance(bounds, PreparedClip):
     return seal_clip(bounds.path, key)
-  if isinstance(bounds, ClipLog):
+  if isinstance(bounds, (ClipLog, OriginalChunk)):
     return bounds.seal(clip, key)
   preview_key = _preview_key(clip, bounds.camera) if isinstance(bounds, CameraPreview) else None
   if preview_key is not None and (cached := PREVIEWS.get(preview_key)) is not None:

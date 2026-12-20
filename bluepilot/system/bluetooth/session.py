@@ -78,6 +78,9 @@ TAILNET = 119
 # offset (0 lists them again), and a grant for one file by its position, sent in sealed chunks by the media listener
 # (companion_route_files.py). Paired, parked and beside the car: not on a remote session.
 PINNED_FILES, PINNED_FILE = 124, 125
+# Original recording files on the open drive. A page starts at a segment ordinal.
+# Each grant selects a segment ordinal (12 bits), file slot (4 bits) and 4 MiB part (8 bits).
+ROUTE_FILES, ROUTE_PART = 129, 130
 PARKED_CAMERAS = ("road", "wide", "driver")
 # What a remote access session (Session.tailnet_host) may send: reading the comma, its drives, clips, exports and logs,
 # and managing which drives it keeps. Everything else needs the phone beside the car, and a command added later stays
@@ -92,6 +95,7 @@ REMOTE_COMMANDS = frozenset({
   17, 61,                                               # the settings catalog and values, read only
   19, 21, 22, 52, 53, MAPS, SUBMODULES, history.HISTORY,  # software, model, accelerator, support, map, submodule status, history
   28, 33, 72, 48, 49, 62, 63, 64, 65,                   # thumbnails, timing, search, logs and storage of a drive
+  ROUTE_FILES, ROUTE_PART,                               # original camera files and logs
   50, 51, 66, 67,                                       # keeping drives, and removing one through its review
   *diagnostic_tools.READ_COMMANDS, diagnostic_tools.WIFI_GRANT,  # logs, health and params, read only, and their listener
   SCREEN_GRANT, PHONE_NAME, CAMERA_STOP, TAILNET,                 # look-only screen, phone name, stop cameras, remote access
@@ -617,7 +621,8 @@ class Session:
       "timeline": True,
       "activityTimeline": True,
       "routeMetrics": True,
-      **({"logExport": True, "storageReview": True, "removalReview": True, "clipThumbnails": True} if self._trusted is not None else {}),
+      **({"logExport": True, "storageReview": True, "removalReview": True, "clipThumbnails": True,
+          "routeArchive": 2} if self._trusted is not None else {}),
       "clipSpans": supports_clips,
       "exportJobs": supports_clips,
       "exportCameras": camera_tracks,
@@ -726,6 +731,50 @@ class Session:
       return self._start_document({"address": None})
     grant = grant_clip(directory, self._trusted, log)
     return self._start_document({"address": origin, "proofKey": proof_key.hex(), "route": self._active_route, "clip": number, **grant})
+
+  def _route_originals(self, operation, argument):
+    from bluepilot.backend.companion_download import ORIGINAL_NAMES, grant_clip, original_chunk, original_files
+
+    if self._trusted is None or not self._media_authorized():
+      raise PermissionError("Park and pair before downloading a route")
+    numbers = list(self._active_clips)
+    offset = argument if operation == ROUTE_FILES else argument >> 12
+    if self._active_route is None or not 0 <= offset < len(numbers) <= 4096:
+      raise ValueError("Open a recording before downloading its files")
+    route = self._active_route
+    if operation == ROUTE_FILES:
+      page = numbers[offset:offset + 12]
+      sources = self._resolve_active_clips(page)
+      segments = []
+      for number in page:
+        if number not in sources:
+          return self._start_document({"error": "A segment disappeared. Reopen this drive."})
+        try:
+          files = original_files(sources[number][0])
+        except (ValueError, OSError):
+          return self._start_document({"error": f"Check the original files in segment {number} on the comma."})
+        segments.append({"number": number, "files": files})
+      end = offset + len(page)
+      return self._start_document({"route": route, "segments": segments, "nextOffset": end if end < len(numbers) else None})
+
+    number, slot, part = numbers[offset], (argument >> 8) & 15, argument & 255
+    if slot >= len(ORIGINAL_NAMES):
+      raise ValueError("Invalid recording file")
+    source = self._resolve_active_clips([number]).get(number)
+    if source is None:
+      return self._start_document({"error": "Recording unavailable"})
+    try:
+      chunk = original_chunk(source[0], ORIGINAL_NAMES[slot], part)
+    except (ValueError, OSError):
+      return self._start_document({"error": "Recording changed"})
+    origin, proof_key = self._download_peer()
+    if origin is None or proof_key is None:
+      return self._start_document({"address": None})
+    grant = grant_clip(source[0], self._trusted, chunk)
+    if self._hotspot is not None and (seconds := self._hotspot.renew_download(origin)):
+      grant["hotspotSeconds"] = seconds
+    return self._start_document({"address": origin, "proofKey": proof_key.hex(), "route": route, "clip": number,
+                                 "file": chunk.metadata(), "part": part, **grant})
 
   def _set_recording_retention(self, index, keep):
     from bluepilot.system.recording_retention import prioritize
@@ -1415,6 +1464,8 @@ class Session:
       result = self._route_log(number, "rlog" if log_type else "qlog")
     elif operation == 64:
       result = self._route_log(argument)
+    elif operation in (ROUTE_FILES, ROUTE_PART):
+      result = self._route_originals(operation, argument)
     elif operation == 65:
       result = self._route_storage(argument)
     elif operation == 66:
