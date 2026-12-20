@@ -25,7 +25,8 @@ from openpilot.selfdrive.ui.bp.lib import software_cards as sc
 from openpilot.selfdrive.ui.bp.mici.layouts.settings import repair_mici as rm
 from openpilot.selfdrive.ui.bp.mici.layouts.settings.history_mici import HistoryMici
 from openpilot.selfdrive.ui.bp.mici.layouts.settings.utilities_mici import InstallUpdateButtonBP, UtilitiesMici
-from openpilot.selfdrive.ui.mici.layouts.settings.software import InstallUpdateButton, SoftwareLayoutMici
+from openpilot.selfdrive.ui.mici.layouts.settings.software import (InstallUpdateButton, SoftwareInfoLayoutMici,
+                                                                   SoftwareLayoutMici)
 from openpilot.selfdrive.ui.mici.widgets.button import BigButton
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.lib.application import FontWeight, gui_app
@@ -115,6 +116,21 @@ class UpdaterStatusMici(Widget):
         rl.draw_rectangle_rounded(rl.Rectangle(x, bar.y, max(BAR_H, w * f), BAR_H), 1.0, 8, tone)
 
 
+class SoftwareInfoLayoutMiciBP(SoftwareInfoLayoutMici):
+  """Upstream's version card with BluePilot's version (BPVERSION): updated's description and the Version param carry
+  sunnypilot's."""
+
+  def _update_state(self):
+    super()._update_state()
+    version = hc.bp_version()
+    if not version:
+      return
+    _, _, _, date = hc.version_parts(ui_state.params.get("UpdaterCurrentDescription") or "")
+    text = f"{version} ({date})" if date else version
+    if self.subtext1.text != text:
+      self.subtext1.set_text(text)
+
+
 class UpdaterHistoryMici(NavScroller):
   """The updater's history, newest first: what happened, then when and the detail."""
 
@@ -138,7 +154,8 @@ class SoftwareLayoutMiciBP(SoftwareLayoutMici):
     self._submodules_button.set_click_callback(lambda: gui_app.push_widget(rm.SubmodulesMici()))
     self._utility_button = BigButton(tr("repair & tools"), tr("reset, rebuild, key"))
     self._utility_button.set_click_callback(lambda: gui_app.push_widget(UtilitiesMici()))
-    items = [InstallUpdateButtonBP() if isinstance(i, InstallUpdateButton) else i for i in self._scroller._items]
+    items = [InstallUpdateButtonBP() if isinstance(i, InstallUpdateButton) else
+             SoftwareInfoLayoutMiciBP() if type(i) is SoftwareInfoLayoutMici else i for i in self._scroller._items]
     items.insert(1, self._status)                # after the version
     items[-1:-1] = [self._history_button, self._submodules_button, self._utility_button]  # before uninstall
     self._scroller._items.clear()

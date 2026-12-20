@@ -3,6 +3,7 @@ from collections.abc import Callable
 
 import raylib_nb as rl
 from openpilot.bluepilot.system.bluetooth import links
+from openpilot.selfdrive.ui.bp.lib import home_cards as hc
 from openpilot.selfdrive.ui.bp.lib import jetlink_status
 from openpilot.selfdrive.ui.bp.lib.bp_icon import BP_ICON
 from openpilot.selfdrive.ui.ui_state import ui_state
@@ -133,6 +134,13 @@ class BpMiciHomeLayout(MiciHomeLayoutSP):
     self._software_panel: Widget | None = None
     self._swipe_from: MousePos | None = None
     self._swiped_up = False
+
+  def _get_version_text(self) -> tuple[str, str, str, str] | None:
+    """Upstream's version line with BluePilot's version (BPVERSION) in place of the Version param, which is
+    sunnypilot's."""
+    text = super()._get_version_text()
+    version = hc.bp_version()
+    return (version, *text[1:]) if text is not None and version else text
 
   def set_shortcut_panels(self, bluepilot_panel: Widget | None, software_panel: Widget | None = None) -> None:
     """The BluePilot settings panel (the four's settings layout's), which the BluePilot shortcut opens, and whose JetLink

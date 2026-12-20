@@ -16,11 +16,13 @@ if gui_app.sunnypilot_ui():
   from openpilot.selfdrive.ui.sunnypilot.mici.layouts.settings import SettingsLayoutSP as SettingsLayout
   from openpilot.selfdrive.ui.sunnypilot.mici.layouts.home import MiciHomeLayoutSP as MiciHomeLayout
 
-# BluePilot: home layout (BluePilot label) and onroad view (blindspot, complication, brake coloring, power flow),
+# BluePilot: home layout (BluePilot label), offroad alerts (BluePilot's version in the update alert) and onroad view
+# (blindspot, complication, brake coloring, power flow),
 # after the sunnypilot imports so BluePilot's win
 from openpilot.common.bluepilot import is_bluepilot
 if is_bluepilot():
   from openpilot.selfdrive.ui.bp.mici.layouts.home import BpMiciHomeLayout as MiciHomeLayout
+  from openpilot.selfdrive.ui.bp.mici.layouts.offroad_alerts_bp import MiciOffroadAlertsBP as MiciOffroadAlerts
   from openpilot.selfdrive.ui.bp.mici.onroad.augmented_road_view_bp import MiciAugmentedRoadViewBP as AugmentedRoadView
 
 ONROAD_DELAY = 2.5  # seconds
