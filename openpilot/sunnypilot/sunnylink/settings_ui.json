@@ -2993,6 +2993,19 @@
           ]
         },
         {
+          "key": "BPLaneChangeGapCheck",
+          "widget": "toggle",
+          "title": "[BlueCruise Emulation] Wait for Room Ahead in the Next Lane",
+          "description": "Before a lane change, wait while the front radar sees a vehicle in the next lane closer than 10 m (33 ft) ahead, or closer than 20 m (66 ft) and not pulling away, the way BlueCruise does. It only delays a lane change; the blind spot monitor still checks beside and behind. Needs Move Over for Trucks, whose radar tracker it reads. CAN FD Fords. Off by default and still being road-tested.",
+          "enablement": [
+            {
+              "type": "param",
+              "key": "BPLaneNudge",
+              "equals": true
+            }
+          ]
+        },
+        {
           "key": "BPLaneNudge",
           "widget": "toggle",
           "needs_onroad_cycle": true,
