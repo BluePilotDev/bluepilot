@@ -42,6 +42,7 @@ from openpilot.selfdrive.ui.bp.tests import ui_frames_egpu as egpu
 from openpilot.selfdrive.ui.bp.tests.ui_frames_cases import onroad_cases
 from openpilot.selfdrive.ui.bp.tests.ui_frames_charge import draw_dc_charge_screen
 from openpilot.selfdrive.ui.bp.tests.ui_frames_fan import draw_fan_control
+from openpilot.selfdrive.ui.bp.tests.ui_frames_update_sheet import draw_update_sheet
 from openpilot.selfdrive.ui.bp.tests.ui_frames_companion_pairing import check_pairing_qr, draw_companion_pairing, draw_companion_phones
 from openpilot.selfdrive.ui.bp.tests.ui_frames_companion_wifi import draw_companion_wifi_approval
 from openpilot.selfdrive.ui.bp.tests.ui_frames_repairs import draw_mici_repairs, draw_tici_repairs
@@ -799,6 +800,8 @@ def main() -> None:
 
     draw_dc_charge_screen(draw, attempt, lambda name: save_png(PNG_DIR, name) if PNG_DIR else None)
     draw_fan_control(FAMILY, layout, draw, attempt, lambda name: save_png(PNG_DIR, name) if PNG_DIR else None)
+    draw_update_sheet(FAMILY, layout, draw, attempt, updater_state, UPDATER_STATES,
+                      lambda name: save_png(PNG_DIR, name) if PNG_DIR else None)
 
   # flush: a line longer than the pipe buffer is written straight through while its newline stays buffered,
   # and raylib's close_window log (flushed C stdout) would land on the same line

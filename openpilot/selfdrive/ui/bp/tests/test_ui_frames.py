@@ -165,6 +165,9 @@ class TestUiFrames(unittest.TestCase):
     for family, cases in FAN_CASES.items():
       self._check(family, "fan/", cases)
 
+  def test_update_chip_and_sheet_drawn_in_each_updater_state(self):
+    self._check("mici", "update/", UPDATER_STATES)  # the comma four's home chip and sheet (ui_frames_update_sheet.py)
+
   def test_comma_utility_drawn_in_each_download_state(self):
     for family in ("tici", "mici"):
       self._check(family, "settings/software comma utility, ", COMMA_UTILITY_STATES)

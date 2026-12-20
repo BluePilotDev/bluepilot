@@ -96,6 +96,8 @@ class TestMiciFan(OpenpilotTestCase):
     view._fan_icon = types.SimpleNamespace(rect=rl.Rectangle(484, 194, 44, 44))
     view._shortcut_icons = {}
     view._shortcut_actions = {}
+    view._update_chip = types.SimpleNamespace(rect=rl.Rectangle(0, 0, 0, 0))  # not drawn yet: takes no tap
+    view._swiped_up = False
     return home, view
 
   def test_a_tap_on_the_fan_opens_the_slider_before_the_alerts_zone_takes_it(self):
