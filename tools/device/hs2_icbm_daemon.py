@@ -404,13 +404,13 @@ class DaemonConfig:
     lead_follow_cap_margin_mph: int = 3
     # Anti-surge tuning
     antisurge_min_gap_mph: float = 3.5
-    antisurge_ramp_interval_s: float = 1.0
     antisurge_lead_max_d_m: float = 100.0
     antisurge_lead_jump_m: float = 8.0
     antisurge_lead_left_persist_s: float = 0.25
-    # Ramp-back rate interpolation: 1 mph/s at <= 45 mph saved, +0.05 mph/s per mph above that, max 2.5 mph/s.
+    # Ramp-back rate interpolation: 1.5 mph/s at <= 45 mph saved, +0.04 mph/s per mph above that, max 2.5 mph/s.
+    antisurge_ramp_base_mph_s: float = 1.5
     antisurge_ramp_ref_mph: float = 45.0
-    antisurge_ramp_slope_mph_s_per_mph: float = 0.05
+    antisurge_ramp_slope_mph_s_per_mph: float = 0.04
     antisurge_ramp_max_mph_s: float = 2.5
     # Auto-resume tuning
     auto_resume_standstill_s: float = 2.5
@@ -503,8 +503,8 @@ class TargetArbitrator:
         return int(math.floor(self._pb_target_mph))
 
     def _antisurge_rate_mph_s(self, saved_mph: int) -> float:
-        """Ramp-back rate: 1 mph/s at <= 45 mph saved, +0.05 mph/s per mph above, capped at 2.5 mph/s."""
-        base = 1.0 / self.cfg.antisurge_ramp_interval_s
+        """Ramp-back rate: 1.5 mph/s at <= 45 mph saved, +0.04 mph/s per mph above, capped at 2.5 mph/s."""
+        base = self.cfg.antisurge_ramp_base_mph_s
         rate = base + max(0.0, float(saved_mph) - self.cfg.antisurge_ramp_ref_mph) * self.cfg.antisurge_ramp_slope_mph_s_per_mph
         return min(rate, self.cfg.antisurge_ramp_max_mph_s)
 
