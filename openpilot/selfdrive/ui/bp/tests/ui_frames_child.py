@@ -42,6 +42,7 @@ from openpilot.selfdrive.ui.bp.tests import ui_frames_egpu as egpu
 from openpilot.selfdrive.ui.bp.tests.ui_frames_cases import onroad_cases
 from openpilot.selfdrive.ui.bp.tests.ui_frames_charge import draw_dc_charge_screen
 from openpilot.selfdrive.ui.bp.tests.ui_frames_fan import draw_fan_control
+from openpilot.selfdrive.ui.bp.tests.ui_frames_update_sheet import draw_update_sheet
 from openpilot.selfdrive.ui.bp.tests.ui_frames_companion_pairing import check_pairing_qr, draw_companion_pairing, draw_companion_phones
 from openpilot.selfdrive.ui.bp.tests.ui_frames_companion_wifi import draw_companion_wifi_approval
 from openpilot.selfdrive.ui.bp.tests.ui_frames_repairs import draw_mici_repairs, draw_tici_repairs
@@ -799,6 +800,8 @@ def main() -> None:
 
     draw_dc_charge_screen(draw, attempt, lambda name: save_png(PNG_DIR, name) if PNG_DIR else None)
     draw_fan_control(FAMILY, layout, draw, attempt, lambda name: save_png(PNG_DIR, name) if PNG_DIR else None)
+    draw_update_sheet(FAMILY, layout, draw, attempt, updater_state, UPDATER_STATES,
+                      lambda name: save_png(PNG_DIR, name) if PNG_DIR else None)
 
   # flush: a line longer than the pipe buffer is written straight through while its newline stays buffered,
   # and raylib's close_window log (flushed C stdout) would land on the same line
@@ -1408,6 +1411,7 @@ UPDATER_STATES: dict[str, tuple[dict, dict, bool | None, bool]] = {
                       {"UpdateFailedCount": 76}, True, True),
   "updater not running": ({}, {}, False, True),
   "up to date": ({"check": {"result": "up_to_date", "remote": "bc11453aa"}}, {}, True, True),
+  "not on origin": ({"check": {"result": "not_on_origin", "branch": "bp-8.0-tony-dev", "remote": ""}}, {}, True, True),
   "no history": ({"check": {"result": "up_to_date", "remote": "bc11453aa"}},
                  {"LastUpdateTime": datetime.datetime(2026, 12, 5, 12, 0)}, True, False),
 }
@@ -2070,6 +2074,10 @@ def draw_mici_settings(layout, draw, attempt) -> None:
       if panel is not None:
         for x in range(0, 6000, 400):
           draw(widget, 1, lambda x=x: panel.set_offset(-x))
+      for item in scroll_items(widget):  # BluePilot's titles shrink until no word breaks mid-word (button_bp._fit_label)
+        if hasattr(item, "_fit_label") and item._fit_key is not None and item._label.font_size > item.MIN_LABEL_FONT:
+          if item._widest_word(item._label.font_size) > item._width_hint():
+            raise AssertionError(f"{item.text!r} breaks mid-word at {item._label.font_size} px")
     attempt(f"settings{path}", run)
     items = scroll_items(widget)
     if type(widget).__name__ in ("VehicleMakeSelectMici", "VehicleModelSelectMici"):

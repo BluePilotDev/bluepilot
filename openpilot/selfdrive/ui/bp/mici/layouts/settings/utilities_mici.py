@@ -17,6 +17,7 @@ from openpilot.selfdrive.ui.bp.lib import comma_utility as cu
 from openpilot.selfdrive.ui.bp.lib import github_key_jobs as kj
 from openpilot.selfdrive.ui.bp.lib import home_cards as hc
 from openpilot.selfdrive.ui.bp.lib import software_cards as sc
+from openpilot.selfdrive.ui.bp.lib import update_notes
 from openpilot.selfdrive.ui.bp.mici.layouts.settings.repair_mici import RepairButtons
 from openpilot.selfdrive.ui.mici.layouts.settings.software import InstallUpdateButton
 from openpilot.selfdrive.ui.mici.widgets.button import BigButton
@@ -79,7 +80,18 @@ def install_guard(reboot: Callable[[], None]) -> bool:
 
 
 class InstallUpdateButtonBP(InstallUpdateButton):
-  """Upstream's install now, with the key backup first when the update flashes AGNOS."""
+  """Upstream's install now, with the key backup first when the update flashes AGNOS, and the new build's BluePilot
+  version where upstream shows its sunnypilot one."""
+
+  def _update_state(self):
+    super()._update_state()
+    description = ui_state.params.get("UpdaterNewDescription") or ""
+    version = update_notes.new_bp_version(description) if ui_state.params.get_bool("UpdateAvailable") else ""
+    _, branch, _, _ = hc.version_parts(description)
+    if version and branch:
+      value = f"{version} ({branch})"
+      if self.get_value() != value:
+        self.set_value(value)
 
   def _handle_mouse_release(self, mouse_pos: MousePos):
     def reboot():

@@ -17,7 +17,7 @@ import unittest
 CHILD = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ui_frames_child.py")
 NO_WINDOW = 77
 JETSON_STATS_STATES = 9  # the states ui_frames_child.jetson_stats_states() draws, on each device
-UPDATER_STATES = 11
+UPDATER_STATES = 12
 SOFTWARE_HISTORY = 3  # the 3X Software panel's Refresh, and its full history full and empty (draw_tici_software_history)
 COMMA_UTILITY_STATES = 4
 UTILITIES_KEY_STATES = 5  # the utilities page with the GitHub key in each state, on each device (draw_*_software_panel)
@@ -164,6 +164,9 @@ class TestUiFrames(unittest.TestCase):
     from openpilot.selfdrive.ui.bp.tests.ui_frames_fan import FAN_CASES
     for family, cases in FAN_CASES.items():
       self._check(family, "fan/", cases)
+
+  def test_update_chip_and_sheet_drawn_in_each_updater_state(self):
+    self._check("mici", "update/", UPDATER_STATES)  # the comma four's home chip and sheet (ui_frames_update_sheet.py)
 
   def test_comma_utility_drawn_in_each_download_state(self):
     for family in ("tici", "mici"):

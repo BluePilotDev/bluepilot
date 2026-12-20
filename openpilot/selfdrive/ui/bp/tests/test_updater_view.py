@@ -212,6 +212,13 @@ class TestPanelView(unittest.TestCase):
     card, _ = uv.card_view(v, "5 min ago")
     self.assertEqual((card.status, card.tone, card.facts), ("Offline", hc.IDLE, (hc.Fact("Checked", "5 min ago"),)))
 
+  def test_a_branch_origin_lacks_is_not_a_failure(self):
+    s = status(failures=152, check={"result": st.NOT_ON_ORIGIN, "branch": "bp-8.0-tony-dev", "remote": ""})
+    v = view(params(failed_count=3), s=s)
+    self.assertEqual((v.title, v.tone, v.action, v.action_enabled), (uv.NOT_ON_ORIGIN, hc.INFO, hc.CHECK, True))
+    self.assertEqual(v.detail, "Origin has no bp-8.0-tony-dev: nothing to update from")
+    self.assertNotIn("Failures", facts(v))
+
   def test_offline_still_offers_a_ready_update(self):
     v = view(params(update_available=True, new_description="8.0 / bp-dev / abc1234 / Dec 06"),
              s=status(check={"result": st.OFFLINE}))

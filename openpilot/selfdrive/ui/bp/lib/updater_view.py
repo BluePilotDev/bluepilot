@@ -41,6 +41,7 @@ EVENT_TONES = {
 HISTORY_EMPTY = "No update events yet."
 BUILD_EVENTS = {st.FOUND, st.DOWNLOADED, st.INSTALLED}
 BUILD_DETAIL = re.compile(r"(\S+) ([0-9a-f]{7,40})(,.*)?")
+NOT_ON_ORIGIN = "Not on origin"
 CHECK_TEXT = "Refresh"  # beside Download and Install: check origin again without taking the update
 
 
@@ -203,7 +204,9 @@ def panel_view(p: hc.UpdaterParams, s: st.Status | None, events: list[st.Event],
   branch = branch or p.git_branch
   check = s.check if s is not None else {}
   offline = check.get("result") == st.OFFLINE  # the last attempt couldn't reach origin: not a failure
-  failures = 0 if offline else max(p.failed_count, s.failures if s is not None else 0)
+  # origin answered without the branch: the check worked, so failures before it are over
+  missing = check.get("result") == st.NOT_ON_ORIGIN
+  failures = 0 if offline or missing else max(p.failed_count, s.failures if s is not None else 0)
   error = (s.error.get("text", "") if s is not None and s.error else "") or ""
 
   if p.disabled:
@@ -260,6 +263,9 @@ def panel_view(p: hc.UpdaterParams, s: st.Status | None, events: list[st.Event],
     title, tone = "Offline", IDLE
     detail = "Can't reach origin. Checks again when online"
     action, text, enabled = hc.CHECK, "Waiting..." if waiting else "Check again", not waiting
+  elif missing:  # nothing to update from
+    title, tone = NOT_ON_ORIGIN, INFO
+    detail = f"Origin has no {check.get('branch') or p.target_branch or branch}: nothing to update from"
   elif failures:
     title, tone = "Check failed", BAD
     detail = (s.error.get("reason") if s is not None and s.error else "") or _first_line(error) or "The last attempt failed"

@@ -45,7 +45,7 @@ openpilot/selfdrive/ui/layouts/main.py                                          
 openpilot/selfdrive/ui/layouts/settings/developer.py                                   # Enable ADB locked off while JetLink holds the USB port (#584)
 openpilot/selfdrive/ui/layouts/settings/toggles.py                                     # five driving personalities, closest first (#572)
 openpilot/selfdrive/ui/lib/prime_state.py                                              # pairing URL and host for the selected connect backend
-openpilot/selfdrive/ui/mici/layouts/main.py                                            # BluePilot home and onroad view; Driving Models page right of home while a big model is in play (comma four); home row shortcuts to the BluePilot, Companion and Big Model panels; Companion intro and terminal and Wi-Fi approval prompts and BP view bookmarks; update alert backs up the GitHub SSH key before AGNOS; DC charge screen
+openpilot/selfdrive/ui/mici/layouts/main.py                                            # BluePilot home, offroad alerts and onroad view; Driving Models page right of home while a big model is in play (comma four); home row shortcuts to the BluePilot, Companion and Big Model panels, and the update sheet to the Software panel; Companion intro and terminal and Wi-Fi approval prompts and BP view bookmarks; update alert backs up the GitHub SSH key before AGNOS; DC charge screen
 openpilot/selfdrive/ui/mici/layouts/settings/developer.py                              # Enable ADB locked off while JetLink holds the USB port (#584)
 openpilot/selfdrive/ui/mici/layouts/settings/device/prime.py                           # pairing on the selected connect backend
 openpilot/selfdrive/ui/mici/layouts/settings/driving.py                                # five driving personalities, closest first (#572)
@@ -53,7 +53,7 @@ openpilot/selfdrive/ui/mici/onroad/long_indicator.py                            
 openpilot/selfdrive/ui/mici/widgets/button.py                                          # a saved option this build doesn't offer shows the default, not a UI crash (#565); goes when upstream has the fix
 openpilot/selfdrive/ui/sunnypilot/layouts/settings/settings.py                         # BluePilot, Big Model and Companion settings panels
 openpilot/selfdrive/ui/sunnypilot/layouts/settings/vehicle/__init__.py                 # BluePilot platform selector
-openpilot/selfdrive/ui/sunnypilot/mici/layouts/settings.py                             # BluePilot settings button; Models panel shared with the Driving Models page, BluePilot's with Camera Offset (comma four); BluePilot panel shared with the home row's shortcuts
+openpilot/selfdrive/ui/sunnypilot/mici/layouts/settings.py                             # BluePilot settings button; Models panel shared with the Driving Models page, BluePilot's with Camera Offset (comma four); BluePilot panel shared with the home row's shortcuts, Software panel with the home's update sheet
 openpilot/selfdrive/ui/sunnypilot/model_info.py                                        # JetLink's default big model in the pickers
 openpilot/selfdrive/ui/sunnypilot/ui_state.py                                          # subscribes to controllerStateBP and chestnutState; skips an unreadable vehicle cache; a mirroring phone may turn the screen off onroad; so may BP view's screen-off setting
 openpilot/selfdrive/ui/ui_state.py                                                     # subscribes to carStateBP; a JetLink host on the port is not a chestnut nor an unknown USB device; skips an unreadable vehicle cache; a Ford's screen follows the dash brightness at night
@@ -98,7 +98,7 @@ openpilot/system/ui/lib/application.py                                          
 openpilot/system/ui/lib/networkmanager.py                                              # WPA2/WPA3 cipher flags
 openpilot/system/ui/lib/wifi_manager.py                                                # WPA2/WPA3 networks
 openpilot/system/ui/spinner.py                                                         # loads BluePilot's spinner logo (#255)
-openpilot/system/ui/sunnypilot/widgets/screen_saver.py                                 # screensaver text is BluePilot (#255)
+openpilot/system/ui/sunnypilot/widgets/screen_saver.py                                 # screensaver text is BluePilot (#255); BluePilot's "bp" logo in place of the text
 panda                                                                                  # points at BluePilotDev/bluepilot-panda bp-panda: sunnypilot's panda plus the 16-byte F-150's CAN-only ignition
 pyproject.toml                                                                         # lint and spelling skip bluepilot/vendor
 scripts/lint/lint.sh                                                                   # ruff also lints bluepilot/ (#306); sunnylink settings_ui.json checked at 256 KB, not 120

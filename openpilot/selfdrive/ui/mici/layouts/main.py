@@ -16,11 +16,13 @@ if gui_app.sunnypilot_ui():
   from openpilot.selfdrive.ui.sunnypilot.mici.layouts.settings import SettingsLayoutSP as SettingsLayout
   from openpilot.selfdrive.ui.sunnypilot.mici.layouts.home import MiciHomeLayoutSP as MiciHomeLayout
 
-# BluePilot: home layout (BluePilot label) and onroad view (blindspot, complication, brake coloring, power flow),
+# BluePilot: home layout (BluePilot label), offroad alerts (BluePilot's version in the update alert) and onroad view
+# (blindspot, complication, brake coloring, power flow),
 # after the sunnypilot imports so BluePilot's win
 from openpilot.common.bluepilot import is_bluepilot
 if is_bluepilot():
   from openpilot.selfdrive.ui.bp.mici.layouts.home import BpMiciHomeLayout as MiciHomeLayout
+  from openpilot.selfdrive.ui.bp.mici.layouts.offroad_alerts_bp import MiciOffroadAlertsBP as MiciOffroadAlerts
   from openpilot.selfdrive.ui.bp.mici.onroad.augmented_road_view_bp import MiciAugmentedRoadViewBP as AugmentedRoadView
 
 ONROAD_DELAY = 2.5  # seconds
@@ -73,10 +75,12 @@ class MiciMainLayout(Scroller):
       self._scroller.add_widget(self._models_page)
       pages = self._scroller.items
       pages.insert(pages.index(self._home_layout) + 1, pages.pop())
-      # the home row's BluePilot, Companion and Big Model shortcuts, as the comma 3X sidebar has them, open these panels
+      # the home row's BluePilot, Companion and Big Model shortcuts, as the comma 3X sidebar has them, open these panels;
+      # the home's update sheet opens the Software panel
       from openpilot.selfdrive.ui.bp.mici.layouts.home import BpMiciHomeLayout
       if isinstance(self._home_layout, BpMiciHomeLayout):
-        self._home_layout.set_shortcut_panels(getattr(self._settings_layout, 'bluepilot_panel', None))
+        self._home_layout.set_shortcut_panels(getattr(self._settings_layout, 'bluepilot_panel', None),
+                                              getattr(self._settings_layout, 'software_panel', None))
       # the update alert backs the GitHub SSH key up before an install that flashes AGNOS
       from openpilot.selfdrive.ui.bp.mici.layouts.settings.utilities_mici import guard_update_alert
       guard_update_alert(self._alerts_layout)
