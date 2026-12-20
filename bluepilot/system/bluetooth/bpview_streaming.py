@@ -66,14 +66,15 @@ def bp_view_presenting(path=PRESENTING, now=None) -> bool:
   return bp_view_streaming(path, now, fresh_seconds=2.)
 
 
-def bp_view_streaming(path=MARKER, now=None, *, fresh_seconds=FRESH_SECONDS) -> bool:
+def bp_view_streaming(path=MARKER, now=None, *, fresh_seconds=FRESH_SECONDS, owner=None) -> bool:
   """True while the marker was refreshed in the freshness window."""
   try:
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
   except OSError:
     return False
   try:
-    if not stat.S_ISREG(os.fstat(fd).st_mode):  # only the stream makes a file there
+    info = os.fstat(fd)
+    if not stat.S_ISREG(info.st_mode) or (owner is not None and info.st_uid != owner):
       return False
     refreshed = float(os.read(fd, 64))
   except (OSError, ValueError):

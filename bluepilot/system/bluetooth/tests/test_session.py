@@ -35,6 +35,7 @@ class TestBluetoothSession(unittest.TestCase):
     self.parked.start()
     self.addCleanup(self.parked.stop)
     state = Path(self.enterContext(tempfile.TemporaryDirectory()))
+    self.enterContext(patch.object(session.route_power, "_beat", session.route_power.StreamingBeat(str(state / "routes"))))
     self.enterContext(patch.dict(os.environ, {"BP_COMPANION_LINKS": str(state / "links.json")}))
     # the open sessions live in the links module, not the file: start each test without the last one's
     self.enterContext(patch.dict(links._open, clear=True))
@@ -75,6 +76,32 @@ class TestBluetoothSession(unittest.TestCase):
       path.mkdir()
       connection._active_clips[number] = path, cameras
     return connection._active_clips
+
+  def test_only_paired_parked_route_commands_and_their_pages_request_full_power(self):
+    activity = self.enterContext(patch.object(session.route_power, "note"))
+    self.enterContext(patch.object(self.connection, "_route_page", return_value=b""))
+    self.connection.command(self.request(1, 4, 0))  # valid initial session, not enrolled
+    self.connection._trusted = SimpleNamespace()
+    self.enterContext(patch.object(bond, "trusted", return_value=True))
+    signed = self.request(2, 9, 0)
+    with self.assertRaises(PermissionError):
+      self.connection.command(signed[:-1] + bytes([signed[-1] ^ 1]))
+    self.connection.command(self.request(2, 0, 0))
+    activity.assert_not_called()
+    with patch.object(self.connection, "_route_index", side_effect=lambda _: self.connection._start_document({"route": "sample"})):
+      self.connection.command(self.request(3, 9, 0))
+    self.connection.command(self.request(4, 0, 0))  # a ping between pages keeps the current document
+    self.connection.command(self.request(5, 11, 1))
+    self.assertEqual(activity.call_count, 2)
+    with patch("bluepilot.system.bluetooth.diagnostics.device_status", return_value={"state": "idle"}):
+      self.connection.command(self.request(6, 8, 0))
+    self.connection.command(self.request(7, 11, 1))
+    with patch("bluepilot.backend.companion_exports.list_exports", return_value={"jobs": []}):
+      self.connection.command(self.request(8, 43, 0))
+    self.connection.command(self.request(9, 11, 1))
+    with patch.object(session.pairing, "parked", return_value=False), self.assertRaises(PermissionError):
+      self.connection.command(self.request(10, session.ROUTE_PART, 0))
+    self.assertEqual(activity.call_count, 2)
 
   def test_authentication_settings_and_replay(self):
     original = self.connection.reply(self.connection.settings())

@@ -247,8 +247,9 @@ class HealthReader:
       # Stopped by the phone until it starts them or the car starts; the running ones it may stop.
       "stopped": self.stopped if manager is not None else [],
       "stoppable": self.stoppable if manager is not None else [],
-      # In power save now (None off a comma), and held out of it by the phone until the next drive.
-      "powerSave": {"active": companion_power.active(), "held": companion_power.held(self.params)},
+      # Hardware readback, manual override until the next drive, and temporary recording activity.
+      "powerSave": {"active": companion_power.active(), "held": companion_power.manual_hold(self.params),
+                    "routes": companion_power.routes_active(self.params)},
       "device": None if device is None else {
         "started": bool(_field(device, "started", False)),
         "thermalStatus": _enum(_field(device, "thermalStatus")),

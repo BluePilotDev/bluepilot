@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from bluepilot.system.bluetooth import bond, diagnostic_tools, history, links, mount_level, pairing, repairs, setup, software_tools, terminal
+from bluepilot.system.bluetooth import bond, diagnostic_tools, history, links, mount_level, pairing, repairs, route_power, setup, software_tools, terminal
 from bluepilot.system.companion_tailnet import tailnet
 
 if TYPE_CHECKING:
@@ -161,6 +161,14 @@ FRAGMENT_OPERATIONS = (6, 48, 49, 70, PHONE_NAME, MAPS_SELECT, *SETTINGS_WRITES,
                        WIFI_MORE, history.HISTORY_ARM)
 CAMERAS = ("lq", "front", "wide", "driver")
 SPAN_CAMERAS = {34: "lq", 37: "front", 38: "wide", 39: "driver"}
+# Do not wake for background polls of ready exports (43) or pinned file listings (124).
+# The actual downloads refresh the hold separately.
+ROUTE_WORK = frozenset({
+  4, 9, 10, 28, 33, 48, 49, 62, 72,                                     # catalog, telemetry, thumbnails and timing
+  14, 15, 16, 32, *SPAN_CAMERAS, 35, 36, 41, 42, 44, 54, ONROAD_EXPORT,  # previews, downloads and exports
+  50, 51, 63, 64, 65, 66, 67, PINNED_FILE, ROUTE_FILES, ROUTE_PART,       # retention, logs, storage and originals
+  REPLAY_START, REPLAY_SEEK,
+})
 MODEL_COMMANDS = (22, 23, 24, 25, MODEL_SIZES)
 ACCELERATOR_OVERVIEW = 52
 TIMELINE_WORKER = ThreadPoolExecutor(max_workers=1, thread_name_prefix="companion-timeline")
@@ -305,6 +313,7 @@ class Session:
     self._pending_removal: _PendingRemoval | None = None
     self._next_removal_token = 1
     self._document = b""
+    self._route_document = False
     self._enrollment = enrollment
     self._nonce = nonce
     self._trusted = trusted
@@ -1254,6 +1263,11 @@ class Session:
     if fragment and operation not in FRAGMENT_OPERATIONS:
       raise ValueError("Unexpected Bluetooth command data")
 
+    previous_document = self._document
+    route_work = self._trusted is not None and operation in ROUTE_WORK
+    if route_work:
+      route_power.note()
+
     if operation == 0 and argument == 0:
       result = self.settings()
     elif 1 <= operation <= len(SETTINGS) and argument in (0, 1):
@@ -1287,6 +1301,8 @@ class Session:
     elif operation == 10:
       result = self._clip(argument)
     elif operation == 11 and 0 < argument < len(self._document):
+      if self._route_document:
+        route_power.note()
       result = self._document[argument:argument + MAX_PAYLOAD]
     elif operation == 12 and argument == 0:
       result = self._display_preferences()
@@ -1583,6 +1599,9 @@ class Session:
       if operation in (21, 22, 24):
         self._document = b""
       raise PermissionError("Bluetooth session unavailable")
+    # Command 11 also pages settings and diagnostics. Intervening pings do not replace the document.
+    if self._document is not previous_document:
+      self._route_document = route_work
     self._sequence = sequence
     self.expires = time.monotonic() + (3 if operation == 7 else IDLE_SECONDS)
     if isinstance(phone := getattr(self._trusted, "id", None), str) and phone and not self._revoked and not self._closed:

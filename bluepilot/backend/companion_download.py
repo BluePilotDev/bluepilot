@@ -22,7 +22,7 @@ from bluepilot.backend.companion import (QLOG_NAMES, RLOG_NAMES, ROUTE, display_
                                          recording_directory)
 from bluepilot.backend.companion_preview_cache import PREVIEWS, PreviewKey
 from bluepilot.backend.config import CAMERA_FILES, FFMPEG_BINARY, FFPROBE_BINARY, ROUTES_DIR
-from bluepilot.system.bluetooth import bond, pairing, setup
+from bluepilot.system.bluetooth import bond, pairing, route_power, setup
 
 GRANT = setup.STATE / "download.json"
 # Download grants pending at once: one per paired phone, and one more
@@ -412,6 +412,8 @@ def transcode_parked(command, *, worker=False, can_continue=None, timeout=None):
   with subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=worker, cwd=cwd) as process:
     try:
       while can_continue():
+        # Exports can outlive the requesting session. Only a running, authorized encoder renews the hold.
+        route_power.note()
         remaining = deadline - time.monotonic()
         if remaining <= 0:
           raise subprocess.TimeoutExpired(command, timeout)
@@ -591,9 +593,11 @@ def send_companion_download(handler):
     return
   try:
     clip, key, bounds, overlay_units = redeem_clip(handler.headers.get("Authorization"))
+    route_power.note()
     payload = encrypted_clip(clip, key, bounds, overlay_units)
     if not pairing.parked():
       raise PermissionError("Park before downloading recordings")
+    route_power.note()
     handler.send_response(200)
     handler.send_header("Content-Type", "application/octet-stream")
     handler.send_header("Content-Length", str(len(payload)))
