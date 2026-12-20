@@ -54,3 +54,12 @@ def prioritized_segments(segments: list[str]) -> set[str]:
   except OSError:
     return set()
   return {segment for segment in segments if segment.rpartition("--")[0] in routes}
+
+
+def pinned_routes() -> set[str]:
+  """The recordings kept longer, which Companion calls pinned."""
+  try:
+    with os.scandir(MARKERS) as entries:
+      return {entry.name for entry in entries if entry.is_file(follow_symlinks=False) and ROUTE_NAME.fullmatch(entry.name)}
+  except OSError:
+    return set()
