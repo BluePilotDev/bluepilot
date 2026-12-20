@@ -81,6 +81,7 @@ PINNED_FILES, PINNED_FILE = 124, 125
 # Original recording files on the open drive. A page starts at a segment ordinal.
 # Each grant selects a segment ordinal (12 bits), file slot (4 bits) and 4 MiB part (8 bits).
 ROUTE_FILES, ROUTE_PART = 129, 130
+MODEL_SIZES = 131
 PARKED_CAMERAS = ("road", "wide", "driver")
 # What a remote access session (Session.tailnet_host) may send: reading the comma, its drives, clips, exports and logs,
 # and managing which drives it keeps. Everything else needs the phone beside the car, and a command added later stays
@@ -136,8 +137,9 @@ TAILNET_CAPABILITY = 4  # TAILNET
 HISTORY_CAPABILITY = 8  # Software History: history.HISTORY to history.HISTORY_CONFIRM
 PINNED_FILES_CAPABILITY = 16  # PINNED_FILES and PINNED_FILE: pinned recordings' raw files, for the phone's iCloud copy
 SOFTWARE_TOOLS_CAPABILITY = 32  # third byte, commands 126-128
+MODEL_SIZES_CAPABILITY = 64  # third byte, local parked catalog size lookup
 MORE_CAPABILITIES = (WIFI_CAPABILITY | MOUNT_LEVEL_CAPABILITY | TAILNET_CAPABILITY | HISTORY_CAPABILITY |
-                     PINNED_FILES_CAPABILITY | SOFTWARE_TOOLS_CAPABILITY)
+                     PINNED_FILES_CAPABILITY | SOFTWARE_TOOLS_CAPABILITY | MODEL_SIZES_CAPABILITY)
 EXTENDED_CAPABILITIES = (MAPS_CAPABILITY | REPAIRS_CAPABILITY | SCREEN_CAPABILITY | PARKED_CAMERAS_CAPABILITY |
                          LIVE_CAMERAS_CAPABILITY | RETIRE_CAPABILITY | PHONE_HOTSPOT_CAPABILITY)
 PARKED_CAPABILITIES = (HOTSPOT_POLL_CAPABILITY | STORAGE_CAPABILITY | ROUTE_REFRESH_CAPABILITY | DIAGNOSTICS_CAPABILITY |
@@ -167,7 +169,7 @@ ROUTE_WORK = frozenset({
   50, 51, 63, 64, 65, 66, 67, PINNED_FILE, ROUTE_FILES, ROUTE_PART,       # retention, logs, storage and originals
   REPLAY_START, REPLAY_SEEK,
 })
-MODEL_COMMANDS = (22, 23, 24, 25)
+MODEL_COMMANDS = (22, 23, 24, 25, MODEL_SIZES)
 ACCELERATOR_OVERVIEW = 52
 TIMELINE_WORKER = ThreadPoolExecutor(max_workers=1, thread_name_prefix="companion-timeline")
 STORAGE_WORKER = ThreadPoolExecutor(max_workers=1, thread_name_prefix="companion-route-storage")
@@ -1224,6 +1226,10 @@ class Session:
       return self._start_document(self._models.page(SOURCES[slot], offset))
     if operation == 24 and argument == 0:
       return self._start_document(self._models.status())
+    if operation == MODEL_SIZES:
+      if self.tailnet_host is not None or not self._params.get_bool("IsOffroad") or argument >= len(SOURCES):
+        raise PermissionError("Park near the comma to check model sizes")
+      return self._start_document(self._models.sizes(SOURCES[argument]))
     with pairing.pairing_lock():
       def can_write():
         return pairing.parked() and self._params.get_bool("IsOffroad") and self.credential_valid()
