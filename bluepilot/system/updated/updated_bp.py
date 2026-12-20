@@ -24,6 +24,12 @@ The stock loop, overlay and install path run unchanged: main() hands off to the 
   left it "checking" until TCP gave up.
 - Each failure is named (failure_reason): an SSH key origin refuses, no DNS, origin not answering, a branch origin
   doesn't have, and so on, shown in the Software panel and the history instead of git's last line.
+- The check asks origin (ask_origin). The stock check lists branches with a bare `git ls-remote --heads`, which asks
+  the checkout branch's upstream remote, while its fetch is always `git fetch origin <branch>`. A branch that tracks
+  another remote (a device set up to follow a fork) was found by the check and then failed to fetch, every attempt.
+- A branch origin doesn't have is not a failure (not_on_origin): when origin answers without the target branch, the
+  check says so and there is nothing to download. The stock updater would take the missing branch's empty commit for
+  an update, fetch a branch origin doesn't have, fail, and retry every five minutes.
 - No internet is not a failure (is_offline): when origin can't be reached at all (no DNS, no route, no answer, a
   download that stalls) the attempt is recorded as offline. No failure in the history, no LastUpdateException, no
   "Update failed" alert; the panel says the device is offline. The stock loop still counts the attempt (its retry
@@ -217,6 +223,17 @@ def is_offline(text: str | None) -> bool:
   return any(sign in low for sign in OFFLINE_SIGNS)
 
 
+def ask_origin(cmd: list[str]) -> list[str]:
+  """A `git ls-remote` that names no repository, asking origin: the one the stock fetch uses. Bare, git asks the
+  checkout branch's upstream remote, which on a branch that tracks another remote isn't origin."""
+  if git_subcommand(cmd) != "ls-remote":
+    return cmd
+  rest = cmd[cmd.index("ls-remote") + 1:]
+  if any(not a.startswith("-") for a in rest):
+    return cmd
+  return [*cmd, "origin"]
+
+
 def git_subcommand(cmd: list[str]) -> str:
   """"checkout" for ["git", "-c", "a=b", "checkout", ...]; "" when cmd isn't git."""
   if not cmd or os.path.basename(cmd[0]) != "git":
@@ -376,8 +393,13 @@ class UpdaterBP(up.Updater):
     return self.result == st.KEPT_LOCAL and self._checked_remote == self.branches.get(self.target_branch, "")
 
   @property
+  def not_on_origin(self) -> bool:
+    """Origin answered the last check without the target branch (the stock check leaves it an empty commit)."""
+    return self.result == st.NOT_ON_ORIGIN and not self.branches.get(self.target_branch)
+
+  @property
   def update_available(self) -> bool:
-    return super().update_available and not self.kept_local
+    return super().update_available and not self.kept_local and not self.not_on_origin
 
   @property
   def update_ready(self) -> bool:
@@ -393,7 +415,9 @@ class UpdaterBP(up.Updater):
     remote = self.branches.get(target, "")
     local = self.get_commit_hash(BASEDIR)
     branch = self.get_branch(BASEDIR)
-    if branch != target and remote:
+    if not remote and self.has_internet:
+      result, ahead, behind = st.NOT_ON_ORIGIN, None, None
+    elif branch != target and remote:
       result, ahead, behind = st.SWITCH, None, None
     else:
       # the staging overlay has this build's objects and what earlier fetches brought: counts for an update too
@@ -408,12 +432,15 @@ class UpdaterBP(up.Updater):
     elif result == st.KEPT_LOCAL and (previous.get("result") != st.KEPT_LOCAL or previous.get("local") != local):
       w.add_event(st.LOCAL, "Local build kept", f"{ahead} commit{'s' if ahead != 1 else ''} ahead of origin, {local[:7]}"
                   if ahead is not None else local[:7])
+    elif result == st.NOT_ON_ORIGIN and (previous.get("result") != st.NOT_ON_ORIGIN or previous.get("branch") != target):
+      w.add_event(st.LOCAL, "Not on origin", target)
     elif result == st.FAILED and not remote:
       w.update(error={"at": st.wall_time(), "text": f"{target} is not on origin"})
 
   def fetch_update(self) -> None:
-    if self.kept_local:
-      # origin's commit is older than this build: nothing to download, and no copy to swap in at the next start
+    if self.kept_local or self.not_on_origin:
+      # origin's commit is older than this build, or origin has no such branch: nothing to download, and no copy to swap
+      # in at the next start
       up.set_consistent_flag(False)
       self.params.put_bool("UpdateAvailable", False, block=True)
       return
@@ -488,7 +515,7 @@ class Hooks:
       pass  # a step's own git commands (finalize's reset) don't change its phase
     elif sub == "ls-remote":
       self._phase(st.CHECKING, "Asking origin")
-      return run_limited(cmd, cwd, LS_REMOTE_TIMEOUT)
+      return run_limited(ask_origin(cmd), cwd, LS_REMOTE_TIMEOUT)
     elif sub == "fetch":
       self._phase(st.DOWNLOADING, "Connecting")
       at = cmd.index("fetch") + 1

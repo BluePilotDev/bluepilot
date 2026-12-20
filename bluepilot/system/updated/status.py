@@ -39,6 +39,7 @@ KEPT_LOCAL = "kept_local"    # origin's commit is older than this build, which w
 DIVERGED = "diverged"        # both have commits the other lacks: the update replaces the local ones
 FAILED = "failed"
 OFFLINE = "offline"          # origin couldn't be reached (no internet): not a failure
+NOT_ON_ORIGIN = "not_on_origin"  # origin answered without the target branch: nothing to update from, not a failure
 
 # history entries
 FOUND = "found"

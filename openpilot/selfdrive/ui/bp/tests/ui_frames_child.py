@@ -1411,6 +1411,7 @@ UPDATER_STATES: dict[str, tuple[dict, dict, bool | None, bool]] = {
                       {"UpdateFailedCount": 76}, True, True),
   "updater not running": ({}, {}, False, True),
   "up to date": ({"check": {"result": "up_to_date", "remote": "bc11453aa"}}, {}, True, True),
+  "not on origin": ({"check": {"result": "not_on_origin", "branch": "bp-8.0-tony-dev", "remote": ""}}, {}, True, True),
   "no history": ({"check": {"result": "up_to_date", "remote": "bc11453aa"}},
                  {"LastUpdateTime": datetime.datetime(2026, 12, 5, 12, 0)}, True, False),
 }

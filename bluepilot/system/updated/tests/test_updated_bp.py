@@ -79,6 +79,12 @@ class TestParsing(unittest.TestCase):
     self.assertEqual(ub.git_subcommand(["git", "-C", "/x", "fetch", "origin"]), "fetch")
     self.assertEqual(ub.git_subcommand(["/data/x/tools/lfs.sh", "pull"]), "")
 
+  def test_ls_remote_asks_origin_unless_it_names_a_repository(self):
+    self.assertEqual(ub.ask_origin(["git", "ls-remote", "--heads"]), ["git", "ls-remote", "--heads", "origin"])
+    self.assertEqual(ub.ask_origin(["git", "-c", "a=b", "ls-remote"]), ["git", "-c", "a=b", "ls-remote", "origin"])
+    for cmd in (["git", "ls-remote", "origin", "HEAD"], ["git", "ls-remote", "--heads", "bpc"], ["git", "fetch", "origin"]):
+      self.assertEqual(ub.ask_origin(cmd), cmd)
+
   def test_first_line_prefers_git_s_error(self):
     text = "command failed: ['git', 'fetch']\nremote: hi\nfatal: unable to access 'x': Could not resolve host"
     self.assertEqual(ub._first_line(text), "fatal: unable to access 'x': Could not resolve host")
@@ -469,6 +475,45 @@ class TestUpdater(UpdaterTest):
     self.assertEqual(self.history(), [(st.LOCAL, "Local build kept")])
     self.attempt()  # once per build in history
     self.assertEqual(self.history(), [(st.LOCAL, "Local build kept")])
+
+  def test_a_branch_that_tracks_another_remote_is_checked_on_origin(self):
+    """The device's case: the branch tracks a fork that has it, origin doesn't. The stock check found it on the fork
+    (a bare ls-remote asks the upstream remote) and its fetch from origin failed, every attempt."""
+    fork = os.path.join(self.tmp, "fork.git")
+    git(self.tmp, "init", "-q", "--bare", "-b", "bp-fork", fork)
+    git(self.r.work, "push", "-q", fork, f"{self.r.branch}:bp-fork")
+    self.r.push("on the fork only")
+    git(self.r.work, "push", "-q", fork, f"{self.r.branch}:bp-fork")
+    git(self.r.origin, "update-ref", f"refs/heads/{self.r.branch}", self.r.first)  # origin keeps only the first commit
+    git(self.merged, "remote", "add", "fork", fork)
+    git(self.merged, "fetch", "-q", "fork")
+    git(self.merged, "checkout", "-q", "-b", "bp-fork", "--track", "fork/bp-fork")
+    self.params.put("UpdaterTargetBranch", "bp-fork")
+    with mock.patch.object(up, "set_offroad_alert"):
+      for _ in range(2):
+        self.attempt()
+    s = self.read_status()
+    self.assertEqual((s.check["result"], s.check["remote"], s.failures, s.error), (st.NOT_ON_ORIGIN, "", 0, {}))
+    self.assertNotIn(st.DOWNLOADING, self.phases)
+    self.assertFalse(self.params.get_bool("UpdateAvailable"))
+    self.assertFalse(self.params.get_bool("UpdaterFetchAvailable"))
+    self.assertIsNone(self.params.get("LastUpdateException"))
+    self.assertIsNotNone(self.params.get("LastUpdateTime"))  # a check that worked
+    self.assertEqual(self.history(), [(st.LOCAL, "Not on origin")])  # once, not per attempt
+
+  def test_a_target_branch_origin_lacks_is_not_a_failure(self):
+    self.params.put("UpdaterTargetBranch", "bp-gone")
+    self.attempt()
+    s = self.read_status()
+    self.assertEqual((s.check["result"], s.check["branch"], s.failures), (st.NOT_ON_ORIGIN, "bp-gone", 0))
+    self.assertNotIn(st.DOWNLOADING, self.phases)
+    self.assertFalse(self.params.get_bool("UpdateAvailable"))
+    new = self.r.push("b")  # back on a branch origin has: updates as before
+    self.params.put("UpdaterTargetBranch", self.r.branch)
+    self.attempt()
+    s = self.read_status()
+    self.assertEqual((s.check["result"], s.check["remote"]), (st.AVAILABLE, new))
+    self.assertTrue(self.params.get_bool("UpdateAvailable"))
 
   def test_a_failure_then_recovery(self):
     git(self.merged, "remote", "set-url", "origin", os.path.join(self.tmp, "gone.git"))
