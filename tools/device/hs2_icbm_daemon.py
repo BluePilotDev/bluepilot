@@ -404,6 +404,8 @@ class DaemonConfig:
     lead_follow_cap_margin_mph: int = 3
     # Anti-surge tuning
     antisurge_min_gap_mph: float = 3.5
+    # Signal-intent arming only while moving: a blinker at a crawl/stop is a turn, not a lane-change trim.
+    antisurge_signal_min_v_mph: float = 30.0
     antisurge_lead_max_d_m: float = 100.0
     antisurge_lead_jump_m: float = 8.0
     antisurge_lead_left_persist_s: float = 0.25
@@ -463,6 +465,7 @@ class TargetArbitrator:
         self._antisurge_last_step_t: float = 0.0
         self._prev_lead_d_m: float = 0.0
         self._antisurge_saved_mph: int = 0
+        self._antisurge_trg: str = ""
         self._limit_ref_t: float = -1e9
         self._lead_left_since: float | None = None
 
@@ -478,6 +481,7 @@ class TargetArbitrator:
         self._antisurge_last_step_t = 0.0
         self._prev_lead_d_m = 0.0
         self._antisurge_saved_mph = 0
+        self._antisurge_trg = ""
         self._limit_ref_t = -1e9
         self._lead_left_since = None
 
@@ -615,7 +619,11 @@ class TargetArbitrator:
             blinker = snap.left_blinker or snap.right_blinker
             # Signal intent alone is enough: driver is about to change lanes, so cap to current speed
             # even when the radar shows no lead (open lane) or the lead is further than the lead gate.
-            signal_cap = blinker and (saved_mph - v_ego_mph) >= self.cfg.antisurge_min_gap_mph
+            signal_cap = (
+                blinker
+                and (saved_mph - v_ego_mph) >= self.cfg.antisurge_min_gap_mph
+                and v_ego_mph >= self.cfg.antisurge_signal_min_v_mph
+            )
             left_now = (snap.now - self._limit_ref_t) <= 1.0 + self.cfg.antisurge_lead_left_persist_s and (
                 (not snap.lead_status)
                 or (snap.lead_d_rel_m - self._prev_lead_d_m) >= self.cfg.antisurge_lead_jump_m
@@ -638,6 +646,7 @@ class TargetArbitrator:
                     self._antisurge_cap_mph = max(self.cfg.floor_mph, float(round(v_ego_mph)))
                     self._antisurge_last_step_t = snap.now
                     self._antisurge_saved_mph = saved_mph
+                    self._antisurge_trg = "blinker" if signal_cap else "lead_left"
             if self._antisurge_active and saved_mph != self._antisurge_saved_mph:
                 self._antisurge_active = False
 
@@ -665,7 +674,8 @@ class TargetArbitrator:
                 if cap_int >= saved_mph:
                     self._antisurge_active = False
                 else:
-                    candidates.append((max(self.cfg.floor_mph, cap_int), "antiSurge", f"ramp={cap_int}mph"))
+                    candidates.append((max(self.cfg.floor_mph, cap_int), "antiSurge",
+                                       f"ramp={cap_int}mph trg={self._antisurge_trg}"))
 
         best_mph, best_src, best_reason = min(candidates, key=lambda item: item[0])
         best_mph = max(self.cfg.floor_mph, min(saved_mph, best_mph))
@@ -702,6 +712,15 @@ class BoundedButtonTransport:
         self.last_cluster_mph: int | None = None
         self.pending_dec: int = 0
         self.pending_inc: int = 0
+        # Per-press timestamps, FIFO like the credits: the timeout watchdog ages the oldest *owed*
+        # press, so a sustained burst whose ACKs keep arriving never trips a false timeout.
+        self._dec_ts: list[float] = []
+        self._inc_ts: list[float] = []
+        # Credits dropped by an ack-timeout retry; a late cluster ACK may still land — consume these
+        # first so a late ACK is never mistaken for a driver set-speed change.
+        self._late_dec: int = 0
+        self._late_inc: int = 0
+        self._late_t: float = -1e9
         self.last_tx_t: float = -1e9
         self.oldest_pending_t: float | None = None
         self.driver_yield_until: float = -1e9
@@ -731,10 +750,20 @@ class BoundedButtonTransport:
         self.events: list[dict[str, Any]] = []
         self.debug_events: list[dict[str, Any]] = []
 
+    def _refresh_oldest(self) -> None:
+        """Oldest owed press time across both directions (drives the ack-timeout watchdog)."""
+        fronts = [q[0] for q in (self._dec_ts, self._inc_ts) if q]
+        self.oldest_pending_t = min(fronts) if fronts else None
+
     def _clear_credits(self) -> None:
         self.pending_dec = 0
         self.pending_inc = 0
+        self._dec_ts.clear()
+        self._inc_ts.clear()
         self.oldest_pending_t = None
+        self._late_dec = 0
+        self._late_inc = 0
+        self._late_t = -1e9
         self.ack_stalled = False
         self.consecutive_ack_timeouts = 0
 
@@ -815,46 +844,51 @@ class BoundedButtonTransport:
             return
         self.last_cluster_mph = cluster_mph
         acked = 0
+        late = 0
         unexplained = abs(delta)
 
         if delta < 0:
-            steps = -delta
+            unexplained = -delta
             if self.pending_dec > 0:
-                acked = min(self.pending_dec, steps)
+                acked = min(self.pending_dec, unexplained)
                 self.pending_dec -= acked
+                del self._dec_ts[:acked]
                 self.consecutive_ack_timeouts = 0
-                unexplained = steps - acked
+                unexplained -= acked
                 if self.pending_dec == 0 and self.pending_inc == 0:
                     self.oldest_pending_t = None
                     self.ack_stalled = False
-                if unexplained > 0:
-                    self.v_cruise_saved_mph = cluster_mph
-                    self._saved_src = "driver"
-                    self._clear_credits()
-                    self.driver_yield_until = max(self.driver_yield_until, now + self.cfg.driver_yield_s)
-            else:
+                else:
+                    self._refresh_oldest()
+            if unexplained > 0 and self._late_dec > 0 and (now - self._late_t) <= 2.0 * self.cfg.ack_timeout_s:
+                late = min(self._late_dec, unexplained)
+                self._late_dec -= late
+                unexplained -= late
+                self.consecutive_ack_timeouts = 0
+            if unexplained > 0:
                 self.v_cruise_saved_mph = cluster_mph
                 self._saved_src = "driver"
                 self._clear_credits()
                 self.driver_yield_until = max(self.driver_yield_until, now + self.cfg.driver_yield_s)
         elif delta > 0:
-            steps = delta
+            unexplained = delta
             if self.pending_inc > 0:
-                acked = min(self.pending_inc, steps)
+                acked = min(self.pending_inc, unexplained)
                 self.pending_inc -= acked
+                del self._inc_ts[:acked]
                 self.consecutive_ack_timeouts = 0
-                unexplained = steps - acked
+                unexplained -= acked
                 if self.pending_dec == 0 and self.pending_inc == 0:
                     self.oldest_pending_t = None
                     self.ack_stalled = False
-                if unexplained > 0:
-                    self.v_cruise_saved_mph = max(self.v_cruise_saved_mph or cluster_mph, cluster_mph)
-                    self._saved_src = "driver"
-                    if self.hold_target_mph is not None and cluster_mph > self.hold_target_mph:
-                        self.override_slowdown_event = True
-                    self._clear_credits()
-                    self.driver_yield_until = max(self.driver_yield_until, now + self.cfg.driver_yield_s)
-            else:
+                else:
+                    self._refresh_oldest()
+            if unexplained > 0 and self._late_inc > 0 and (now - self._late_t) <= 2.0 * self.cfg.ack_timeout_s:
+                late = min(self._late_inc, unexplained)
+                self._late_inc -= late
+                unexplained -= late
+                self.consecutive_ack_timeouts = 0
+            if unexplained > 0:
                 self.v_cruise_saved_mph = max(self.v_cruise_saved_mph or cluster_mph, cluster_mph)
                 self._saved_src = "driver"
                 if self.hold_target_mph is not None and cluster_mph > self.hold_target_mph:
@@ -864,7 +898,7 @@ class BoundedButtonTransport:
 
         self.debug_events.append({
             "event": "cluster_ack", "prev_mph": prev, "cluster_mph": cluster_mph,
-            "delta": delta, "acked": acked, "unexplained": unexplained,
+            "delta": delta, "acked": acked, "late": late, "unexplained": unexplained,
             "saved_mph": self.v_cruise_saved_mph, "saved_src": self._saved_src,
             "pending_dec": self.pending_dec, "pending_inc": self.pending_inc,
         })
@@ -912,11 +946,15 @@ class BoundedButtonTransport:
         prev_last_tx_t, prev_last_auto_dec_t, prev_oldest_pending_t, prev_last_resume_t = prev_state
         if button == "set_dec" and self.pending_dec > 0:
             self.pending_dec -= 1
+            if self._dec_ts:
+                self._dec_ts.pop()
             self.last_tx_t = prev_last_tx_t
             self._last_auto_dec_t = prev_last_auto_dec_t
             self.oldest_pending_t = prev_oldest_pending_t if (self.pending_dec > 0 or self.pending_inc > 0) else None
         elif button == "set_inc" and self.pending_inc > 0:
             self.pending_inc -= 1
+            if self._inc_ts:
+                self._inc_ts.pop()
             self.last_tx_t = prev_last_tx_t
             self.oldest_pending_t = prev_oldest_pending_t if (self.pending_dec > 0 or self.pending_inc > 0) else None
         elif button == "res":
@@ -1124,8 +1162,16 @@ class BoundedButtonTransport:
                     pending_dec=self.pending_dec,
                     pending_inc=self.pending_inc,
                 )
+            # Remember the credits we drop: a late ACK for a slow press may still land and must not
+            # be mistaken for a driver set-speed change (saved-speed clobber, watchlist #1).
+            self._late_dec += self.pending_dec
+            self._late_inc += self.pending_inc
+            if self.pending_dec or self.pending_inc:
+                self._late_t = snap.now
             self.pending_dec = 0
             self.pending_inc = 0
+            self._dec_ts.clear()
+            self._inc_ts.clear()
             self.oldest_pending_t = None
             self.last_tx_t = snap.now
             return ActionCommand(
@@ -1204,10 +1250,10 @@ class BoundedButtonTransport:
                     pending_dec=self.pending_dec, pending_inc=self.pending_inc,
                 )
             self.pending_dec += 1
+            self._dec_ts.append(snap.now)
             self.last_tx_t = snap.now
             self._last_auto_dec_t = snap.now
-            if self.oldest_pending_t is None:
-                self.oldest_pending_t = snap.now
+            self._refresh_oldest()
             return ActionCommand(
                 button="set_dec",
                 reason=decision.reason or "step_down",
@@ -1258,9 +1304,9 @@ class BoundedButtonTransport:
                     pending_dec=self.pending_dec, pending_inc=self.pending_inc,
                 )
             self.pending_inc += 1
+            self._inc_ts.append(snap.now)
             self.last_tx_t = snap.now
-            if self.oldest_pending_t is None:
-                self.oldest_pending_t = snap.now
+            self._refresh_oldest()
             return ActionCommand(
                 button="set_inc",
                 reason="recover_to_saved",

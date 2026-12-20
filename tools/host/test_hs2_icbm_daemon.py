@@ -274,6 +274,22 @@ class TestBoundedButtonTransport(unittest.TestCase):
             ))
         self.assertTrue(tr.ack_stalled)
 
+    def test_late_ack_after_ack_timeout_does_not_clobber_saved(self) -> None:
+        """Routes 24/25, 28 (watchlist #1): a press times out and is retried, then its ACK lands 40 ms later.
+        That late -1 belongs to the timed-out press; reading it as a driver Set- clobbered saved 45 -> 30."""
+        tr = d.BoundedButtonTransport(d.DaemonConfig(ack_timeout_s=1.0, max_ack_timeout_retries=3))
+        tr.step(make_snap(now=0.0, v_mph=25.0, cluster_mph=45))
+        tr.pending_dec = 1
+        tr._dec_ts.append(0.0)
+        tr._refresh_oldest()
+        cmd = tr.step(make_snap(now=1.05, v_mph=25.0, cluster_mph=45))
+        self.assertEqual(cmd.reason, "ack_timeout_retry_1")
+        self.assertEqual(tr.pending_dec, 0)
+        tr.step(make_snap(now=1.10, v_mph=25.0, cluster_mph=44))   # late ACK lands
+        self.assertEqual(tr.v_cruise_saved_mph, 45)
+        self.assertNotEqual(tr._saved_src, "driver")
+        self.assertEqual(tr._late_dec, 0)
+
     def test_physical_set_inc_multi_frame_does_not_overshoot_saved(self) -> None:
         cfg = d.DaemonConfig(driver_yield_s=1.0)
         tr = d.BoundedButtonTransport(cfg)
@@ -1463,18 +1479,90 @@ class TestAntiSurge(unittest.TestCase):
         self.assertGreaterEqual(len(incs), 7, tx)      # ~4 mph/s after the blinker clears
         self.assertGreaterEqual(clus, 66, tx)
 
+    def test_sustained_burst_with_slow_cluster_acks_never_false_timeouts(self) -> None:
+        """Watchlist #1 (routes 24/25, 28): a Set- burst at the 0.20 s pace with ~0.30 s cluster ACKs keeps
+        1-2 credits owed for the whole burst. The old watchdog aged the first press of the burst, fired a
+        false ack_timeout_retry mid-burst, and the late ACK then read as a driver Set- (saved clobbered)."""
+        tr = self._tr()
+        follow = dict(lead_status=True, lead_d_rel_m=30.0, lead_v_ms=35.0 * d.MPH_TO_MS)
+        t, clus, acks, tx = 0.0, 45, [], []
+
+        def run(secs: float, blinker: bool) -> None:
+            nonlocal t, clus
+            for _ in range(int(round(secs / 0.05))):
+                t = round(t + 0.05, 2)
+                for a in [a for a in acks if a[0] <= t]:
+                    clus += a[1]
+                    acks.remove(a)
+                cmd = tr.step(make_snap(now=t, v_mph=35.0, cluster_mph=clus, left_blinker=blinker, **follow))
+                tx.append((t, cmd.button, cmd.reason))
+                if cmd.button in ("set_dec", "set_inc"):
+                    acks.append((round(t + 0.30, 2), -1 if cmd.button == "set_dec" else 1))
+
+        run(2.0, False)
+        run(3.0, True)
+        self.assertGreaterEqual(len([x for x in tx if x[1] == "set_dec"]), 7, tx)
+        self.assertFalse([r for _, b, r in tx if b and r.startswith("ack_timeout")], tx)
+        self.assertEqual(tr.v_cruise_saved_mph, 45)
+        self.assertNotEqual(tr._saved_src, "driver")
+
+    def test_signal_at_a_crawl_does_not_arm_antisurge(self) -> None:
+        """Watchlist #2 (routes 24, 26): a blinker after a stop is a turn, not a lane-change trim — the
+        gap to saved is always huge there. Signal arming needs v_ego >= 30 mph (was: route 24 armed at
+        25.9 mph, route 26 at 2.0 mph and walked 39 -> 15 for the whole stop light)."""
+        tr = self._tr()
+        follow = dict(lead_status=True, lead_d_rel_m=15.0, lead_v_ms=2.0 * d.MPH_TO_MS)
+        t, clus, tx = 0.0, 46, []
+        for _ in range(int(3.0 / 0.05)):
+            t = round(t + 0.05, 2)
+            cmd = tr.step(make_snap(now=t, v_mph=2.0, cluster_mph=clus, right_blinker=True, **follow))
+            if cmd.button:
+                tx.append((t, cmd.button))
+                clus += -1 if cmd.button == "set_dec" else 1
+        self.assertEqual(tx, [])
+        self.assertEqual(clus, 46)
+        # same thing at 25.9 mph (route 24 first sighting)
+        tr2 = self._tr()
+        t, clus, tx = 0.0, 58, []
+        follow = dict(lead_status=True, lead_d_rel_m=25.0, lead_v_ms=25.9 * d.MPH_TO_MS)
+        for _ in range(int(3.0 / 0.05)):
+            t = round(t + 0.05, 2)
+            cmd = tr2.step(make_snap(now=t, v_mph=25.9, cluster_mph=clus, right_blinker=True, **follow))
+            if cmd.button:
+                tx.append((t, cmd.button))
+                clus += -1 if cmd.button == "set_dec" else 1
+        self.assertEqual(tx, [])
+        self.assertEqual(clus, 58)
+
     def test_lead_left_after_a_hard_prebrake_recovers_fast(self) -> None:
         """Route-27 shape: lead closes hard (prebrake + hold latch), then vanishes (lead_left anti-surge).
         Recovery must follow the anti-surge ramp: no 3 s dwell, no pin from the old leadPrebrake hold,
         and the climb runs at the interpolated rate (~3 mph/s at saved 47) back to saved."""
         tr = self._tr()
-        t, clus, _ = self._drive(tr, 0.0, 47, 0.5, 47.0)
+        t, clus, acks, tx = 0.0, 47, [], []
+
+        def run(secs: float, v_mph: float, lead=None) -> None:
+            nonlocal t, clus
+            for _ in range(int(round(secs / 0.05))):
+                t = round(t + 0.05, 2)
+                for a in [a for a in acks if a[0] <= t]:
+                    clus += a[1]
+                    acks.remove(a)
+                kw = {}
+                ld = lead(t) if lead else None
+                if ld:
+                    kw = dict(lead_status=True, lead_d_rel_m=ld[0], lead_v_ms=v_mph * d.MPH_TO_MS - ld[1])
+                cmd = tr.step(make_snap(now=t, v_mph=v_mph, cluster_mph=clus, **kw))
+                if cmd.button in ("set_dec", "set_inc"):
+                    acks.append((round(t + 0.25, 2), -1 if cmd.button == "set_dec" else 1))
+                    tx.append((t, cmd.button))
+
+        run(0.5, 47.0)
         for i in range(8):
             k = (i + 1) / 8.0
-            t, clus, _ = self._drive(tr, t, clus, 0.25, 47.0 - 26.0 * k,
-                                     lead=lambda _t, kk=k: (35.0 - 16.0 * kk, 4.0))
+            run(0.25, 47.0 - 26.0 * k, lead=lambda _t, kk=k: (35.0 - 16.0 * kk, 4.0))
         t_gone = t
-        t, clus, tx = self._drive(tr, t, clus, 14.0, 21.0)
+        run(14.0, 21.0)
         decs = [x for x in tx if x[1] == "set_dec"]
         incs = [x for x in tx if x[1] == "set_inc" and x[0] > t_gone]
         self.assertTrue(decs and incs, tx)

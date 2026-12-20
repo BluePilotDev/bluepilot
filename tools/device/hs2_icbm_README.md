@@ -18,7 +18,7 @@ Every driving feature has its own `--<feature>` / `--no-<feature>` CLI toggle:
 | Vision curve slow-down (VTSC) | `--vtsc` / `--no-vtsc` (default: on) | reads `longitudinalPlanSP.smartCruiseControl.vision.vTarget`, converts a target below the saved set speed into `Set−` clicks |
 | Map curve slow-down (MTSC) | `--mtsc` / `--no-mtsc` (default: off) | reads `longitudinalPlanSP.smartCruiseControl.map.vTarget` through the same curve pipeline |
 | Lead pre-braking | `--lead-prebrake` / `--no-lead-prebrake` (default: off) | `radarState.leadOne` closing-rate + 22 s TTC gate → early `Set−` steps whose target glides down (≤ 2.5 mph/s at the threshold, faster with higher `a_req`), plus 30 s TTC recovery hold, 3 s dwell, and closing-lead recovery cap |
-| Anti-surge | `--antisurge` / `--no-antisurge` (default: off) | on turn-signal (while set speed is ≥ 3.5 mph above current speed, lead or no lead) or after a slower limiting lead clears: drops set speed to current speed, holds while signalling (tracking down if traffic slows), then ramps back to saved: 3 mph/s at ≤ 45 mph, +0.04 mph/s per mph above (4 mph/s at 70, cap 4); Set+ paced at 0.20 s (5 mph/s) so the ramp can run, anti-surge takes the hold latch over and skips the 3 s recovery dwell |
+| Anti-surge | `--antisurge` / `--no-antisurge` (default: off) | on turn-signal while moving (v ≥ 30 mph; a blinker at a crawl/stop is a turn, not a lane-change trim) and set speed is ≥ 3.5 mph above current speed, lead or no lead; or after a slower limiting lead clears: drops set speed to current speed, holds while signalling (tracking down if traffic slows), then ramps back to saved: 3 mph/s at ≤ 45 mph, +0.04 mph/s per mph above (4 mph/s at 70, cap 4); Set+ paced at 0.20 s (5 mph/s) so the ramp can run, anti-surge takes the hold latch over and skips the 3 s recovery dwell; the tx reason carries `trg=blinker\|lead_left` |
 | Standstill auto-resume | `--auto-resume` / `--no-auto-resume` (default: off) | forwards `carControl.cruiseControl.resume` or lead departure at standstill onto the `Res+` button (`dual_hold`) |
 | Saved-speed restore after brake | `--saved-restore` / `--no-saved-restore` (default: off) | if you brake while the daemon has lowered the set speed, a `Res` within 180 s climbs back to your pre-slowdown speed (`Set+` engage still sets current speed) |
 | Dynamic follow gap | `--dynamic-gap` / `--no-dynamic-gap` (default: off) | cycles `Gap` from 3 speed bands (`--gap-band-edges` `35,55`, `--gap-band-bars` `1,2,2`) + rain wiper `+1` bar + highway same-speed close cut-in drop to Bar 1; no presses below 15 mph |
@@ -93,7 +93,11 @@ window after it, guaranteeing ~65–88 ms of clean hold. Measured: frames with �
 idle were acknowledged 36/36; frames within 32 ms of it were dropped 9/9.
 
 Clicks are counted, not assumed: a `Set−`/`Set+` stays owed until `carState.cruiseState.speedCluster`
-actually moves. Timeouts retry up to 3 times, and a dead bus latches stalled instead of silently spinning.
+actually moves. The timeout watchdog ages the oldest *owed* press (each press carries its own
+timestamp), so a sustained burst with ~0.3 s cluster ACKs never trips it. Timeouts retry up to 3
+times, and a dead bus latches stalled instead of silently spinning. Credits dropped by a timeout are
+remembered for 2× `ack_timeout_s`: a late cluster ACK within that window is credited to the
+timed-out press instead of being read as a driver set-speed change (which would clobber `saved`).
 
 ## Safety properties
 
