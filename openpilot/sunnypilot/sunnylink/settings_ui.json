@@ -3023,14 +3023,7 @@
           "widget": "toggle",
           "needs_onroad_cycle": true,
           "title": "[BlueCruise Emulation] Move Over for Trucks",
-          "description": "Above 45 mph, shift up to 40 cm toward the clear side of the lane while passing a truck or other long vehicle in the next lane, the way BlueCruise does; a car close to the line gets up to 20 cm. Needs Blendful. CAN FD Fords. Applies the next time the car starts.",
-          "enablement": [
-            {
-              "type": "param",
-              "key": "Blendful",
-              "equals": true
-            }
-          ]
+          "description": "Above 45 mph, shift up to 40 cm toward the clear side of the lane while passing a truck or other long vehicle in the next lane, the way BlueCruise does; a car close to the line gets up to 20 cm. The shift needs Blendful; without it, this only watches the next lanes with the front radar, for Wait for Room Ahead in the Next Lane. CAN FD Fords. Applies the next time the car starts."
         },
         {
           "key": "BPShowLaneShift",

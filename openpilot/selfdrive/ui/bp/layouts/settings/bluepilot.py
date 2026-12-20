@@ -117,6 +117,8 @@ class BluePilotLayout(Widget):
       ("BPLaneChangeCluster", self._lane_change_cluster),
       ("BPLaneChangeBlinkerHold", self._blinker_hold),
       ("BPLaneChangeOnTap", self._lane_change_on_tap),
+      ("BPLaneChangeGapCheck", self._gap_check),
+      ("BPLaneChangeGapSlowdown", self._gap_slowdown),
       ("BPLaneNudge", self._lane_nudge),
       ("BPShowLaneShift", self._show_lane_shift),
       ("FordPrefSteerAngleCurvature", self._steer_angle_curvature),
@@ -213,13 +215,40 @@ class BluePilotLayout(Widget):
       icon=bp_list_icon("blindspot"),
     )
 
+    # The lane change gap check and its slowdown (bluepilot/selfdrive/controls/bp_desire_helper.py): they read Move Over
+    # for Trucks' radar tracker, so they need it on
+    self._gap_check = toggle_item(
+      lambda: tr("Wait for Room Ahead in the Next Lane"),
+      self._vehicle_note("canfd_radar", lambda: tr("Before a lane change, wait while the front radar sees a vehicle in " +
+                                                   "the next lane closer than 10 m (33 ft) ahead, or closer than 20 m " +
+                                                   "(66 ft) while you're gaining on it, like BlueCruise. A nudge on the " +
+                                                   "wheel overrides it; the blind spot monitor still checks beside and " +
+                                                   "behind. Needs Move Over for Trucks.")),
+      initial_state=self._safe_get_bool(self._params, "BPLaneChangeGapCheck"),
+      callback=lambda state: self._toggle_callback(state, "BPLaneChangeGapCheck"),
+      icon=bp_list_icon("blindspot"),
+    )
+    self._gap_slowdown = toggle_item(
+      lambda: tr("Ease Off to Make Room"),
+      self._vehicle_note("canfd_radar", lambda: tr("While a lane change waits for room ahead and the car there keeps " +
+                                                   "pace, ease off to open a gap behind it, like BlueCruise: 3 mph below " +
+                                                   "that car, at most 5 mph below your set speed. Ends when the lane " +
+                                                   "change starts, on the gas or after 15 seconds; your set speed comes " +
+                                                   "back. With Ford's cruise it needs Intelligent Cruise Button " +
+                                                   "Management. Needs Wait for Room Ahead in the Next Lane.")),
+      initial_state=self._safe_get_bool(self._params, "BPLaneChangeGapSlowdown"),
+      callback=lambda state: self._toggle_callback(state, "BPLaneChangeGapSlowdown"),
+      icon=bp_list_icon("blindspot"),
+    )
+
     # radard reads it at start
     self._lane_nudge = toggle_item(
       lambda: tr("Move Over for Trucks"),
       self._vehicle_note("canfd_radar", lambda: tr("Above 45 mph, shift up to 40 cm toward the clear side of the lane " +
                                                    "while passing a truck or other long vehicle in the next lane, like " +
-                                                  "BlueCruise; a car close to the line gets up to 20 cm. Needs Blendful. " +
-                                                   "Applies the next time the car starts.")),
+                                                  "BlueCruise; a car close to the line gets up to 20 cm. The shift needs " +
+                                                   "Blendful; without it, this only watches the next lanes with the front " +
+                                                   "radar, for Wait for Room Ahead. Applies the next time the car starts.")),
       initial_state=self._safe_get_bool(self._params, "BPLaneNudge"),
       callback=lambda state: self._toggle_callback(state, "BPLaneNudge"),
       icon=bp_list_icon("blindspot"),
@@ -1098,6 +1127,8 @@ class BluePilotLayout(Widget):
         self._lane_change_cluster,
         self._blinker_hold,
         self._lane_change_on_tap,
+        self._gap_check,
+        self._gap_slowdown,
         self._lane_nudge,
         self._show_lane_shift,
       ]) +
@@ -1367,10 +1398,14 @@ class BluePilotLayout(Widget):
     # One-tap lane changes need the blinker held
     hold = fresh.get("BPLaneChangeBlinkerHold", self._safe_get_bool(ui_state.params, "BPLaneChangeBlinkerHold"))
     self._lane_change_on_tap.action_item.set_enabled(hold and "blinker_hold" not in self._unsupported)
-    # Move Over for Trucks moves Blendful's target in the lane, so it needs Blendful running (its note says so)
-    self._lane_nudge.action_item.set_enabled(self._blendful_locked and "canfd_radar" not in self._unsupported)
-    # Showing its move on the screen needs Move Over for Trucks on (its note says so)
+    # Move Over for Trucks: its shift moves Blendful's target in the lane, but its radar tracker runs without Blendful,
+    # for the lane change gap check (its note says so)
+    self._lane_nudge.action_item.set_enabled("canfd_radar" not in self._unsupported)
+    # Showing its move on the screen, and the gap check, need Move Over for Trucks on; the slowdown needs the gap check
     nudge = fresh.get("BPLaneNudge", self._safe_get_bool(ui_state.params, "BPLaneNudge"))
+    gap = fresh.get("BPLaneChangeGapCheck", self._safe_get_bool(ui_state.params, "BPLaneChangeGapCheck"))
+    self._gap_check.action_item.set_enabled(nudge and "canfd_radar" not in self._unsupported)
+    self._gap_slowdown.action_item.set_enabled(nudge and gap and "canfd_radar" not in self._unsupported)
     self._show_lane_shift.action_item.set_enabled(nudge and "canfd_radar" not in self._unsupported)
     # Conditional on BlinkerPauseLaneChange
     self._blinker_min_speed.action_item.set_enabled(pause_lc)

@@ -156,6 +156,22 @@ class TestSettingsRows(OpenpilotTestCase):
     self.assertTrue(layout._blinker_hold.action_item.enabled)
     self.assertFalse(layout._lane_change_on_tap.action_item.enabled)
 
+  def test_tici_move_over_without_blendful_and_the_gap_rows(self):
+    # Move Over for Trucks' radar tracker runs without Blendful (only its shift needs it): the gap check reads it
+    params = Params()
+    params.put_bool("Blendful", False, block=True)
+    for nudge, gap in ((False, False), (True, False), (True, True)):
+      params.put_bool("BPLaneNudge", nudge, block=True)
+      params.put_bool("BPLaneChangeGapCheck", gap, block=True)
+      layout = self._tici(_cp(flags=CANFD))
+      with self.subTest(nudge=nudge, gap=gap):
+        self.assertTrue(layout._lane_nudge.action_item.enabled)
+        self.assertEqual(layout._gap_check.action_item.enabled, nudge)
+        self.assertEqual(layout._gap_slowdown.action_item.enabled, nudge and gap)
+    layout = self._tici(_cp())  # no CAN FD front radar
+    for item in (layout._lane_nudge, layout._gap_check, layout._gap_slowdown):
+      self.assertFalse(item.action_item.enabled)
+
   def test_tici_canfd_radar_row(self):
     for CP, supported in ((None, True), (_cp(flags=CANFD), True), (_cp(), False)):
       layout = self._tici(CP)
@@ -200,6 +216,27 @@ class TestSettingsRows(OpenpilotTestCase):
             self.assertTrue(item.is_visible)
             self.assertEqual(item.enabled, supported)
             self.assertEqual(item.value, "" if supported else MICI_NOTE)
+
+  def test_mici_move_over_without_blendful_and_the_gap_rows(self):
+    from openpilot.selfdrive.ui.bp.mici.layouts.settings.bluecruise_mici import BlueCruiseLayoutMici
+    params = Params()
+    params.put_bool("Blendful", False, block=True)
+    for nudge, gap in ((False, False), (True, False), (True, True)):
+      params.put_bool("BPLaneNudge", nudge, block=True)
+      params.put_bool("BPLaneChangeGapCheck", gap, block=True)
+      with mock.patch.object(self.ui_state, "CP", _cp(flags=CANFD)), self.subTest(nudge=nudge, gap=gap):
+        panel = BlueCruiseLayoutMici()
+        panel.show_event()
+        self.assertTrue(panel.lane_nudge.enabled)
+        self.assertEqual(panel.lane_nudge.value, "no shift without Blendful")
+        self.assertEqual(panel.gap_check.enabled, nudge)
+        self.assertEqual(panel.gap_slowdown.enabled, nudge and gap)
+    with mock.patch.object(self.ui_state, "CP", _cp()):
+      panel = BlueCruiseLayoutMici()
+      panel.show_event()
+      for item in (panel.lane_nudge, panel.gap_check, panel.gap_slowdown):
+        self.assertFalse(item.enabled)
+        self.assertEqual(item.value, MICI_NOTE)
 
   def test_mici_vehicle_keeps_the_rest(self):
     from openpilot.selfdrive.ui.bp.mici.layouts.settings.vehicle_mici import VehicleLayoutMici
