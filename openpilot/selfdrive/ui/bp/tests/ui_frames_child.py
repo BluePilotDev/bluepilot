@@ -2074,6 +2074,10 @@ def draw_mici_settings(layout, draw, attempt) -> None:
       if panel is not None:
         for x in range(0, 6000, 400):
           draw(widget, 1, lambda x=x: panel.set_offset(-x))
+      for item in scroll_items(widget):  # BluePilot's titles shrink until no word breaks mid-word (button_bp._fit_label)
+        if hasattr(item, "_fit_label") and item._fit_key is not None and item._label.font_size > item.MIN_LABEL_FONT:
+          if item._widest_word(item._label.font_size) > item._width_hint():
+            raise AssertionError(f"{item.text!r} breaks mid-word at {item._label.font_size} px")
     attempt(f"settings{path}", run)
     items = scroll_items(widget)
     if type(widget).__name__ in ("VehicleMakeSelectMici", "VehicleModelSelectMici"):

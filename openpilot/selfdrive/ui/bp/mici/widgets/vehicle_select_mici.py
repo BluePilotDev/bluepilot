@@ -22,7 +22,7 @@ from openpilot.system.ui.widgets.scroller import NavScroller
 
 CAR_LIST_JSON = os.path.join(BASEDIR, "openpilot", "sunnypilot", "selfdrive", "car", "car_list.json")
 VEHICLE_ICON = "../../sunnypilot/selfdrive/assets/offroad/icon_vehicle.png"
-VEHICLE_ICON_SIZE = 80  # the image is 512 px; drawn at that size it covers the button
+VEHICLE_ICON_SIZE = 64  # the image is 512 px; the size of the other settings rows' icons (setting_icons.ROW_ICON_SIZE)
 VEHICLE_NAME_FONT_SIZE = 30
 STATUS_MAX_LEN = 36
 

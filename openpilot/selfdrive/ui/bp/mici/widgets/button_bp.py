@@ -4,14 +4,28 @@ from collections.abc import Callable
 from openpilot.selfdrive.ui.mici.widgets.button import BigButton, BigParamControl, BigToggle, BigMultiToggle, BigMultiParamToggle
 from openpilot.system.ui.widgets.scroller import DO_ZOOM
 from openpilot.system.ui.lib.application import gui_app
+from openpilot.system.ui.lib.text_measure import measure_text_cached
+from openpilot.selfdrive.ui.bp.lib.setting_icons import ROW_ICON_SIZE, param_icon
 
 SCROLLING_SPEED_PX_S = 50
 COMPLICATION_SIZE    = 36
 LABEL_COLOR          = rl.WHITE
 LABEL_HORIZONTAL_PADDING = 40
 PRESSED_SCALE = 1.15 if DO_ZOOM else 1.07
+MIN_LABEL_FONT = 26   # a title shrinks no further than this to fit its card
+ICON_GAP = 20         # between the title and an icon beside it
+ROW_ICON_PAD = 30     # a row icon's distance from the card's bottom and right edges, as upstream's top-right icon
+DISABLED_ALPHA = 0.35  # upstream's grayed title
+
 
 class BigButtonBP(BigButton):
+  MIN_LABEL_FONT = MIN_LABEL_FONT
+  # BluePilot: a toggle, selector or stepper's icon (setting_icons.py), drawn where its pill or +/- leaves room, and the
+  # title's fitted size. Class defaults: BigToggle runs BigButton.__init__ a second time after ours.
+  _row_icon: rl.Texture | None = None
+  _fit_key: tuple | None = None
+  _fit_size = 0
+
   def __init__(self, text: str, value: str = "", icon: Union[str, rl.Texture, None] = None,
                scroll: bool = False, tint: rl.Color = rl.WHITE, is_active: Callable[[], bool] | None = None,
                value_size: int = COMPLICATION_SIZE, icon_size: int | None = None):
@@ -29,11 +43,17 @@ class BigButtonBP(BigButton):
 
     self._sub_label.set_font_size(value_size)
 
+  def set_row_icon(self, path: str | None) -> None:
+    """Show this icon (a gui_app.texture path) on a row whose top right holds its control; None for none."""
+    self._row_icon = gui_app.texture(path, ROW_ICON_SIZE, ROW_ICON_SIZE) if path else None
+
+  def _icon_room(self) -> int:
+    icon = self._txt_icon or self._row_icon
+    return int(icon.width + ICON_GAP) if icon else 0
+
   def _width_hint(self) -> int:
-    # Shrink label area so wrapped text never overlaps the icon drawn at top-right
-    if self._txt_icon:
-      return int(self._rect.width - self.LABEL_HORIZONTAL_PADDING * 2 - self._txt_icon.width - 20)
-    return int(self._rect.width - self.LABEL_HORIZONTAL_PADDING * 2)
+    # Shrink label area so wrapped text never overlaps the icon
+    return int(self._rect.width - self.LABEL_HORIZONTAL_PADDING * 2 - self._icon_room())
 
   # BluePilot: upstream split BP7's _width_hint into title and subtitle widths; keep BP7's single width for both
   def _title_width_hint(self) -> int:
@@ -42,20 +62,49 @@ class BigButtonBP(BigButton):
   def _subtitle_width_hint(self) -> int:
     return self._width_hint()
 
-  def _draw_content(self, btn_y: float):
-    # BluePilot: measure both labels and shrink label font so they don't overlap
+  def _widest_word(self, size: int) -> float:
+    spacing = size * getattr(self._label, "_letter_spacing", 0.0)
+    return max((measure_text_cached(self._label._font, word, size, spacing).x for word in self.text.split()), default=0.0)
+
+  def _fit_label(self) -> None:
+    """BluePilot: the title's largest size (from _get_label_font_size down to MIN_LABEL_FONT) at which no word is wider
+    than its width, so none breaks mid-word, and it fits above the value. A scrolling title stays one line."""
+    if self._scroll:
+      return
     w = self._width_hint()
-    avail = self._rect.height - self.LABEL_VERTICAL_PADDING * 2
-
+    room = self._rect.height - self.LABEL_VERTICAL_PADDING * 2
     if self.value:
-      sub_h = self._sub_label.get_content_height(w)
-      max_label_h = avail - sub_h
-      if max_label_h > 0:
-        self._label.set_font_size(self._get_label_font_size())
-        while self._label.get_content_height(w) > max_label_h and self._label.font_size > 12:
-          self._label.set_font_size(self._label.font_size - 1)
+      room -= self._sub_label.get_content_height(w)
+    start = self._get_label_font_size()
+    key = (self.text, w, int(room), start)
+    if key != self._fit_key:
+      size = start
+      self._label.set_font_size(size)
+      while size > MIN_LABEL_FONT and (self._widest_word(size) > w or (room > 0 and self._label.get_content_height(w) > room)):
+        size -= 1
+        self._label.set_font_size(size)
+      self._fit_key, self._fit_size = key, size
+    if self._label.font_size != self._fit_size:
+      self._label.set_font_size(self._fit_size)
 
+  def _row_icon_position(self, btn_y: float) -> tuple[float, float]:
+    """Bottom right: a toggle's pill and a stepper's + are top right."""
+    icon = self._row_icon
+    assert icon is not None
+    return (self._rect.x + self._rect.width - ROW_ICON_PAD - icon.width,
+            btn_y + self._rect.height - ROW_ICON_PAD - icon.height)
+
+  def _draw_row_icon(self, btn_y: float) -> None:
+    if self._row_icon is None:
+      return
+    x, y = self._row_icon_position(btn_y)
+    alpha = 0.9 if self.enabled else DISABLED_ALPHA
+    rl.draw_texture_ex(self._row_icon, rl.Vector2(int(x), int(y)), 0.0, 1.0, rl.Color(255, 255, 255, int(255 * alpha)))
+
+  def _draw_content(self, btn_y: float):
+    self._fit_label()
     super()._draw_content(btn_y)
+    self._draw_row_icon(btn_y)
 
   def set_checked(self, checked: bool):
     self._checked = checked
@@ -114,8 +163,17 @@ class BigMultiToggleBP(BigToggleBP, BigMultiToggle):
     BigMultiToggle._load_images(self)
 
   def _width_hint(self) -> int:
-    # BluePilot: keep the label clear of the pill column (BP7's BigMultiToggle did this upstream)
-    return int(self._rect.width - self.LABEL_HORIZONTAL_PADDING * 2 - self._txt_enabled_toggle.width)
+    # BluePilot: keep the label clear of the pill column (BP7's BigMultiToggle did this upstream), and of the row icon
+    # beside it
+    icon = int(self._row_icon.width + ICON_GAP) if self._row_icon else 0
+    return int(self._rect.width - self.LABEL_HORIZONTAL_PADDING * 2 - self._txt_enabled_toggle.width - icon)
+
+  def _row_icon_position(self, btn_y: float) -> tuple[float, float]:
+    """Bottom, just left of the pill column, which can run the card's full height."""
+    icon = self._row_icon
+    assert icon is not None
+    return (self._rect.x + self._rect.width - self._txt_enabled_toggle.width - ICON_GAP / 2 - icon.width,
+            btn_y + self._rect.height - ROW_ICON_PAD - icon.height)
 
   def _get_label_font_size(self):
     # Multi-toggle has a narrower label area (pill column on the right takes ~84 px).
@@ -125,7 +183,9 @@ class BigMultiToggleBP(BigToggleBP, BigMultiToggle):
 
   def _draw_content(self, btn_y: float):
     # don't draw pill from BigToggle
+    self._fit_label()
     BigButton._draw_content(self, btn_y)
+    self._draw_row_icon(btn_y)
 
     checked_idx = self._options.index(self.value)
 
@@ -146,6 +206,7 @@ class BigMultiParamToggleBP(BigMultiToggleBP, BigMultiParamToggle):
     BigMultiToggleBP.__init__(self, text, options, toggle_callback, select_callback, is_active=is_active)
     BigMultiParamToggle.__init__(self, text, param, options, toggle_callback, select_callback)
     self._sub_label.set_font_size(value_size)
+    self.set_row_icon(param_icon(param))
 
 
   def _load_images(self):
@@ -203,6 +264,7 @@ class BigParamControlBP(BigToggleBP, BigParamControl):
                          is_active=(lambda: self.params.get_bool(is_active_param)) if is_active_param is not None else None)
     BigParamControl.__init__(self, text, param, toggle_callback=toggle_callback)
     self.set_checked(self.params.get_bool(self.param, False))
+    self.set_row_icon(param_icon(param))
 
   def _load_images(self):
     BigToggleBP._load_images(self)
