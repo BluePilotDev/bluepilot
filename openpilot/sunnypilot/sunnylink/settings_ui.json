@@ -3009,7 +3009,7 @@
           "key": "BPLaneChangeGapSlowdown",
           "widget": "toggle",
           "title": "[BlueCruise Emulation] Ease Off to Make Room",
-          "description": "While a lane change waits for room ahead in the next lane and the car there keeps pace, ease off to open a gap behind it, the way BlueCruise does. Slows to 3 mph below that car, at most 5 mph below your set speed, no harder than lifting off the pedal. Ends when the lane change starts, when you press the gas, or after 15 seconds. Needs Wait for Room Ahead in the Next Lane and openpilot longitudinal control. Off by default and still being road-tested.",
+          "description": "While a lane change waits for room ahead in the next lane and the car there keeps pace, ease off to open a gap behind it, the way BlueCruise does. Slows to 3 mph below that car, at most 5 mph below your set speed, no harder than lifting off the pedal. Ends when the lane change starts, when you press the gas, or after 15 seconds, and your set speed comes back after. Needs Wait for Room Ahead in the Next Lane. With Ford's own adaptive cruise it also needs Intelligent Cruise Button Management, which presses the set-speed buttons for it. Off by default and still being road-tested.",
           "enablement": [
             {
               "type": "param",

@@ -20,6 +20,8 @@ from openpilot.sunnypilot.models.helpers import get_active_bundle
 # BluePilot: ease off to open a gap behind a car in the target lane
 from openpilot.bluepilot.selfdrive.controls.bp_desire_helper import BPGapSlowdown
 from openpilot.common.realtime import DT_MDL
+_BUTTON = structs.CarState.ButtonEvent.Type
+CRUISE_BUTTONS = (_BUTTON.accelCruise, _BUTTON.decelCruise, _BUTTON.setCruise, _BUTTON.resumeCruise, _BUTTON.cancel)
 # End BluePilot
 
 LongitudinalPlanSource = custom.LongitudinalPlanSP.LongitudinalPlanSource
@@ -73,8 +75,10 @@ class LongitudinalPlannerSP:
     if 'laneNudgeBP' in sm.data:
       meta = sm['modelV2'].meta
       fresh = sm.valid['laneNudgeBP'] and sm.seen['laneNudgeBP'] and sm.recv_frame['laneNudgeBP'] >= sm.frame - 6
+      cruise_button = any(be.type in CRUISE_BUTTONS for be in CS.buttonEvents)
       v_cruise = self.bp_gap_slowdown.update(meta.laneChangeState, meta.laneChangeDirection,
-                                             sm['laneNudgeBP'] if fresh else None, v_ego, CS.gasPressed, v_cruise, DT_MDL)
+                                             sm['laneNudgeBP'] if fresh else None, v_ego, CS.gasPressed, v_cruise, DT_MDL,
+                                             cruise_button)
     # End BluePilot
 
     # Smart Cruise Control

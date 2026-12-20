@@ -127,10 +127,12 @@ class TestBPGapSlowdown(OpenpilotTestCase):
     params.put_bool("BPLaneChangeGapSlowdown", on)
     return BPGapSlowdown()
 
-  def run_wait(self, s, seconds, ahead, v_ego=28., gas=False, state=log.LaneChangeState.preLaneChange, direction=LEFT):
+  def run_wait(self, s, seconds, ahead, v_ego=28., gas=False, state=log.LaneChangeState.preLaneChange, direction=LEFT,
+               v_cruise=None, button=False):
     out = None
     for _ in range(round(seconds / DT_MDL)):
-      out = s.update(state, direction, nudge(left=ahead), v_ego, gas, self.V_SET, DT_MDL)
+      out = s.update(state, direction, nudge(left=ahead), v_ego, gas, self.V_SET if v_cruise is None else v_cruise,
+                     DT_MDL, button)
     return out
 
   def test_a_car_keeping_pace_beside_the_front_corner_eases_us_off(self):
@@ -166,6 +168,39 @@ class TestBPGapSlowdown(OpenpilotTestCase):
     s = self.slowdown()
     self.assertLess(self.run_wait(s, 1., (5., 0.)), self.V_SET)
     self.assertEqual(self.run_wait(s, DT_MDL, (5., 0.), state=log.LaneChangeState.laneChangeStarting), self.V_SET)
+
+  def test_once_the_car_pulls_away_it_keeps_easing_until_the_gap_check_is_happy(self):
+    s = self.slowdown()
+    self.run_wait(s, 1., (6., 0.))
+    self.assertLess(self.run_wait(s, DT_MDL, (8., 1.3)), self.V_SET)  # opening now, but still under 10 m
+    self.assertEqual(self.run_wait(s, DT_MDL, (10.5, 1.3)), self.V_SET)
+
+  def test_with_the_cars_own_cruise_the_set_speed_comes_back(self):
+    # Intelligent Cruise Button Management follows the target, so the car's set speed drops with it
+    s = self.slowdown()
+    self.run_wait(s, 3., (6., 0.), v_cruise=self.V_SET)
+    lowered = self.V_SET - BPGapSlowdown.MAX_DROP
+    self.assertEqual(self.run_wait(s, 1., (6., 0.), v_cruise=lowered), s.v_target)  # still from the driver's set speed
+    after = self.run_wait(s, DT_MDL, (99., 0.), state=log.LaneChangeState.laneChangeStarting, v_cruise=lowered)
+    self.assertEqual(after, self.V_SET)  # pressing it back up
+    self.assertEqual(self.run_wait(s, 2., (99., 0.), state=log.LaneChangeState.off, v_cruise=lowered + 1.), self.V_SET)
+    self.assertEqual(self.run_wait(s, DT_MDL, (99., 0.), state=log.LaneChangeState.off, v_cruise=self.V_SET), self.V_SET)
+    self.assertIsNone(s.v_set)  # back: done
+
+  def test_a_cruise_button_leaves_the_set_speed_to_the_driver(self):
+    s = self.slowdown()
+    self.run_wait(s, 2., (6., 0.))
+    lowered = self.V_SET - 2.
+    self.assertEqual(self.run_wait(s, DT_MDL, (6., 0.), v_cruise=lowered, button=True), lowered)
+    self.assertEqual(self.run_wait(s, 1., (6., 0.), v_cruise=lowered), lowered)  # no easing or setting back this wait
+    self.assertIsNone(s.v_set)
+
+  def test_setting_back_gives_up_after_20_s(self):
+    s = self.slowdown()
+    self.run_wait(s, 1., (6., 0.))
+    lowered = self.V_SET - 2.
+    self.assertEqual(self.run_wait(s, 19., (99., 0.), state=log.LaneChangeState.off, v_cruise=lowered), self.V_SET)
+    self.assertEqual(self.run_wait(s, 1.5, (99., 0.), state=log.LaneChangeState.off, v_cruise=lowered), lowered)
 
   def test_off_by_default_and_needs_the_gap_check(self):
     s = self.slowdown(on=False)
