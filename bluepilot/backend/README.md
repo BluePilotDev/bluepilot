@@ -54,6 +54,21 @@ can export a ZIP without a connection. Saving a route requires no MP4 export or 
 Companion runs the screens included in the installed phone app. Command 106 and bit 32 of the second
 capability byte are reserved for compatibility with older phones.
 
+## Driving models
+
+The parked model list (22) adds optional build, generation, runner, file count and 20 Hz metadata.
+Model status (24) can include a current per-file transfer from `modelManagerSP` or JetLink's fetch
+record. It reports speed in bytes per second and ETA in seconds. A busy model manager alone can
+also mean cache maintenance. JetLink preparation remains a separate reading in command 52.
+
+Bit 64 in the third capability byte advertises command 131. A nearby, paired phone can request
+sizes for the small (0) or big (1) catalog it has opened while parked. Replies use the same session
+handles as command 22. The comma checks the local JetLink index or reads directory metadata from
+the existing sunnypilot model dataset on Hugging Face and matches each file by its catalog hash.
+It sends no vehicle identifiers or chosen model to the index. A pending reply can be read again.
+Offline, sizes may be unknown. Files on disk are still verified by the model manager. Partial
+downloads have no missing-byte estimate because the downloader preallocates the target.
+
 ## Pinned recordings
 
 Companion calls a recording kept longer (`bluepilot/system/recording_retention.py`) pinned. With the owner's iCloud

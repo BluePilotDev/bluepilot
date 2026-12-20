@@ -1489,7 +1489,7 @@ class TestBluetoothSession(unittest.TestCase):
     with (patch.object(bond, "phones", return_value=(trusted,)),
           patch.object(session.pairing, "pairing_lock", side_effect=nullcontext),
           patch("bluepilot.system.bluetooth.models.ModelCatalog") as provider):
-      for operation in (22, 23, 24, 25):
+      for operation in (22, 23, 24, 25, session.MODEL_SIZES):
         with self.assertRaises(PermissionError):
           self.connection.command(self.request(1, operation, 0))
       provider.assert_not_called()
@@ -1510,9 +1510,18 @@ class TestBluetoothSession(unittest.TestCase):
 
       model_catalog.select.side_effect = select
       self.params.get_bool.side_effect = lambda key: False
+      self.assertTrue(session.MORE_CAPABILITIES & 64)
+      self.assertNotIn(session.MODEL_SIZES, session.REMOTE_COMMANDS)
+      with self.assertRaises(PermissionError):
+        self.connection.command(self.request(sequence, session.MODEL_SIZES, 0))
+      model_catalog.sizes.assert_not_called()
       with self.assertRaises(PermissionError):
         self.connection.command(self.request(sequence, 23, 19))
       self.params.get_bool.side_effect = lambda key: key == "IsOffroad"
+      model_catalog.sizes.return_value = {"revision": 1, "slot": "big", "items": [], "pending": False}
+      sequence, result = self.document(sequence, session.MODEL_SIZES, 1)
+      self.assertEqual(result, model_catalog.sizes.return_value)
+      model_catalog.sizes.assert_called_once_with("chestnut")
       self.assertEqual(self.decode(sequence, self.connection.command(self.request(sequence, 23, 19))), b"")
       sequence += 1
       self.assertEqual(self.decode(sequence, self.connection.command(self.request(sequence, 25, 1))), b"")
