@@ -184,12 +184,13 @@ class BluePilotLayout(Widget):
       icon=bp_list_icon("lane_change"),
     )
 
-    # The 2025-26 F-150 keeps the blinker on through openpilot's lane change, as BlueCruise does
+    # The 2025-26 F-150 and the F-150 Lightning keep the blinker on through openpilot's lane change, as BlueCruise does
     self._blinker_hold = toggle_item(
       lambda: tr("Hold Blinker Through Lane Change"),
       self._vehicle_note("blinker_hold", lambda: tr("One tap of the turn signal keeps the blinker on through the whole " +
                                                     "lane change, the way BlueCruise does, instead of 3 flashes. Brake, " +
-                                                    "signal the other way or steer against it to cancel. 2025-26 F-150.")),
+                                                    "signal the other way or steer against it to cancel. 2025-26 F-150 " +
+                                                    "and F-150 Lightning.")),
       initial_state=self._safe_get_bool(self._params, "BPLaneChangeBlinkerHold"),
       callback=lambda state: self._toggle_callback(state, "BPLaneChangeBlinkerHold"),
       icon=bp_list_icon("turn"),

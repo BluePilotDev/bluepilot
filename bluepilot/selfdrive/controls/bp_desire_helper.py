@@ -27,7 +27,8 @@ class BPBlinkerPause:
 class BPLaneChangeHold:
   """BluePilot: lane changes on a Ford that holds the blinker for them, the way BlueCruise does.
 
-  On a TRON Ford (2025-26 F-150) with BPLaneChangeBlinkerHold on, the car code sets the camera's turn request in
+  On a Ford whose camera sends the turn request (TRON: the 2025-26 F-150; and the F-150 Lightning, from its logs) with
+  BPLaneChangeBlinkerHold on, the car code sets the camera's turn request in
   Lane_Assist_Data1 while the lane change state isn't off (opendbc/sunnypilot/car/ford/bluepilot/turn_request.py), and
   the steering column module keeps the blinker on, reported back as carState's left/rightBlinker. So:
   - the blinker no longer ends the lane change: one tap carries it through the wait (blind spot, the auto lane change
@@ -63,13 +64,20 @@ class BPLaneChangeHold:
 
   @staticmethod
   def car_holds_blinker(params) -> bool:
-    """True on the cars the turn request was decoded on: Ford TRON."""
+    """True on the cars the car code sends the turn request on: its rule, turn_request_supported (opendbc
+    sunnypilot/car/ford/bluepilot/turn_request.py: TRON and the Lightning). A pin without the rule: TRON."""
     try:
       cp_bytes = params.get("CarParams")
       if not cp_bytes:
         return False
       with car.CarParams.from_bytes(cp_bytes) as CP:
-        return CP.brand == "ford" and bool(CP.flags & FordFlags.TRON)
+        if CP.brand != "ford":
+          return False
+        try:
+          from opendbc.sunnypilot.car.ford.bluepilot.turn_request import turn_request_supported
+        except ImportError:  # a pin before the rule: TRON only
+          return bool(CP.flags & FordFlags.TRON)
+        return turn_request_supported(CP)
     except Exception:
       return False
 

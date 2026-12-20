@@ -27,11 +27,21 @@ def _tron_exposed():
   return contextlib.nullcontext() if hasattr(FordFlags, "TRON") else mock.patch.object(FordFlags, "TRON", TRON, create=True)
 
 
-def _cp(brand: str = "ford", flags: int = 0):
+def _cp(brand: str = "ford", flags: int = 0, fingerprint: str = ""):
   CP = car.CarParams.new_message()
   CP.brand = brand
   CP.flags = flags
+  CP.carFingerprint = fingerprint
   return CP
+
+
+def _turn_request_rule() -> bool:
+  """The pin has the car code's turn request rule (TRON and the Lightning); a pin before it is TRON only."""
+  try:
+    from opendbc.sunnypilot.car.ford.bluepilot.turn_request import turn_request_supported  # noqa: F401
+  except ImportError:
+    return False
+  return True
 
 
 class TestHybridSupport(OpenpilotTestCase):
@@ -75,6 +85,15 @@ class TestHybridSupport(OpenpilotTestCase):
                         (_cp("toyota", TRON), False)):
         with self.subTest(brand=None if CP is None else CP.brand, flags=None if CP is None else CP.flags):
           self.assertEqual(blinker_hold_supported(CP), shown)
+
+  def test_blinker_hold_on_the_lightning_with_the_car_codes_rule(self):
+    # the Lightning's camera sends the turn request too (opendbc turn_request.py); a pin before the rule is TRON only
+    lightning = _cp(flags=CANFD, fingerprint="FORD_F_150_LIGHTNING_MK1")
+    self.assertEqual(blinker_hold_supported(lightning), _turn_request_rule())
+    for other in ("FORD_F_150_MK14", "FORD_MUSTANG_MACH_E_MK1", "FORD_ESCAPE_MK4_5"):
+      with self.subTest(car=other):
+        self.assertFalse(blinker_hold_supported(_cp(flags=CANFD, fingerprint=other)))
+    self.assertFalse(blinker_hold_supported(_cp("toyota", CANFD, "FORD_F_150_LIGHTNING_MK1")))
 
 
 class TestSettingsRows(OpenpilotTestCase):

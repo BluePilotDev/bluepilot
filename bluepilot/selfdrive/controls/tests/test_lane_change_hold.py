@@ -5,6 +5,8 @@ The truck here is a model of what the 2025-26 F-150 capture showed: the driver's
 """
 from types import SimpleNamespace as NS
 
+from opendbc.car.ford.values import FordFlags
+from opendbc.car.structs import car
 from openpilot.common.params import Params
 from openpilot.common.realtime import DT_MDL
 from openpilot.common.test import OpenpilotTestCase
@@ -154,6 +156,27 @@ class TestLaneChangeHold(OpenpilotTestCase):
 
   def test_only_on_a_tron_ford(self):
     self.assertFalse(type(DesireHelper()._bp_hold).car_holds_blinker(NS(get=lambda key: None)))
+
+  def test_the_lightning_with_the_car_codes_rule(self):
+    # the car code's rule (opendbc turn_request.py turn_request_supported): TRON and the Lightning; a pin before it, TRON
+    try:
+      from opendbc.sunnypilot.car.ford.bluepilot.turn_request import turn_request_supported  # noqa: F401
+      rule = True
+    except ImportError:
+      rule = False
+
+    def params_for(brand, flags, fingerprint):
+      CP = car.CarParams.new_message()
+      CP.brand, CP.flags, CP.carFingerprint = brand, flags, fingerprint
+      return NS(get=lambda key: CP.to_bytes() if key == "CarParams" else None)
+
+    holds = type(DesireHelper()._bp_hold).car_holds_blinker
+    canfd = int(FordFlags.CANFD)
+    self.assertEqual(holds(params_for("ford", canfd, "FORD_F_150_LIGHTNING_MK1")), rule)
+    self.assertTrue(holds(params_for("ford", canfd | int(FordFlags.TRON), "FORD_F_150_MK14_5")))
+    self.assertFalse(holds(params_for("ford", canfd, "FORD_MUSTANG_MACH_E_MK1")))
+    self.assertFalse(holds(params_for("ford", canfd, "FORD_F_150_MK14")))
+    self.assertFalse(holds(params_for("toyota", canfd, "FORD_F_150_LIGHTNING_MK1")))
 
 
 class TestOneTapLaneChange(OpenpilotTestCase):
