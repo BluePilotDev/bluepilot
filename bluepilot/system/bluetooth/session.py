@@ -74,6 +74,10 @@ MOUNT_LEVEL = 118
 # turn it off (2), or turn it off and sign the comma out of the tailnet (3). The reply is tailnet.document(), whose
 # signInUrl adds the comma to whichever tailnet opens it first. Paired and parked.
 TAILNET = 119
+# The raw files of every pinned (Keep longer) recording, for the phone's iCloud copy: a page of the listing from an
+# offset (0 lists them again), and a grant for one file by its position, sent in sealed chunks by the media listener
+# (companion_route_files.py). Paired, parked and beside the car: not on a remote session.
+PINNED_FILES, PINNED_FILE = 124, 125
 PARKED_CAMERAS = ("road", "wide", "driver")
 # What a remote access session (Session.tailnet_host) may send: reading the comma, its drives, clips, exports and logs,
 # and managing which drives it keeps. Everything else needs the phone beside the car, and a command added later stays
@@ -126,8 +130,10 @@ WIFI_CAPABILITY = 1  # WIFI to WIFI_CANCEL
 MOUNT_LEVEL_CAPABILITY = 2
 TAILNET_CAPABILITY = 4  # TAILNET
 HISTORY_CAPABILITY = 8  # Software History: history.HISTORY to history.HISTORY_CONFIRM
-SOFTWARE_TOOLS_CAPABILITY = 32  # third byte, commands 126-128. Leave 16 and commands 124-125 for pinned recordings.
-MORE_CAPABILITIES = WIFI_CAPABILITY | MOUNT_LEVEL_CAPABILITY | TAILNET_CAPABILITY | HISTORY_CAPABILITY | SOFTWARE_TOOLS_CAPABILITY
+PINNED_FILES_CAPABILITY = 16  # PINNED_FILES and PINNED_FILE: pinned recordings' raw files, for the phone's iCloud copy
+SOFTWARE_TOOLS_CAPABILITY = 32  # third byte, commands 126-128
+MORE_CAPABILITIES = (WIFI_CAPABILITY | MOUNT_LEVEL_CAPABILITY | TAILNET_CAPABILITY | HISTORY_CAPABILITY |
+                     PINNED_FILES_CAPABILITY | SOFTWARE_TOOLS_CAPABILITY)
 EXTENDED_CAPABILITIES = (MAPS_CAPABILITY | REPAIRS_CAPABILITY | SCREEN_CAPABILITY | PARKED_CAMERAS_CAPABILITY |
                          LIVE_CAMERAS_CAPABILITY | RETIRE_CAPABILITY | PHONE_HOTSPOT_CAPABILITY)
 PARKED_CAPABILITIES = (HOTSPOT_POLL_CAPABILITY | STORAGE_CAPABILITY | ROUTE_REFRESH_CAPABILITY | DIAGNOSTICS_CAPABILITY |
@@ -255,6 +261,7 @@ class Session:
     self._sequence = 0
     self._closed = False
     self._routes = None
+    self._pinned_files = None
     self._route_search = None
     self._route_request = None
     self._trim_start = None
@@ -728,6 +735,33 @@ class Session:
       if route != self._active_route or not self._resolve_active_clips(self._active_clips):
         raise ValueError("Reopen this recording before changing its priority")
       return json.dumps({"route": route, "keepLonger": prioritize(route, keep)}, separators=(",", ":")).encode()
+
+  def _pinned_files_page(self, offset):
+    """A page of every raw file of every pinned recording. Offset 0 lists them again; PINNED_FILE grants by position
+    in that listing, so a grant names a file the phone saw. Not on a remote session (REMOTE_COMMANDS): gigabytes don't
+    go over a phone's cellular data."""
+    from bluepilot.backend.companion_route_files import listing_page, pinned_files
+
+    if not self._media_authorized() or not self._params.get_bool("IsOffroad"):
+      raise PermissionError("Park and pair before copying pinned recordings")
+    if offset == 0 or self._pinned_files is None:
+      self._pinned_files = pinned_files()
+    return self._start_document(listing_page(self._pinned_files, offset))
+
+  def _pinned_file_grant(self, index):
+    from bluepilot.backend.companion_route_files import grant_file
+
+    if not self._media_authorized() or not self._params.get_bool("IsOffroad"):
+      raise PermissionError("Park and pair before copying pinned recordings")
+    if self._pinned_files is None or not 0 <= index < len(self._pinned_files):
+      raise ValueError("List pinned recordings again")
+    file = self._pinned_files[index]
+    if file.current() != file:
+      raise ValueError("The recording changed. List pinned recordings again")
+    origin, proof_key = self._download_peer()
+    if origin is None or proof_key is None:
+      return self._start_document({"address": None})
+    return self._start_document({"address": origin, "proofKey": proof_key.hex(), **grant_file(file, self._trusted)})
 
   def _route_storage(self, index):
     if not self._media_authorized() or not self._params.get_bool("IsOffroad"):
@@ -1411,6 +1445,10 @@ class Session:
       if self._history is None:
         self._history = history.History(self._params, self._media_authorized)
       result = self._history.command(operation, argument, fragment, self._start_document)
+    elif operation == PINNED_FILES:
+      result = self._pinned_files_page(argument)
+    elif operation == PINNED_FILE:
+      result = self._pinned_file_grant(argument)
     elif operation == TAILNET and argument in (0, 1, 2, 3):
       result = self._start_document(self._tailnet(argument))
     elif operation == MOUNT_LEVEL and argument in (0, 1):

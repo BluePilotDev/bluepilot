@@ -44,6 +44,23 @@ access session on loopback at a random port, which the phone reaches at the comm
 Companion runs the screens included in the installed phone app. Command 106 and bit 32 of the second
 capability byte are reserved for compatibility with older phones.
 
+## Pinned recordings
+
+Companion calls a recording kept longer (`bluepilot/system/recording_retention.py`) pinned. With the owner's iCloud
+switch for pinned drives on, the phone copies every raw file of every pinned recording to their iCloud Drive: the three
+camera files, `qcamera.ts`, the rlog and the qlog of each segment. A paired parked session advertises bit 4 (value 16)
+of the third capability byte. Command 124 (`PINNED_FILES`) reads a page of that listing from an offset, as
+`[segment, file, bytes]` rows with `first`, `nextOffset`, `total` and `chunkBytes`; offset 0 lists the files again.
+Command 125 (`PINNED_FILE`) grants one file by its position in the listing the phone read, or replies `address: null`
+when the phone can't reach the comma's media listener.
+
+The listener sends a granted file one 4 MiB chunk per request, `GET /api/companion/file?chunk=N`, so a camera file
+never sits in the service's memory ([`companion_route_files.py`](companion_route_files.py)). Each chunk is a 12-byte
+nonce and AES-GCM ciphertext under the grant's key, with the segment, the file's name, the chunk number and the number
+of chunks as additional data. A grant lasts while chunks keep coming (two minutes idle, an hour at most), and ends when
+the comma leaves park, the phone's pairing is forgotten, the file changes or the recording is unpinned. Both commands
+need the phone beside the car: they aren't in `REMOTE_COMMANDS`, so a copy never runs over a phone's cellular data.
+
 ## Parked mounting level
 
 A paired parked session advertises bit 1 of the third capability byte. Command
