@@ -26,6 +26,7 @@ Op 12 is BP view's bookmark button (BOOKMARK); apps learn the comma has it from 
 
 Ops 13 to 16 check readiness, poll, stop and begin read-only CAN discovery (can_discovery.py). Require the live
 ping's "canDiscovery" revision 1. The worker separately requires Park, standstill and disengagement throughout.
+Op 17 (canDefinitions: 1) reads installed DBC matches for the completed run. Its extra word is the page offset.
 
 Ops 80 to 83 read the comma's logs while driving, as the parked session's Diagnostics do (diagnostic_tools.py, same
 numbers): 80 the list of logs, 81 opens the log its argument indexes, 82 the next lines, 83 older ones. Read only, in
@@ -169,7 +170,7 @@ class LiveSession:
     takes_argument = operation in (*SETTINGS_WRITES, SETTINGS_PAGE, CAMERA_START, CAMERA_STOP, LOG_OPEN, *can_discovery.OPERATIONS)
     if (not hmac.compare_digest(tag, hmac.digest(self._key, body, "sha256")[:12]) or sequence <= self._sequence
         or operation not in OPERATIONS or (argument and not takes_argument)
-        or len(data) != (4 if operation in SETTINGS_WRITES else 0)
+        or len(data) != (4 if operation in (*SETTINGS_WRITES, can_discovery.DEFINITIONS) else 0)
         or (operation == CAMERA_START and argument >= len(LIVE_CAMERAS))
         or (operation == CAMERA_STOP and argument >= len(LIVE_CAMERAS) and argument != ALL_CAMERAS)):
       raise PermissionError("Invalid live Bluetooth command")
@@ -181,9 +182,12 @@ class LiveSession:
                  "bookmark": enabled, "logs": enabled}
       if enabled:
         profile["canDiscovery"] = 1
+        profile["canDefinitions"] = 1
         # BP view gets video and overlays together, without the road model's separate telemetry poll.
         profile["metric"] = setup.read(pairing.PARAMS / "IsMetric") == "1"
       result = json.dumps(profile, separators=(",", ":")).encode()
+    elif operation == can_discovery.DEFINITIONS:
+      result = self._discovery.definitions(argument, int.from_bytes(data, "big"))
     elif operation in can_discovery.OPERATIONS:
       result = self._discovery.command(operation, argument)
     elif operation in (1, SCREEN_START, PHONE_HOTSPOT_JOIN, BOOKMARK) and not setup.live_preview_enabled():

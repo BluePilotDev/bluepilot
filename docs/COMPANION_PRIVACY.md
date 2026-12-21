@@ -22,6 +22,12 @@ messages with actions you take during the guide. It sends the paired phone promp
 signal details over Bluetooth. Discovery keeps this data in memory, sends no raw vehicle messages to the phone
 and makes no additional recording. It does not change the comma's normal drive logging.
 
+For automatic signal descriptions, your comma checks its installed definitions for the vehicle manufacturer.
+During discovery it already has the matching message IDs. For a downloaded drive, the app sends the recorded
+manufacturer, selected message ID and payload length to the paired parked comma over Bluetooth or local Wi-Fi.
+The comma returns matching definitions and their file names. Search terms and manually chosen files remain on
+the phone. Automatic lookup uses no outside service.
+
 **Remote access** is off until you turn it on. When it is on, your comma, not the app, joins your own Tailscale
 network, and the app reaches the parked comma over it through the Tailscale app on your phone. The app sends nothing to
 Tailscale itself: the Tailscale sign-in page opens in your browser. Tailscale's own privacy policy covers your

@@ -4,10 +4,11 @@ import json
 import threading
 import time
 
+from bluepilot.system.bluetooth import dbc_brand, dbc_lookup
 from bluepilot.system.bluetooth.can_signals import Matcher
 
-PREPARE, POLL, STOP, BEGIN = 13, 14, 15, 16
-OPERATIONS = (PREPARE, POLL, STOP, BEGIN)
+PREPARE, POLL, STOP, BEGIN, DEFINITIONS = 13, 14, 15, 16, 17
+OPERATIONS = (PREPARE, POLL, STOP, BEGIN, DEFINITIONS)
 STATE = ["carState", "selfdriveState", "selfdriveStateSP", "carControl"]
 LEASE = 1.5
 MAX_SECONDS = 120
@@ -35,6 +36,8 @@ def refusal(sm, now_ns: int) -> str | None:
 class Capture:
   def __init__(self, identifier: int, authorized: Callable[[], bool]):
     self.identifier = identifier
+    self.definitions = dbc_lookup.Lookup()
+    self.brand: str | None = None
     self.authorized = authorized
     self.stop = threading.Event()
     self.toggle: bool | None = None
@@ -156,6 +159,17 @@ class Discovery:
     identifier = argument >> 1 if operation == BEGIN else argument
     state = self._handle(operation, identifier, bool(argument & 1))
     return json.dumps({"v": 1, "id": identifier, **state}, separators=(",", ":")).encode()
+
+  def definitions(self, identifier: int, offset: int) -> bytes:
+    # Only the completed run supplies addresses. Recheck its authorization and vehicle status for every page.
+    capture = self.capture
+    state = self._handle(POLL, identifier, False)
+    if capture is None or state.get("phase") != "done":
+      return dbc_lookup.failure(identifier, offset)
+    targets = frozenset((row[1], row[2]) for row in state["matches"] + state["pulses"])
+    if capture.brand is None:
+      capture.brand = dbc_brand.current()
+    return capture.definitions.page(identifier, offset, capture.brand, targets)
 
   def _handle(self, operation: int, identifier: int, toggle: bool) -> dict:
     if not 0 < identifier <= 0x7fffff:
