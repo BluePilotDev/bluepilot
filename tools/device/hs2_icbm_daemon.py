@@ -506,6 +506,16 @@ class TargetArbitrator:
             self._pb_target_mph = max(float(tgt), self._pb_target_mph - rate * dt)
         return int(math.floor(self._pb_target_mph))
 
+    @staticmethod
+    def _antisurge_cap_for(v_mph: float) -> float:
+        """Anti-surge set-speed cap: round UP to the next mph (0.1 mph epsilon absorbs float noise).
+
+        Rounding to nearest can land the cap below the truck's actual speed, and Ford ACC then
+        brakes to the cap: set 77 at ~70 mph, blinker on, cap read 69 and the truck slowed to 68-69
+        (owner report 2026-12-21). A ceiling cap is never below v, so the signal trim holds speed.
+        """
+        return float(math.ceil(v_mph - 0.1))
+
     def _antisurge_rate_mph_s(self, saved_mph: int) -> float:
         """Ramp-back rate: 3 mph/s at <= 45 mph saved, +0.04 mph/s per mph above, capped at 4 mph/s."""
         base = self.cfg.antisurge_ramp_base_mph_s
@@ -643,7 +653,7 @@ class TargetArbitrator:
             if signal_cap or lead_left:
                 if not self._antisurge_active:
                     self._antisurge_active = True
-                    self._antisurge_cap_mph = max(self.cfg.floor_mph, float(round(v_ego_mph)))
+                    self._antisurge_cap_mph = max(self.cfg.floor_mph, self._antisurge_cap_for(v_ego_mph))
                     self._antisurge_last_step_t = snap.now
                     self._antisurge_saved_mph = saved_mph
                     self._antisurge_trg = "blinker" if signal_cap else "lead_left"
@@ -660,8 +670,8 @@ class TargetArbitrator:
                 if blinker:
                     self._antisurge_last_step_t = snap.now
                     # Traffic can keep slowing while the signal is on: keep the cap at current speed.
-                    live_cap = max(self.cfg.floor_mph, float(round(v_ego_mph)))
-                    if live_cap + 1.0 < self._antisurge_cap_mph:
+                    live_cap = max(self.cfg.floor_mph, self._antisurge_cap_for(v_ego_mph))
+                    if live_cap < self._antisurge_cap_mph:
                         self._antisurge_cap_mph = live_cap
                 elif catching:
                     self._antisurge_last_step_t = snap.now

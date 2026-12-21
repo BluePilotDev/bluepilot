@@ -1449,6 +1449,24 @@ class TestAntiSurge(unittest.TestCase):
         _, clus, _ = self._drive(tr, t, clus, 15.0, 35.0)
         self.assertEqual(clus, 45)
 
+    def test_signal_cap_rounds_up_never_below_current_speed(self) -> None:
+        """Owner report 2026-12-21: set 77 at ~70 mph, signal to change lanes -> the cap rounded down
+        to 69 (read: 69-68) and the Ford braked below the driver's speed. The cap is a ceiling now:
+        69.4 mph caps to 70. Rounding down below v is what made the truck slow too far."""
+        tr = self._tr()
+        t, clus, _ = self._drive(tr, 0.0, 77, 1.0, 69.4)
+        t, clus, tx = self._drive(tr, t, clus, 3.0, 69.4, extra=lambda _t: dict(left_blinker=True))
+        self.assertEqual(clus, 70)                               # ceil(69.4) = 70, not round(69.4)=69
+        self.assertTrue(all(b == "set_dec" for _, b in tx), tx)
+        # exact integer speed must stay put (no +1 from the m/s -> mph float round-trip)
+        for v, clus0, want in ((35.0, 45, 35), (70.0, 77, 70)):
+            arb = d.TargetArbitrator(d.DaemonConfig(
+                enable_mtsc=False, enable_vtsc=False, enable_lead_prebrake=False, enable_antisurge=True,
+            ))
+            dec = arb.compute(make_snap(now=1.0, v_mph=v, cluster_mph=clus0, left_blinker=True), saved_mph=clus0)
+            self.assertEqual(dec.source, "antiSurge")
+            self.assertEqual(dec.target_mph, want, v)
+
     def test_cap_tracks_current_speed_while_the_signal_stays_on(self) -> None:
         """Traffic slows 35 -> 30 while signalling: the cap follows down to 30 and holds there."""
         tr = self._tr()
