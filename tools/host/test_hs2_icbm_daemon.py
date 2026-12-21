@@ -2142,45 +2142,67 @@ class TestRuntimeControlAndLiveState(unittest.TestCase):
 
     def test_cruise_mph_option_a_walks_set_speed_and_rejects_invalid(self) -> None:
         _, tp, _, rc = self._make_ctrl()
-        # Cruise off -> rejected
+        # Cruise off -> accepted as pending stop-light preset (zero TX while disengaged)
         self._write_req({"seq": 1, "cruise_mph": 70})
-        rc.poll(make_snap(now=1.0, v_mph=50, cluster_mph=0, cruise_enabled=False))
-        self.assertEqual(rc.last["rejected"][0]["name"], "cruise")
-        self.assertIn("cruise is off", rc.last["rejected"][0]["why"])
+        rc.poll(make_snap(now=1.0, v_mph=0.0, cluster_mph=0, cruise_enabled=False))
+        self.assertEqual(rc.last["accepted"], ["cruise:70"])
+        self.assertEqual(rc.last["rejected"], [])
+        cmd_off = rc.step(make_snap(now=1.1, v_mph=0.0, cluster_mph=0, cruise_enabled=False))
+        self.assertIsNone(cmd_off.button)
+        self.assertEqual(cmd_off.saved_mph, 70)
+        st_off = d.build_live_state(
+            t=1.1, snap=make_snap(now=1.1, v_mph=0.0, cluster_mph=0, cruise_enabled=False),
+            cmd=cmd_off, dec=None, transport=tp, gap_desired_bar=None, recent=[], tx_count=0,
+            mode="live-tx", features=rc.effective(), control=rc.state(make_snap(now=1.1, v_mph=0.0, cluster_mph=0, cruise_enabled=False)),
+        )
+        self.assertEqual(st_off["saved_mph"], 70)
+        self.assertEqual(st_off["saved_src"], "preset")
 
-        # Engage at 65 mph
-        snap_eng = make_snap(now=2.0, v_mph=65, cluster_mph=65, cruise_enabled=True)
+        # Pressing btn_on_off while off (Maverick engage button) must preserve pending preset
+        rc.step(make_snap(now=1.5, v_mph=35.0, cluster_mph=0, cruise_enabled=False, physical_rx_buttons=("btn_on_off",)))
+        self.assertEqual(tp._pending_cruise_mph, 70)
+        # First engaged tick at 35 mph consumes preset -> saved=70 and walks up once cooldown clears
+        rc.step(make_snap(now=2.0, v_mph=35.0, cluster_mph=35, cruise_enabled=True))
+        self.assertEqual(tp.v_cruise_saved_mph, 70)
+        self.assertIsNone(tp._pending_cruise_mph)
+        cmd_up = rc.step(make_snap(now=4.0, v_mph=35.0, cluster_mph=35, cruise_enabled=True))
+        self.assertEqual(cmd_up.button, "set_inc")
+        self.assertEqual(cmd_up.target_mph, 70)
+
+        # Reset and engage fresh at 65 mph
+        tp.reset()
+        snap_eng = make_snap(now=5.0, v_mph=65, cluster_mph=65, cruise_enabled=True)
         rc.step(snap_eng)
         self.assertEqual(tp.v_cruise_saved_mph, 65)
 
         # Below floor -> rejected
         self._write_req({"seq": 2, "cruise_mph": 10})
-        rc.poll(make_snap(now=3.1, v_mph=65, cluster_mph=65, cruise_enabled=True))
+        rc.poll(make_snap(now=6.1, v_mph=65, cluster_mph=65, cruise_enabled=True))
         self.assertEqual(rc.last["rejected"][0]["name"], "cruise")
         self.assertIn("floor", rc.last["rejected"][0]["why"])
         self.assertEqual(tp.v_cruise_saved_mph, 65)
 
         # Valid raise to 70 mph -> Option A walks cluster up with set_inc
         self._write_req({"seq": 3, "cruise_mph": 70})
-        rc.poll(make_snap(now=4.2, v_mph=65, cluster_mph=65, cruise_enabled=True))
+        rc.poll(make_snap(now=7.2, v_mph=65, cluster_mph=65, cruise_enabled=True))
         self.assertEqual(rc.last["accepted"], ["cruise:70"])
         self.assertEqual(tp.v_cruise_saved_mph, 70)
         self.assertEqual(tp._saved_src, "control")
-        cmd = rc.step(make_snap(now=4.3, v_mph=65, cluster_mph=65, cruise_enabled=True))
+        cmd = rc.step(make_snap(now=7.3, v_mph=65, cluster_mph=65, cruise_enabled=True))
         self.assertEqual(cmd.button, "set_inc")
         self.assertEqual(cmd.target_mph, 70)
 
         # Lowering saved speed below an active hold clamps the hold too
         tp.hold_target_mph = 68
         self._write_req({"seq": 4, "cruise_mph": 62})
-        rc.poll(make_snap(now=5.5, v_mph=65, cluster_mph=65, cruise_enabled=True))
+        rc.poll(make_snap(now=8.5, v_mph=65, cluster_mph=65, cruise_enabled=True))
         self.assertEqual(rc.last["accepted"], ["cruise:62"])
         self.assertEqual(tp.v_cruise_saved_mph, 62)
         self.assertEqual(tp.hold_target_mph, 62)
 
         # While paused -> rejected
         self._write_req({"seq": 5, "paused": True, "cruise_mph": 60})
-        rc.poll(make_snap(now=6.6, v_mph=65, cluster_mph=65, cruise_enabled=True))
+        rc.poll(make_snap(now=9.6, v_mph=65, cluster_mph=65, cruise_enabled=True))
         self.assertIn("pause", rc.last["accepted"])
         self.assertEqual(rc.last["rejected"][0]["name"], "cruise")
         self.assertIn("paused", rc.last["rejected"][0]["why"])
@@ -2333,6 +2355,109 @@ class TestAutospeed(unittest.TestCase):
         self.assertAlmostEqual(vp20, 10.0)
         self.assertAlmostEqual(ades, -0.55)
         self.assertFalse(sstop)
+        self.assertAlmostEqual(d.extract_model_v_p80(mv), 15.0)
+
+    def test_lead_car_inhibits_autospeed_and_releases_cleanly(self) -> None:
+        arb = d.TargetArbitrator(d.DaemonConfig(enable_autospeed=True, enable_vtsc=False))
+        t = 0.0
+        # Following a lead at 50 m -> autospeed stays silent even if modelV2 drops sharply
+        for _ in range(50):
+            t = round(t + 0.1, 2)
+            dec = arb.compute(
+                self._snap(t, 45.0, 50, 28.0, a_des=-0.8, lead_status=True, lead_d_rel_m=50.0, lead_v_ms=35.0 * d.MPH_TO_MS),
+                saved_mph=50,
+            )
+            self.assertEqual(dec.source, "cruise")
+            self.assertFalse(arb._autospeed_active)
+
+        # Open road slowdown activates, then a lead appears within 120 m -> immediately releases
+        for _ in range(40):
+            t = round(t + 0.1, 2)
+            dec = arb.compute(self._snap(t, 45.0, 50, 30.0, a_des=-0.7), saved_mph=50)
+        self.assertEqual(dec.source, "autospeed")
+        t = round(t + 0.1, 2)
+        dec = arb.compute(
+            self._snap(t, 36.0, 34, 30.0, a_des=-0.5, lead_status=True, lead_d_rel_m=60.0, lead_v_ms=34.0 * d.MPH_TO_MS),
+            saved_mph=50,
+        )
+        self.assertEqual(dec.source, "cruise")
+        self.assertFalse(arb._autospeed_active)
+
+    def test_snappy_recovery_on_pull_away_without_transport_stall(self) -> None:
+        cfg = d.DaemonConfig(enable_autospeed=True, enable_vtsc=False, floor_mph=15)
+        tp = d.BoundedButtonTransport(cfg)
+        t = 0.0
+        clus = 35
+        tp.step(self._snap(t, 35.0, clus, 35.0, a_des=0.0))
+        for _ in range(60):
+            t = round(t + 0.1, 2)
+            cmd = tp.step(self._snap(t, 18.0, clus, 0.0, a_des=-1.2, sstop=True))
+            if cmd.button == "set_dec":
+                clus -= 1
+        self.assertEqual(clus, 15)
+        self.assertTrue(tp.arbitrator._autospeed_active)
+
+        # Light turns green: model demands +1.2 m/s^2 with p80=28 mph -> must step UP within 0.5 s (no 6 s stall)
+        t = round(t + 0.25, 2)
+        cmd = tp.step(
+            self._snap(t, 16.0, clus, 21.0, a_des=1.2, sstop=False, model_v_p80_ms=28.0 / d.MS_TO_MPH)
+        )
+        self.assertFalse(tp.arbitrator._autospeed_active)
+        self.assertEqual(cmd.button, "set_inc")
+        self.assertEqual(cmd.target_mph, 35)
+
+    def test_option_a_speed_limit_plus_offset_and_highway_transition(self) -> None:
+        cfg = d.DaemonConfig(enable_autospeed=True, enable_vtsc=False, autospeed_limit_offset_mph=5)
+        tp = d.BoundedButtonTransport(cfg)
+        rc = d.RuntimeControl(cfg, tp, path="/tmp/nonexistent_as_opt_a.json")
+        t = 0.0
+        clus = 45
+        # Engage on 45 mph street -> Option A immediately sets saved=50 (45 + 5)
+        cmd = rc.step(self._snap(t, 45.0, clus, 45.0, speed_limit_valid=True, speed_limit_mph=45, speed_limit_source="map"))
+        self.assertEqual(tp.v_cruise_saved_mph, 50)
+        self.assertEqual(tp._saved_src, "autospeed")
+        self.assertEqual(cmd.button, "set_inc")
+        clus = 50
+        t = round(t + 0.5, 2)
+        rc.step(self._snap(t, 49.0, clus, 50.0, speed_limit_valid=True, speed_limit_mph=45, speed_limit_source="map"))
+
+        # Driver nudges physical Set+ to 52 on same 45 road -> must NOT fight driver back to 50
+        t = round(t + 0.2, 2)
+        rc.step(self._snap(t, 50.0, clus, 50.0, speed_limit_valid=True, speed_limit_mph=45, physical_rx_buttons=("set_inc",)))
+        clus = 52
+        t = round(t + 0.2, 2)
+        rc.step(self._snap(t, 51.0, clus, 52.0, speed_limit_valid=True, speed_limit_mph=45))
+        t = round(t + 2.5, 2)
+        rc.step(self._snap(t, 51.0, clus, 52.0, speed_limit_valid=True, speed_limit_mph=45))
+        self.assertEqual(tp.v_cruise_saved_mph, 52)
+
+        # Merge onto 70 mph highway -> after 1.5 s debounce, saved auto-raises to 75
+        for _ in range(18):
+            t = round(t + 0.1, 2)
+            cmd = rc.step(self._snap(t, 55.0, clus, 65.0, speed_limit_valid=True, speed_limit_mph=70, speed_limit_source="map"))
+        self.assertEqual(tp.v_cruise_saved_mph, 75)
+        self.assertEqual(cmd.target_mph, 75)
+
+        # Runtime offset change to +10 -> immediately updates saved to 80; out-of-range rejected
+        rc.apply({"seq": 1, "autospeed_offset_mph": 20}, self._snap(t, 60.0, clus, 70.0))
+        self.assertEqual(rc.last["rejected"][0]["name"], "autospeed_offset")
+        rc.apply({"seq": 2, "autospeed_offset_mph": 10}, self._snap(t, 60.0, clus, 70.0))
+        self.assertEqual(rc.last["accepted"], ["offset:+10"])
+        t = round(t + 0.1, 2)
+        snap_hwy = self._snap(t, 65.0, clus, 75.0, speed_limit_valid=True, speed_limit_mph=70, speed_limit_source="map")
+        cmd = rc.step(snap_hwy)
+        self.assertEqual(tp.v_cruise_saved_mph, 80)
+
+        # Verify build_live_state auto_speed payload
+        st = d.build_live_state(
+            t=t, snap=snap_hwy, cmd=cmd, dec=tp.last_decision, transport=tp,
+            gap_desired_bar=2, recent=[], tx_count=1, mode="live-tx",
+            features=rc.effective(), control=rc.state(snap_hwy),
+        )
+        self.assertEqual(st["auto_speed"]["offset_mph"], 10)
+        self.assertEqual(st["auto_speed"]["limit_mph"], 70)
+        self.assertEqual(st["auto_speed"]["mph"], 80)
+        self.assertIn("70 limit +10", st["auto_speed"]["why"])
 
 
 if __name__ == "__main__":

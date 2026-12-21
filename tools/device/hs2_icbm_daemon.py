@@ -78,6 +78,9 @@ CONTROL_POLL_S = 1.0
 LIVE_STATE_RECENT = 8
 CRUISE_MPH_MIN = 20
 CRUISE_MPH_MAX = 85
+AUTOSPEED_OFFSET_MIN = -5
+AUTOSPEED_OFFSET_MAX = 15
+PENDING_CRUISE_EXPIRY_S = 180.0
 SLCAN_MAX_BUF_BYTES = 16384
 SLCAN_MAX_POLL_BYTES = 65536
 CAR_STATE_STALE_S = 0.5
@@ -351,8 +354,13 @@ class VehicleSnapshot:
     gap_bars: int = 0  # 1..4 live bar setting (0 = unknown)
     gap_popup_open: bool = False
     wiper_stat: int = 0
+    # Speed limit inputs (longitudinalPlanSP.speedLimit.resolver)
+    speed_limit_valid: bool = False
+    speed_limit_mph: int = 0
+    speed_limit_source: str = ""
     # Optional Autospeed inputs (modelV2; only populated when --autospeed is active)
     model_v_p20_ms: float = 255.0
+    model_v_p80_ms: float = 255.0
     model_desired_accel: float = 0.0
     model_should_stop: bool = False
     # Physical steering-wheel buttons observed on /dev/ttyACM0 RX this tick
@@ -393,9 +401,13 @@ class DaemonConfig:
     enable_saved_restore: bool = False
     enable_dynamic_gap: bool = False
     enable_autospeed: bool = False
-    # Smoothed Autospeed tuning (offline-validated on 0000002f/30/32: 99%+ reversal drop)
+    # Smoothed Autospeed v2 (Option A: speed-limit + offset road speed, open-road modelV2 slowdowns,
+    # hands-off behind lead cars < 120 m, fast recovery on pull-away / road clear)
+    autospeed_limit_offset_mph: int = 5
+    autospeed_limit_persist_s: float = 1.5
+    autospeed_lead_inhibit_d_m: float = 120.0
     autospeed_tau_down_s: float = 1.5
-    autospeed_tau_up_s: float = 3.5
+    autospeed_tau_up_s: float = 0.7
     autospeed_offset_mph: float = 2.0
     autospeed_entry_min_drop_mph: float = 4.0
     autospeed_entry_drop_frac: float = 0.10
@@ -403,8 +415,9 @@ class DaemonConfig:
     autospeed_entry_decel_high: float = -0.40
     autospeed_high_speed_mph: float = 60.0
     autospeed_down_hyst_mph: float = 2.0
-    autospeed_up_hyst_mph: float = 3.0
-    autospeed_up_dwell_s: float = 2.5
+    autospeed_up_hyst_mph: float = 2.0
+    autospeed_up_dwell_s: float = 0.5
+    autospeed_release_accel_ms2: float = 0.35
     # B4 saved-speed restore tuning
     saved_restore_min_gap_mph: int = 2
     saved_restore_expiry_s: float = 180.0
@@ -723,14 +736,40 @@ class TargetArbitrator:
                     candidates.append((max(self.cfg.floor_mph, cap_int), "antiSurge",
                                        f"ramp={cap_int}mph trg={self._antisurge_trg}"))
 
-        # 4. Smoothed Autospeed (modelV2 p20 3..10s + asymmetric EMA + hysteresis + highway deadband)
-        if self.cfg.enable_autospeed and snap.model_v_p20_ms < V_UNSET_MS:
-            raw_mph = (
+        # 4. Smoothed Autospeed v2 (open-road modelV2 slowdowns; hands-off behind lead cars; fast speed-up)
+        lead_inhibit = (
+            snap.lead_status
+            and 0.5 < snap.lead_d_rel_m < self.cfg.autospeed_lead_inhibit_d_m
+        )
+        if self.cfg.enable_autospeed and lead_inhibit:
+            # Stock Ford ACC + leadPrebrake own lead-car following: release cleanly so we never
+            # drag Ford's set speed down behind a lead or pin pull-away acceleration.
+            self._autospeed_ema_mph = float(saved_mph)
+            self._autospeed_last_t = snap.now
+            self._autospeed_active = False
+            self._autospeed_hold_mph = None
+            self._autospeed_up_since = None
+            self._autospeed_override_floor_mph = None
+        elif self.cfg.enable_autospeed and snap.model_v_p20_ms < V_UNSET_MS:
+            raw_down_mph = (
                 float(self.cfg.floor_mph)
                 if snap.model_should_stop
                 else max(
                     float(self.cfg.floor_mph),
                     min(float(saved_mph), snap.model_v_p20_ms * MS_TO_MPH + self.cfg.autospeed_offset_mph),
+                )
+            )
+            up_ms = (
+                max(snap.model_v_p20_ms, snap.model_v_p80_ms)
+                if snap.model_v_p80_ms < V_UNSET_MS
+                else snap.model_v_p20_ms
+            )
+            raw_up_mph = (
+                float(self.cfg.floor_mph)
+                if snap.model_should_stop
+                else max(
+                    float(self.cfg.floor_mph),
+                    min(float(saved_mph), up_ms * MS_TO_MPH + self.cfg.autospeed_offset_mph),
                 )
             )
             if self._autospeed_ema_mph is None or (snap.now - self._autospeed_last_t) > 5.0:
@@ -741,13 +780,17 @@ class TargetArbitrator:
                 self._autospeed_override_floor_mph = None
             else:
                 dt = min(max(snap.now - self._autospeed_last_t, 0.0), 0.5)
-                tau = (
-                    self.cfg.autospeed_tau_down_s
-                    if raw_mph < self._autospeed_ema_mph
-                    else self.cfg.autospeed_tau_up_s
-                )
+                if raw_down_mph < self._autospeed_ema_mph:
+                    raw_for_ema = raw_down_mph
+                    tau = self.cfg.autospeed_tau_down_s
+                elif raw_up_mph > self._autospeed_ema_mph:
+                    raw_for_ema = raw_up_mph
+                    tau = self.cfg.autospeed_tau_up_s
+                else:
+                    raw_for_ema = self._autospeed_ema_mph
+                    tau = self.cfg.autospeed_tau_up_s
                 alpha = dt / (tau + dt) if (tau + dt) > 0.0 else 1.0
-                self._autospeed_ema_mph += alpha * (raw_mph - self._autospeed_ema_mph)
+                self._autospeed_ema_mph += alpha * (raw_for_ema - self._autospeed_ema_mph)
             self._autospeed_last_t = snap.now
             ema = self._autospeed_ema_mph
 
@@ -765,12 +808,27 @@ class TargetArbitrator:
                     self._autospeed_override_floor_mph = None
             else:
                 assert self._autospeed_hold_mph is not None
+                fast_release = (
+                    (not snap.model_should_stop)
+                    and snap.model_desired_accel >= self.cfg.autospeed_release_accel_ms2
+                    and (
+                        raw_up_mph >= saved_mph - 2.0
+                        or raw_up_mph >= self._autospeed_hold_mph + 5.0
+                        or v_ego_mph < 20.0
+                    )
+                )
                 at_floor_tail = (
-                    raw_mph <= self.cfg.floor_mph
+                    raw_down_mph <= self.cfg.floor_mph
                     and ema <= (self.cfg.floor_mph + 0.6)
                     and self._autospeed_hold_mph > self.cfg.floor_mph
                 )
-                if ema <= (self._autospeed_hold_mph - self.cfg.autospeed_down_hyst_mph) or at_floor_tail:
+                if fast_release:
+                    self._autospeed_active = False
+                    self._autospeed_hold_mph = None
+                    self._autospeed_up_since = None
+                    self._autospeed_override_floor_mph = None
+                    self._autospeed_ema_mph = float(saved_mph)
+                elif ema <= (self._autospeed_hold_mph - self.cfg.autospeed_down_hyst_mph) or at_floor_tail:
                     self._autospeed_hold_mph = (
                         self.cfg.floor_mph if at_floor_tail else max(self.cfg.floor_mph, int(round(ema)))
                     )
@@ -875,8 +933,23 @@ class BoundedButtonTransport:
         self._mem_cluster_mph: int | None = None
         self._mem_t: float = -1e9
         self._last_res_rx_t: float = -1e9
+        # Pending cruise preset queued while cruise is off (e.g. at a stop light); survives reset().
+        self._pending_cruise_mph: int | None = None
+        self._pending_cruise_t: float = -1e9
+        # Option A Autospeed speed-limit tracking state (reset on disengage / feature toggle)
+        self._as_sl_candidate: int | None = None
+        self._as_sl_since: float = 0.0
+        self._as_applied_sl_target: int | None = None
         self.events: list[dict[str, Any]] = []
         self.debug_events: list[dict[str, Any]] = []
+
+    def set_pending_cruise(self, mph: int, now: float) -> None:
+        self._pending_cruise_mph = mph
+        self._pending_cruise_t = now
+
+    def clear_pending_cruise(self) -> None:
+        self._pending_cruise_mph = None
+        self._pending_cruise_t = -1e9
 
     def _refresh_oldest(self) -> None:
         """Oldest owed press time across both directions (drives the ack-timeout watchdog)."""
@@ -909,6 +982,9 @@ class BoundedButtonTransport:
         self._sync_saved_mode = None
         self._standstill_since = None
         self._standstill_lead_d_m = None
+        self._as_sl_candidate = None
+        self._as_sl_since = 0.0
+        self._as_applied_sl_target = None
         self.arbitrator.reset()
 
     def _clear_memory(self, reason: str) -> None:
@@ -1072,6 +1148,8 @@ class BoundedButtonTransport:
                 self._saved_src = "driver"
         elif "cancel" in buttons or "btn_on_off" in buttons:
             self._clear_memory("cancel" if "cancel" in buttons else "cruise_off")
+            if "cancel" in buttons or cruise_enabled:
+                self.clear_pending_cruise()
             self.reset()
         if "res" in buttons:
             self._last_res_rx_t = now
@@ -1111,6 +1189,8 @@ class BoundedButtonTransport:
         self.debug_events = []
         if self._mem_mph is not None and (snap.now - self._mem_t) > self.cfg.saved_restore_expiry_s:
             self._clear_memory("expired")
+        if self._pending_cruise_mph is not None and (snap.now - self._pending_cruise_t) > PENDING_CRUISE_EXPIRY_S:
+            self.clear_pending_cruise()
 
         # 0. Hardware-clean physical steering-wheel button override on /dev/ttyACM0 RX
         if snap.physical_rx_buttons:
@@ -1123,7 +1203,12 @@ class BoundedButtonTransport:
             elif self._mem_mph is not None and snap.cluster_mph >= self.cfg.floor_mph:
                 self._mem_cluster_mph = snap.cluster_mph
             self.reset()
-            return ActionCommand(button=None, reason="cruise_not_engaged", target_mph=snap.cluster_mph)
+            return ActionCommand(
+                button=None,
+                reason="cruise_not_engaged",
+                target_mph=snap.cluster_mph,
+                saved_mph=self._pending_cruise_mph or 0,
+            )
 
         # 2. Brake or gas pedal override -> immediate driver priority
         if snap.brake_pressed or snap.gas_pressed:
@@ -1143,7 +1228,14 @@ class BoundedButtonTransport:
                 saved_mph=self.v_cruise_saved_mph or snap.cluster_mph,
             )
 
-        # 3. Latch initial saved speed on fresh engage
+        # 3. Latch initial saved speed on fresh engage (pending stop-light preset wins over saved memory)
+        if self.v_cruise_saved_mph is None and self._pending_cruise_mph is not None:
+            self.v_cruise_saved_mph = self._pending_cruise_mph
+            self._saved_src = "control"
+            self.last_cluster_mph = snap.cluster_mph
+            self.clear_pending_cruise()
+            self._sync_saved_mode = None
+            self._clear_memory("pending_cruise_preset")
         if self._mem_mph is not None:
             if self.v_cruise_saved_mph is None:
                 self.v_cruise_saved_mph = snap.cluster_mph
@@ -1216,17 +1308,50 @@ class BoundedButtonTransport:
                 saved_mph=self.v_cruise_saved_mph,
             )
 
+        # 6b. Option A Autospeed: track posted/map speed limit + driver offset as the road ceiling.
+        # Only updates saved_mph on initial limit lock, actual road limit change (debounced), or
+        # explicit offset change — so manual steering-wheel nudges on the same road are respected.
+        if self.cfg.enable_autospeed and snap.speed_limit_valid and snap.speed_limit_mph > 0:
+            sl_target = max(
+                self.cfg.floor_mph,
+                min(CRUISE_MPH_MAX, snap.speed_limit_mph + self.cfg.autospeed_limit_offset_mph),
+            )
+            if self._as_applied_sl_target is None:
+                self.v_cruise_saved_mph = sl_target
+                self._saved_src = "autospeed"
+                self._as_applied_sl_target = sl_target
+                self._as_sl_candidate = None
+                self.arbitrator._autospeed_override_floor_mph = None
+                if self.hold_target_mph is not None and sl_target < self.hold_target_mph:
+                    self.hold_target_mph = sl_target
+            elif sl_target != self._as_applied_sl_target:
+                if self._as_sl_candidate != sl_target:
+                    self._as_sl_candidate = sl_target
+                    self._as_sl_since = snap.now
+                elif (snap.now - self._as_sl_since) >= self.cfg.autospeed_limit_persist_s:
+                    self.v_cruise_saved_mph = sl_target
+                    self._saved_src = "autospeed"
+                    self._as_applied_sl_target = sl_target
+                    self._as_sl_candidate = None
+                    self.arbitrator._autospeed_override_floor_mph = None
+                    if self.hold_target_mph is not None and sl_target < self.hold_target_mph:
+                        self.hold_target_mph = sl_target
+            else:
+                self._as_sl_candidate = None
+        else:
+            self._as_sl_candidate = None
+
         # 7. Arbitrate target speed with debounced downward ratchet
         decision = self.arbitrator.compute(snap, self.v_cruise_saved_mph)
         self.last_decision = decision
         if 0.0 < decision.ttc_s <= self.cfg.recovery_hold_lead_ttc_s:
             self._last_hold_band_t = snap.now
-        if decision.reduction_active and decision.source == "antiSurge":
-            # Anti-surge owns the hold (its cap moves are already rate-limited), even when it took over
-            # from a leadPrebrake hold — otherwise the old hold target pins the recovery stair-case slow.
+        if decision.reduction_active and decision.source in ("antiSurge", "autospeed"):
+            # Anti-surge and Autospeed already smooth/rate-limit their own targets; let them own
+            # the hold directly so the transport's +6 mph downward ratchet never double-brakes recovery.
             self.last_reduction_t = snap.now
             self.hold_target_mph = decision.target_mph
-            self.hold_source = "antiSurge"
+            self.hold_source = decision.source
             self._lower_candidate_target = None
             self._lower_candidate_since = 0.0
         elif decision.reduction_active:
@@ -1258,9 +1383,13 @@ class BoundedButtonTransport:
                 self._lower_candidate_target = None
                 self._lower_candidate_since = 0.0
             release_delay = (
-                self.cfg.curve_hold_release_delay_s
-                if self.hold_source in ("sccMap", "sccVision")
-                else self.cfg.hold_release_delay_s
+                0.0
+                if self.hold_source == "autospeed"
+                else (
+                    self.cfg.curve_hold_release_delay_s
+                    if self.hold_source in ("sccMap", "sccVision")
+                    else self.cfg.hold_release_delay_s
+                )
             )
             if self.hold_target_mph is not None and (snap.now - self.last_reduction_t) >= release_delay:
                 self.hold_target_mph = None
@@ -1397,7 +1526,8 @@ class BoundedButtonTransport:
             self.pending_dec += 1
             self._dec_ts.append(snap.now)
             self.last_tx_t = snap.now
-            self._last_auto_dec_t = snap.now
+            if decision.source != "autospeed":
+                self._last_auto_dec_t = snap.now
             self._refresh_oldest()
             return ActionCommand(
                 button="set_dec",
@@ -1840,6 +1970,29 @@ def build_live_state(
     """Build a JSON-serializable snapshot of daemon state for --live-state."""
     lead = snap.lead_status and snap.lead_d_rel_m < 250.0
     cand = dec.candidate if dec is not None else None
+    saved_src = (
+        "preset"
+        if (not snap.cruise_enabled and transport._pending_cruise_mph is not None)
+        else transport._saved_src
+    )
+    sl_valid = snap.speed_limit_valid and snap.speed_limit_mph > 0
+    sl_mph = snap.speed_limit_mph if sl_valid else None
+    off = transport.cfg.autospeed_limit_offset_mph
+    off_s = f"{off:+d}" if off != 0 else "+0"
+    as_on = bool(features.get("autospeed"))
+    if as_on:
+        if cmd.source == "autospeed":
+            as_mph: int | None = cmd.target_mph
+            as_why: str | None = "slowing for road"
+        elif sl_mph is not None:
+            as_mph = max(transport.cfg.floor_mph, min(CRUISE_MPH_MAX, sl_mph + off))
+            as_why = f"{sl_mph} limit {off_s}"
+        else:
+            as_mph = cmd.saved_mph if cmd.saved_mph > 0 else None
+            as_why = f"no limit · holding {as_mph}" if as_mph is not None else "waiting for speed limit"
+    else:
+        as_mph = None
+        as_why = None
     return {
         "t": round(t, 2),
         "wall": round(time.time(), 2),
@@ -1850,10 +2003,17 @@ def build_live_state(
         "v_mph": _r(snap.v_ego_ms * MS_TO_MPH),
         "cluster_mph": snap.cluster_mph,
         "saved_mph": cmd.saved_mph,
-        "saved_src": transport._saved_src,
+        "saved_src": saved_src,
         "target_mph": cmd.target_mph,
         "source": cmd.source,
         "reason": cmd.reason,
+        "auto_speed": {
+            "mph": as_mph,
+            "offset_mph": off,
+            "limit_mph": sl_mph,
+            "why": as_why,
+            "next": None,
+        },
         "decision": None if dec is None else {
             "target_mph": dec.target_mph, "source": dec.source, "reduction_active": dec.reduction_active,
             "reason": dec.reason, "ttc_s": _r(dec.ttc_s), "v_rel_ms": _r(dec.v_rel_ms, 2),
@@ -2084,8 +2244,6 @@ class RuntimeControl:
             raw_mph = req["cruise_mph"]
             if not isinstance(raw_mph, int) or isinstance(raw_mph, bool):
                 rejected.append({"name": "cruise", "why": "cruise_mph must be an integer"})
-            elif not snap.cruise_enabled:
-                rejected.append({"name": "cruise", "why": "cruise is off: no set speed to change"})
             elif self.paused:
                 rejected.append({"name": "cruise", "why": "ICBM is paused"})
             elif self.dashcam_lock.dashcam:
@@ -2094,7 +2252,11 @@ class RuntimeControl:
                 rejected.append({"name": "cruise", "why": f"below {self.cfg.floor_mph} mph floor"})
             elif raw_mph > CRUISE_MPH_MAX:
                 rejected.append({"name": "cruise", "why": f"above {CRUISE_MPH_MAX} mph max"})
+            elif not snap.cruise_enabled:
+                self.transport.set_pending_cruise(raw_mph, snap.now)
+                accepted.append(f"cruise:{raw_mph}")
             else:
+                self.transport.clear_pending_cruise()
                 self.transport.v_cruise_saved_mph = raw_mph
                 self.transport._saved_src = "control"
                 if self.transport.hold_target_mph is not None and raw_mph < self.transport.hold_target_mph:
@@ -2105,6 +2267,25 @@ class RuntimeControl:
                 if self.transport.override_slowdown_event and raw_mph < snap.cluster_mph:
                     self.transport.override_slowdown_event = False
                 accepted.append(f"cruise:{raw_mph}")
+
+        if "autospeed_offset_mph" in req:
+            raw_off = req["autospeed_offset_mph"]
+            if not isinstance(raw_off, int) or isinstance(raw_off, bool):
+                rejected.append({"name": "autospeed_offset", "why": "autospeed_offset_mph must be an integer"})
+            elif self.paused:
+                rejected.append({"name": "autospeed_offset", "why": "ICBM is paused"})
+            elif self.dashcam_lock.dashcam:
+                rejected.append({"name": "autospeed_offset", "why": "dashcam lock is active"})
+            elif raw_off < AUTOSPEED_OFFSET_MIN or raw_off > AUTOSPEED_OFFSET_MAX:
+                rejected.append({
+                    "name": "autospeed_offset",
+                    "why": f"offset must be {AUTOSPEED_OFFSET_MIN} to +{AUTOSPEED_OFFSET_MAX} mph",
+                })
+            else:
+                self.cfg.autospeed_limit_offset_mph = raw_off
+                self.transport._as_applied_sl_target = None
+                self.transport._as_sl_candidate = None
+                accepted.append(f"offset:{raw_off:+d}")
 
         self.seq = seq
         self.last = {"seq": seq, "accepted": accepted, "rejected": rejected}
@@ -2131,6 +2312,8 @@ class RuntimeControl:
             arb._lead_left_since = None
         elif name == "autospeed":
             arb.reset_autospeed()
+            self.transport._as_applied_sl_target = None
+            self.transport._as_sl_candidate = None
 
     def _disable(self, name: str, snap: VehicleSnapshot) -> None:
         attr, src = RUNTIME_FEATURES[name]
@@ -2227,6 +2410,39 @@ def extract_model_autospeed(mv: Any) -> tuple[float, float, bool]:
         return 255.0, 0.0, False
 
 
+def extract_model_v_p80(mv: Any) -> float:
+    """Extract 80th-percentile predicted speed over 3..10 s from cereal modelV2 for snappy recovery."""
+    if mv is None:
+        return 255.0
+    try:
+        vt = [float(x) for x in mv.velocity.t]
+        vx = [float(x) for x in mv.velocity.x]
+        if not vt or not vx:
+            return 255.0
+        vals = sorted(v for tt, v in zip(vt, vx) if 3.0 <= tt <= 10.0 and math.isfinite(v))
+        if vals:
+            idx = max(0, min(len(vals) - 1, int(0.8 * (len(vals) - 1))))
+            return max(0.0, vals[idx])
+        return max(0.0, vx[-1])
+    except Exception:  # noqa: BLE001
+        return 255.0
+
+
+def extract_speed_limit_resolver(lp_sp: Any) -> tuple[bool, int, str]:
+    """Extract (valid, mph, source) from longitudinalPlanSP.speedLimit.resolver. Never raises."""
+    if lp_sp is None:
+        return False, 0, ""
+    try:
+        res = lp_sp.speedLimit.resolver
+        valid = bool(res.speedLimitValid)
+        raw_ms = float(res.speedLimit)
+        if valid and math.isfinite(raw_ms) and raw_ms > 0.5:
+            return True, int(round(raw_ms * MS_TO_MPH)), str(res.source)
+        return False, 0, str(res.source)
+    except Exception:  # noqa: BLE001
+        return False, 0, ""
+
+
 def build_snapshot_from_cereal(
     now: float,
     cs: Any,
@@ -2250,6 +2466,8 @@ def build_snapshot_from_cereal(
     gap_fresh = freshness.is_fresh("gap_18a", now, PLANNER_STALE_S)
     mv_fresh = mv is not None and freshness.is_fresh("modelV2", now, PLANNER_STALE_S)
     mv_p20, mv_ades, mv_stop = extract_model_autospeed(mv) if mv_fresh else (255.0, 0.0, False)
+    mv_p80 = extract_model_v_p80(mv) if mv_fresh else 255.0
+    sl_valid, sl_mph, sl_src = extract_speed_limit_resolver(lp_sp) if lp_fresh else (False, 0, "")
 
     scc_map = lp_sp.smartCruiseControl.map
     scc_vis = lp_sp.smartCruiseControl.vision
@@ -2281,7 +2499,11 @@ def build_snapshot_from_cereal(
         gap_bars=gap_bars if (gap_fresh or (dry_run and gap_bars > 0)) else 0,
         gap_popup_open=gap_popup_open if (gap_fresh or (dry_run and gap_bars > 0)) else False,
         wiper_stat=wiper_stat,
+        speed_limit_valid=sl_valid,
+        speed_limit_mph=sl_mph,
+        speed_limit_source=sl_src,
         model_v_p20_ms=mv_p20,
+        model_v_p80_ms=mv_p80,
         model_desired_accel=mv_ades,
         model_should_stop=mv_stop,
         physical_rx_buttons=tuple(phys_hits),
