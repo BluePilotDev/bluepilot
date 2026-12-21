@@ -12,6 +12,7 @@ import json
 import os
 import pathlib
 import sys
+import tempfile
 import unittest
 from contextlib import redirect_stdout
 from types import SimpleNamespace
@@ -2034,6 +2035,183 @@ class TestPrebrakeFeel(unittest.TestCase):
         dec = arb.compute(self._snap(2.3, 43.7, 66.0, 33.0), saved_mph=48)
         self.assertEqual(dec.source, "leadPrebrake")
         self.assertEqual(dec.target_mph, 47)
+
+
+class TestRuntimeControlAndLiveState(unittest.TestCase):
+    """Opt-in --live-state / --control file IPC: safety gating, cruise_mph Option A, and atomic writes."""
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.ctrl_path = pathlib.Path(self.tmp.name) / "control.json"
+        self.state_path = pathlib.Path(self.tmp.name) / "state.json"
+
+    def _write_req(self, req: dict) -> None:
+        self.ctrl_path.write_text(json.dumps(req), encoding="utf-8")
+
+    def _make_ctrl(self, **cfg_kw):
+        cfg = d.DaemonConfig(
+            enable_vtsc=True,
+            enable_mtsc=False,
+            enable_lead_prebrake=True,
+            enable_antisurge=True,
+            enable_auto_resume=True,
+            enable_saved_restore=True,
+            enable_dynamic_gap=cfg_kw.pop("enable_dynamic_gap", False),
+            **cfg_kw,
+        )
+        tp = d.BoundedButtonTransport(cfg)
+        gc = d.DynamicGapController(cfg)
+        rc = d.RuntimeControl(cfg, tp, gap_ctrl=gc, path=str(self.ctrl_path))
+        return cfg, tp, gc, rc
+
+    def test_cli_ipc_flags_default_off(self) -> None:
+        a = d.build_arg_parser().parse_args([])
+        self.assertIsNone(a.live_state)
+        self.assertIsNone(a.control)
+        self.assertAlmostEqual(a.live_state_hz, 4.0)
+
+    def test_stale_preboot_control_file_ignored(self) -> None:
+        self._write_req({"seq": 50, "paused": True})
+        _, _, _, rc = self._make_ctrl()
+        self.assertFalse(rc.paused)
+        self.assertEqual(rc.seq, 50)
+        ev = rc.poll(make_snap(now=2.0, v_mph=60, cluster_mph=65))
+        self.assertEqual(ev, [])
+        self.assertFalse(rc.paused)
+
+    def test_pause_anytime_resume_only_off_or_stopped(self) -> None:
+        _, _, _, rc = self._make_ctrl()
+        moving = make_snap(now=2.0, v_mph=60, cluster_mph=65, cruise_enabled=True, standstill=False)
+        self._write_req({"seq": 1, "paused": True})
+        evs = rc.poll(moving)
+        self.assertEqual(len(evs), 1)
+        self.assertTrue(rc.paused)
+        self.assertEqual(rc.last["accepted"], ["pause"])
+        cmd = rc.step(moving)
+        self.assertIsNone(cmd.button)
+        self.assertEqual(cmd.reason, "paused")
+
+        # Resume rejected while cruising and moving
+        self._write_req({"seq": 2, "paused": False})
+        rc.poll(make_snap(now=3.5, v_mph=60, cluster_mph=65, cruise_enabled=True, standstill=False))
+        self.assertTrue(rc.paused)
+        self.assertEqual(rc.last["rejected"][0]["name"], "resume")
+
+        # Resume accepted when cruise is off
+        self._write_req({"seq": 3, "paused": False})
+        rc.poll(make_snap(now=5.0, v_mph=60, cluster_mph=0, cruise_enabled=False, standstill=False))
+        self.assertFalse(rc.paused)
+        self.assertEqual(rc.last["accepted"], ["resume"])
+
+    def test_feature_toggle_rules_and_unavailable_features(self) -> None:
+        cfg, _, _, rc = self._make_ctrl(enable_dynamic_gap=False)
+        moving = make_snap(now=2.0, v_mph=60, cluster_mph=65, cruise_enabled=True)
+
+        # Turn off anytime
+        self._write_req({"seq": 1, "features": {"antiSurge": False}})
+        rc.poll(moving)
+        self.assertFalse(cfg.enable_antisurge)
+        self.assertEqual(rc.last["accepted"], ["antiSurge:off"])
+
+        # Turn back on rejected while cruising
+        self._write_req({"seq": 2, "features": {"antiSurge": True}})
+        rc.poll(make_snap(now=3.5, v_mph=60, cluster_mph=65, cruise_enabled=True))
+        self.assertFalse(cfg.enable_antisurge)
+        self.assertEqual(rc.last["rejected"][0]["name"], "antiSurge")
+
+        # Turn back on accepted at standstill; dynamicGap needs restart; sla/alphaHint unavailable
+        self._write_req({
+            "seq": 3,
+            "features": {"antiSurge": True, "mtsc": True, "dynamicGap": True, "sla": True, "alphaHint": True},
+        })
+        rc.poll(make_snap(now=5.0, v_mph=0.0, cluster_mph=65, cruise_enabled=True, standstill=True))
+        self.assertTrue(cfg.enable_antisurge)
+        self.assertTrue(cfg.enable_mtsc)
+        self.assertFalse(cfg.enable_dynamic_gap)
+        self.assertIn("antiSurge:on", rc.last["accepted"])
+        self.assertIn("mtsc:on", rc.last["accepted"])
+        rej_names = {r["name"] for r in rc.last["rejected"]}
+        self.assertEqual(rej_names, {"dynamicGap", "sla", "alphaHint"})
+
+        st = rc.state(make_snap(now=5.1, v_mph=0.0, cluster_mph=65, cruise_enabled=True, standstill=True))
+        self.assertFalse(st["features"]["sla"]["available"])
+        self.assertFalse(st["features"]["alphaHint"]["available"])
+        self.assertFalse(st["features"]["dynamicGap"]["available"])
+        self.assertTrue(st["features"]["antiSurge"]["available"])
+
+    def test_cruise_mph_option_a_walks_set_speed_and_rejects_invalid(self) -> None:
+        _, tp, _, rc = self._make_ctrl()
+        # Cruise off -> rejected
+        self._write_req({"seq": 1, "cruise_mph": 70})
+        rc.poll(make_snap(now=1.0, v_mph=50, cluster_mph=0, cruise_enabled=False))
+        self.assertEqual(rc.last["rejected"][0]["name"], "cruise")
+        self.assertIn("cruise is off", rc.last["rejected"][0]["why"])
+
+        # Engage at 65 mph
+        snap_eng = make_snap(now=2.0, v_mph=65, cluster_mph=65, cruise_enabled=True)
+        rc.step(snap_eng)
+        self.assertEqual(tp.v_cruise_saved_mph, 65)
+
+        # Below floor -> rejected
+        self._write_req({"seq": 2, "cruise_mph": 10})
+        rc.poll(make_snap(now=3.1, v_mph=65, cluster_mph=65, cruise_enabled=True))
+        self.assertEqual(rc.last["rejected"][0]["name"], "cruise")
+        self.assertIn("floor", rc.last["rejected"][0]["why"])
+        self.assertEqual(tp.v_cruise_saved_mph, 65)
+
+        # Valid raise to 70 mph -> Option A walks cluster up with set_inc
+        self._write_req({"seq": 3, "cruise_mph": 70})
+        rc.poll(make_snap(now=4.2, v_mph=65, cluster_mph=65, cruise_enabled=True))
+        self.assertEqual(rc.last["accepted"], ["cruise:70"])
+        self.assertEqual(tp.v_cruise_saved_mph, 70)
+        self.assertEqual(tp._saved_src, "control")
+        cmd = rc.step(make_snap(now=4.3, v_mph=65, cluster_mph=65, cruise_enabled=True))
+        self.assertEqual(cmd.button, "set_inc")
+        self.assertEqual(cmd.target_mph, 70)
+
+        # Lowering saved speed below an active hold clamps the hold too
+        tp.hold_target_mph = 68
+        self._write_req({"seq": 4, "cruise_mph": 62})
+        rc.poll(make_snap(now=5.5, v_mph=65, cluster_mph=65, cruise_enabled=True))
+        self.assertEqual(rc.last["accepted"], ["cruise:62"])
+        self.assertEqual(tp.v_cruise_saved_mph, 62)
+        self.assertEqual(tp.hold_target_mph, 62)
+
+        # While paused -> rejected
+        self._write_req({"seq": 5, "paused": True, "cruise_mph": 60})
+        rc.poll(make_snap(now=6.6, v_mph=65, cluster_mph=65, cruise_enabled=True))
+        self.assertIn("pause", rc.last["accepted"])
+        self.assertEqual(rc.last["rejected"][0]["name"], "cruise")
+        self.assertIn("paused", rc.last["rejected"][0]["why"])
+
+    def test_live_state_writer_and_schema(self) -> None:
+        _, tp, _, rc = self._make_ctrl()
+        snap = make_snap(now=10.0, v_mph=62.5, cluster_mph=65, cruise_enabled=True)
+        cmd = rc.step(snap)
+        st = d.build_live_state(
+            t=10.0, snap=snap, cmd=cmd, dec=tp.last_decision, transport=tp,
+            gap_desired_bar=2, recent=[], tx_count=3, mode="live-tx",
+            features=rc.effective(), a_ego=-0.25, control=rc.state(snap),
+        )
+        self.assertEqual(st["cluster_mph"], 65)
+        self.assertEqual(st["saved_mph"], 65)
+        self.assertEqual(st["a_ego"], -0.25)
+        self.assertTrue(st["control"]["enabled"])
+        self.assertEqual(set(st["control"]["features"].keys()), set(d.RUNTIME_FEATURES.keys()))
+
+        w_off = d.LiveStateWriter(None, hz=4.0)
+        self.assertFalse(w_off.due(10.0))
+        self.assertFalse(w_off.write(10.0, st))
+
+        w = d.LiveStateWriter(str(self.state_path), hz=4.0)
+        self.assertTrue(w.due(10.0))
+        self.assertTrue(w.write(10.0, st))
+        self.assertFalse(w.due(10.1))
+        self.assertTrue(w.due(10.26))
+        loaded = json.loads(self.state_path.read_text(encoding="utf-8"))
+        self.assertEqual(loaded["tx_count"], 3)
+        self.assertEqual(loaded["control"]["seq"], 0)
 
 
 if __name__ == "__main__":

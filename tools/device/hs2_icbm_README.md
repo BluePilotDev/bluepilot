@@ -140,6 +140,8 @@ host unit tests, this README, and a 1-line autostart hook in `launch_openpilot.s
 touch /data/hs2_icbm_autostart.disabled
 # enable enhanced --debug logging on next daemon start (remove file to turn off)
 touch /data/hs2_icbm.debug
+# optional extra CLI flags appended on daemon start (e.g. --live-state / --control)
+# /data/hs2_icbm.extra_flags
 # stop / restart supervisor (reboot re-arms unless .disabled exists)
 tmux kill-session -t hs2_icbm
 bash /data/openpilot/tools/device/hs2_icbm_autostart.sh

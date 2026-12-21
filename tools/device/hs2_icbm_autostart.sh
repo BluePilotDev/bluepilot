@@ -12,6 +12,7 @@
 #
 # Off switch:   touch /data/hs2_icbm_autostart.disabled   (checked at boot and before every restart)
 # Debug switch: touch /data/hs2_icbm.debug                (appends --debug on next daemon start)
+# Extra flags:  /data/hs2_icbm.extra_flags                (optional extra CLI flags, one or more per line)
 # Paths:        overridable with HS2_ICBM_<NAME> env vars.
 
 set -u
@@ -23,6 +24,7 @@ PORT=${HS2_ICBM_PORT:-/dev/ttyACM0}
 SESSION=${HS2_ICBM_SESSION:-hs2_icbm}
 DISABLE=${HS2_ICBM_DISABLE:-/data/hs2_icbm_autostart.disabled}
 DEBUG_FILE=${HS2_ICBM_DEBUG_FILE:-/data/hs2_icbm.debug}
+EXTRA_FLAGS_FILE=${HS2_ICBM_EXTRA_FLAGS_FILE:-/data/hs2_icbm.extra_flags}
 LOG=${HS2_ICBM_LOG:-/data/hs2_icbm_live.log}
 JSONL=${HS2_ICBM_JSONL:-/data/hs2_icbm_live.jsonl}
 ARCHIVE=${HS2_ICBM_ARCHIVE:-/data/hs2_icbm_logs}
@@ -47,9 +49,29 @@ archive_logs() {
   done
 }
 
+read_extra_flags() {
+  [ -s "$EXTRA_FLAGS_FILE" ] || return 0
+  sed -e 's/#.*$//' -e '/^[[:space:]]*$/d' "$EXTRA_FLAGS_FILE" | tr '\n' ' '
+}
+
+clear_stale_control_file() {
+  local extra ctrl="" prev="" tok
+  extra=$(read_extra_flags)
+  for tok in $FLAGS $extra; do
+    if [ "$prev" = "--control" ]; then ctrl="$tok"; break; fi
+    case "$tok" in --control=*) ctrl="${tok#--control=}"; break ;; esac
+    prev="$tok"
+  done
+  if [ -n "$ctrl" ] && [ -e "$ctrl" ]; then
+    rm -f "$ctrl"
+    say "removed stale control file $ctrl"
+  fi
+}
+
 supervise() {
   say "supervisor start (pid $$)"
   archive_logs
+  clear_stale_control_file
   local backoff=5
   local port_wait_logged=0
   while true; do
@@ -62,6 +84,9 @@ supervise() {
     port_wait_logged=0
     local flags="$FLAGS"
     [ -e "$DEBUG_FILE" ] && flags="$flags --debug"
+    local extra
+    extra=$(read_extra_flags)
+    [ -n "$extra" ] && flags="$flags $extra"
     local started=$SECONDS
     say "daemon start: $(md5sum "$DAEMON" | cut -c1-8) --port $PORT $flags"
     # shellcheck disable=SC2086
@@ -83,7 +108,7 @@ tmux has-session -t "=$SESSION" 2>/dev/null && exit 0
 SELF=$(readlink -f "$0")
 # tmux is already running openpilot's session, so pass every resolved path explicitly.
 ENVS=""
-for k in DAEMON PY PORT SESSION DISABLE DEBUG_FILE LOG JSONL ARCHIVE SUPLOG KEEP FLAGS; do
+for k in DAEMON PY PORT SESSION DISABLE DEBUG_FILE EXTRA_FLAGS_FILE LOG JSONL ARCHIVE SUPLOG KEEP FLAGS; do
   ENVS+="HS2_ICBM_$k=$(printf %q "${!k}") "
 done
 tmux new-session -d -s "$SESSION" "env $ENVS /bin/bash $(printf %q "$SELF") --supervise"

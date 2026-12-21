@@ -74,6 +74,10 @@ PHYSICAL_ABORT_MASK: dict[int, int] = {
 
 OP_ENABLED_PARAM = "OpenpilotEnabledToggle"
 DASHCAM_POLL_S = 1.0
+CONTROL_POLL_S = 1.0
+LIVE_STATE_RECENT = 8
+CRUISE_MPH_MIN = 20
+CRUISE_MPH_MAX = 85
 SLCAN_MAX_BUF_BYTES = 16384
 SLCAN_MAX_POLL_BYTES = 65536
 CAR_STATE_STALE_S = 0.5
@@ -1662,6 +1666,364 @@ class DashcamLock:
         return self.transport.step(snap)
 
 
+# Optional local file IPC (--live-state / --control). Inert unless explicitly enabled by CLI flags.
+# Feature keys match the external companion/dash protocol; unimplemented entries report available=False.
+RUNTIME_FEATURES: dict[str, tuple[str | None, str | None]] = {
+    "leadPrebrake": ("enable_lead_prebrake", "leadPrebrake"),
+    "antiSurge": ("enable_antisurge", "antiSurge"),
+    "vtsc": ("enable_vtsc", "sccVision"),
+    "mtsc": ("enable_mtsc", "sccMap"),
+    "sla": (None, None),
+    "alphaHint": (None, None),
+    "autoResume": ("enable_auto_resume", None),
+    "savedRestore": ("enable_saved_restore", None),
+    "dynamicGap": ("enable_dynamic_gap", None),
+}
+
+
+def _r(x: float | None, nd: int = 1) -> float | None:
+    if x is None:
+        return None
+    try:
+        xf = float(x)
+    except (TypeError, ValueError):
+        return None
+    return round(xf, nd) if math.isfinite(xf) else None
+
+
+def build_live_state(
+    t: float,
+    snap: VehicleSnapshot,
+    cmd: ActionCommand,
+    dec: TargetDecision | None,
+    transport: BoundedButtonTransport,
+    gap_desired_bar: int | None,
+    recent: list[dict[str, Any]],
+    tx_count: int,
+    mode: str,
+    features: dict[str, bool],
+    a_ego: float | None = None,
+    control: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Build a JSON-serializable snapshot of daemon state for --live-state."""
+    lead = snap.lead_status and snap.lead_d_rel_m < 250.0
+    cand = dec.candidate if dec is not None else None
+    return {
+        "t": round(t, 2),
+        "wall": round(time.time(), 2),
+        "mode": mode,
+        "features": features,
+        "engaged": snap.cruise_enabled,
+        "available": snap.cruise_available,
+        "v_mph": _r(snap.v_ego_ms * MS_TO_MPH),
+        "cluster_mph": snap.cluster_mph,
+        "saved_mph": cmd.saved_mph,
+        "saved_src": transport._saved_src,
+        "target_mph": cmd.target_mph,
+        "source": cmd.source,
+        "reason": cmd.reason,
+        "decision": None if dec is None else {
+            "target_mph": dec.target_mph, "source": dec.source, "reduction_active": dec.reduction_active,
+            "reason": dec.reason, "ttc_s": _r(dec.ttc_s), "v_rel_ms": _r(dec.v_rel_ms, 2),
+        },
+        "lead": None if not lead else {
+            "d_m": _r(snap.lead_d_rel_m), "v_mph": _r(snap.lead_v_ms * MS_TO_MPH),
+        },
+        "hold_target_mph": transport.hold_target_mph,
+        "hold_source": transport.hold_source,
+        "pending_dec": transport.pending_dec,
+        "pending_inc": transport.pending_inc,
+        "ack_stalled": transport.ack_stalled,
+        "driver_yield_s": _r(max(0.0, transport.driver_yield_until - snap.now)),
+        "blinker": "L" if snap.left_blinker else ("R" if snap.right_blinker else ""),
+        "gas": snap.gas_pressed,
+        "brake": snap.brake_pressed,
+        "standstill": snap.standstill,
+        "lat_accel": _r(snap.lat_accel_ms2, 2),
+        "gap_bars": snap.gap_bars,
+        "gap_desired": gap_desired_bar,
+        "driver_buttons": list(snap.physical_rx_buttons),
+        "tx_count": tx_count,
+        "recent": list(recent),
+        "a_ego": _r(a_ego, 2),
+        "curve": {
+            "vision_on": snap.scc_vision_enabled, "vision_active": snap.scc_vision_active,
+            "vision_mph": _r(snap.scc_vision_v_target_ms * MS_TO_MPH) if snap.scc_vision_v_target_ms < V_UNSET_MS else None,
+            "map_on": snap.scc_map_enabled, "map_active": snap.scc_map_active,
+            "map_mph": _r(snap.scc_map_v_target_ms * MS_TO_MPH) if snap.scc_map_v_target_ms < V_UNSET_MS else None,
+        },
+        "prebrake": None if not cand else {"a_req": cand.get("a_req"), "suppressed": cand.get("suppressed")},
+        "control": control,
+    }
+
+
+class LiveStateWriter:
+    """Atomically writes daemon live state as JSON at most `hz` times/s. Inert when path is unset."""
+
+    def __init__(self, path: str | None, hz: float = 4.0):
+        self.path = path
+        self.interval = 1.0 / hz if hz > 0 else 0.0
+        self.last_t = -1e9
+        self.errors = 0
+
+    def due(self, now: float) -> bool:
+        return bool(self.path) and (now - self.last_t) >= self.interval
+
+    def write(self, now: float, state: dict[str, Any]) -> bool:
+        if not self.path:
+            return False
+        self.last_t = now
+        try:
+            tmp = f"{self.path}.tmp"
+            with open(tmp, "w", encoding="utf-8") as fp:
+                json.dump(state, fp, separators=(",", ":"))
+            os.replace(tmp, self.path)
+            return True
+        except Exception:  # noqa: BLE001 -- live-state I/O must never disrupt CAN control
+            self.errors += 1
+            return False
+
+
+class RuntimeControl:
+    """Optional non-persistent runtime control via a local JSON request file (--control).
+
+    Safety rules:
+      - Pause / feature OFF: accepted anytime.
+      - Resume / feature ON: accepted only with cruise off or at standstill (never queued).
+      - cruise_mph (Option A): accepted only while engaged, not paused/dashcam-locked, and within
+        [floor_mph, CRUISE_MPH_MAX]; updates saved cruise speed so normal Set+/Set- transport walks to it.
+      - Nothing persisted: a daemon restart always returns to the CLI boot flags.
+    """
+
+    def __init__(
+        self,
+        cfg: DaemonConfig,
+        transport: BoundedButtonTransport,
+        gap_ctrl: DynamicGapController | None = None,
+        path: str | None = None,
+        dashcam_lock: DashcamLock | None = None,
+    ):
+        self.cfg = cfg
+        self.transport = transport
+        self.gap_ctrl = gap_ctrl
+        self.path = path
+        self.dashcam_lock = dashcam_lock if dashcam_lock is not None else DashcamLock(transport, gap_ctrl, None)
+        self.boot = {
+            k: (bool(getattr(cfg, attr)) if attr is not None else False)
+            for k, (attr, _) in RUNTIME_FEATURES.items()
+        }
+        self.available = {k: (attr is not None) for k, (attr, _) in RUNTIME_FEATURES.items()}
+        # Dynamic gap requires the `can` subscription chosen at start-up.
+        self.available["dynamicGap"] = self.boot["dynamicGap"]
+        self.paused = False
+        self.seq = 0
+        self.last: dict[str, Any] | None = None
+        self.errors = 0
+        self._next_poll_t = -1e9
+        self._last_reduction_src = ""
+        # Ignore any request file left over from before this daemon start.
+        req = self._read()
+        if req is not None:
+            try:
+                self.seq = int(req.get("seq", 0) or 0)
+            except (TypeError, ValueError):
+                self.seq = 0
+
+    def effective(self) -> dict[str, bool]:
+        return {
+            k: (bool(getattr(self.cfg, attr)) if attr is not None else False)
+            for k, (attr, _) in RUNTIME_FEATURES.items()
+        }
+
+    @staticmethod
+    def can_enable(snap: VehicleSnapshot) -> bool:
+        return (not snap.cruise_enabled) or snap.standstill
+
+    @property
+    def quiet(self) -> bool:
+        return self.paused or self.dashcam_lock.dashcam
+
+    def observe(self, dec: TargetDecision | None) -> None:
+        if dec is not None and dec.reduction_active:
+            self._last_reduction_src = dec.source
+
+    def step(self, snap: VehicleSnapshot) -> ActionCommand:
+        if self.quiet:
+            self.transport.events = []
+            self.transport.debug_events = []
+            self.transport.last_decision = None
+            return ActionCommand(
+                button=None,
+                reason="dashcam" if self.dashcam_lock.dashcam else "paused",
+                target_mph=snap.cluster_mph,
+                saved_mph=self.transport.v_cruise_saved_mph or snap.cluster_mph,
+            )
+        cmd = self.transport.step(snap)
+        self.observe(self.transport.last_decision)
+        return cmd
+
+    def state(self, snap: VehicleSnapshot) -> dict[str, Any]:
+        eff = self.effective()
+        return {
+            "enabled": bool(self.path),
+            "paused": self.paused,
+            "dashcam": self.dashcam_lock.dashcam,
+            "dashcam_waiting": self.dashcam_lock.waiting,
+            "seq": self.seq,
+            "can_enable": self.can_enable(snap),
+            "features": {k: {"on": eff[k], "boot": self.boot[k], "available": self.available[k]} for k in eff},
+            "last": self.last,
+        }
+
+    def _read(self) -> dict[str, Any] | None:
+        if not self.path:
+            return None
+        try:
+            with open(self.path, encoding="utf-8") as fp:
+                req = json.load(fp)
+            return req if isinstance(req, dict) else None
+        except (OSError, ValueError):
+            return None
+
+    def poll(self, snap: VehicleSnapshot) -> list[dict[str, Any]]:
+        """Poll dashcam lock, then (once per CONTROL_POLL_S) the control request file. Never raises."""
+        out: list[dict[str, Any]] = []
+        try:
+            out = self.dashcam_lock.poll(snap)
+        except Exception:  # noqa: BLE001
+            self.errors += 1
+        if not self.path or snap.now < self._next_poll_t:
+            return out
+        self._next_poll_t = snap.now + CONTROL_POLL_S
+        try:
+            req = self._read()
+            if req is None or int(req.get("seq", 0) or 0) <= self.seq:
+                return out
+            return out + self.apply(req, snap)
+        except Exception:  # noqa: BLE001 -- malformed request must never stop control
+            self.errors += 1
+            return out
+
+    def apply(self, req: dict[str, Any], snap: VehicleSnapshot) -> list[dict[str, Any]]:
+        seq = int(req.get("seq", 0) or 0)
+        accepted: list[str] = []
+        rejected: list[dict[str, str]] = []
+
+        if "paused" in req and bool(req["paused"]) != self.paused:
+            if req["paused"]:
+                self.paused = True
+                accepted.append("pause")
+            elif self.can_enable(snap):
+                self.paused = False
+                self.transport.reset()
+                if self.gap_ctrl is not None:
+                    self.gap_ctrl.reset()
+                accepted.append("resume")
+            else:
+                rejected.append({"name": "resume", "why": "cruise is on: resume with cruise off or stopped"})
+
+        feats = req.get("features") or {}
+        if not isinstance(feats, dict):
+            feats = {}
+        for name, want in feats.items():
+            if name not in RUNTIME_FEATURES:
+                rejected.append({"name": str(name)[:40], "why": "unknown feature"})
+                continue
+            attr = RUNTIME_FEATURES[name][0]
+            if attr is None:
+                if bool(want):
+                    rejected.append({"name": name, "why": "not available on this daemon"})
+                continue
+            if bool(want) == bool(getattr(self.cfg, attr)):
+                continue
+            if not want:
+                self._disable(name, snap)
+                accepted.append(f"{name}:off")
+            elif not self.available[name]:
+                rejected.append({"name": name, "why": "needs a daemon restart with it on"})
+            elif not self.can_enable(snap):
+                rejected.append({"name": name, "why": "cruise is on: turn on with cruise off or stopped"})
+            else:
+                self._clean_arbitrator(name)
+                setattr(self.cfg, attr, True)
+                accepted.append(f"{name}:on")
+
+        if "cruise_mph" in req:
+            raw_mph = req["cruise_mph"]
+            if not isinstance(raw_mph, int) or isinstance(raw_mph, bool):
+                rejected.append({"name": "cruise", "why": "cruise_mph must be an integer"})
+            elif not snap.cruise_enabled:
+                rejected.append({"name": "cruise", "why": "cruise is off: no set speed to change"})
+            elif self.paused:
+                rejected.append({"name": "cruise", "why": "ICBM is paused"})
+            elif self.dashcam_lock.dashcam:
+                rejected.append({"name": "cruise", "why": "dashcam lock is active"})
+            elif raw_mph < self.cfg.floor_mph:
+                rejected.append({"name": "cruise", "why": f"below {self.cfg.floor_mph} mph floor"})
+            elif raw_mph > CRUISE_MPH_MAX:
+                rejected.append({"name": "cruise", "why": f"above {CRUISE_MPH_MAX} mph max"})
+            else:
+                self.transport.v_cruise_saved_mph = raw_mph
+                self.transport._saved_src = "control"
+                if self.transport.hold_target_mph is not None and raw_mph < self.transport.hold_target_mph:
+                    self.transport.hold_target_mph = raw_mph
+                if self.transport.override_slowdown_event and raw_mph < snap.cluster_mph:
+                    self.transport.override_slowdown_event = False
+                accepted.append(f"cruise:{raw_mph}")
+
+        self.seq = seq
+        self.last = {"seq": seq, "accepted": accepted, "rejected": rejected}
+        return [{
+            "event": "control", "seq": seq, "accepted": accepted, "rejected": rejected,
+            "paused": self.paused, "features": self.effective(),
+            "cruise": snap.cruise_enabled, "v_mph": round(snap.v_ego_ms * MS_TO_MPH, 1),
+            "saved_mph": self.transport.v_cruise_saved_mph, "cluster_mph": snap.cluster_mph,
+        }]
+
+    def _clean_arbitrator(self, name: str) -> None:
+        arb = self.transport.arbitrator
+        if name in ("vtsc", "mtsc"):
+            arb._curve_start_t, arb._curve_last_seen_t, arb._curve_active = None, -1e9, False
+        elif name == "leadPrebrake":
+            arb._lead_prebrake_start_t = None
+            arb._pb_target_mph = None
+            arb._pb_last_t = -1e9
+        elif name == "antiSurge":
+            arb._antisurge_active = False
+            arb._antisurge_cap_mph = 255.0
+            arb._antisurge_saved_mph = 0
+            arb._antisurge_trg = ""
+            arb._lead_left_since = None
+
+    def _disable(self, name: str, snap: VehicleSnapshot) -> None:
+        attr, src = RUNTIME_FEATURES[name]
+        if attr is None:
+            return
+        setattr(self.cfg, attr, False)
+        tp = self.transport
+        if src is not None:
+            self._clean_arbitrator(name)
+            holding = tp.hold_source == src or self._last_reduction_src == src
+            if holding:
+                tp.hold_target_mph = None
+                tp.hold_source = ""
+                tp._lower_candidate_target = None
+                tp._lower_candidate_since = 0.0
+                if snap.cruise_enabled and tp.v_cruise_saved_mph is not None:
+                    landing = snap.cluster_mph - tp.pending_dec + tp.pending_inc
+                    if landing < tp.v_cruise_saved_mph:
+                        tp.v_cruise_saved_mph = max(self.cfg.floor_mph, landing)
+                        tp._saved_src = "feature_off"
+                self._last_reduction_src = ""
+        elif name == "savedRestore":
+            tp._clear_memory("feature_off")
+        elif name == "autoResume":
+            tp._standstill_since = None
+            tp._standstill_lead_d_m = None
+        elif name == "dynamicGap" and self.gap_ctrl is not None:
+            self.gap_ctrl.reset()
+
+
 def format_debug_transition(
     elapsed_s: float,
     prev_reason: str,
@@ -1843,6 +2205,9 @@ def run_daemon(args: argparse.Namespace) -> int:
 
     op_param_path = resolve_dashcam_param(args.dashcam_lock, args.op_enabled_param or "", dry_run)
     dashcam_lock = DashcamLock(transport, gap_ctrl, op_param_path)
+    rt_ctrl = RuntimeControl(cfg, transport, gap_ctrl=gap_ctrl, path=args.control, dashcam_lock=dashcam_lock)
+    live_writer = LiveStateWriter(args.live_state, hz=args.live_state_hz)
+    mode_tag = "dry-run" if dry_run else "live-tx"
 
     mode_str = "DRY-RUN (M1+O listen-only, ZERO TX)" if dry_run else "LIVE-TX (M0+O active HS2 injection)"
     print(f"[HS2-ICBM] Starting on {port} | {mode_str} | floor={cfg.floor_mph} mph | debug={debug}", flush=True)
@@ -1853,6 +2218,12 @@ def run_daemon(args: argparse.Namespace) -> int:
         f"dynamicGap={cfg.enable_dynamic_gap} dashcamLock={args.dashcam_lock}",
         flush=True,
     )
+    if args.live_state or args.control:
+        print(
+            f"[HS2-ICBM] IPC: live_state={args.live_state or 'off'} ({args.live_state_hz} Hz) "
+            f"control={args.control or 'off'}",
+            flush=True,
+        )
 
     services = ["carState", "carControl", "longitudinalPlanSP", "radarState"]
     if cfg.enable_dynamic_gap:
@@ -1888,6 +2259,7 @@ def run_daemon(args: argparse.Namespace) -> int:
     live_gap_popup: bool = False
     sim_gap_bars: int = 0
     sim_gap_popup: bool = False
+    recent_tx: list[dict[str, Any]] = []
 
     try:
         log_fp = open(args.log_jsonl, "a", encoding="utf-8") if args.log_jsonl else None
@@ -1958,10 +2330,17 @@ def run_daemon(args: argparse.Namespace) -> int:
             elif not snap.physical_rx_buttons:
                 last_dbg_phys = ()
 
-            dc_events = dashcam_lock.poll(snap)
-            if dc_events:
-                for ev in dc_events:
-                    print(f"[HS2-ICBM] DASHCAM lock {'ON -- sending nothing' if ev['on'] else 'off'}", flush=True)
+            ctrl_events = rt_ctrl.poll(snap)
+            if ctrl_events:
+                for ev in ctrl_events:
+                    if ev.get("event") == "dashcam":
+                        print(f"[HS2-ICBM] DASHCAM lock {'ON -- sending nothing' if ev['on'] else 'off'}", flush=True)
+                    elif ev.get("event") == "control":
+                        print(
+                            f"[HS2-ICBM] CONTROL seq={ev['seq']} ok={ev['accepted']} "
+                            f"rej={ev['rejected']} paused={ev['paused']}",
+                            flush=True,
+                        )
                     if log_fp:
                         log_fp.write(json.dumps({"t": round(elapsed, 3), **ev}) + "\n")
                 if log_fp:
@@ -1972,7 +2351,7 @@ def run_daemon(args: argparse.Namespace) -> int:
                 last_dbg_dashcam_waiting = dashcam_lock.waiting
 
             tp_prev = transport.tx_rollback_state()
-            cmd = dashcam_lock.step(snap)
+            cmd = rt_ctrl.step(snap)
             dec = transport.last_decision
 
             if transport.events:
@@ -2021,7 +2400,7 @@ def run_daemon(args: argparse.Namespace) -> int:
                 or now < transport.driver_yield_until
             )
             gap_prev = gap_ctrl.tx_rollback_state()
-            gap_cmd = None if dashcam_lock.dashcam else gap_ctrl.step(snap, busy_with_speed=busy_speed)
+            gap_cmd = None if rt_ctrl.quiet else gap_ctrl.step(snap, busy_with_speed=busy_speed)
             if debug and cfg.enable_dynamic_gap:
                 gap_snap = gap_ctrl.debug_snapshot(now, snap.gap_bars)
                 if gap_snap != last_dbg_gap_snap:
@@ -2059,6 +2438,13 @@ def run_daemon(args: argparse.Namespace) -> int:
                     transport.on_physical_rx(abort_hits, abort_now, snap.cruise_enabled, snap.cluster_mph)
                     if "gap_toggle" in abort_hits:
                         gap_ctrl.on_physical_gap(abort_now)
+                if args.live_state:
+                    recent_tx.insert(0, {
+                        "t": round(elapsed, 2), "button": cmd.button, "ok": ok, "info": tx_info,
+                        "cluster_mph": snap.cluster_mph, "target_mph": cmd.target_mph,
+                        "source": cmd.source, "reason": cmd.reason,
+                    })
+                    del recent_tx[LIVE_STATE_RECENT:]
                 print(
                     f"[t={elapsed:6.1f}s] {cmd.button.upper():10s} ({tx_info}) | "
                     f"v={snap.v_ego_ms * MS_TO_MPH:4.1f} clus={snap.cluster_mph} saved={cmd.saved_mph} "
@@ -2103,6 +2489,15 @@ def run_daemon(args: argparse.Namespace) -> int:
                             "saved_src": transport._saved_src,
                         }) + "\n")
                         log_fp.flush()
+
+            if live_writer.due(now):
+                a_ego = float(cs.aEgo) if freshness.is_fresh("carState", now, CAR_STATE_STALE_S) else None
+                live_writer.write(now, build_live_state(
+                    t=elapsed, snap=snap, cmd=cmd, dec=dec, transport=transport,
+                    gap_desired_bar=gap_ctrl.desired_bar, recent=recent_tx,
+                    tx_count=link.tx_count, mode=mode_tag, features=rt_ctrl.effective(),
+                    a_ego=a_ego, control=rt_ctrl.state(snap),
+                ))
 
             if (now - last_status_t) >= args.status_interval_s:
                 last_status_t = now
@@ -2167,6 +2562,12 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--gap-band-bars", type=lambda s: parse_gap_band_arg(s, int),
                    default=DaemonConfig.gap_band_bars,
                    help="follow-gap bar for city,suburban,highway, each 1..4 (default: 1,2,2)")
+    p.add_argument("--live-state", default=None,
+                   help="Optional JSON file rewritten with live daemon state (default: off)")
+    p.add_argument("--live-state-hz", type=float, default=4.0,
+                   help="Max write rate for --live-state in Hz (default: 4.0)")
+    p.add_argument("--control", default=None,
+                   help="Optional JSON request file polled once/s for runtime pause/features/cruise_mph (default: off)")
     return p
 
 
