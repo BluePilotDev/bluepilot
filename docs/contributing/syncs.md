@@ -20,15 +20,16 @@ The panda sync works the same way. BluePilotDev/bluepilot-panda's `upstream sync
 sunnypilot/panda, reads the `panda` pin from this repo's `bp-sunnypilot`, and points the job-owned `sync/sunnypilot-pin`
 branch at that commit. Its sync PR from that branch into `bp-panda` merges on green unless held. So `bp-panda` takes
 exactly the commit bp-sunnypilot pins, never the tip of sunnypilot/panda's `master`; when `bp-panda` already has it, the
-job opens nothing. There are no pins to set: a conflict is resolved by hand on `sync/resolve-bp-panda` (step 5 below), and
+job opens nothing. There are no pins to set: a conflict is resolved by hand on `sync/resolve-bp-panda` ("Real conflicts" under [The flow](#the-flow)), and
 the job never merges that resolve. After it merges a panda sync, it starts `bpx sync`, so `bp-dev` picks up the new
 `bp-panda` commit without waiting for the next publish. bp-sunnypilot itself keeps sunnypilot's own panda: only `bp-dev`
 and its version branches pin `bp-panda`.
 
 The two ford-op `upstream sync` jobs run nightly; the panda one runs on a schedule and by hand. `bpx sync` runs when
 public-sync publishes `bp-sunnypilot`, after it merges step 1 itself, after the panda sync merges, and by hand (Actions →
-bpx sync → Run workflow). Nothing else starts it: after a maintainer merges a step 1 resolve by hand, or a fresh review
-clears a hold, the next step waits for the next publish or a run by hand.
+bpx sync → Run workflow). After a maintainer merges `sync/resolve-bp-panda`, the panda fork's job starts `bpx sync` on its
+next run (scheduled or by hand). Nothing else starts it: after a maintainer merges a step 1 resolve by hand, or a fresh
+review clears a hold, the next step waits for the next publish or a run by hand.
 
 ## The flow
 
@@ -84,9 +85,9 @@ A PR that waits for a person gets a label and is assigned to the logins in the r
 - `sync-hold`: the job would merge it, but something above holds it. The job says why in one comment.
 
 The PR is the notice: no issue is opened for a conflict or a hold. While bp-sunnypilot pins a panda commit that
-`bp-panda` doesn't have yet, `bpx sync` pushes nothing for `bp-dev`, as it does while it waits on `bp-full`, and its run
-summary links the open panda sync PR (or says none is open yet and that the panda fork's `upstream sync` job opens it on
-its next run). An issue is opened only where no PR can show the problem: ford-op/bp-sunnypilot's `sunnypilot-clean` is
+`bp-panda` doesn't have yet, `bpx sync` pushes nothing for `bp-dev`, as it does while it waits on `bp-full`, and prints a
+notice on the run that links the open panda sync PR (or says none is open yet and that the panda fork's `upstream sync`
+job opens it on its next run). An issue is opened only where no PR can show the problem: ford-op/bp-sunnypilot's `sunnypilot-clean` is
 not a fast-forward of upstream.
 
 ## A hand resolve
@@ -124,6 +125,8 @@ after a push to the resolve.
 - It works on step 1's `bp-full` PRs in ford-op/opendbc too: that repo's sync job forwards the comment (or a newly opened
   hand resolve on `sync/resolve-bp-full`) to `bpx sync`, which checks the commenter and the PR itself before it reviews.
   Each comment is answered once: for another review, comment again.
+- It works on BluePilotDev/bluepilot-panda's sync and resolve PRs too: that repo's own `upstream sync` job answers the
+  comment there.
 
 ## What the jobs never do
 

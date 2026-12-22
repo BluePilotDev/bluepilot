@@ -99,10 +99,11 @@ Every sync follows one flow (a sync PR, a bot review, a resolve PR when it confl
    `sync/bp-sunnypilot-pin` branch (bp-sunnypilot's opendbc pin) into `bp-full`. Step 2, once `bp-full` has the pin: the
    sync PR from this repo's `bp-sunnypilot` into `bp-dev`, with `opendbc_repo` at the `bp-full` commit that has the pin and
    `panda` at the BluePilotDev/bluepilot-panda `bp-panda` commit that has bp-sunnypilot's panda pin (until `bp-panda` has
-   it, step 2 pushes nothing and the run summary links the panda sync PR). The job sets those
+   it, step 2 pushes nothing and prints a notice on the run that links the panda sync PR). The job sets those
    pins on `sync/resolve-bp-dev` with its own resolve PR and merges it on green, unless something holds it: the review says "Do not merge", the review is missing or could not read every diff in full while files overlap, or a required check failed or was canceled. A real
    conflict waits on the sync PR (`sync-conflict`) for a maintainer's resolve on `sync/resolve-bp-dev`. The job runs
-   when bp-sunnypilot is published, after it merges step 1 itself, after step 4 merges, or by hand (Actions → bpx sync → Run workflow): after a
+   when bp-sunnypilot is published, after it merges step 1 itself, after step 4 merges, or by hand (Actions → bpx sync → Run workflow). After a maintainer merges
+   `sync/resolve-bp-panda`, the panda fork's job starts it on its next run (scheduled or by hand). After a
    maintainer merges a step 1 resolve or a fresh review clears a hold, nothing runs it until then.
 
 A library release reaches the build separately: publishing it moves `release` and opens the pin-bump PRs in
@@ -157,7 +158,7 @@ commit you pin must be on `bp-full`, and the library commit inside it must be on
   branch is behind: merge `bp-dev` in.
 - **`panda` follows sunnypilot's panda through `bp-panda`.** When bp-sunnypilot moves its panda pin, the bpx sync
   job pins the `bp-panda` commit that contains the new upstream commit (keeping the current pin if it already has
-  it). If `bp-panda` doesn't have it yet, the job pushes nothing and its run summary links the open panda sync PR:
+  it). If `bp-panda` doesn't have it yet, the job pushes nothing and prints a notice on the run that links the open panda sync PR:
   BluePilotDev/bluepilot-panda's own `upstream sync` job brings exactly the sunnypilot panda commit bp-sunnypilot pins
   (not sunnypilot/panda's `master` tip) into `bp-panda` and starts the bpx sync once it merges. The sync PR that then
   moves `panda` says so (every device flashes new panda firmware); the move doesn't hold it. bp-sunnypilot itself keeps
