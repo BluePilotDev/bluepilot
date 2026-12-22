@@ -67,6 +67,9 @@ Only these hold a PR the job would merge:
 - the review is missing or could not read every diff in full while files overlap;
 - a required check failed or was canceled.
 
+In step 2, files overlap when bp-sunnypilot changed a file on the hook list, except the pins and `uv.lock`, which is on
+the list for one BluePilot line and changes with every dependency bump (a real conflict in it still stops the sync).
+
 Nothing else holds: not "Needs a look", not a move of the `panda` pin (the PR body says when every device flashes new
 panda firmware), not a sync that moves Ford safety or lateral code (the checks are the gate; the review says what moved).
 A hold follows the current state on every run: once the cause is gone (a fresh review, a rerun of the failed check), the
