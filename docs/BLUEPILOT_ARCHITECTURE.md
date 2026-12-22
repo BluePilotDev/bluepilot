@@ -66,6 +66,16 @@ Everything outside these folders is upstream's.
 The comma 3X and the comma four run different UI code. Upstream's names for them are **tici** (3X) and **mici**
 (four), and you will see both in paths and class names.
 
+**Visuals → Show Radar Tracks** (`BPShowRadarTracks`, off by default) marks additional radar returns with
+small rings on the 3X camera and rendered roads and the comma four's camera view. Dashboard and Rad Racer
+omit the rings. The switch controls the display only. It does not enable a radar reader or change the two
+leads that `radard` selects. A ring can represent a roadside object.
+
+`bluepilot/ui/radar_tracks.py` selects up to 24 nearby returns from a valid `radarTracks` scan. Both displays
+reject scans more than 250 ms from the model. The optional BP view field `frame.radarTracks` carries pairs
+of metres forward and right for live and recorded frames. It stays separate from `leads` so older displays
+keep their existing lead markers, path length and warnings.
+
 Each piece of the screen is a class. sunnypilot extends openpilot's class, and BluePilot extends sunnypilot's (or
 openpilot's, where sunnypilot has none). BluePilot's classes end in `BP`, sunnypilot's in `SP`:
 
