@@ -2267,7 +2267,7 @@ class RuntimeControl:
                 accepted.append(f"{name}:off")
             elif not self.available[name]:
                 rejected.append({"name": name, "why": "needs a daemon restart with it on"})
-            elif not self.can_enable(snap):
+            elif name != "autospeed" and not self.can_enable(snap):
                 rejected.append({"name": name, "why": "cruise is on: turn on with cruise off or stopped"})
             else:
                 self._clean_arbitrator(name)

@@ -2300,6 +2300,11 @@ class TestAutospeed(unittest.TestCase):
         self.assertTrue(cfg.enable_autospeed)
         rc.apply({"seq": 2, "features": {"autospeed": False}}, make_snap(now=3.0, v_mph=50.0, cluster_mph=50, cruise_enabled=True))
         self.assertFalse(cfg.enable_autospeed)
+        # Autospeed can also be toggled ON mid-cruise while ACC is engaged and moving
+        rc.apply({"seq": 3, "features": {"autospeed": True}}, make_snap(now=4.0, v_mph=50.0, cluster_mph=50, cruise_enabled=True, standstill=False))
+        self.assertTrue(cfg.enable_autospeed)
+        self.assertEqual(rc.last["accepted"], ["autospeed:on"])
+        self.assertEqual(rc.last["rejected"], [])
 
     def test_straight_45_and_highway_78_vs_72_stay_silent(self) -> None:
         arb = d.TargetArbitrator(d.DaemonConfig(enable_autospeed=True, enable_vtsc=False))
