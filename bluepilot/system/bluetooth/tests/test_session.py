@@ -80,10 +80,8 @@ class TestBluetoothSession(unittest.TestCase):
     with self.assertRaises(PermissionError):
       self.connection.command(request)
     self.connection.tailnet_host = None
-    self.params.get_bool.side_effect = lambda key: False
-    with self.assertRaises(PermissionError):
+    with patch.object(self.params, "get_bool", return_value=False), self.assertRaises(PermissionError):
       self.connection.command(request)
-    self.params.get_bool.side_effect = lambda key: key == "IsOffroad"
     with self.assertRaises(ValueError):
       self.connection.command(self.request(1, session.MAP_TILES, 0, b"file"))
     copy.assert_not_called()
@@ -92,9 +90,12 @@ class TestBluetoothSession(unittest.TestCase):
     self.assertEqual(self.decode(1, self.connection.command(request)), block)
     with self.assertRaises(ValueError):
       self.connection.reply(block)
+    with patch.object(self.params, "get_bool", side_effect=[True, False]), self.assertRaises(PermissionError):
+      self.connection.command(self.request(2, session.MAP_TILES, 1))
+    self.assertIsNone(self.connection._map_copy)
     trusted.side_effect = [True, True, False]
     with self.assertRaises(PermissionError):
-      self.connection.command(self.request(2, session.MAP_TILES, 1))
+      self.connection.command(self.request(3, session.MAP_TILES, 0))
     self.assertIsNone(self.connection._map_copy)
 
   def arm_settings(self, sequence, revision, accepted=True):
