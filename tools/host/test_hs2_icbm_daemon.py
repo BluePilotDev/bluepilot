@@ -395,23 +395,23 @@ class TestBoundedButtonTransport(unittest.TestCase):
         self.assertEqual(dec_slow.target_mph, 28)
         self.assertEqual(min(targets), 28)  # never below lead speed
 
-        # Anti-surge: cruising 69 behind lead with set=76, turns on left blinker
+        # Anti-surge: cruising 69 behind lead with set=76, turns on left blinker -> caps at 70 (+1 mph headroom)
         arb.reset()
         dec = arb.compute(make_snap(
             now=10.0, v_mph=69, cluster_mph=76, left_blinker=True,
             lead_status=True, lead_d_rel_m=30.0, lead_v_ms=69.0 * d.MPH_TO_MS,
         ), saved_mph=76)
         self.assertEqual(dec.source, "antiSurge")
-        self.assertEqual(dec.target_mph, 69)
-        # Blinker still on -> held at current speed, no ramp yet
+        self.assertEqual(dec.target_mph, 70)
+        # Blinker still on -> held at 70, no ramp yet
         dec_hold = arb.compute(make_snap(
-            now=11.0, v_mph=69, cluster_mph=69, left_blinker=True,
+            now=11.0, v_mph=69, cluster_mph=70, left_blinker=True,
             lead_status=True, lead_d_rel_m=30.0, lead_v_ms=69.0 * d.MPH_TO_MS,
         ), saved_mph=76)
-        self.assertEqual(dec_hold.target_mph, 69)
-        # Lead clears, blinker off -> steps gently +1 mph per second
-        dec2 = arb.compute(make_snap(now=12.1, v_mph=69, cluster_mph=69, lead_status=False), saved_mph=76)
-        self.assertEqual(dec2.target_mph, 70)
+        self.assertEqual(dec_hold.target_mph, 70)
+        # Lead clears, blinker off -> steps gently +1 mph per step
+        dec2 = arb.compute(make_snap(now=12.1, v_mph=69, cluster_mph=70, lead_status=False), saved_mph=76)
+        self.assertEqual(dec2.target_mph, 71)
 
     def test_phase4_standstill_auto_resume(self) -> None:
         cfg = d.DaemonConfig(enable_auto_resume=True)
@@ -1478,26 +1478,25 @@ class TestAntiSurge(unittest.TestCase):
         self.assertEqual(TestRuns11And12Hysteresis._fast_reversals(tx), 0, tx)
 
     def test_signal_with_no_lead_caps_to_current_speed(self) -> None:
-        """Open road, set 45, driver at 35 signals: the cap goes to 35 even with no radar lead."""
+        """Open road, set 45, driver at 35 signals: caps to 36 (+1 mph headroom) even with no radar lead."""
         tr = self._tr()
         t, clus, tx = self._drive(tr, 0.0, 45, 1.0, 35.0)          # no lead at all
         t, clus, tx = self._drive(tr, t, clus, 3.0, 35.0, extra=lambda _t: dict(right_blinker=True))
-        self.assertEqual(clus, 35)
+        self.assertEqual(clus, 36)
         self.assertIn("set_dec", [b for _, b in tx])
         _, clus, _ = self._drive(tr, t, clus, 15.0, 35.0)
         self.assertEqual(clus, 45)
 
     def test_signal_cap_rounds_up_never_below_current_speed(self) -> None:
-        """Owner report 2026-12-21: set 77 at ~70 mph, signal to change lanes -> the cap rounded down
-        to 69 (read: 69-68) and the Ford braked below the driver's speed. The cap is a ceiling now:
-        69.4 mph caps to 70. Rounding down below v is what made the truck slow too far."""
+        """Owner report 2026-12-21: set 78 at 70 mph, signal to change lanes -> cap at 71 (+1 mph headroom)
+        rather than 70/69 so Ford ACC holds 70 smoothly without coasting down and ratcheting to 68-69."""
         tr = self._tr()
         t, clus, _ = self._drive(tr, 0.0, 77, 1.0, 69.4)
         t, clus, tx = self._drive(tr, t, clus, 3.0, 69.4, extra=lambda _t: dict(left_blinker=True))
-        self.assertEqual(clus, 70)                               # ceil(69.4) = 70, not round(69.4)=69
+        self.assertEqual(clus, 70)                               # floor(69.4 + 0.5) + 1 = 70
         self.assertTrue(all(b == "set_dec" for _, b in tx), tx)
-        # exact integer speed must stay put (no +1 from the m/s -> mph float round-trip)
-        for v, clus0, want in ((35.0, 45, 35), (70.0, 77, 70)):
+        # Integer speeds get +1 mph cushion (70.0 -> 71, 71.1 -> 72, 35.0 -> 36) to avoid ACC drag
+        for v, clus0, want in ((35.0, 45, 36), (70.0, 78, 71), (71.1, 75, 72)):
             arb = d.TargetArbitrator(d.DaemonConfig(
                 enable_mtsc=False, enable_vtsc=False, enable_lead_prebrake=False, enable_antisurge=True,
             ))
@@ -1506,13 +1505,13 @@ class TestAntiSurge(unittest.TestCase):
             self.assertEqual(dec.target_mph, want, v)
 
     def test_cap_tracks_current_speed_while_the_signal_stays_on(self) -> None:
-        """Traffic slows 35 -> 30 while signalling: the cap follows down to 30 and holds there."""
+        """Traffic slows 35 -> 30 while signalling: the cap follows down (36 -> 31) and holds there."""
         tr = self._tr()
         bl = lambda _t: dict(left_blinker=True)
         t, clus, _ = self._drive(tr, 0.0, 45, 3.0, 35.0, lead=lambda _t: (25.0, 0.0), extra=bl)
-        self.assertEqual(clus, 35)
+        self.assertEqual(clus, 36)
         t, clus, tx = self._drive(tr, t, clus, 3.0, 30.0, lead=lambda _t: (20.0, 0.0), extra=bl)
-        self.assertEqual(clus, 30)
+        self.assertEqual(clus, 31)
         self.assertEqual(tx[-1][1], "set_dec")
 
     def test_ramp_rate_interpolates_with_set_speed(self) -> None:
@@ -1529,7 +1528,7 @@ class TestAntiSurge(unittest.TestCase):
         tr = self._tr()
         t, clus, _ = self._drive(tr, 0.0, 70, 1.0, 60.0)
         t, clus, _ = self._drive(tr, t, clus, 3.0, 60.0, extra=lambda _t: dict(left_blinker=True))
-        self.assertEqual(clus, 60)
+        self.assertEqual(clus, 61)
         _, clus, tx = self._drive(tr, t, clus, 5.0, 60.0)
         incs = [b for _, b in tx]
         self.assertGreaterEqual(len(incs), 7, tx)      # ~4 mph/s after the blinker clears

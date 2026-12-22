@@ -563,13 +563,14 @@ class TargetArbitrator:
 
     @staticmethod
     def _antisurge_cap_for(v_mph: float) -> float:
-        """Anti-surge set-speed cap: round UP to the next mph (0.1 mph epsilon absorbs float noise).
+        """Anti-surge set-speed cap: +0.5..+1.5 mph above v_ego (centered at +1 mph).
 
-        Rounding to nearest can land the cap below the truck's actual speed, and Ford ACC then
-        brakes to the cap: set 77 at ~70 mph, blinker on, cap read 69 and the truck slowed to 68-69
-        (owner report 2026-12-21). A ceiling cap is never below v, so the signal trim holds speed.
+        Ford ACC cruises ~0.5-1 mph below its cluster set speed. Capping right at ceil(v - 0.1)
+        caused ACC to back off on lane changes, which then tripped the blinker live-cap ratchet
+        down another 1-2 mph (e.g. route 0000003c t=15350s: 71.1 -> 71 -> 70 -> 69.1 mph).
+        Using floor(v + 0.5) + 1 keeps the cap at 71 when doing 70.0, holding speed without drag.
         """
-        return float(math.ceil(v_mph - 0.1))
+        return float(math.floor(v_mph + 0.5) + 1)
 
     def _antisurge_rate_mph_s(self, saved_mph: int) -> float:
         """Ramp-back rate: 3 mph/s at <= 45 mph saved, +0.04 mph/s per mph above, capped at 4 mph/s."""
