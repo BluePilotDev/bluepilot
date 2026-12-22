@@ -38,6 +38,7 @@ MIRROR = "bp-sunnypilot"  # step 2's sync PR head
 POINTER = "sync/bp-sunnypilot-pin"  # step 1's sync PR head in ford-op/opendbc: only this job moves it
 BP_FULL = "bp-full"
 PINS = ("opendbc_repo", "panda")  # step 2's pins: the job's to set, never reviewed
+NOT_OVERLAP = ("uv.lock",)  # hook-listed, never reviewed as overlap (#621); a real conflict in it still stops the sync
 # required checks, mirrored from the rulesets (the App can't read them; keep in sync if a list changes)
 REQUIRED = ("build release", "static analysis", "unit tests", "process replay", "install smoke", "bluepilot-hooks")
 BP_DEV_REQUIRED = ("submodule pins",)  # required on bp-dev only, not on the version branches
@@ -182,9 +183,10 @@ def plan(git: Git, integration: str, up: str, pins: dict[str, str], branch: str 
 
 
 def overlap(git: Git, base: str, t: str, hooks_text: str) -> list[str]:
-  """Step 2: files on the hook list that bp-sunnypilot changed since the merge base (the pins are the job's to set)."""
+  """Step 2: files on the hook list that bp-sunnypilot changed since the merge base (the pins are the job's to set; NOT_OVERLAP
+  is left out too)."""
   changed = git("diff", "--no-renames", "--name-only", base, t).splitlines()
-  return sorted(set(changed) & (listed_hooks(hooks_text) - set(PINS)))
+  return sorted(set(changed) & (listed_hooks(hooks_text) - set(PINS) - set(NOT_OVERLAP)))
 
 
 def both_changed(git: Git, base: str, up: str, bp: str) -> list[str]:

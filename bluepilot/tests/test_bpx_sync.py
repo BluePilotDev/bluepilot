@@ -265,6 +265,32 @@ class TestPlanStepTwo(SyncRepo):
     self.assertEqual((r["overlap"], r["files"]), (["shared.py"], ["shared.py"]))
     self.assertIn("opendbc_repo", r["conflicts"])
 
+  def lock_listed(self, lock=None):
+    """main after a sync, with uv.lock on its hook list (and in its tree when lock is given)."""
+    self.synced()
+    return self.r.commit("bluepilot lists uv.lock", {".github/bluepilot-hooks.txt": HOOKS + "uv.lock  # one BluePilot line\n",
+                                                     **({"uv.lock": lock} if lock else {})})
+
+  def test_a_hook_listed_uv_lock_alone_is_no_overlap_and_holds_nothing(self):
+    target = self.lock_listed()
+    t2 = self.upstream("upstream bumps the lock", {"uv.lock": "v2\n"})
+    r = bpx.review_inputs(self.r.git, bpx.REPO, target, t2)
+    self.assertEqual((r["overlap"], r["files"]), ([], []))
+    self.assertEqual(bpx.hold_reason(bool(r["overlap"]), None), "")  # a missing review doesn't hold it
+
+  def test_uv_lock_with_another_hook_listed_file_leaves_only_that_file_as_overlap(self):
+    target = self.lock_listed()
+    t2 = self.upstream("upstream bumps the lock and a hook", {"uv.lock": "v2\n", "hooked.py": "h = 2\n"})
+    r = bpx.review_inputs(self.r.git, bpx.REPO, target, t2)
+    self.assertEqual((r["overlap"], r["files"]), (["hooked.py"], ["hooked.py"]))
+
+  def test_a_uv_lock_conflict_still_stops_the_sync(self):
+    target = self.lock_listed(lock="ours\n")
+    t2 = self.upstream("upstream adds its lock", {"uv.lock": "theirs\n"})
+    pl = self.plan(target=target, t=t2)
+    self.assertEqual((pl.real, pl.resolve), (["uv.lock"], False))
+    self.assertIn("uv.lock", bpx.review_inputs(self.r.git, bpx.REPO, target, t2)["conflicts"])
+
 
 class TestPlanStepTwoPanda(unittest.TestCase):
   """A target that takes panda from bluepilot-panda; it and the mirror both moved opendbc_repo and panda since their merge base."""
