@@ -9,7 +9,7 @@ website is [bluepilot.dev](https://bluepilot.dev).
 
 ## Before you write code
 
-1. **Find the right repo.** BluePilot is four repos, and Ford steering and Ford car code live outside this one. See
+1. **Find the right repo.** BluePilot is five repos, and Ford steering, Ford car code and the panda firmware live outside this one. See
    [Where a change goes](#where-a-change-goes) below.
 2. **Ask first for anything large.** Open an issue or ask on Discord before a new feature, a new process, new
   third-party code or a change to driving behavior. For a small, tested fix, link the issue when opening the PR.
@@ -59,7 +59,9 @@ The public BluePilot project spans five repositories. Route changes to the repos
 How the pieces arrive here: `opendbc_repo` is a submodule pointing at one commit of ford-op/opendbc `bp-full` (the
 pin), which carries the library as its own nested submodule (`opendbc/bluepilot_lateral`, on the library's `release`
 branch). `panda` points at one commit of BluePilotDev/bluepilot-panda `bp-panda`: sunnypilot's panda plus BluePilot's
-board changes, built against the safety code in `opendbc_repo`. Sync jobs bring upstream in, as
+board changes, built against the safety code in `opendbc_repo`. That fork has two branches: `master` is an untouched copy
+of sunnypilot/panda that only the sync App updates, and `bp-panda` (its default branch) takes changes by pull request
+only, with the `build` and `./test.sh (ubuntu-latest)` checks required. Sync jobs bring upstream in, as
 [How code reaches each branch](#how-code-reaches-each-branch) describes; leave that to them. A fix for upstream's own behavior goes to sunnypilot or comma, and reaches BluePilot through the sync.
 
 Car code in opendbc never imports openpilot. A setting or value the car code needs is published to it from this repo,
