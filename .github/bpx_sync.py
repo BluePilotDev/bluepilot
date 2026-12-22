@@ -670,6 +670,8 @@ def upsert_pr(token: str, repo: str, head_ref: str, base: str, title: str, body:
   pr = open_pr(token, repo, head_ref, base)
   old = gh(token, "pr", "view", pr, "-R", repo, "--json", "body", "-q", ".body") if pr else ""
   since, rerun = checks_since(old, head, integration, now())
+  if pr and not checks_record(old):  # an open PR's record was edited away: which base its runs saw is unknown, so run again
+    since, rerun = now(), True
   body = f"{body.rstrip()}\n\n{checks_mark(head, integration, since)}\n"
   if not pr:
     return gh(token, "pr", "create", "-R", repo, "--head", head_ref, "--base", base, "--title", title, "--body", body).rsplit("/", 1)[-1]

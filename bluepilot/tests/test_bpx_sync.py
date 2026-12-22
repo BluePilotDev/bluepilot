@@ -585,6 +585,14 @@ class TestStepTwoJob(SyncRepo):
     self.assertEqual([c[:3] for c in fake.calls if c[:2] in (("pr", "close"), ("pr", "reopen"))], [("pr", "close", "5"), ("pr", "reopen", "5")])
     self.assertEqual(bpx.checks_record(fake.body("bp-sunnypilot")), (self.t, target, "2026-12-16T10:00:00Z"))
 
+  def test_an_open_pr_without_a_readable_record_reruns_ci(self):
+    target = self.clean()  # a person left text under the record: it no longer counts, so no earlier run may either
+    fake = FakeGh(open_prs={"bp-sunnypilot": "5"}, bodies={"5": f"old\n{bpx.checks_mark(self.t, 'd' * 40, '')}\nedited by hand\n"})
+    with mock.patch.object(bpx, "now", return_value="2026-12-16T10:00:00Z"):
+      self.prepare(fake, target=target)
+    self.assertEqual([c[:3] for c in fake.calls if c[:2] in (("pr", "close"), ("pr", "reopen"))], [("pr", "close", "5"), ("pr", "reopen", "5")])
+    self.assertEqual(bpx.checks_record(fake.body("bp-sunnypilot")), (self.t, target, "2026-12-16T10:00:00Z"))
+
   def test_an_unchanged_base_reruns_nothing(self):
     target = self.clean()
     fake = FakeGh(open_prs={"bp-sunnypilot": "5"}, bodies={"5": bpx.checks_mark(self.t, target, "")})
