@@ -27,6 +27,8 @@ _BP = {
   "BPCustSoundsSelection": "sound",
   # Visuals
   "mici_complication": "gauge",
+  "FordPrefCanFdRadarLeads": "radar",
+  "BPShowRadarTracks": "radar",
   "RainbowMode": "rainbow",
   "BPThemePack": "theme",
   "BPThemeAutoSeasonal": "seasonal",

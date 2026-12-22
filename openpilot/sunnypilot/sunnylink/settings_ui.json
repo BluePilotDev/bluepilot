@@ -3032,6 +3032,18 @@
           ]
         },
         {
+          "key": "FordPrefCanFdRadarLeads",
+          "widget": "toggle",
+          "needs_onroad_cycle": true,
+          "title": "[Vehicle] Ford Radar Leads",
+          "description": "Use the front radar's own detections as lead tracks instead of the camera's single object. openpilot still matches them to the driving model's lead, as on every radar car. CAN FD Fords. Where the radar's mounting isn't on record, the camera's object is used until a turn early in each drive confirms the radar's left and right. Off by default and still being road-tested. Applies the next time the car starts.",
+          "enablement": [
+            {
+              "type": "offroad_only"
+            }
+          ]
+        },
+        {
           "key": "vbatt_pause_charging",
           "widget": "option",
           "title": "[Vehicle] 12V Battery Limit",
@@ -3357,6 +3369,12 @@
           "widget": "toggle",
           "title": "[Visuals] Show Radar Lead Overlay (Ford ACC)",
           "description": "Display a chevron with lead vehicle info when using Ford stock ACC."
+        },
+        {
+          "key": "BPShowRadarTracks",
+          "widget": "toggle",
+          "title": "[Visuals] Show Radar Tracks",
+          "description": "Mark additional radar returns with small rings. These may include roadside objects. Requires a source with multiple tracks."
         },
         {
           "key": "FordPrefRadarOverlaySize",
