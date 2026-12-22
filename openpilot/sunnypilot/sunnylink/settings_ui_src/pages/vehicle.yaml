@@ -619,6 +619,8 @@ sections:
       label: Lead Car Distance
     - value: 4
       label: Time to Lead Car
+    - value: 5
+      label: Set Speed
   - key: FordPrefShowRadarLeadOverlay
     widget: toggle
     title: '[Visuals] Show Radar Lead Overlay (Ford ACC)'

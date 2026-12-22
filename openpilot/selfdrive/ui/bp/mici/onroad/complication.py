@@ -20,6 +20,7 @@ WIDTH = 80
 COLOR_DELTA_MS = 4.5  # ~ 10MPH
 SHADOW_DEPTH = 3
 DELAY = 3.0 #seconds to remove last lead car speed
+SET_SPEED_NA = 255  # BluePilot: vCruiseCluster when no cruise speed is set (as in mici hud_renderer)
 
 class ComplicationType(IntEnumBase):
   off = 0
@@ -27,6 +28,7 @@ class ComplicationType(IntEnumBase):
   speed = 2
   lead_car_dist = 3
   lead_car_time = 4
+  set_speed = 5  # BluePilot: the cruise set speed, blank when none is set
 
 class MiciComplication(Widget):
   def __init__(self):
@@ -75,6 +77,8 @@ class MiciComplication(Widget):
         self._render_lead_dist(rect)
       case ComplicationType.lead_car_time:
         self._render_lead_time(rect)
+      case ComplicationType.set_speed:
+        self._render_set_speed(rect)
 
 
   def _render_lead_speed(self,rect: rl.Rectangle):
@@ -218,6 +222,32 @@ class MiciComplication(Widget):
     unit_text = "sec"
     unit_text_size = measure_text_cached(self._font_bold, unit_text, UNIT_FONT_SIZE)
     unit_pos = rl.Vector2(pos_x + WIDTH / 2 - unit_text_size.x / 2, speed_pos.y + dist_text_size.y - 10)
+    rl.draw_text_ex(self._font_bold, unit_text, unit_pos, UNIT_FONT_SIZE, 0, shadow_color)
+    unit_pos.x -= SHADOW_DEPTH
+    unit_pos.y -= SHADOW_DEPTH
+    rl.draw_text_ex(self._font_bold, unit_text, unit_pos, UNIT_FONT_SIZE, 0, self._font_color)
+
+  def _render_set_speed(self, rect: rl.Rectangle) -> None:
+    """BluePilot: the cruise set speed, the MAX number's rule (hud_renderer: 0 < vCruiseCluster < 255); nothing when unset."""
+    assert self._car_state is not None  # set by _render
+    v_cruise = self._car_state.vCruiseCluster  # km/h; 255 means no set speed
+    if not 0 < v_cruise < SET_SPEED_NA:
+      return
+    self._font_color = rl.Color(255, 255, 255, 220)
+    shadow_color = rl.Color(0, 0, 0, 180)
+
+    set_speed_text = str(round(v_cruise if ui_state.is_metric else v_cruise * CV.KPH_TO_MPH))
+    text_size = measure_text_cached(self._font_bold, set_speed_text, FONT_SIZE)
+    pos_x = rect.x + rect.width - WIDTH - 5
+    text_pos = rl.Vector2(pos_x + ((WIDTH - text_size.x) / 2), rect.y + rect.height * 0.66 - text_size.y / 2)
+    rl.draw_text_ex(self._font_bold, set_speed_text, text_pos, FONT_SIZE, 0, shadow_color)
+    text_pos.x -= SHADOW_DEPTH
+    text_pos.y -= SHADOW_DEPTH
+    rl.draw_text_ex(self._font_bold, set_speed_text, text_pos, FONT_SIZE, 0, self._font_color)
+
+    unit_text = tr("SET")
+    unit_text_size = measure_text_cached(self._font_bold, unit_text, UNIT_FONT_SIZE)
+    unit_pos = rl.Vector2(pos_x + WIDTH / 2 - unit_text_size.x / 2, text_pos.y + text_size.y - 15)
     rl.draw_text_ex(self._font_bold, unit_text, unit_pos, UNIT_FONT_SIZE, 0, shadow_color)
     unit_pos.x -= SHADOW_DEPTH
     unit_pos.y -= SHADOW_DEPTH

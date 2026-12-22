@@ -133,7 +133,8 @@ def onroad_cases(family: str, theme_packs: list[str]) -> list[tuple[str, dict, d
     # Show Confidence Ball off: no ball and no MADS beam in the side panel (the road view takes the strip)
     cases.append(("no confidence ball, MADS", {"BPShowConfidenceBall": False}, {"engaged": False, "mads": True},
                   hud + ["!ConfidenceBallBP.draw_mads_beam"]))
-    renders = {1: "_render_lead_speed", 2: "_render_current_speed", 3: "_render_lead_dist", 4: "_render_lead_time"}
+    renders = {1: "_render_lead_speed", 2: "_render_current_speed", 3: "_render_lead_dist", 4: "_render_lead_time",
+               5: "_render_set_speed"}
     for value, method in renders.items():
       cases.append((f"complication {value}", {"mici_complication": value}, {}, model + hud + [f"MiciComplication.{method}"]))
     # the Dashboard theme: an instrument panel in place of the road view, the model and the HUD
