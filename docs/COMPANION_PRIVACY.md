@@ -1,6 +1,6 @@
 # BluePilot Companion privacy policy
 
-Effective 19 December 2026.
+Updated 22 December 2026.
 
 BluePilot Companion is the phone app for a comma device running BluePilot. This policy covers the app on iOS and
 Android.
@@ -13,9 +13,13 @@ reporting or tracking code. No data from the app is sent to the BluePilot projec
 ## What stays between your phone and your comma
 
 The app talks directly to your comma over Bluetooth, your local Wi-Fi network or the comma's own Wi-Fi hotspot.
-Settings, diagnostics, camera views and recordings move only between the phone and the comma, unless you turn on iCloud
-sync (below). Pairing keys and downloaded clips are kept on the phone. A video is saved to Photos only when you choose
-to save it.
+The app keeps pairing keys and downloaded clips on the phone. It saves a video to Photos only when you choose
+to save it. The optional iCloud and comma connect features below let you copy recordings outside this connection.
+
+**Offline maps** are downloaded by the comma. If you choose **Copy to BP View**, the parked comma sends its
+downloaded road tiles to the paired phone over local Wi-Fi. The phone prepares and stores the roads locally.
+Copying the tiles does not send your position to a map service. Removing one copy leaves the other in place.
+Apple Maps and the online region list are described below.
 
 **CAN discovery** is optional. While the vehicle is stationary in Park, the comma compares received vehicle
 messages with actions you take during the guide. It sends the paired phone prompts, capture status and matching
@@ -75,9 +79,13 @@ the app asks for it only for that.
 Some features ask another company's server for data. These requests go straight from your phone to that service, and
 the BluePilot project does not see them. Each service's own privacy policy applies to what it receives.
 
-- **comma** (`api.comma.ai` and comma's video storage): only if you sign in to your comma account in the app, so it
-  can list and play your drives. Your comma sign-in is kept in the phone's secure storage on that device only.
-  Signing out in the app removes it.
+- **comma** (`api.comma.ai` and comma’s video storage): signing in enables drive browsing, playback,
+  downloads and upload requests. The phone keeps the sign-in in secure storage until you sign out.
+  If you request an upload, the app sends comma the device and recording file identifiers. The comma sends
+  the selected originals directly to comma connect on an unmetered connection. Logs can contain location
+  and vehicle data. Driver video requires separate confirmation and may show people inside the car.
+  Anyone with access to the drive may be able to see the uploaded files. Signing out of the app does
+  not cancel accepted requests.
 - **Ford** (`build.ford.com`): to show a picture of your car, the app sends the VIN your comma reports for a Ford
   vehicle to Ford's vehicle configurator the first time the phone sees that VIN, and again after a day if Ford had no
   picture for it. The pictures are kept on the phone.
