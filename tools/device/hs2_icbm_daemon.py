@@ -351,6 +351,8 @@ class VehicleSnapshot:
     lead_status: bool = False
     lead_d_rel_m: float = 255.0
     lead_v_ms: float = 0.0
+    lead_a_ms2: float = 0.0
+    lead_track_id: int = -1
     # Dynamic follow-gap inputs (0x18A ACCDATA_3 + 0x083 wiper stat)
     gap_bars: int = 0  # 1..4 live bar setting (0 = unknown)
     gap_popup_open: bool = False
@@ -437,6 +439,19 @@ class DaemonConfig:
     lead_prebrake_max_drop_mph_s: float = 2.5
     lead_follow_cap_max_d_m: float = 70.0
     lead_follow_cap_margin_mph: int = 3
+    # Guarded accelerating-lead pre-brake release & fast recovery (green-light pull-away)
+    lead_accel_tau_up_s: float = 0.45
+    lead_accel_tau_down_s: float = 0.10
+    lead_accel_min_d_m: float = 25.0
+    lead_accel_min_v_lead_ms: float = 3.0
+    lead_accel_min_raw_ttc_s: float = 5.0
+    lead_accel_proj_thresh_ms2: float = 0.35
+    lead_accel_recover_thresh_ms2: float = 0.40
+    lead_accel_proj_s: float = 2.0
+    lead_accel_max_ms2: float = 1.5
+    lead_accel_min_dec_gap_s: float = 0.8
+    lead_accel_track_d_jump_m: float = 5.0
+    lead_accel_track_v_drop_ms: float = 2.0
     # Anti-surge tuning
     antisurge_min_gap_mph: float = 3.5
     # Signal-intent arming only while moving: a blinker at a crawl/stop is a turn, not a lane-change trim.
@@ -487,6 +502,8 @@ class TargetDecision:
     v_rel_ms: float = 0.0
     ttc_s: float = 0.0
     candidate: dict[str, Any] | None = None
+    lead_pulling_away: bool = False
+    lead_v_proj_ms: float = 0.0
 
 
 class TargetArbitrator:
@@ -500,6 +517,11 @@ class TargetArbitrator:
         self._lead_prebrake_start_t: float | None = None
         self._pb_target_mph: float | None = None
         self._pb_last_t: float = -1e9
+        self._a_lead_ema: float = 0.0
+        self._a_lead_last_t: float = -1e9
+        self._a_lead_prev_d_m: float = 255.0
+        self._a_lead_prev_v_ms: float = 0.0
+        self._a_lead_prev_track_id: int = -1
         self._antisurge_active: bool = False
         self._antisurge_cap_mph: float = 255.0
         self._antisurge_last_step_t: float = 0.0
@@ -523,6 +545,13 @@ class TargetArbitrator:
         self._autospeed_up_since = None
         self._autospeed_override_floor_mph = None
 
+    def reset_lead_accel(self) -> None:
+        self._a_lead_ema = 0.0
+        self._a_lead_last_t = -1e9
+        self._a_lead_prev_d_m = 255.0
+        self._a_lead_prev_v_ms = 0.0
+        self._a_lead_prev_track_id = -1
+
     def reset(self) -> None:
         self._curve_start_t = None
         self._curve_last_seen_t = -1e9
@@ -530,6 +559,7 @@ class TargetArbitrator:
         self._lead_prebrake_start_t = None
         self._pb_target_mph = None
         self._pb_last_t = -1e9
+        self.reset_lead_accel()
         self._antisurge_active = False
         self._antisurge_cap_mph = 255.0
         self._antisurge_last_step_t = 0.0
@@ -539,6 +569,38 @@ class TargetArbitrator:
         self._limit_ref_t = -1e9
         self._lead_left_since = None
         self.reset_autospeed()
+
+    def _update_lead_accel(self, snap: VehicleSnapshot) -> float:
+        """Asymmetric EMA on radar lead acceleration with instant reset on track swap / cut-in."""
+        if (not snap.lead_status) or not (0.5 < snap.lead_d_rel_m < self.cfg.lead_prebrake_max_d_m):
+            self._a_lead_ema = 0.0
+            self._a_lead_last_t = snap.now
+            self._a_lead_prev_d_m = 255.0
+            self._a_lead_prev_v_ms = 0.0
+            self._a_lead_prev_track_id = -1
+            return 0.0
+        a_raw = snap.lead_a_ms2 if math.isfinite(snap.lead_a_ms2) else 0.0
+        v_lc = max(0.0, snap.lead_v_ms)
+        dt = snap.now - self._a_lead_last_t
+        track_changed = (
+            snap.lead_track_id >= 0
+            and self._a_lead_prev_track_id >= 0
+            and snap.lead_track_id != self._a_lead_prev_track_id
+        )
+        d_jumped = abs(snap.lead_d_rel_m - self._a_lead_prev_d_m) > self.cfg.lead_accel_track_d_jump_m
+        v_dropped = (self._a_lead_prev_v_ms - v_lc) > self.cfg.lead_accel_track_v_drop_ms
+        if dt <= 0.0 or dt > 1.0 or track_changed or d_jumped or v_dropped:
+            # Conservative on new/swapped track: never carry prior positive accel onto a new lead.
+            self._a_lead_ema = min(0.0, a_raw)
+        else:
+            tau = self.cfg.lead_accel_tau_up_s if a_raw > self._a_lead_ema else self.cfg.lead_accel_tau_down_s
+            alpha = dt / (tau + dt) if (tau + dt) > 0.0 else 1.0
+            self._a_lead_ema += alpha * (a_raw - self._a_lead_ema)
+        self._a_lead_last_t = snap.now
+        self._a_lead_prev_d_m = snap.lead_d_rel_m
+        self._a_lead_prev_v_ms = v_lc
+        self._a_lead_prev_track_id = snap.lead_track_id
+        return self._a_lead_ema
 
     def _prebrake_glide(self, tgt: int, saved_mph: int, a_req: float, now: float) -> int:
         """Rate-limit the pre-brake target so a gentle closure trims the set speed instead of taking a bite.
@@ -619,12 +681,37 @@ class TargetArbitrator:
         lead_probe: dict[str, Any] | None = None
         lead_ttc_s: float = 0.0
         lead_v_rel_ms: float = 0.0
+        lead_pulling_away: bool = False
+        lead_v_proj_ms: float = max(0.0, snap.lead_v_ms) if snap.lead_status else 0.0
+        a_lead_ema = self._update_lead_accel(snap) if self.cfg.enable_lead_prebrake else 0.0
         if self.cfg.enable_lead_prebrake and snap.lead_status and 0.5 < snap.lead_d_rel_m < self.cfg.lead_prebrake_max_d_m:
             v_lead_clamped = max(0.0, snap.lead_v_ms)
-            v_lead_mph = v_lead_clamped * MS_TO_MPH
-            v_rel_closing = snap.v_ego_ms - v_lead_clamped
+            v_rel_raw = snap.v_ego_ms - v_lead_clamped
+            raw_ttc_s = snap.lead_d_rel_m / v_rel_raw if v_rel_raw > 0.5 else 1e9
+            use_proj = (
+                snap.lead_d_rel_m >= self.cfg.lead_accel_min_d_m
+                and v_lead_clamped >= self.cfg.lead_accel_min_v_lead_ms
+                and a_lead_ema >= self.cfg.lead_accel_proj_thresh_ms2
+                and raw_ttc_s >= self.cfg.lead_accel_min_raw_ttc_s
+            )
+            v_lead_eff = (
+                v_lead_clamped + min(a_lead_ema, self.cfg.lead_accel_max_ms2) * self.cfg.lead_accel_proj_s
+                if use_proj
+                else v_lead_clamped
+            )
+            lead_v_proj_ms = v_lead_eff
+            lead_pulling_away = (
+                use_proj
+                and a_lead_ema >= self.cfg.lead_accel_recover_thresh_ms2
+                and (
+                    v_lead_eff >= snap.v_ego_ms
+                    or (v_lead_clamped >= snap.v_ego_ms - 1.5 and snap.lead_d_rel_m >= 30.0)
+                )
+            )
+            v_lead_mph = v_lead_eff * MS_TO_MPH
+            v_rel_closing = snap.v_ego_ms - v_lead_eff
             stop_dist = max(snap.lead_d_rel_m - 8.0, 4.0)
-            a_req = (snap.v_ego_ms * snap.v_ego_ms - v_lead_clamped * v_lead_clamped) / (2.0 * stop_dist) if v_rel_closing > 0 else 0.0
+            a_req = (snap.v_ego_ms * snap.v_ego_ms - v_lead_eff * v_lead_eff) / (2.0 * stop_dist) if v_rel_closing > 0 else 0.0
             closing_fast_raw = v_rel_closing >= self.cfg.lead_prebrake_min_v_rel_ms and a_req >= self.cfg.lead_prebrake_a_req_thresh
             close_slowing_raw = (
                 snap.lead_d_rel_m < 45.0
@@ -639,7 +726,7 @@ class TargetArbitrator:
             closing_fast = closing_fast_raw and ttc_ok
             close_slowing_lead = close_slowing_raw and ttc_ok
 
-            v_safe_sq = v_lead_clamped * v_lead_clamped + 2.0 * self.cfg.lead_prebrake_comfort_decel * max(0.0, stop_dist - 10.0)
+            v_safe_sq = v_lead_eff * v_lead_eff + 2.0 * self.cfg.lead_prebrake_comfort_decel * max(0.0, stop_dist - 10.0)
             v_safe_mph = math.sqrt(max(0.0, v_safe_sq)) * MS_TO_MPH
             if close_slowing_raw:
                 v_safe_mph = min(v_safe_mph, v_lead_mph)
@@ -880,6 +967,8 @@ class TargetArbitrator:
             v_rel_ms=lead_v_rel_ms,
             ttc_s=lead_ttc_s,
             candidate=lead_probe,
+            lead_pulling_away=lead_pulling_away,
+            lead_v_proj_ms=lead_v_proj_ms,
         )
 
 
@@ -1391,7 +1480,10 @@ class BoundedButtonTransport:
                 self._lower_candidate_since = 0.0
             release_delay = (
                 0.0
-                if self.hold_source == "autospeed"
+                if (
+                    self.hold_source == "autospeed"
+                    or (self.hold_source == "leadPrebrake" and decision.lead_pulling_away)
+                )
                 else (
                     self.cfg.curve_hold_release_delay_s
                     if self.hold_source in ("sccMap", "sccVision")
@@ -1486,9 +1578,14 @@ class BoundedButtonTransport:
         if effective_target > snap.cluster_mph and (lead_limiting or v_ego_mph < self.cfg.floor_mph):
             traffic_cap_mph = max(self.cfg.floor_mph, int(math.floor(v_ego_mph)) + self.cfg.lead_follow_cap_margin_mph)
             if snap.lead_status and snap.lead_d_rel_m < self.cfg.lead_follow_cap_max_d_m:
-                lead_cap_mph = max(self.cfg.floor_mph, int(math.ceil(max(0.0, snap.lead_v_ms) * MS_TO_MPH)) + self.cfg.lead_follow_cap_margin_mph)
-                closing = (snap.v_ego_ms - max(0.0, snap.lead_v_ms)) > 0.5
-                if self.cfg.recovery_cap_to_closing_lead and closing:
+                lead_v_for_cap_ms = (
+                    max(max(0.0, snap.lead_v_ms), decision.lead_v_proj_ms)
+                    if decision.lead_pulling_away
+                    else max(0.0, snap.lead_v_ms)
+                )
+                lead_cap_mph = max(self.cfg.floor_mph, int(math.ceil(lead_v_for_cap_ms * MS_TO_MPH)) + self.cfg.lead_follow_cap_margin_mph)
+                closing = (snap.v_ego_ms - lead_v_for_cap_ms) > 0.5
+                if self.cfg.recovery_cap_to_closing_lead and closing and not decision.lead_pulling_away:
                     traffic_cap_mph = lead_cap_mph
                 else:
                     traffic_cap_mph = max(traffic_cap_mph, lead_cap_mph)
@@ -1553,15 +1650,22 @@ class BoundedButtonTransport:
                     saved_mph=self.v_cruise_saved_mph, source=decision.source,
                     pending_dec=self.pending_dec, pending_inc=self.pending_inc,
                 )
-            if 0.0 < decision.ttc_s <= self.cfg.recovery_hold_lead_ttc_s:
+            fast_lead_recover = (
+                decision.lead_pulling_away
+                and not decision.reduction_active
+                and (snap.now - self._last_auto_dec_t) >= self.cfg.lead_accel_min_dec_gap_s
+            )
+            closing_blocked = 0.0 < decision.ttc_s <= self.cfg.recovery_hold_lead_ttc_s
+            dwell_blocked = self.cfg.recovery_dwell_s > 0.0 and decision.source != "antiSurge" and (
+                snap.now - max(self._last_auto_dec_t, self._last_hold_band_t)
+            ) < self.cfg.recovery_dwell_s
+            if closing_blocked and not fast_lead_recover:
                 return ActionCommand(
                     button=None, reason="recovery_held_closing_lead", target_mph=effective_target,
                     saved_mph=self.v_cruise_saved_mph, source=decision.source,
                     pending_dec=self.pending_dec, pending_inc=self.pending_inc,
                 )
-            if self.cfg.recovery_dwell_s > 0.0 and decision.source != "antiSurge" and (
-                snap.now - max(self._last_auto_dec_t, self._last_hold_band_t)
-            ) < self.cfg.recovery_dwell_s:
+            if dwell_blocked and not fast_lead_recover:
                 return ActionCommand(
                     button=None, reason="recovery_dwell", target_mph=effective_target,
                     saved_mph=self.v_cruise_saved_mph, source=decision.source,
@@ -1591,7 +1695,7 @@ class BoundedButtonTransport:
             self._refresh_oldest()
             return ActionCommand(
                 button="set_inc",
-                reason="recover_to_saved",
+                reason="recover_lead_accel" if (fast_lead_recover and (closing_blocked or dwell_blocked)) else "recover_to_saved",
                 target_mph=effective_target,
                 saved_mph=self.v_cruise_saved_mph,
                 source=decision.source,
@@ -2338,6 +2442,7 @@ class RuntimeControl:
             arb._lead_prebrake_start_t = None
             arb._pb_target_mph = None
             arb._pb_last_t = -1e9
+            arb.reset_lead_accel()
         elif name == "antiSurge":
             arb._antisurge_active = False
             arb._antisurge_cap_mph = 255.0
@@ -2506,6 +2611,9 @@ def build_snapshot_from_cereal(
     scc_map = lp_sp.smartCruiseControl.map
     scc_vis = lp_sp.smartCruiseControl.vision
     lead_present = rs_fresh and bool(rs.leadOne.present)
+    lead_a_raw = float(getattr(rs.leadOne, "aLeadK", 0.0)) if lead_present else 0.0
+    lead_a = lead_a_raw if math.isfinite(lead_a_raw) else 0.0
+    lead_tid = int(getattr(rs.leadOne, "radarTrackId", -1)) if lead_present else -1
 
     return VehicleSnapshot(
         now=now,
@@ -2530,6 +2638,8 @@ def build_snapshot_from_cereal(
         lead_status=lead_present,
         lead_d_rel_m=float(rs.leadOne.dRel) if lead_present else 255.0,
         lead_v_ms=float(rs.leadOne.vLead) if lead_present else 0.0,
+        lead_a_ms2=lead_a,
+        lead_track_id=lead_tid,
         gap_bars=gap_bars if (gap_fresh or (dry_run and gap_bars > 0)) else 0,
         gap_popup_open=gap_popup_open if (gap_fresh or (dry_run and gap_bars > 0)) else False,
         wiper_stat=wiper_stat,

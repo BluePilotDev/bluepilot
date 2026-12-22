@@ -2501,5 +2501,209 @@ class TestAutospeed(unittest.TestCase):
         self.assertIn("70 limit +10", st["auto_speed"]["why"])
 
 
+class LeadAccelPrebrakeReleaseTests(unittest.TestCase):
+    """Guarded accelerating-lead pre-brake release & fast recovery (green-light pull-away)."""
+
+    @staticmethod
+    def _snap(
+        now: float,
+        v_mph: float,
+        clus: int,
+        d_m: float,
+        v_lead_mph: float,
+        a_lead_ms2: float = 0.0,
+        track_id: int = 1,
+        lead_status: bool = True,
+    ) -> d.VehicleSnapshot:
+        return d.VehicleSnapshot(
+            now=now,
+            v_ego_ms=v_mph * d.MPH_TO_MS,
+            cluster_mph=clus,
+            cruise_enabled=True,
+            cruise_available=True,
+            standstill=False,
+            gas_pressed=False,
+            brake_pressed=False,
+            left_blinker=False,
+            right_blinker=False,
+            lead_status=lead_status,
+            lead_d_rel_m=d_m,
+            lead_v_ms=v_lead_mph * d.MPH_TO_MS,
+            lead_a_ms2=a_lead_ms2,
+            lead_track_id=track_id,
+        )
+
+    def test_green_light_pull_away_releases_prebrake_and_recovers_fast(self) -> None:
+        cfg = d.DaemonConfig(enable_vtsc=False, enable_lead_prebrake=True)
+        tp = d.BoundedButtonTransport(cfg)
+        t = 0.0
+        clus = 48
+        tp.step(self._snap(t, 47.0, clus, 120.0, 46.0, 0.0))
+
+        # Pre-brake walks cluster down behind slowing lead
+        for _ in range(55):
+            t = round(t + 0.1, 2)
+            cmd = tp.step(self._snap(t, 36.0, clus, 48.0, 19.0, -0.8))
+            if cmd.button == "set_dec":
+                clus -= 1
+        self.assertLess(clus, 30)
+        self.assertEqual(tp.hold_source, "leadPrebrake")
+        last_dec_t = tp._last_auto_dec_t
+
+        # Light turns green: lead accelerates at +0.75 m/s^2 at 47..44 m, approaching ego speed
+        inc_cmds = []
+        for i in range(18):
+            t = round(t + 0.1, 2)
+            v_lead_mph = 23.0 + i * 0.6
+            cmd = tp.step(self._snap(t, 28.0, clus, 47.0 - i * 0.15, v_lead_mph, 0.75))
+            if cmd.button == "set_dec":
+                clus -= 1
+                last_dec_t = tp._last_auto_dec_t
+            elif cmd.button == "set_inc":
+                inc_cmds.append((t, cmd))
+                clus += 1
+        # Must start recovering well inside the normal 3.0 s recovery_dwell window
+        self.assertTrue(inc_cmds, "expected fast recovery set_inc on accelerating lead")
+        first_t, first_cmd = inc_cmds[0]
+        self.assertLess(first_t - last_dec_t, cfg.recovery_dwell_s)
+        self.assertGreaterEqual(first_t - last_dec_t, cfg.lead_accel_min_dec_gap_s - 1e-6)
+        self.assertEqual(first_cmd.reason, "recover_lead_accel")
+        # Must remain capped near traffic speed (never jumping straight to saved=48 while d=38 m)
+        self.assertLess(first_cmd.target_mph, 48)
+
+    def test_single_frame_radar_spike_and_stopped_car_jitter_do_not_release(self) -> None:
+        cfg = d.DaemonConfig(enable_vtsc=False, enable_lead_prebrake=True)
+        arb = d.TargetArbitrator(cfg)
+        t = 0.0
+        # Establish active prebrake behind slowing car
+        for _ in range(5):
+            t = round(t + 0.1, 2)
+            dec = arb.compute(self._snap(t, 32.0, 40, 45.0, 18.0, -0.6), saved_mph=45)
+        self.assertEqual(dec.source, "leadPrebrake")
+
+        # Single-frame +1.22 m/s^2 radar glitch (0000003c seg 27 pattern): EMA stays below threshold
+        t = round(t + 0.1, 2)
+        dec = arb.compute(self._snap(t, 32.0, 40, 44.0, 18.0, 1.22), saved_mph=45)
+        self.assertFalse(dec.lead_pulling_away)
+        self.assertEqual(dec.source, "leadPrebrake")
+
+        # Stopped-car radar jitter (v_lead=2.5 mph < 6.7 mph floor, 0000003c seg 30 pattern): never projects
+        arb.reset()
+        t = 10.0
+        for _ in range(15):
+            t = round(t + 0.1, 2)
+            dec = arb.compute(self._snap(t, 27.0, 23, 52.0, 2.5, 0.50), saved_mph=42)
+        self.assertFalse(dec.lead_pulling_away)
+        self.assertEqual(dec.source, "leadPrebrake")
+
+    def test_cutin_track_swap_distance_jump_and_speed_drop_reset_ema(self) -> None:
+        cfg = d.DaemonConfig(enable_vtsc=False, enable_lead_prebrake=True)
+        arb = d.TargetArbitrator(cfg)
+        t = 0.0
+        # Build up strong positive EMA on track 10 pulling away
+        for _ in range(20):
+            t = round(t + 0.1, 2)
+            dec = arb.compute(self._snap(t, 28.0, 22, 40.0, 26.0, 1.0, track_id=10), saved_mph=48)
+        self.assertTrue(dec.lead_pulling_away)
+        self.assertGreater(arb._a_lead_ema, 0.7)
+
+        # Case 1: radarTrackId swaps to new car (track 11) even at identical d and positive raw aLeadK
+        t = round(t + 0.1, 2)
+        dec = arb.compute(self._snap(t, 28.0, 22, 40.0, 26.0, 0.8, track_id=11), saved_mph=48)
+        self.assertFalse(dec.lead_pulling_away)
+        self.assertLessEqual(arb._a_lead_ema, 0.0)
+
+        # Rebuild positive EMA on track 11
+        for _ in range(20):
+            t = round(t + 0.1, 2)
+            dec = arb.compute(self._snap(t, 28.0, 22, 40.0, 26.0, 1.0, track_id=11), saved_mph=48)
+        self.assertTrue(dec.lead_pulling_away)
+
+        # Case 2: sudden distance jump > 5 m (cut-in) resets EMA
+        t = round(t + 0.1, 2)
+        dec = arb.compute(self._snap(t, 28.0, 22, 33.0, 26.0, 0.8, track_id=11), saved_mph=48)
+        self.assertFalse(dec.lead_pulling_away)
+        self.assertLessEqual(arb._a_lead_ema, 0.0)
+
+        # Rebuild positive EMA again
+        for _ in range(20):
+            t = round(t + 0.1, 2)
+            dec = arb.compute(self._snap(t, 28.0, 22, 33.0, 26.0, 1.0, track_id=11), saved_mph=48)
+        self.assertTrue(dec.lead_pulling_away)
+
+        # Case 3: single-tick v_lead drop > 2 m/s (~4.5 mph) resets EMA
+        t = round(t + 0.1, 2)
+        dec = arb.compute(self._snap(t, 28.0, 22, 32.0, 20.0, 0.6, track_id=11), saved_mph=48)
+        self.assertFalse(dec.lead_pulling_away)
+        self.assertLessEqual(arb._a_lead_ema, 0.0)
+
+    def test_false_green_abort_drops_fast_via_asymmetric_ema(self) -> None:
+        cfg = d.DaemonConfig(enable_vtsc=False, enable_lead_prebrake=True)
+        arb = d.TargetArbitrator(cfg)
+        t = 0.0
+        for _ in range(20):
+            t = round(t + 0.1, 2)
+            dec = arb.compute(self._snap(t, 28.0, 22, 38.0, 26.0, 1.0), saved_mph=48)
+        self.assertTrue(dec.lead_pulling_away)
+
+        # Lead abruptly lets off (0.0 m/s^2) then brakes (-1.5 m/s^2): fast tau_down=0.10 s drops it immediately
+        t = round(t + 0.1, 2)
+        dec = arb.compute(self._snap(t, 28.0, 22, 38.0, 25.0, -1.5), saved_mph=48)
+        self.assertFalse(dec.lead_pulling_away)
+        self.assertLess(arb._a_lead_ema, 0.0)
+
+    def test_close_range_and_low_raw_ttc_never_fast_release(self) -> None:
+        cfg = d.DaemonConfig(enable_vtsc=False, enable_lead_prebrake=True)
+        arb = d.TargetArbitrator(cfg)
+        t = 0.0
+        # Inside 25 m (d=20 m): must never project or set lead_pulling_away even with strong +aLeadK
+        for _ in range(20):
+            t = round(t + 0.1, 2)
+            dec = arb.compute(self._snap(t, 30.0, 24, 20.0, 20.0, 1.0), saved_mph=45)
+        self.assertFalse(dec.lead_pulling_away)
+        self.assertEqual(dec.source, "leadPrebrake")
+
+        # Outside 25 m (d=30 m) but hard closing (raw TTC = 30 / 8.94 = 3.35 s < 5.0 s): never releases
+        arb.reset()
+        t = 10.0
+        for _ in range(20):
+            t = round(t + 0.1, 2)
+            dec = arb.compute(self._snap(t, 45.0, 45, 30.0, 25.0, 1.0), saved_mph=45)
+        self.assertFalse(dec.lead_pulling_away)
+        self.assertEqual(dec.source, "leadPrebrake")
+
+    def test_min_dec_gap_blocks_instant_reversal(self) -> None:
+        cfg = d.DaemonConfig(enable_vtsc=False, enable_lead_prebrake=True)
+        tp = d.BoundedButtonTransport(cfg)
+        t = 0.0
+        clus = 48
+        tp.step(self._snap(t, 45.0, clus, 120.0, 45.0, 0.0))
+        # Drive cluster down below ego/lead speed via pre-brake so recovery has headroom
+        for _ in range(60):
+            t = round(t + 0.1, 2)
+            cmd = tp.step(self._snap(t, 32.0, clus, 42.0, 16.0, -0.8))
+            if cmd.button == "set_dec":
+                clus -= 1
+        self.assertLess(clus, 26)
+        last_dec_t = tp._last_auto_dec_t
+
+        # Force positive EMA already warmed up and lead pulling away, but < 0.8 s since last_dec
+        tp.arbitrator._a_lead_ema = 0.8
+        tp.arbitrator._a_lead_last_t = t
+        tp.arbitrator._a_lead_prev_d_m = 38.0
+        tp.arbitrator._a_lead_prev_v_ms = 26.0 * d.MPH_TO_MS
+        tp.arbitrator._a_lead_prev_track_id = 1
+        t = round(last_dec_t + 0.4, 2)
+        cmd = tp.step(self._snap(t, 28.0, clus, 38.0, 26.0, 0.8))
+        self.assertIsNone(cmd.button)
+        self.assertEqual(cmd.reason, "recovery_dwell")
+
+        # Once >= 0.8 s since last_dec, fast recovery fires immediately
+        t = round(last_dec_t + 0.9, 2)
+        cmd = tp.step(self._snap(t, 28.0, clus, 38.0, 26.0, 0.8))
+        self.assertEqual(cmd.button, "set_inc")
+        self.assertEqual(cmd.reason, "recover_lead_accel")
+
+
 if __name__ == "__main__":
     unittest.main()
