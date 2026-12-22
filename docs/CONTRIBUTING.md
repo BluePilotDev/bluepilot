@@ -9,7 +9,7 @@ website is [bluepilot.dev](https://bluepilot.dev).
 
 ## Before you write code
 
-1. **Find the right repo.** BluePilot is four repos, and Ford steering and Ford car code live outside this one. See
+1. **Find the right repo.** BluePilot is five repos, and Ford steering, Ford car code and the panda firmware live outside this one. See
    [Where a change goes](#where-a-change-goes) below.
 2. **Ask first for anything large.** Open an issue or ask on Discord before a new feature, a new process, new
   third-party code or a change to driving behavior. For a small, tested fix, link the issue when opening the PR.

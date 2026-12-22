@@ -28,15 +28,17 @@ if is_bluepilot():
 # End BluePilot
 ```
 
-## Four repos
+## Five repos
 
 Not all of BluePilot is in this repo. Ford steering is a library, and Ford car code lives in a fork of opendbc; both
-arrive here as git submodules under `opendbc_repo/`.
+arrive here as git submodules under `opendbc_repo/`. The panda firmware is a fork of sunnypilot's panda, the `panda/`
+submodule.
 
 | What | Where |
 |---|---|
 | Ford steering (lateral control and its safety code) | [BluePilotDev/bluepilot-lateral](https://github.com/BluePilotDev/bluepilot-lateral) |
 | Ford car code (CAN messages, speed control, cluster, hybrid data) | [ford-op/opendbc](https://github.com/ford-op/opendbc), branch `bp-full` |
+| Panda firmware outside the safety code (the board code, such as how the panda decides ignition) | [BluePilotDev/bluepilot-panda](https://github.com/BluePilotDev/bluepilot-panda), branch `bp-panda` |
 | sunnypilot plus Ford steering only, no BluePilot UI | [ford-op/bp-sunnypilot](https://github.com/ford-op/bp-sunnypilot) |
 | Everything else: UI, the Companion's device side, settings, sounds, crash reporting | this repo, branch `bp-dev` |
 
@@ -191,3 +193,4 @@ by scanning a one-time code, and then connects over Bluetooth.
 | What the updater does or shows | `bluepilot/system/updated/`, then `openpilot/selfdrive/ui/bp/lib/updater_view.py` |
 | How the Ford steers | not here: [bluepilot-lateral](https://github.com/BluePilotDev/bluepilot-lateral) |
 | Ford speed control, cruise buttons, cluster | not here: [ford-op/opendbc](https://github.com/ford-op/opendbc) `bp-full` |
+| Panda board code (not safety) | not here: [bluepilot-panda](https://github.com/BluePilotDev/bluepilot-panda) `bp-panda` |
