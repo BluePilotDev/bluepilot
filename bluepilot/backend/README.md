@@ -162,6 +162,17 @@ return within 600 ms. Results count every match and include up to five state row
 Each row holds bus, arbitration ID, payload length, zero-based bit index (LSB first within each byte) and
 initial bit value. A match alone cannot identify the originating control.
 
+### Offline road tiles
+
+On a local parked Wi-Fi connection, bit 1 of the fourth capability byte advertises read-only command 133.
+It requires an existing paired phone and offroad state throughout. Argument zero returns a JSON manifest
+with revision 1, country and state codes, downloadedAt, mapd version, tile count (`tiles`) and total `bytes`.
+Consecutive arguments starting at one return a single tile block in each encrypted reply. Three big-endian
+32-bit integers give the quarter-degree grid index (south + 90, west + 180, scaled by four, 1440 columns),
+tile byte count and byte offset, followed by up to 256 KiB of packed mapd data. Tiles arrive in grid order.
+One last request returns byte 1 after the server rechecks the download and inventory. An empty reply means
+discard the incomplete copy. The phone supplies no paths. Bluetooth, remote and live sessions cannot copy tiles.
+
 ### Manufacturer DBC lookup
 
 The paired live profile advertises `canDefinitions: 1` only with Live view enabled. Operation 17 uses the

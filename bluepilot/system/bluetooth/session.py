@@ -84,6 +84,7 @@ PINNED_FILES, PINNED_FILE = 124, 125
 ROUTE_FILES, ROUTE_PART = 129, 130
 MODEL_SIZES = 131
 CAN_DEFINITIONS = 132
+MAP_TILES = 133
 PARKED_CAMERAS = ("road", "wide", "driver")
 # What a remote access session (Session.tailnet_host) may send: reading the comma, its drives, clips, exports and logs,
 # and managing which drives it keeps. Everything else needs the phone beside the car, and a command added later stays
@@ -141,6 +142,7 @@ PINNED_FILES_CAPABILITY = 16  # PINNED_FILES and PINNED_FILE: pinned recordings'
 SOFTWARE_TOOLS_CAPABILITY = 32  # third byte, commands 126-128
 MODEL_SIZES_CAPABILITY = 64  # third byte, local parked catalog size lookup
 CAN_DEFINITIONS_CAPABILITY = 128  # local parked lookup by address and length
+MAP_TILES_CAPABILITY = 1  # fourth capability byte, on the local Wi-Fi session only
 MORE_CAPABILITIES = (WIFI_CAPABILITY | MOUNT_LEVEL_CAPABILITY | TAILNET_CAPABILITY | HISTORY_CAPABILITY |
                      PINNED_FILES_CAPABILITY | SOFTWARE_TOOLS_CAPABILITY | MODEL_SIZES_CAPABILITY | CAN_DEFINITIONS_CAPABILITY)
 EXTENDED_CAPABILITIES = (MAPS_CAPABILITY | REPAIRS_CAPABILITY | SCREEN_CAPABILITY | PARKED_CAMERAS_CAPABILITY |
@@ -239,7 +241,7 @@ def is_session_proof(grant, request):
   return hmac.compare_digest(expected, tag)
 
 
-def reconnect(candidates, challenge, request):
+def reconnect(candidates, challenge, request, *, over_wifi=False, tailnet_host=None):
   """A session for the saved phone whose secret made the proof. candidates is every saved phone (or one of them)."""
   if len(request) != 20 or not pairing.parked():
     raise PermissionError("Invalid reconnect proof")
@@ -251,6 +253,8 @@ def reconnect(candidates, challenge, request):
   from bluepilot.system.bluetooth.service_params import ServiceParams
 
   connection = Session(value.secret, transcript, ServiceParams(), trusted=value)
+  connection.over_wifi = over_wifi
+  connection.tailnet_host = tailnet_host
   return connection, connection.hello()
 
 
@@ -279,6 +283,7 @@ class Session:
     self._wifi_request = None
     self._sequence = 0
     self._closed = False
+    self._map_copy = None
     self._routes = None
     self._pinned_files = None
     self._route_search = None
@@ -332,7 +337,8 @@ class Session:
 
   def hello(self):
     capabilities = PARKED_CAPABILITIES | (TERMINAL_CAPABILITY | TERMINAL_PTY_CAPABILITY if terminal.available() else 0)
-    return self.reply(self.settings() + bytes([capabilities, EXTENDED_CAPABILITIES, MORE_CAPABILITIES]))
+    extra = bytes([MAP_TILES_CAPABILITY]) if self.over_wifi and self.tailnet_host is None and self._trusted is not None else b""
+    return self.reply(self.settings() + bytes([capabilities, EXTENDED_CAPABILITIES, MORE_CAPABILITIES]) + extra)
 
   def _display_preferences(self, update=None):
     from bluepilot.backend.companion import display_settings, set_display_setting
@@ -358,8 +364,8 @@ class Session:
   def credential_valid(self):
     return self._trusted is None or self._revoked or bond.trusted(self._trusted)
 
-  def reply(self, data):
-    if len(data) > MAX_PAYLOAD:
+  def reply(self, data, *, limit=MAX_PAYLOAD):
+    if len(data) > limit:
       raise ValueError("Response is too large for Bluetooth")
     return self._cipher.encrypt(self._sequence.to_bytes(12, "big"), data, RESPONSE_AAD)
 
@@ -940,6 +946,7 @@ class Session:
 
   def close(self):
     self._closed = True
+    self._map_copy = None
     links.drop(id(self))
     self.close_terminal()
     if self._diagnostics is not None:
@@ -1267,6 +1274,7 @@ class Session:
     if fragment and operation not in FRAGMENT_OPERATIONS:
       raise ValueError("Unexpected Bluetooth command data")
 
+    reply_limit = MAX_PAYLOAD
     previous_document = self._document
     route_work = self._trusted is not None and operation in ROUTE_WORK
     if route_work:
@@ -1443,6 +1451,21 @@ class Session:
         raise PermissionError("Pair before naming the phone")
       bond.set_phone_name(self._trusted, fragment)
       result = b""
+    elif operation == MAP_TILES:
+      from bluepilot.system.bluetooth import map_tiles
+
+      if (not self.over_wifi or self.tailnet_host is not None or self._closed or
+          not self._media_authorized() or not self._params.get_bool("IsOffroad")):
+        raise PermissionError("Pair locally and park before reading maps")
+      if argument == 0:
+        self._map_copy = map_tiles.Copy(self._params)
+      result = self._map_copy.read(argument) if self._map_copy is not None else b""
+      if len(result) <= 1:
+        self._map_copy = None
+      if self._closed or not self._media_authorized() or not self._params.get_bool("IsOffroad"):
+        self._map_copy = None
+        raise PermissionError("Map copy stopped")
+      reply_limit = map_tiles.MAX_REPLY
     elif operation == MAPS and argument == 0:
       from bluepilot.system.bluetooth.maps import snapshot
 
@@ -1620,7 +1643,7 @@ class Session:
     self.expires = time.monotonic() + (3 if operation == 7 else IDLE_SECONDS)
     if isinstance(phone := getattr(self._trusted, "id", None), str) and phone and not self._revoked and not self._closed:
       links.note(id(self), phone, links.TAILSCALE if self.tailnet_host else links.WIFI if self.over_wifi else links.BLUETOOTH)
-    return self.reply(result)
+    return self.reply(result, limit=reply_limit)
 
   def _remote_allowed(self, operation, argument):
     if remote_allowed(operation, argument):

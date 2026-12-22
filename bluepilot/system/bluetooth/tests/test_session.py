@@ -63,6 +63,41 @@ class TestBluetoothSession(unittest.TestCase):
     self.assertEqual(len(body), size)
     return sequence + 1, json.loads(body)
 
+  def test_map_copy_requires_local_parked_wifi_before_and_after_each_read(self):
+    from bluepilot.system.bluetooth import map_tiles
+
+    trusted = self.enterContext(patch.object(bond, "trusted", return_value=True))
+    copy = self.enterContext(patch.object(map_tiles, "Copy"))
+    request = self.request(1, session.MAP_TILES, 0)
+    with self.assertRaises(PermissionError):
+      self.connection.command(request)
+    self.connection._trusted = SimpleNamespace()
+    with self.assertRaises(PermissionError):
+      self.connection.command(request)
+    self.connection.over_wifi = True
+    self.connection.tailnet_host = "remote"
+    self.assertEqual(len(self.decode(0, self.connection.hello())), 4)
+    with self.assertRaises(PermissionError):
+      self.connection.command(request)
+    self.connection.tailnet_host = None
+    with patch.object(self.params, "get_bool", return_value=False), self.assertRaises(PermissionError):
+      self.connection.command(request)
+    with self.assertRaises(ValueError):
+      self.connection.command(self.request(1, session.MAP_TILES, 0, b"file"))
+    copy.assert_not_called()
+    block = bytes(map_tiles.MAX_REPLY)
+    copy.return_value.read.return_value = block
+    self.assertEqual(self.decode(1, self.connection.command(request)), block)
+    with self.assertRaises(ValueError):
+      self.connection.reply(block)
+    with patch.object(self.params, "get_bool", side_effect=[True, False]), self.assertRaises(PermissionError):
+      self.connection.command(self.request(2, session.MAP_TILES, 1))
+    self.assertIsNone(self.connection._map_copy)
+    trusted.side_effect = [True, True, False]
+    with self.assertRaises(PermissionError):
+      self.connection.command(self.request(3, session.MAP_TILES, 0))
+    self.assertIsNone(self.connection._map_copy)
+
   def arm_settings(self, sequence, revision, accepted=True):
     reply = self.connection.command(self.request(sequence, 60, revision))
     self.assertEqual(self.decode(sequence, reply), bytes([accepted]))
@@ -1585,6 +1620,7 @@ class TestCommandNumbers(unittest.TestCase):
     groups = {
       "settings": session.SETTINGS_WRITES, "models": session.MODEL_COMMANDS,
       "terminal": terminal.COMMANDS, "diagnostics": diagnostic_tools.COMMANDS,
+      "map tiles": (session.MAP_TILES,),
     }
     seen = {}
     for name, operations in groups.items():
