@@ -670,18 +670,49 @@ class TestDynamicGapController(unittest.TestCase):
         # Independent of the highway default (B3): the cut-in drop is the subject, not the base bar.
         cfg = d.DaemonConfig(enable_dynamic_gap=True, gap_band_bars=(1, 2, 3))
         gc = d.DynamicGapController(cfg)
-        # Cruising 65 mph at Bar 3
-        gc.step(make_snap(now=1.0, v_mph=65, cluster_mph=65, gap_bars=3))
+        # Cruising 72 mph at Bar 3 following steadily at 46 m (1.43 s headway)
+        gc.step(make_snap(now=1.0, v_mph=72, cluster_mph=75, gap_bars=3,
+                          lead_status=True, lead_d_rel_m=46.0, lead_v_ms=71.0 * d.MPH_TO_MS))
         self.assertEqual(gc.desired_bar, 3)
-        # Car cuts in 16 m ahead at 64 mph -> immediate drop to Bar 1
+
+        # Single-frame radar glitch (< 0.20 s persist) must NOT trigger cut-in drop
+        cmd_glitch = gc.step(make_snap(
+            now=1.5, v_mph=72, cluster_mph=75, gap_bars=3,
+            lead_status=True, lead_d_rel_m=36.0, lead_v_ms=71.0 * d.MPH_TO_MS,
+        ))
+        self.assertIsNone(cmd_glitch)
+        self.assertEqual(gc.desired_bar, 3)
+
+        # Real 72 mph highway cut-in (route 0000003c seg 18 shape): d drops 46 -> 36 m (1.12 s, drop=10 m)
+        # persists >= 0.20 s -> drops to Bar 1 well before Ford ACC's brake stab
         cmd = gc.step(make_snap(
-            now=2.0, v_mph=65, cluster_mph=65, gap_bars=3,
-            lead_status=True, lead_d_rel_m=16.0, lead_v_ms=64.0 * d.MPH_TO_MS,
+            now=1.75, v_mph=72, cluster_mph=75, gap_bars=3,
+            lead_status=True, lead_d_rel_m=35.5, lead_v_ms=71.0 * d.MPH_TO_MS,
         ))
         self.assertIsNotNone(cmd)
         self.assertEqual(cmd.button, "gap_toggle")
         self.assertEqual(gc.desired_bar, 1)
         self.assertIn("cutin_drop", cmd.reason)
+
+    def test_cutin_inhibited_in_active_rain_and_steady_gentle_drift(self) -> None:
+        cfg = d.DaemonConfig(enable_dynamic_gap=True, gap_band_bars=(1, 2, 2))
+        gc = d.DynamicGapController(cfg)
+        # Steady highway following at 38 m (1.21 s, no >=8 m drop in 2 s) must NOT false-trigger
+        for i in range(15):
+            cmd = gc.step(make_snap(
+                now=1.0 + i * 0.1, v_mph=70, cluster_mph=75, gap_bars=2,
+                lead_status=True, lead_d_rel_m=38.0 - i * 0.1, lead_v_ms=69.5 * d.MPH_TO_MS,
+            ))
+            self.assertIsNone(cmd)
+            self.assertEqual(gc.desired_bar, 2)
+
+        # Active rain (wiper=5) must inhibit cut-in Bar-1 drop even on tight 20 m cut-in
+        for i in range(10):
+            gc.step(make_snap(
+                now=5.0 + i * 0.1, v_mph=65, cluster_mph=65, gap_bars=3, wiper_stat=5,
+                lead_status=True, lead_d_rel_m=20.0, lead_v_ms=65.0 * d.MPH_TO_MS,
+            ))
+        self.assertEqual(gc.desired_bar, 3)
 
     def test_physical_gap_press_pauses_auto_for_60s_and_max_press_safety_cap(self) -> None:
         cfg = d.DaemonConfig(enable_dynamic_gap=True)
@@ -706,7 +737,13 @@ class TestB2GapBandTable(unittest.TestCase):
 
     def test_gap_band_two_edges_behaviour_neutral(self) -> None:
         golden = json.loads(GAP_GOLDEN.read_text())
-        cfg = d.DaemonConfig(enable_dynamic_gap=True, gap_band_edges_mph=(35.0, 55.0), gap_band_bars=(1, 2, 3))
+        cfg = d.DaemonConfig(
+            enable_dynamic_gap=True,
+            gap_band_edges_mph=(35.0, 55.0),
+            gap_band_bars=(1, 2, 3),
+            gap_cutin_persist_s=0.0,
+            gap_cutin_inhibit_in_rain=False,
+        )
         self.assertEqual(gap_band_trace(cfg), golden["rows"])
 
     def test_validation_rejects_bad_tables(self) -> None:

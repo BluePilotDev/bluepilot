@@ -29,6 +29,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import collections
 import dataclasses
 import errno
 import glob
@@ -467,8 +468,13 @@ class DaemonConfig:
     gap_driver_yield_s: float = 60.0
     gap_rain_hold_s: float = 45.0
     gap_cutin_min_v_mph: float = 50.0
-    gap_cutin_max_d_m: float = 22.0
-    gap_cutin_max_dv_mph: float = 3.0
+    gap_cutin_max_thw_s: float = 1.00
+    gap_cutin_jump_thw_s: float = 1.25
+    gap_cutin_jump_drop_m: float = 8.0
+    gap_cutin_jump_window_s: float = 2.0
+    gap_cutin_max_dv_mph: float = 3.5
+    gap_cutin_persist_s: float = 0.20
+    gap_cutin_inhibit_in_rain: bool = True
     gap_cutin_hold_s: float = 8.0
 
 
@@ -1641,8 +1647,9 @@ class DynamicGapController:
     - Three speed bands split at `gap_band_edges_mph` (default 35 / 55 mph), each mapped to a bar by
       `gap_band_bars` (default city 1, suburban 2, highway 2) with +-5 mph hysteresis and 8 s persistence.
     - Rain (active front wipers): +1 bar (capped at Bar 4), held for 45 s between wipes.
-    - Highway same-speed close cut-in (>=50 mph, d<22 m, |vEgo-vLead|<=3 mph):
-      temporarily drops to Bar 1 for 8 s to avoid gap-rebuilding brake checks.
+    - Highway same-speed cut-in (>=50 mph, |vEgo-vLead|<=3.5 mph, dry only, 0.20 s persist):
+      triggers on tight headway (<1.00 s) or sudden cut-in (<1.25 s after >=8 m drop in 2 s),
+      temporarily dropping to Bar 1 for 8 s to avoid gap-rebuilding brake checks.
     - Any physical steering-wheel gap_toggle press pauses automatic changes for 60 s.
     """
 
@@ -1655,6 +1662,8 @@ class DynamicGapController:
         self._pending_band_since: float | None = None
         self._rain_until: float = -1e9
         self._cutin_until: float = -1e9
+        self._cutin_since: float | None = None
+        self._lead_d_hist: collections.deque[tuple[float, float]] = collections.deque()
         self._driver_pause_until: float = -1e9
         self._next_change_allowed_t: float = -1e9
         self._fail_cooldown_until: float = -1e9
@@ -1669,6 +1678,8 @@ class DynamicGapController:
         self._pending_band = None
         self._pending_band_since = None
         self._cutin_until = -1e9
+        self._cutin_since = None
+        self._lead_d_hist.clear()
         self._driver_pause_until = -1e9
         self._active_target_bar = None
         self._presses_in_transition = 0
@@ -1779,15 +1790,36 @@ class DynamicGapController:
         band_bar = self.cfg.gap_band_bars[band - 1]
         base_target = min(4, band_bar + (1 if rain_active else 0))
 
+        while self._lead_d_hist and (snap.now - self._lead_d_hist[0][0]) > self.cfg.gap_cutin_jump_window_s:
+            self._lead_d_hist.popleft()
+        cur_d_m = snap.lead_d_rel_m if (snap.lead_status and snap.lead_d_rel_m > 1.0) else 255.0
+        d_prev_max = max((h[1] for h in self._lead_d_hist), default=cur_d_m)
+        d_drop_m = (d_prev_max - cur_d_m) if cur_d_m < 250.0 else 0.0
+        self._lead_d_hist.append((snap.now, cur_d_m))
+
         lead_mph = snap.lead_v_ms * MS_TO_MPH
-        cutin_now = (
-            v_mph >= self.cfg.gap_cutin_min_v_mph
-            and snap.lead_status
-            and 1.0 < snap.lead_d_rel_m < self.cfg.gap_cutin_max_d_m
-            and abs(v_mph - lead_mph) <= self.cfg.gap_cutin_max_dv_mph
-        )
-        if cutin_now and snap.gap_bars > 1:
-            self._cutin_until = max(self._cutin_until, snap.now + self.cfg.gap_cutin_hold_s)
+        thw_s = (cur_d_m / max(snap.v_ego_ms, 0.1)) if cur_d_m < 250.0 else 99.0
+        if rain_active and self.cfg.gap_cutin_inhibit_in_rain:
+            self._cutin_since = None
+            self._cutin_until = -1e9
+        else:
+            cutin_cond = (
+                v_mph >= self.cfg.gap_cutin_min_v_mph
+                and snap.lead_status
+                and cur_d_m < 250.0
+                and abs(v_mph - lead_mph) <= self.cfg.gap_cutin_max_dv_mph
+                and (
+                    thw_s < self.cfg.gap_cutin_max_thw_s
+                    or (thw_s < self.cfg.gap_cutin_jump_thw_s and d_drop_m >= self.cfg.gap_cutin_jump_drop_m)
+                )
+            )
+            if cutin_cond:
+                if self._cutin_since is None:
+                    self._cutin_since = snap.now
+                if (snap.now - self._cutin_since) >= self.cfg.gap_cutin_persist_s and snap.gap_bars > 1:
+                    self._cutin_until = max(self._cutin_until, snap.now + self.cfg.gap_cutin_hold_s)
+            else:
+                self._cutin_since = None
 
         cutin_active = snap.now < self._cutin_until
         desired = 1 if cutin_active else base_target
@@ -1815,8 +1847,9 @@ class DynamicGapController:
         if self._active_target_bar != desired:
             if not cutin_active and snap.now < self._next_change_allowed_t:
                 return None
+            if self._active_target_bar is None:
+                self._presses_in_transition = 0
             self._active_target_bar = desired
-            self._presses_in_transition = 0
 
         if self._presses_in_transition >= self.cfg.gap_max_presses_per_change:
             self._active_target_bar = None
