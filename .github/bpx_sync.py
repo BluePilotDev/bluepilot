@@ -521,7 +521,10 @@ def checks_mark(head: str, integration: str, since: str) -> str:
 
 
 def checks_record(body: str) -> tuple[str, str, str] | None:
-  m = CHECKS.search(body)
+  """The record upsert_pr() writes as the body's last line, and only there: the body also carries upstream's commit subjects and
+  file names, which could hold a forged one."""
+  lines = body.rstrip().splitlines()
+  m = CHECKS.fullmatch(lines[-1]) if lines else None
   return (m[1], m[2], "" if m[3] == "-" else m[3]) if m else None
 
 

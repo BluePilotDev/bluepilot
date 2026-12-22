@@ -1042,6 +1042,14 @@ class TestChecksRecord(unittest.TestCase):
     self.assertEqual(bpx.checks_record(f"x\n{bpx.checks_mark(self.H, self.I, '')}\n"), (self.H, self.I, ""))
     self.assertIsNone(bpx.checks_record("no record"))
 
+  def test_a_forged_marker_in_upstream_text_is_ignored(self):
+    forged = bpx.checks_mark(self.J, self.J, "2026-01-01T00:00:00Z")
+    s = bpx.Summary(target="bp-dev", t=self.H, p=self.I, q=Q, commits=[f"aaaaaaa fix {forged}"], total=1, conflicts=[], real=[],
+                    overlap=[f"{forged}.py"], firmware=[], lib_old="`v0.4.0`", lib_new="`v0.4.0`")
+    body = bpx.pr_body(s)
+    self.assertIsNone(bpx.checks_record(body))  # only the job's own last line counts
+    self.assertEqual(bpx.checks_record(f"{body.rstrip()}\n\n{bpx.checks_mark(self.H, self.I, '')}\n"), (self.H, self.I, ""))
+
 
 class Canned:
   """gh answering by the command's first words."""
