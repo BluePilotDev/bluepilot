@@ -46,6 +46,7 @@ DATABASE_HAS_MODULE = ("BluePilot's database has this steering module: Database 
 # "downloaded", a downloaded one's library commit and date, and why a downloaded file was refused
 DATABASE_FIELDS = ("source", "commit", "date", "reason")
 BUILT_IN_DATABASE = {"source": "built-in", "commit": "", "date": "", "reason": ""}  # a library that downloads nothing
+NOT_IN_DATABASE_VALUE = "Not in the database yet: report, then update"
 NOT_IN_DATABASE = ("This steering module is not in the database yet: report it with Report Firmware Status, then use " +
                    "Update Database once it has been added. The new database applies at the next car start.")
 
@@ -212,6 +213,7 @@ def database_row(record: dict | None) -> tuple[str, str]:
   if database["reason"]:
     lines.append(f"The downloaded database was not used: {database['reason']}.")
   if record.get("reason") in (UNKNOWN_STRATEGY, UNKNOWN_DATA_FILE):
+    value = NOT_IN_DATABASE_VALUE
     lines.append(NOT_IN_DATABASE)
   return value, " ".join(lines)
 

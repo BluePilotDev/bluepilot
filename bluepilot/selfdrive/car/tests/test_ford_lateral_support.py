@@ -468,7 +468,8 @@ class TestWhichDatabase(OpenpilotTestCase):
 
   def test_a_module_not_in_the_database_is_told_to_report_then_update(self):
     value, text = support.database_row(self._start(parts=UNKNOWN))
-    self.assertEqual(value, "Built in")
+    self.assertEqual(value, "Not in the database yet: report, then update")
+    self.assertIn("built into this BluePilot version", text)  # which database it ran is still said
     self.assertIn("not in the database yet", text)
     self.assertIn("Report Firmware Status", text)
     self.assertIn("Update Database", text)

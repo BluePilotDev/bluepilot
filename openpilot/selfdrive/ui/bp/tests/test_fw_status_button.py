@@ -1,4 +1,4 @@
-"""Report Firmware Status in BluePilot's Vehicle section: shown for Fords only; confirm, send off the UI thread, then
+"""Report Firmware Status under the Database Tuning heading of BluePilot's lateral settings: shown for Fords only; confirm, send off the UI thread, then
 a dialog with the outcome. No window: fonts and textures are stubbed, and nothing is sent."""
 from unittest import mock
 
@@ -41,12 +41,12 @@ class TestFwStatusButton(OpenpilotTestCase):
       layout.show_event()
     return layout
 
-  def test_in_the_vehicle_section_for_fords_only(self):
+  def test_under_database_tuning_for_fords_only(self):
     for brand, shown in (("ford", True), ("toyota", False), (None, False)):
       layout = self._layout(brand)
       with self.subTest(brand=brand):
-        self.assertTrue(layout._fw_report_btn in layout._vehicle_header._managed_items, "Firmware report button is missing from Vehicle")
-        self.assertEqual(layout._vehicle_header._item_visible.get(id(layout._fw_report_btn), True), shown)
+        self.assertTrue(layout._fw_report_btn in layout._database_header._managed_items, "Firmware report button is missing from Database Tuning")
+        self.assertEqual(layout._database_header._item_visible.get(id(layout._fw_report_btn), True), shown)
 
   def test_confirm_sends_on_a_thread_then_shows_the_outcome(self):
     layout = self._layout("ford")
@@ -74,11 +74,12 @@ class TestFwStatusButton(OpenpilotTestCase):
 
 
 class TestFwStatusButtonMici(TestFwStatusButton):
-  """The comma 4 twin in its Vehicle panel: a big button, a slide-to-confirm, then a dialog."""
+  """The comma 4 twin under the Database Tuning heading of its Lateral panel: a big button, a slide-to-confirm, then a
+  dialog."""
 
   def _layout(self, brand):
     from opendbc.car.structs import car
-    from openpilot.selfdrive.ui.bp.mici.layouts.settings.vehicle_mici import VehicleLayoutMici
+    from openpilot.selfdrive.ui.bp.mici.layouts.settings.lateral_mici import LateralLayoutMici
     CP = None
     if brand is not None:
       CP = car.CarParams.new_message()
@@ -87,13 +88,13 @@ class TestFwStatusButtonMici(TestFwStatusButton):
     patch = mock.patch.object(self.ui_state, "CP", CP)
     patch.start()
     self.addCleanup(patch.stop)
-    return VehicleLayoutMici()
+    return LateralLayoutMici()
 
-  def test_in_the_vehicle_section_for_fords_only(self):
+  def test_under_database_tuning_for_fords_only(self):
     for brand, shown in (("ford", True), ("toyota", False), (None, False)):
       with self.subTest(brand=brand):
         layout = self._layout(brand)
-        self.assertTrue(layout.fw_report_btn in layout._scroller._items, "Firmware report button is missing from Vehicle")
+        self.assertTrue(layout.fw_report_btn in layout._scroller._items, "Firmware report button is missing from Lateral")
         self.assertEqual(layout.fw_report_btn.is_visible, shown)
 
   def test_confirm_sends_on_a_thread_then_shows_the_outcome(self):

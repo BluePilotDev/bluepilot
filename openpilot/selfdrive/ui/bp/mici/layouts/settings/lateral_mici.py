@@ -1,23 +1,36 @@
-"""BluePilot MICI: Lateral panel — steering support, Database Tuning (firmware control), tuning (factors, lane change,
-offset), mode display, and sunnypilot's lane change settings (the comma 3X has them under sunnypilot's Steering
-settings). The tuning is grayed out while firmware control steers the car (ford_lateral_support.tuning_grayed)."""
+"""BluePilot MICI: Lateral panel — steering support, the Database Tuning heading (which database the car runs, then
+Database Tuning (firmware control), Update Database and Report Firmware Status), tuning (factors, lane change, offset),
+mode display, and sunnypilot's lane change settings (the comma 3X has them under sunnypilot's Steering settings). The
+tuning is grayed out while firmware control steers the car (ford_lateral_support.tuning_grayed)."""
 
+import threading
 from collections.abc import Callable
 
 from opendbc.sunnypilot.car.interfaces import has_bsm
 from openpilot.selfdrive.ui.bp.lib.blendful import blendful_running
 from openpilot.selfdrive.ui.bp.mici.widgets.button_bp import BigButtonBP, BigParamControlBP
 from openpilot.selfdrive.ui.bp.mici.widgets.floatbutton import BigParamFloatControl, BigParamIntControl
-from openpilot.selfdrive.ui.mici.widgets.dialog import BigDialog
+from openpilot.selfdrive.ui.mici.widgets.dialog import BigConfirmationDialog, BigDialog, SettingDescriptionDialog
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.sunnypilot.selfdrive.controls.lib.auto_lane_change import AutoLaneChangeMode
 from openpilot.system.ui.lib.application import gui_app
+from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.widgets.scroller import NavScroller
 from opendbc.bluepilot_lateral.classic.lateral_curv_ext import PrimaryLateralControl
-from openpilot.bluepilot.selfdrive.car.ford_lateral_support import OFFROAD_ONLY_KEYS, SUPPORT_PARAM, restart_notice, \
-  support_row, tuning_grayed
+from openpilot.bluepilot.selfdrive.car.ford_lateral_support import OFFROAD_ONLY_KEYS, SUPPORT_PARAM, database_row, \
+  restart_notice, support_row, tuning_grayed
+from openpilot.bluepilot.system import database_update
+from openpilot.bluepilot.system.fw_status import report as fw_status_report
 from openpilot.selfdrive.ui.bp.lib.bp_icon import bp_icon
 from openpilot.selfdrive.ui.bp.lib.setting_icons import ROW_ICON_SIZE
+
+FW_REPORT_ICON = "icons_mici/settings/device/info.png"
+# What a report holds, the comma 3X button's confirmation text; here it opens on a long press, as setting descriptions do.
+FW_REPORT_DETAILS = ("Sends this car's steering module part numbers, the other modules' software numbers, the fingerprint, " +
+                     "the first 12 characters of the VIN (not the serial number) and this device's dongle ID to the " +
+                     "BluePilot developers, to check them against BluePilot's firmware tuning tables. The car must have " +
+                     "been on since the device started.")
+FW_REPORT_HINT = "hold to see what's sent"
 
 # sunnypilot's AutoLaneChangeTimer values, named as its comma 3X lane change settings name them
 AUTO_LANE_CHANGE_LABELS = {
@@ -59,10 +72,32 @@ class LateralLayoutMici(NavScroller):
     self._support = support_row(None)
     self.support = BigButtonBP("steering support", self._support[0], bp_icon("steering_support"), icon_size=ROW_ICON_SIZE)
     self.support.set_click_callback(lambda: gui_app.push_widget(BigDialog(self._support[0], self._support[1])))
+    # The Database Tuning heading: which database the car ran at its last start, or that its steering module isn't in it
+    # yet (ford_lateral_support.database_row); a tap says more. The three rows after it are its controls
+    self._database = database_row(None)
+    self.database = BigButtonBP("database tuning", self._database[0], bp_icon("database"), icon_size=ROW_ICON_SIZE)
+    self.database.set_click_callback(lambda: gui_app.push_widget(BigDialog(self._database[0], self._database[1])))
     # Database Tuning, firmware control in the code (bluepilot_lateral FordPrefFirmwareLateral), off by default; applies
     # at the next start. Alpha: the name is the library's
     self.firmware_lateral = BigParamControlBP("Database Tuning (Alpha)", "FordPrefFirmwareLateral",
                                               toggle_callback=lambda _: show_restart_notice("FordPrefFirmwareLateral"))
+    # Update Database: the database published for this build (bluepilot/system/database_update.py), only while the car is
+    # off; after a slide to confirm it runs on its own thread and its outcome opens a dialog
+    self._database_update_thread: threading.Thread | None = None
+    self._database_update_result: tuple[str, str] | None = None
+    self.update_database = BigButtonBP(tr("update database"), "")
+    self.update_database.set_click_callback(self._update_database)
+    self.update_database.set_enabled(lambda: self._database_update_thread is None and ui_state.is_offroad())
+    # Report Firmware Status: the steering module's part numbers to the BluePilot developers (fw_status/report.py), the
+    # comma 4 twin of the comma 3X button. Fords only; the send runs on its own thread and its outcome opens a dialog.
+    self._fw_report_thread: threading.Thread | None = None
+    self._fw_report_result: tuple[bool, str] | None = None
+    self.fw_report_btn = BigButtonBP(tr("Report Firmware Status"), tr(FW_REPORT_HINT))
+    self.fw_report_btn.set_click_callback(self._report_fw_status)
+    self.fw_report_btn.set_long_press_callback(
+      lambda: gui_app.push_widget(SettingDescriptionDialog(tr("Report Firmware Status"), tr(FW_REPORT_DETAILS))))
+    self.fw_report_btn.set_enabled(lambda: self._fw_report_thread is None)
+    self.fw_report_btn.set_visible(lambda: ui_state.CP is not None and str(ui_state.CP.brand) == "ford")
 
     # --- Angle-mode-only items ---
     self.low_speed_factor = BigParamFloatControl(
@@ -141,7 +176,10 @@ class LateralLayoutMici(NavScroller):
 
     self._scroller.add_widgets([
       self.support,
+      self.database,
       self.firmware_lateral,
+      self.update_database,
+      self.fw_report_btn,
       self.low_speed_factor,
       self.high_speed_factor,
       self.high_speed_dampening,
@@ -190,6 +228,10 @@ class LateralLayoutMici(NavScroller):
   def show_event(self):
     super().show_event()
     self._update_toggles()
+    if self._fw_report_thread is None:  # back to what it sends, after a past send's "sent" / "not sent"
+      self.fw_report_btn.set_value(tr(FW_REPORT_HINT))
+    if self._database_update_thread is None:  # back from a past update's outcome
+      self.update_database.set_value("" if ui_state.is_offroad() else "Offroad only")
 
   def _update_toggles(self):
     ui_state.update_params()
@@ -242,8 +284,11 @@ class LateralLayoutMici(NavScroller):
       self.lc_pid_gain,
     ):
       item.set_visible(is_curv)
-    self._support = support_row(ui_state.params.get(SUPPORT_PARAM))
+    record = ui_state.params.get(SUPPORT_PARAM)
+    self._support = support_row(record)
     self.support.set_value(self._support[0])
+    self._database = database_row(record)
+    self.database.set_value(self._database[0])
 
   def _tuning_items(self) -> tuple:
     return (self.low_speed_factor, self.high_speed_factor, self.high_speed_dampening, self.lane_change_factor_high_ang,
@@ -251,3 +296,71 @@ class LateralLayoutMici(NavScroller):
             self.lane_centering_strength_ang, self.lane_change_factor_high_curv, self.enable_human_turn_detection,
             self.custom_path_offset, self.enable_lane_positioning, self.enable_lane_full_mode, self.custom_profile,
             self.pc_blend_ratio_high_C, self.pc_blend_ratio_low_C, self.lc_pid_gain)
+
+  def _update_database(self):
+    """Confirm, then update on a thread; _update_state opens the outcome's dialog."""
+    if self._database_update_thread is not None:
+      return
+
+    def run():
+      self._database_update_result = database_update.update()
+
+    def start():
+      if self._database_update_thread is None:
+        self._database_update_result = None
+        self.update_database.set_value(tr("updating..."))
+        self._database_update_thread = threading.Thread(target=run, name="bp_database_update", daemon=True)
+        self._database_update_thread.start()
+
+    gui_app.push_widget(BigConfirmationDialog(f"{tr('slide to update')}\n{tr('database')}",
+                                              gui_app.texture(bp_icon("database"), 64, 64), confirm_callback=start))
+
+  def _check_database_update_done(self):
+    """On the UI thread: when the update has finished, show what happened."""
+    thread = self._database_update_thread
+    if thread is None or thread.is_alive():
+      return
+    self._database_update_thread = None
+    status, message = self._database_update_result or (database_update.FAILED, "Not updated: the update stopped unexpectedly.")
+    self.update_database.set_value(tr(status))
+    if status == database_update.FAILED:
+      gui_app.push_widget(SettingDescriptionDialog(tr("not updated"), message))
+    else:
+      gui_app.push_widget(BigDialog(tr(status), message))
+
+  def _report_fw_status(self):
+    """Confirm, then send on a thread; _update_state opens the outcome's dialog."""
+    if self._fw_report_thread is not None:
+      return
+
+    def run():
+      self._fw_report_result = fw_status_report.report_now()
+
+    def start():
+      if self._fw_report_thread is None:
+        self._fw_report_result = None
+        self.fw_report_btn.set_value(tr("sending..."))
+        self._fw_report_thread = threading.Thread(target=run, name="bp_fw_status_report", daemon=True)
+        self._fw_report_thread.start()
+
+    # What's sent opens on a long press (FW_REPORT_DETAILS); the slider only has room for a short phrase.
+    gui_app.push_widget(BigConfirmationDialog(f"{tr('slide to send')}\n{tr('firmware status')}",
+                                              gui_app.texture(FW_REPORT_ICON, 64, 64), confirm_callback=start))
+
+  def _check_fw_report_done(self):
+    """On the UI thread: when the send has finished, show what happened."""
+    thread = self._fw_report_thread
+    if thread is None or thread.is_alive():
+      return
+    self._fw_report_thread = None
+    ok, message = self._fw_report_result or (False, "Not sent: the report stopped unexpectedly.")
+    self.fw_report_btn.set_value(tr("sent") if ok else tr("not sent"))
+    if ok:
+      gui_app.push_widget(BigDialog(tr("sent"), tr("thank you!")))
+    else:
+      gui_app.push_widget(SettingDescriptionDialog(tr("not sent"), message))
+
+  def _update_state(self):
+    super()._update_state()
+    self._check_fw_report_done()
+    self._check_database_update_done()
