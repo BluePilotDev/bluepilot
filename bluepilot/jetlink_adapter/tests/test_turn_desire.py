@@ -123,9 +123,9 @@ class TestWithoutJetLink(unittest.TestCase):
 class TestModeld(unittest.TestCase):
   def test_modeld_v2_clears_through_the_adapter(self):
     source = (Path(BASEDIR) / 'openpilot/sunnypilot/modeld_v2/modeld.py').read_text()
-    self.assertEqual(source.count('jetlink_adapter.clear_turn_desire(model, small_model)'), 1)
-    # no direct call left, which a model without one would raise on
-    self.assertEqual(source.count('.clear_turn_desire()'), 0)
+    self.assertEqual(source.count('jetlink_adapter.clear_turn_desire(small_model, model)'), 1)
+    # no direct call left on the joined model, which a model without one would raise on (ModelState's own self call stays)
+    self.assertEqual(source.count('.clear_turn_desire()'), source.count('self.clear_turn_desire()'))
 
 
 if __name__ == '__main__':
