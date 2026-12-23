@@ -1,14 +1,14 @@
 """BluePilot: ICBM under openpilot longitudinal on a Ford (BluePilotDev/bluepilot#344).
 
 sunnypilot switches ICBM off whenever openpilot longitudinal is on, because openpilot then normally owns the set
-speed. A Ford's PCM keeps its own set speed under openpilot longitudinal: it holds the truck to it and still takes
+speed. A Ford's PCM keeps its own set speed under openpilot longitudinal: it holds the car to it and still takes
 Set+/Set- presses. So Speed Limit Assist there asks the driver to park the cluster at 70/80 mph (120/130 km/h) as a
 ceiling. With the ICBM toggle on, a Ford under openpilot longitudinal instead runs as it does with ICBM on stock ACC:
 openpilot keeps the set speed (CarParamsSP.pcmCruiseSpeed is False), ICBM presses Set+/Set- until the PCM's matches
 it, and Speed Limit Assist writes a limit into openpilot's set speed.
 
-Nobody with openpilot longitudinal has the toggle on today (sunnypilot removes it there), so nothing changes until
-it is switched on.
+sunnypilot removes the toggle under openpilot longitudinal, so there nothing changes until it is switched on. A Ford
+that has it on with stock ACC keeps it on when openpilot longitudinal is turned on later, where it used to be removed.
 
 The hooks that call this file: sunnypilot's car interfaces.py (the toggle), speed_limit_assist.py and events.py
 (Speed Limit Assist), controlsd.py (acceleration limits), ICBM's controller.py (the cluster target), and the settings
@@ -23,7 +23,7 @@ LongitudinalPlanSource = custom.LongitudinalPlanSP.LongitudinalPlanSource
 CURVE_SOURCES = (LongitudinalPlanSource.sccVision, LongitudinalPlanSource.sccMap)
 
 OP_LONG_NOTE = ("With sunnypilot Longitudinal Control on a Ford: openpilot keeps the set speed and presses Set+/Set- until " +
-                "the truck's set speed matches it. Speed Limit Assist then changes the set speed itself, and the cluster " +
+                "the car's set speed matches it. Speed Limit Assist then changes the set speed itself, and the cluster " +
                 "no longer has to be parked at 70/80 mph (120/130 km/h).")
 
 
