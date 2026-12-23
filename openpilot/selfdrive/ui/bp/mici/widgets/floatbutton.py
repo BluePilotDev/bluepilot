@@ -3,6 +3,7 @@ import math
 import raylib_nb as rl
 from collections.abc import Callable
 from openpilot.selfdrive.ui.bp.mici.widgets.button_bp import BigButtonBP
+from openpilot.selfdrive.ui.bp.lib.setting_icons import param_icon
 from openpilot.common.params import Params
 from openpilot.system.ui.lib.application import gui_app, MousePos, FontWeight
 from openpilot.system.ui.lib.text_measure import measure_text_cached
@@ -95,6 +96,7 @@ class BigParamStepControl(BigButtonBP):
     self.param = param
     self.params = Params()
     self.update_label()
+    self.set_row_icon(param_icon(param))  # bottom right, clear of the + (BigButtonBP._row_icon_position)
 
     self._last_adjust_time: float | None = None
     self._last_rect_x: float | None = None

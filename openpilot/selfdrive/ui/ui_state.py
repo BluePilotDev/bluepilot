@@ -93,7 +93,9 @@ class UIState(UIStateSP):
         "testJoystick",
         "rawAudioData",
       ] + self.sm_services_ext
-      + (["carStateBP"] if is_bluepilot() else [])  # BluePilot: hybrid battery and drive data
+      # BluePilot: hybrid battery, drive data and optional radar track markers
+      + (["carStateBP", "radarTracks"] if is_bluepilot() else [])
+      # End BluePilot
     )
 
     self.prime_state = PrimeState()
@@ -417,6 +419,12 @@ class Device(DeviceSP):
         min_brightness = DeviceSP.set_min_onroad_brightness(ui_state, min_brightness)
 
       clipped_brightness = float(np.interp(clipped_brightness, [0, 1], [min_brightness, 100]))
+
+      # BluePilot: at night a Ford's screen follows the dash brightness (BPCabinBrightness)
+      if is_bluepilot():
+        from openpilot.selfdrive.ui.bp.lib.cabin_brightness import cabin_brightness
+        clipped_brightness = cabin_brightness.apply(ui_state, clipped_brightness, min_brightness)
+      # End BluePilot
 
     brightness = self._brightness_filter.update(clipped_brightness)
 

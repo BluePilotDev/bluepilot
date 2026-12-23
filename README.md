@@ -147,7 +147,6 @@ Compatibility varies by year, model, and trim — even between similar vehicles.
 
 Known limits:
 
-* **2025–26 F-150:** the device stays onroad for about 3 minutes after the ignition is turned off ([#592](https://github.com/BluePilotDev/bluepilot/issues/592)).
 * **2025–26 Maverick, Bronco Sport and Mustang Mach-E, 2024–26 Mustang:** when openpilot cancels (for example on a driver monitoring timeout), steering stops but the car's adaptive cruise stays engaged. Cancel it with the brake or the cruise button ([ford-op/opendbc#105](https://github.com/ford-op/opendbc/issues/105)).
 
 | Vehicle | No TRON | TRON, steered from BluePilot 8.0 | TRON, not supported |
@@ -446,15 +445,15 @@ Experimental: the big driving model on a computer on the comma's USB-C port. See
 
 ### Companion
 
-Pairs the BluePilot Companion phone app, which connects over Bluetooth while the car is parked, and while driving only for the live view if that is turned on in the app. On the C3X it is its own **Companion** panel in `Settings`; on the C4 it is the `companion` entry in the BluePilot menu.
+Pairs the BluePilot Companion phone app, which connects over Bluetooth while the car is off, and while driving only for the live view if that is turned on in the app. On the C3X it is its own **Companion** panel in `Settings`; on the C4 it is the `companion` entry in the BluePilot menu.
 
 | Setting | Type | Description |
 |---|---|---|
-| Bluetooth | toggle | Turns on the Companion's Bluetooth service. Parked only. Needs sunnypilot's AGNOS (20.8-sunnypilot.1 or later), which has the Bluetooth radio. |
-| Pair phone | button | Shows a one-time code to scan in the app. Up to 3 phones can be paired; with 3 paired, forget one first. |
+| Bluetooth | toggle | Turns on the Companion's Bluetooth service. Only with the car off. Needs sunnypilot's AGNOS (20.8-sunnypilot.1 or later), which has the Bluetooth radio. |
+| Pair phone | button | Shows a one-time code to scan in the app. Up to 3 phones can be paired; with 3 paired, forget one first. Pairing needs the car off, so on a vehicle where the comma only has power with the ignition on, pair before installing it in the vehicle. |
 | Paired phones | button: Forget, one per phone | Lists each paired phone by the name its app sent. Forget removes only that phone; it has to pair again, and the others stay paired. |
-| Live view while driving | toggle, off | Keeps Bluetooth on while driving so the paired phone's Live view can show speed, the road and alerts. Read-only. Change it while parked. |
-| Cameras in live view | toggle, off | Adds the road, wide and cabin cameras to the phone's Live view while driving, over Wi-Fi. Needs Live view while driving. Parked, a paired phone can watch the cameras without it. |
+| Live view while driving | toggle, off | Keeps Bluetooth on while driving so the paired phone's Live view can show speed, the road and alerts. Read-only. Change it with the car off. |
+| Cameras in live view | toggle, off | Adds the road, wide and cabin cameras to the phone's Live view while driving, over Wi-Fi. Needs Live view while driving. With the car off, a paired phone can watch the cameras without it. |
 
 When the build carries the app's App Store link, the panel also shows its QR code (on the C3X, only until a phone is paired).
 

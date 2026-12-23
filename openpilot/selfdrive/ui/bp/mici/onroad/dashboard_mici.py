@@ -35,6 +35,7 @@ from openpilot.common.constants import CV
 from openpilot.selfdrive.ui.bp.lib.dm_icon_style import DMIconStyle
 from openpilot.selfdrive.ui.bp.onroad.driver_state_bp import DriverStateRendererBP, COMMA_4_ICON_SIZE
 from openpilot.selfdrive.ui.bp.onroad.egpu_badge_bp import EgpuBadgeBP
+from openpilot.selfdrive.ui.bp.mici.onroad.egpu_watts_icon import REASON_FONT_SIZE, REASON_GAP, EgpuWattsIcon
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.lib.application import gui_app, FontWeight
 from openpilot.system.ui.lib.text_measure import measure_text_cached
@@ -87,6 +88,8 @@ TURN_DEADBAND_DEG = 0.5
 CAPTION_SIZE = 17
 VALUE_SIZE = 50
 BADGE_SCALE = 0.42
+EGPU_ICON_SCALE = 0.85        # with a caption (LOADING or a reason) under it
+EGPU_ICON_SCALE_BARE = 1.2    # without one, so the icon takes the caption's room
 PANEL_PAD = 14
 
 
@@ -159,6 +162,26 @@ class TargetWheelAngle:
     return math.degrees(self._vm.get_steer_from_curvature(-actuators.curvature, v_ego, lp.roll)) + lp.angleOffsetDeg
 
 
+class _EgpuIconCell(EgpuWattsIcon):
+  """The eGPU icon centered in the information panel's cell, in the place of its road view corner. One instance
+  draws the states with a caption under them, another (bigger) the states without."""
+
+  def __init__(self, captioned: bool):
+    super().__init__(EGPU_ICON_SCALE if captioned else EGPU_ICON_SCALE_BARE)
+    self._captioned = captioned
+    self._icon_opacity = 1.0  # on the panel's black, not over the road: see-through only dims the power draw
+
+  def _anchor(self, rect: rl.Rectangle) -> tuple[float, float]:
+    caption = (REASON_FONT_SIZE + REASON_GAP) * self._s if self._captioned else 0
+    return rect.x + rect.width / 2, rect.y + (rect.height - self._icon_h - caption) / 2
+
+  def _render(self, rect: rl.Rectangle) -> None:
+    if (self._mode()[0] in ("loading", "failed")) != self._captioned:
+      self._alpha_filter.x = 0.0
+      return
+    super()._render(rect)
+
+
 class DashboardMici(Widget):
   def __init__(self):
     super().__init__()
@@ -166,7 +189,9 @@ class DashboardMici(Widget):
     self._font_semi = gui_app.font(FontWeight.SEMI_BOLD)
     self._target_angle = TargetWheelAngle()
     self._driver_state = DriverStateRendererBP(DMIconStyle.COMMA_4)
+    # the external GPU in the style BPEgpuBadgeStyle picks: each draws only in its own
     self._egpu_badge = EgpuBadgeBP(BADGE_SCALE)
+    self._egpu_icons = (_EgpuIconCell(True), _EgpuIconCell(False))
     self._turn_sign = 1.0
     self._wheel_size = 0
     self._wheel_txt: rl.Texture | None = None
@@ -260,9 +285,12 @@ class DashboardMici(Widget):
     half = inner.width / 2
     self._draw_driver(rl.Rectangle(inner.x, inner.y, half, row_h))
     gpu_cell = rl.Rectangle(inner.x + half, inner.y, half, row_h)
-    if self._egpu_badge.update() is not None:
+    badge = self._egpu_badge.update() is not None
+    if badge:
       self._draw_egpu(gpu_cell)
-    else:
+    for icon in self._egpu_icons:
+      icon.render(gpu_cell)
+    if not badge and not any(icon.shown for icon in self._egpu_icons):
       self._draw_follow(gpu_cell)  # the stock cluster shows the gap too, so only when the GPU's place is free
     self._draw_lead_speed(rl.Rectangle(inner.x, inner.y + row_h, half, row_h))
     self._draw_lead_time(rl.Rectangle(inner.x + half, inner.y + row_h, half, row_h))

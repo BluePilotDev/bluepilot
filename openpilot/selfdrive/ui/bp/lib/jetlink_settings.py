@@ -19,9 +19,13 @@ DESCRIPTION = " ".join((
   "Run the big driving model on a device running JetLink on the comma's USB-C port.",
   "USB: a Jetson, Mac or PC, or an Android phone through a USB 3 hub. iOS: an iPhone or iPad. Phones are experimental.",
   "The comma must be powered from the car harness, not that port.",
-  "While the link holds the port, ADB over USB is unavailable; the Companion app over Bluetooth and Wi-Fi still works.",
+  "Turning the link on turns ADB off, over USB and the network; SSH and the Companion app still work.",
   "Change offroad only.",
 ))
+# JetLink will not take the USB port from ADB (jetlink_adapter.ADB): both menus ask first, and the ADB toggle is locked
+ADB_PROMPT = "JetLink needs the USB port. Turn ADB off?"
+ADB_LOCKED = "Off while JetLink holds the USB port"
+
 CHARGE_PHONE_TITLE = "JetLink: Charge Phone"
 CHARGE_PHONE_DESCRIPTION = " ".join((
   "Let a phone running JetLink charge from the comma's USB-C port.",
@@ -44,11 +48,40 @@ def selected_index(params) -> int:
   return jetlink_adapter.SELECTABLE_MODES.index(mode) if mode in jetlink_adapter.SELECTABLE_MODES else -1
 
 
-def write_link(params, index: int, offroad: bool) -> bool:
-  """Store the selector's button `index`, offroad only. True when written. A new mode also clears JetlinkProgress:
-  a failure from the old mode says nothing about the new one."""
+def adb_locked(params) -> bool:
+  """The ADB toggle shows off and is locked: the stored link holds the USB port."""
+  return jetlink_adapter.holds_port(read_link(params))
+
+
+def lock_adb(params, show) -> bool:
+  """The ADB toggle's lock, asked each frame it is drawn: adb_locked(), with the toggle shown off through `show` and
+  ADB turned off here when it is still on (jetlinkd's guard does not run without a usable JetLink)."""
+  if not adb_locked(params):
+    return False
+  jetlink_adapter.turn_adb_off(params)
+  show(False)
+  return True
+
+
+def adb_description(params, description: str) -> str:
+  """The comma 3X ADB toggle's description, with ADB_LOCKED first while it is locked."""
+  return f"<b>{ADB_LOCKED}.</b><br><br>{description}" if adb_locked(params) else description
+
+
+def asks_adb_off(params, index: int) -> bool:
+  """Does button `index` need ADB_PROMPT first: it holds the USB port and ADB is on. Yes is write_link(adb_off=True);
+  No writes nothing."""
+  modes = jetlink_adapter.SELECTABLE_MODES
+  return 0 <= index < len(modes) and jetlink_adapter.holds_port(modes[index]) and params.get_bool(jetlink_adapter.ADB)
+
+
+def write_link(params, index: int, offroad: bool, adb_off: bool = False) -> bool:
+  """Store the selector's button `index`, offroad only, with ADB turned off first when `adb_off`. True when written.
+  A new mode also clears JetlinkProgress: a failure from the old mode says nothing about the new one."""
   if not offroad or not 0 <= index < len(jetlink_adapter.SELECTABLE_MODES):
     return False
+  if adb_off:
+    params.put_bool(jetlink_adapter.ADB, False, block=True)
   mode = jetlink_adapter.SELECTABLE_MODES[index]
   changed = mode != read_link(params)
   params.put(LINK_PARAM, mode)

@@ -11,6 +11,7 @@ from openpilot.bluepilot.ui.lib.bp_shaders import draw_rainbow_polygon
 from openpilot.selfdrive.ui.bp.onroad.rad_racer_road import RadRacerRoadMixin, RAD_RACER_DASH_LEN_M, RAD_RACER_GAP_LEN_M
 # BluePilot: seasonal theme packs (colors.json overrides for road colors)
 from openpilot.selfdrive.ui.bp.lib import theme_pack
+from openpilot.selfdrive.ui.bp.onroad.radar_tracks_bp import draw_tracks
 from openpilot.selfdrive.ui.bp.lib.model_path_color_bp import (
   PARAM_KEY as MODEL_PATH_COLOR_PARAM,
   model_path_gradient,
@@ -21,6 +22,7 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
   def __init__(self):
     super().__init__()
     self._bp_params = Params()
+    self._show_radar_tracks = self._bp_params.get_bool("BPShowRadarTracks")
     self._rainbow_v = 20
     self._disable_lane_line_status_color = self._bp_params.get_bool("BPDisableLaneLineStatusColor")
     self._rainbow_lane_lines = self._bp_params.get_bool("BPRainbowLines")
@@ -48,6 +50,7 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
     sm = ui_state.sm
 
     if self._counter % 60 == 0:
+      self._show_radar_tracks = self._bp_params.get_bool("BPShowRadarTracks")
       self._disable_lane_line_status_color = self._bp_params.get_bool("BPDisableLaneLineStatusColor")
       self._rainbow_lane_lines = self._bp_params.get_bool("BPRainbowLines")
       self._rad_racer = theme_pack.rad_racer_active(self._bp_params)
@@ -65,6 +68,12 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
     if self._rad_racer and sm.valid.get('carState', False):
       period = RAD_RACER_DASH_LEN_M + RAD_RACER_GAP_LEN_M
       self._dash_phase = (self._dash_phase + max(0.0, sm['carState'].vEgo) / gui_app.target_fps) % period
+
+  def _render(self, rect: rl.Rectangle):
+    super()._render(rect)
+    if (self._show_radar_tracks and not self._rad_racer and ui_state.received_since_started("extrinsicsCalibration")
+        and ui_state.received_since_started("modelV2")):
+      draw_tracks(self, ui_state, local=True, hide_close_second=True)
 
   def _draw_path(self):
     # BluePilot: Rad Racer theme draws the path ribbon in _draw_rad_racer_road

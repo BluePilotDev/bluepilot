@@ -86,12 +86,12 @@ class TestSyncPullRequests(unittest.TestCase):
     self.assertIn("ford-op/bp-sunnypilot #77", lines[1][2])
 
   def test_which_prs_count(self):
-    prs = [{"number": 1, "headRefName": "bpx-sync/bp-dev", "labels": [], "isCrossRepository": False},
+    prs = [{"number": 1, "headRefName": "bp-sunnypilot", "labels": [], "isCrossRepository": False},  # the sync PR
            {"number": 2, "headRefName": "feat/x", "labels": [{"name": "sync-hold"}], "isCrossRepository": False},
-           {"number": 3, "headRefName": "bpx-sync/bp-dev", "labels": [], "isCrossRepository": True},  # a fork's branch
+           {"number": 3, "headRefName": "bp-sunnypilot", "labels": [], "isCrossRepository": True},  # a fork's branch
            {"number": 4, "headRefName": "feat/y", "labels": [], "isCrossRepository": False},
-           {"number": 5, "headRefName": "bpx-sync/resolve-bp-dev-8966c93c", "labels": [], "isCrossRepository": False},  # a hand resolve
-           {"number": 6, "headRefName": "feat/bpx-sync/x", "labels": [], "isCrossRepository": False}]
+           {"number": 5, "headRefName": "sync/resolve-bp-dev", "labels": [], "isCrossRepository": False},  # a resolve PR
+           {"number": 6, "headRefName": "feat/sync/resolve-x", "labels": [], "isCrossRepository": False}]
     self.assertEqual(pre.sync_prs(prs), [{"number": 1, "held": False}, {"number": 2, "held": True}, {"number": 5, "held": False}])
     upstream = [{"number": 7, "headRefName": "sunnypilot-clean"}, {"number": 8, "headRefName": "sync/resolve-sunnypilot-clean-1d8788e9"},
                 {"number": 9, "headRefName": "feat/z"}]

@@ -11,7 +11,7 @@ FORD_CAPABILITIES = {
   "is_sp_release": False, "is_development": True, "tesla_has_vehicle_bus": False, "has_stop_and_go": True,
   "stock_longitudinal": False, "device_type": "tizi", "subaru_has_sng": False, "hyundai_alpha_long_available": False,
   "toyota_tss2": False, "custom_model_active": False, "bp_battery": True, "bp_power_flow": True,
-  "bp_cluster": True, "bp_blinker_hold": True,
+  "bp_cluster": True, "bp_blinker_hold": True, "bp_canfd_radar": True,
 }
 
 

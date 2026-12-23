@@ -593,6 +593,7 @@ struct OnroadEventBP @0x9ccdc8676701b412 {
   enum EventName {
     bigModelAvailable @0;  # JetLink: the big model is ready while engaged; re-engage to switch to it
     bigModelLinkLost @1;   # JetLink: the big model's link fell while engaged; the small model drives on
+    steerAtLimit @2;       # a Ford's steering module is at its torque limit in a turn the car is still making (#658)
   }
 }
 # End BluePilot
@@ -738,6 +739,8 @@ struct CarStateBP @0xb057204d7deadf3f {
   brakeLightStatus @2 :BrakeLightStatus;
   gps @3 :Gps;
   parkAid @4 :ParkAid;
+  longitudinal @5 :Longitudinal;
+  illumination @6 :Illumination;
 
   # Ford APIM GPS; ubloxd's fallback when the u-blox has no fix
   struct Gps {
@@ -776,6 +779,9 @@ struct CarStateBP @0xb057204d7deadf3f {
     socMinPerc @5 :Float32;
     socMaxPerc @6 :Float32;
     socActual @7 :Float32;
+    packTempC @8 :Float32;  # BattTrac_Te_Actl (0x24C)
+    coolantTempC @9 :Float32;  # BattTracClnt_Te_Actl (0x24B): battery coolant; above the pack = heating it, below = cooling it
+    thermalDataAvailable @10 :Bool;  # false on a sensor fault/unknown code or without battery data
   }
 
   struct BrakeLightStatus {
@@ -795,6 +801,20 @@ struct CarStateBP @0xb057204d7deadf3f {
     rearChime @6 :UInt8;
     fault @7 :UInt8;            # PrkAid_D_Falt: 0 no fault
   }
+
+  # Ford body module interior lighting (BodyInfo_3_FD1); the comma's screen follows it at night
+  struct Illumination {
+    dataAvailable @0 :Bool;
+    dimmingLevel @1 :UInt8;     # Dimming_Lvl: 1-12 Night_1..12 (the dimmer setting), 13-18 Day_1..6, 0 off, 254/255 unknown
+    dayNight @2 :UInt8;         # Day_Night_Status: 1 day, 2 night, 0 null
+    ambientLight @3 :UInt8;     # Litval: 0 night, 1-4 twilight, 5 day
+  }
+
+  # BluePilot: for the onroad braking indicator
+  struct Longitudinal {
+    frictionBrake @0 :Bool;
+    regenDecel @1 :Float32;  # m/s^2, 0 when not regen braking
+  }
 }
 
 struct CustomReserved15 @0xbd443b539493bc68 {
@@ -806,7 +826,70 @@ struct CustomReserved16 @0xfc6241ed8877b611 {
 struct CustomReserved17 @0xa30662f84033036c {
 }
 
-struct CustomReserved18 @0xc86a3d38d13eb3ef {
+# BluePilot: a DC fast-charge session on an F-150 Lightning, for the charge screen (claims the CustomReserved18 slot).
+# bluepilot/selfdrive/dc_charge/dc_charged.py sends it once a second while a session runs, and once with active false
+# when it ends. Bus 0 values, and with comma power the values of its last poll of the charge module over the OBD-II
+# port. holdOffroad: an OBD session runs; hardwared keeps the device offroad and pandad keeps the OBD-II port on while
+# this message is alive with it set, so a process that dies releases the device within 10 s.
+# NaN: not read (yet). Temperatures C, power kW, energy kWh, current A, voltage V.
+struct DcChargeBP @0xc86a3d38d13eb3ef {
+  active @0 :Bool;
+  holdOffroad @1 :Bool;
+  obd @2 :Bool;                    # the OBD-II port answered: pins, station and truck limits, heater
+  elapsedS @3 :Float32;            # since the session started
+  pollAgeS @4 :Float32;            # since the last poll
+  dcStatus @5 :Text;               # CHARGING, or the charge module's / the display's other states
+  limit @6 :Limit;                 # what limits the power now
+  history @7 :List(Point);         # the power since plug-in
+
+  # bus 0, or the OBD-II port when it answers
+  powerKw @8 :Float32;             # into the pack
+  socDisplayed @9 :Float32;        # %
+  energyKwh @10 :Float32;          # left in the pack
+  packVoltage @11 :Float32;
+  packCurrent @12 :Float32;        # negative while charging
+  packTempMin @13 :Float32;
+  packTempMax @14 :Float32;
+  # bus 0 only
+  cellMvMin @15 :Float32;
+  cellMvMax @16 :Float32;
+  coolantTemp @17 :Float32;
+  # OBD-II port only
+  packTempAvg @18 :Float32;
+  currentRequested @19 :Float32;   # what the truck asks the station for
+  truckMaxCurrent @20 :Float32;
+  powerLimitKw @21 :Float32;       # what the pack takes now
+  stationMaxCurrent @22 :Float32;
+  stationMaxVoltage @23 :Float32;
+  chargerOutputPercent @24 :Float32;   # below 100: reduced for temperature
+  pinTemp1 @25 :Float32;           # DC coupler (charge port pin) temperatures
+  pinTemp3 @26 :Float32;
+  coolantInletTemp @27 :Float32;
+  heaterKw @28 :Float32;           # coolant heater
+  # this session
+  powerKwMax @29 :Float32;
+  powerKwAvg @30 :Float32;         # time-weighted from the first point above 5 kW
+  socStart @31 :Float32;
+  packTempMaxSession @32 :Float32;
+  energyAddedKwh @33 :Float32;
+  etaTargetPercent @34 :Float32;   # the time-to estimate: to this displayed SOC
+  etaMinutes @35 :Float32;
+
+  struct Point {
+    t @0 :Float32;                 # s since the session started
+    powerKw @1 :Float32;
+    limit @2 :Limit;
+  }
+
+  enum Limit {
+    unknown @0;    # no current yet, or no request read (CAN mode)
+    full @1;       # the truck asks for its full current
+    station @2;    # the station gives less than the truck asks
+    pins @3;       # charge port pins at their limit
+    packHot @4;
+    packCold @5;
+    socCurve @6;   # the truck's request falls with the SOC
+  }
 }
 
 # BluePilot: the roads that leave yours ahead, from mapd's downloaded map tiles, for the comma 3X scenic road

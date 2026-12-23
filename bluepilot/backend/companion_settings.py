@@ -25,6 +25,7 @@ import math
 from dataclasses import dataclass, field
 from typing import Any
 
+from bluepilot.backend.setting_help import HELP
 from bluepilot.backend import companion_params
 from openpilot.common.swaglog import cloudlog
 
@@ -90,13 +91,16 @@ PARKED_ONLY_KEYS = {
   "EnableCopyparty", "EnableGithubRunner", "SunnylinkEnabled", "EnableSunnylinkUploader", "BPUseKonik", "GsmApn",
   "GsmMetered", "GsmRoaming", "NetworkMetered", "WifiFavoriteSSID", "CarPlatformBundle", "ModelManager_Favs",
 }
+# Never changed from a remote access session (bluetooth/session.py), even where the comma's Companion page allows
+# settings from afar: each lets someone else onto the comma, and its SSH port answers on the tailnet.
+REMOTE_REFUSED_KEYS = {"SshEnabled", "GithubUsername", "EnableCopyparty", "EnableGithubRunner"}
 # Changed while driving only after the driver confirms it in Companion (the live link's confirmed write, op 8): every
 # driving setting above (steering and its tuning, cruise and speed limits, lane changes, disengagement), every setting
 # the catalog marks as driving, and the display settings that decide whether the driver sees or hears an alert.
 # Companion reads this from each setting's "confirm" flag; the comma refuses an unconfirmed write.
 CONFIRM_KEYS = LIVE_DRIVING_KEYS | {
   "QuietMode", "OnroadScreenOffTimer", "OnroadScreenOffBrightness", "ScreenSaverEnabled", "ScreenSaverTimeout",
-  "InteractivityTimeout",
+  "InteractivityTimeout", "BPViewScreenOff", "BPViewHideStatus", "BPViewWarningsOnly",
 }
 CONFIRM_REASON = "Confirm this change in Companion first: it changes how the car drives. Update Companion if it did not ask."
 # Panels of developer tools and raw params: only a LIVE_DRIVING_KEYS entry in them is changed while driving.
@@ -108,6 +112,7 @@ LOCAL_CAPABILITY_LABELS = {
   "bp_cluster": "the BlueCruise cluster display on this vehicle",
   "bp_blinker_hold": "a blinker hold on this vehicle",
   "bp_regen": "regen on this vehicle",
+  "bp_canfd_radar": "the CAN FD front radar on this vehicle",
 }
 
 # What stops a setting from changing now, as Companion groups it: "parked" (park the comma first), "support" (this car,
@@ -142,6 +147,7 @@ EXTRA_RULES: dict[str, list[dict]] = {
   "BPLaneChangeBlinkerHold": [_capability("bp_blinker_hold")],
   "BPLaneChangeOnTap": [_capability("bp_blinker_hold")],
   "BPLongRegenBlend": [_capability("bp_regen")],
+  "FordPrefCanFdRadarLeads": [_capability("bp_canfd_radar")],
   "FordPrefHybridDriveGaugeSize": POWER_FLOW,
   "FordPrefGaugeStyle": POWER_FLOW,
   "FordPrefHybridPowerFlowAlternate": POWER_FLOW,
@@ -154,8 +160,10 @@ VALUE_ALIASES: dict[str, dict[Any, Any]] = {
 }
 
 
-def _bp(key, widget, title, description, *, options=None, enablement=(), visibility=()):
+def _bp(key, widget, title, description, *, details=None, options=None, enablement=(), visibility=()):
   item: dict[str, Any] = {"key": key, "widget": widget, "title": title, "description": description}
+  if details:
+    item["details"] = details
   if options is not None:
     item["options"] = [{"value": value, "label": label} for value, label in options]
   if enablement:
@@ -197,6 +205,8 @@ BP_ITEMS: tuple[tuple[str, str, str, tuple[dict, ...]], ...] = (
         options=((0, "Off"), (1, "Lead car speed"), (2, "Speed"), (3, "Lead car distance"), (4, "Time to lead car")),
         visibility=[C4_ONLY]),
     _bp("BpShowLateralControl", "toggle", "Steering mode readout", "Show which lateral control mode is in use."),
+    _bp("BPShowSteerAtLimit", "toggle", "Steering at limit note",
+        "Show a silent note when the steering module is at its limit in a curve the car still makes."),
   )),
   ("visuals", "bp_theme", "Theme", (
     _bp("BPThemeAutoSeasonal", "toggle", "Automatic seasonal theme", "Apply seasonal colors during supported holiday weeks."),
@@ -229,6 +239,8 @@ BP_ITEMS: tuple[tuple[str, str, str, tuple[dict, ...]], ...] = (
         enablement=[MINIMAL, RENDERED], visibility=[C3X_ONLY]),
   )),
   ("visuals", "bp_radar", "Radar lead", (
+    _bp("BPShowRadarTracks", "toggle", "Show radar tracks",
+        "Mark additional radar returns with rings on the comma. These may include roadside objects."),
     _bp("FordPrefShowRadarLeadOverlay", "toggle", "Radar lead overlay",
         "Show lead vehicle information with Ford stock cruise control.", visibility=[C3X_ONLY]),
     _bp("FordPrefRadarOverlaySize", "multiple_button", "Radar overlay size", "Set the size of the radar lead indicator.",
@@ -250,8 +262,11 @@ BP_ITEMS: tuple[tuple[str, str, str, tuple[dict, ...]], ...] = (
   ("visuals", "bp_accelerator", "Accelerator", (
     _bp("BPEgpuBadge", "multiple_button", "External GPU badge", "Choose when the accelerator badge appears.",
         options=((0, "Off"), (1, "Always"), (2, "Warnings"))),
+    _bp("BPEgpuBadgeStyle", "multiple_button", "External GPU badge style",
+        "The colored badge, or the eGPU icon with the GPU's power draw, load and temperature.",
+        options=((0, "Badge"), (1, "Icon")), enablement=[{"type": "not", "condition": _param("BPEgpuBadge", 0)}]),
     _bp("BPEgpuBadgeBar", "toggle", "GPU heat bar", "Show thermal headroom on the external GPU badge.",
-        enablement=[{"type": "not", "condition": _param("BPEgpuBadge", 0)}]),
+        enablement=[{"type": "not", "condition": _param("BPEgpuBadge", 0)}, _param("BPEgpuBadgeStyle", 0)]),
   )),
   ("device", "bp_audio", "Audio", (
     _bp("BPUseCustomSounds", "toggle", "Custom engage and disengage sounds",
@@ -259,6 +274,35 @@ BP_ITEMS: tuple[tuple[str, str, str, tuple[dict, ...]], ...] = (
     _bp("BPCustSoundsSelection", "multiple_button", "Engage and disengage sound",
         "Choose the paired sound effects. Changes take effect after device restart.",
         options=((0, "Comma four"), (1, "Comma 3X"), (2, "Tesla")), enablement=[_param("BPUseCustomSounds")]),
+  )),
+  # The comma's own screen while BP view shows the drive on the phone (openpilot/selfdrive/ui/bp/lib/bpview_screen.py)
+  ("display", "bp_view", "BP view", (
+    _bp("BPViewScreenOff", "toggle", "Comma screen off",
+        "The screen goes dark while the app shows the drive. Alerts light it. The normal view returns when the app " +
+        "is hidden, including during picture in picture."),
+    _bp("BPViewHideStatus", "toggle", "Hide driver monitor and status",
+        "Hides the driver icon and assist status during BP View. Driver monitoring stays on.",
+        details="The comma 3X hides the colored border. The comma four hides the round confidence indicator. " +
+                "Driver monitoring alerts still appear on the comma."),
+    _bp("BPViewWarningsOnly", "toggle", "Warnings and critical alerts only",
+        "The comma's screen leaves out info alerts while BP view shows the drive; BP view still shows them. Driver " +
+        "monitoring alerts always show on the comma."),
+    # What BP view shows that the comma four's own screen never draws: on the 3X these are its screen's settings, listed
+    # with them (sunnylink's StandstillTimer and DevUIInfo, BPParkSensors above), and BP view follows them there
+    _bp("StandstillTimer", "toggle", "Standstill timer in BP view",
+        "BP view shows how long the car has been stopped. The comma four's own screen has no standstill timer.",
+        visibility=[C4_ONLY]),
+    _bp("BPParkSensors", "toggle", "Parking sensors in BP view",
+        "BP view shows nearby obstacles the parking sensors report, while reversing or slow. The comma four's own " +
+        "screen has no parking sensor overlay.", visibility=[C4_ONLY]),
+    _bp("DevUIInfo", "multiple_button", "Developer readouts in BP view",
+        "BP view shows the steering controller's readouts. The comma four's own screen has no developer UI.",
+        options=((0, "Off"), (1, "On")), visibility=[C4_ONLY]),
+    # bluepilot/system/bluetooth/bpview_metered.py
+    _bp("BPViewMeteredWifi", "toggle", "Metered Wi-Fi during BP view",
+        "While a drive has BP view streaming, the comma marks the Wi-Fi it is on metered: video uploads and updates " +
+        "wait, and drive logs still upload. After the drive it puts the Wi-Fi back as it was. A phone hotspot saved " +
+        "from Companion is always metered."),
   )),
 )
 
@@ -689,7 +733,10 @@ class Item:
     title = _title(definition, ctx)
     result: dict[str, Any] = {"handle": self.handle, "key": self.key, "label": title, "kind": self.kind,
                               "value": self.value(ctx), "disabledReason": self.disabled_reason(ctx)}
-    if description := (definition.get("description") or "").strip():
+    if self.key == "InteractivityTimeout":
+      result["description"] = "Closes the comma’s settings after a period of inactivity."
+      result["details"] = "Touching the screen restarts the timer. Choose Default to use the comma’s usual timeout."
+    elif description := (definition.get("description") or "").strip() or HELP.get(self.key):
       result["description"] = description
     if details := (definition.get("details") or "").strip():
       result["details"] = details
@@ -903,10 +950,11 @@ def _vehicle_features(params):
       with car.CarParams.from_bytes(value) as cp:
         return {"bp_battery": vehicle_support.battery_supported(cp), "bp_power_flow": vehicle_support.power_flow_supported(cp),
                 "bp_cluster": vehicle_support.cluster_display_supported(cp),
-                "bp_blinker_hold": vehicle_support.blinker_hold_supported(cp), "bp_regen": vehicle_support.regen_supported(cp)}
+                "bp_blinker_hold": vehicle_support.blinker_hold_supported(cp), "bp_regen": vehicle_support.regen_supported(cp),
+                "bp_canfd_radar": vehicle_support.canfd_radar_supported(cp)}
     except (KjException, ValueError):
       pass
-  return {"bp_battery": True, "bp_power_flow": True, "bp_cluster": True, "bp_blinker_hold": True, "bp_regen": True}
+  return {"bp_battery": True, "bp_power_flow": True, "bp_cluster": True, "bp_blinker_hold": True, "bp_regen": True, "bp_canfd_radar": True}
 
 
 def capabilities(params, model):

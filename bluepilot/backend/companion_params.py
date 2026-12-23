@@ -15,8 +15,9 @@ import ast
 import os
 import re
 from dataclasses import dataclass, field
-from functools import cache
+from functools import cache, wraps
 from pathlib import Path
+import threading
 
 ROOT = Path(__file__).resolve().parents[2]
 OPENPILOT = ROOT / "openpilot"
@@ -67,13 +68,29 @@ def _sources():
           yield Path(directory, name)
 
 
+_PARSE_LOCK = threading.RLock()
+
+
+def _once(function):
+  """functools.cache, computed by one caller at a time. The Bluetooth service builds the catalog on a thread as it starts
+  (companion_gatt.warm_settings), and a phone's request that arrives meanwhile waits for that result rather than parsing
+  the same sources again beside it."""
+  cached = cache(function)
+
+  @wraps(function)
+  def once():
+    with _PARSE_LOCK:
+      return cached()
+  return once
+
+
 @dataclass
 class Uses:
   live: set[str] = field(default_factory=set)
   driving: set[str] = field(default_factory=set)
 
 
-@cache
+@_once
 def uses() -> Uses:
   """Which param keys the code reads (outside param plumbing), and which driving code reads."""
   keys = set(param_flags())
@@ -116,7 +133,7 @@ def _call_name(node: ast.Call):
   return node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")
 
 
-@cache
+@_once
 def panel_controls() -> dict[str, PanelControl]:
   """Each param the comma's settings panels show or set, with the title and description a bound control gives it
   and the name of the panel that shows it."""

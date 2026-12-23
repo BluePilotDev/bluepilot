@@ -8,6 +8,13 @@ from openpilot.bluepilot.selfdrive.controls.personality_bp import lead_distance_
 
 HIGHLIGHT_TIME = 2.5  # seconds
 COLUMN_CENTER = 46  # px from the camera view's left edge
+SCALE = 0.55  # shrunk so the HV battery icon fits under it in the left column
+CAR_Y = 83
+BAR_Y = (95, 103, 112)
+
+
+def _px(n: int) -> int:
+  return max(1, round(n * SCALE))
 
 
 class LongIndicatorBP(LongIndicator):
@@ -19,15 +26,15 @@ class LongIndicatorBP(LongIndicator):
 
   def __init__(self):
     super().__init__()
-    self._txt_lead_car = (gui_app.texture('icons_mici/longitudinal/car.png', 35, 27, keep_aspect_ratio=False),
-                          gui_app.texture('../../../bluepilot/assets/icons_mici/longitudinal/car_green.png', 50, 42, keep_aspect_ratio=False))
+    self._txt_lead_car = (gui_app.texture('icons_mici/longitudinal/car.png', _px(35), _px(27), keep_aspect_ratio=False),
+                          gui_app.texture('../../../bluepilot/assets/icons_mici/longitudinal/car_green.png', _px(50), _px(42), keep_aspect_ratio=False))
     self._txt_distance = [
-      (gui_app.texture('icons_mici/longitudinal/distance_1.png', 32, 7, keep_aspect_ratio=False),
-       gui_app.texture('../../../bluepilot/assets/icons_mici/longitudinal/distance_1_green.png', 60, 35, keep_aspect_ratio=False)),
-      (gui_app.texture('icons_mici/longitudinal/distance_2.png', 40, 9, keep_aspect_ratio=False),
-       gui_app.texture('../../../bluepilot/assets/icons_mici/longitudinal/distance_2_green.png', 68, 37, keep_aspect_ratio=False)),
-      (gui_app.texture('icons_mici/longitudinal/distance_3.png', 48, 11, keep_aspect_ratio=False),
-       gui_app.texture('../../../bluepilot/assets/icons_mici/longitudinal/distance_3_green.png', 76, 39, keep_aspect_ratio=False)),
+      (gui_app.texture('icons_mici/longitudinal/distance_1.png', _px(32), _px(7), keep_aspect_ratio=False),
+       gui_app.texture('../../../bluepilot/assets/icons_mici/longitudinal/distance_1_green.png', _px(60), _px(35), keep_aspect_ratio=False)),
+      (gui_app.texture('icons_mici/longitudinal/distance_2.png', _px(40), _px(9), keep_aspect_ratio=False),
+       gui_app.texture('../../../bluepilot/assets/icons_mici/longitudinal/distance_2_green.png', _px(68), _px(37), keep_aspect_ratio=False)),
+      (gui_app.texture('icons_mici/longitudinal/distance_3.png', _px(48), _px(11), keep_aspect_ratio=False),
+       gui_app.texture('../../../bluepilot/assets/icons_mici/longitudinal/distance_3_green.png', _px(76), _px(39), keep_aspect_ratio=False)),
     ]
     self._fade = FirstOrderFilter(0.0, 0.05, 1 / gui_app.target_fps)
     # crossfade between states, a white and a green filter per icon
@@ -62,8 +69,8 @@ class LongIndicatorBP(LongIndicator):
     green_alpha = green_f.update(float(e2e))
 
     white, green = self._txt_lead_car
-    self._draw_in_column(white, rect, 100, white_alpha * alpha)
-    self._draw_in_column(green, rect, 100, green_alpha * alpha)
+    self._draw_in_column(white, rect, CAR_Y, white_alpha * alpha)
+    self._draw_in_column(green, rect, CAR_Y, green_alpha * alpha)
 
   def _draw_distance_bars(self, rect: rl.Rectangle, alpha: float, visible: bool) -> None:
     sm = ui_state.sm
@@ -82,7 +89,7 @@ class LongIndicatorBP(LongIndicator):
     blink = 0.35 / 0.9 if overriding and now % 0.375 > 0.1875 else 1.0
 
     count = lead_distance_bars(personality, five_bars=False)  # YOLO and Texas share aggressive's one (#572)
-    for i, ((white, green), y, (active_f, green_f)) in enumerate(zip(self._txt_distance, (122, 136, 152), self._distance_filters, strict=True)):
+    for i, ((white, green), y, (active_f, green_f)) in enumerate(zip(self._txt_distance, BAR_Y, self._distance_filters, strict=True)):
       active = active_f.update(float(i < count))
       green_alpha = green_f.update(float(highlight and i == count - 1))
       # only lit bars blink on override

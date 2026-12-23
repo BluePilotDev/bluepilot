@@ -135,7 +135,6 @@ when a change affects driving behavior.
 | Driving output unchanged on the Ford replay route | `process replay` |
 | New param declared in `params_keys.h` | judgment (it raises when read) |
 | Cereal slot chosen from the high end and named in the PR | judgment |
-| Web bundle rebuilt and committed | judgment |
 | No per-frame params, file or USB reads in the UI | judgment |
 | A driving change is off by default and driven | judgment |
 

@@ -344,8 +344,8 @@ sections:
     description: 'Run the big driving model on a device running JetLink on the comma''s USB-C port.
       USB: a Jetson, Mac or PC, or an Android phone through a USB 3 hub. iOS: an iPhone or iPad.
       Phones are experimental. The comma must be powered from the car harness, not that port.
-      While the link holds the port, ADB over USB is unavailable; the Companion app over
-      Bluetooth and Wi-Fi still works. Change offroad only.'
+      Turning the link on turns ADB off, over USB and the network; SSH and the Companion app
+      still work. Change offroad only.'
     options:
     - value: 0
       label: 'Off'
@@ -401,6 +401,39 @@ sections:
     title: '[Vehicle] Use Car GPS'
     description: Use the car's built-in GPS when the device has no GPS fix or only a weak one, for example behind a
       windshield film that blocks GPS. CAN FD Fords only.
+  # BluePilot: openpilot/selfdrive/ui/bp/lib/cabin_brightness.py
+  - key: BPCabinBrightness
+    widget: toggle
+    title: '[Vehicle] Match Dash Brightness'
+    description: At night the screen follows the dash lights and the dimmer wheel. By day it uses its own light sensor.
+  # BluePilot: the F-150 Lightning DC charge screen (bluepilot/selfdrive/dc_charge), shown for the Lightning only
+  - key: BPDcChargeMode
+    widget: multiple_button
+    title: '[Vehicle] DC Charge Screen'
+    description: 'F-150 Lightning only. While the truck DC fast-charges in Park, the comma shows the charge power, SOC,
+      cell spread and pack temperatures. CAN + OBD also shows the charge-port pin temperatures, the station''s limits
+      and what limits the power: it needs the optional comma power cable, and BluePilot goes offroad for the charge
+      while it reads the truck''s charge module.'
+    options:
+    - value: 0
+      label: 'Off'
+    - value: 1
+      label: CAN
+    - value: 2
+      label: CAN + OBD
+    visibility:
+    - {type: capability, field: platform, equals: FORD_F_150_LIGHTNING_MK1}
+  # BluePilot: Ford Radar Leads, read at car start (opendbc sunnypilot/car/ford/bluepilot/radar_canfd.py)
+  - key: FordPrefCanFdRadarLeads
+    widget: toggle
+    title: '[Vehicle] Ford Radar Leads'
+    needs_onroad_cycle: true
+    description: Use the front radar's own detections as lead tracks instead of the camera's single object. openpilot
+      still matches them to the driving model's lead, as on every radar car. CAN FD Fords. Where the radar's mounting
+      isn't on record, the camera's object is used until a turn early in each drive confirms the radar's left and
+      right. Off by default and still being road-tested. Applies the next time the car starts.
+    enablement:
+    - $ref: '#/macros/offroad'
   - key: vbatt_pause_charging
     widget: option
     title: '[Vehicle] 12V Battery Limit'
@@ -515,6 +548,10 @@ sections:
     widget: toggle
     title: '[Visuals] Show Blindspot Overlay'
     description: Display red overlay when a vehicle is detected in the blindspot.
+  - key: BPShowBatteryTemp
+    widget: toggle
+    title: '[Visuals] Show Battery Temp'
+    description: 'Show the battery temperature icon.'
   - key: ShowBrakeStatus
     widget: toggle
     title: '[Visuals] Show Brake Status'
@@ -533,6 +570,10 @@ sections:
     widget: toggle
     title: '[Visuals] Animate Steering Wheel'
     description: Rotate the steering wheel icon to match the current steering angle.
+  - key: BPShowWheelHand
+    widget: toggle
+    title: '[Visuals] Show Hand While You Steer'
+    description: Draw a hand on the steering wheel icon while you turn the wheel yourself. Hands only resting on the wheel don't show it.
   # ==================== BLUEPILOT SUNNYLINK ICON STYLES ====================
   - key: BPSteeringWheelIconStyle
     widget: multiple_button
@@ -557,6 +598,10 @@ sections:
     widget: toggle
     title: '[Visuals] Show Lateral Control Mode'
     description: Display the lateral control mode overlay on the steering wheel icon.
+  - key: BPShowSteerAtLimit
+    widget: toggle
+    title: '[Visuals] Show Steering at Limit'
+    description: 'Show a small, silent "Steering at Limit" note when the steering module is at its torque limit in a curve but the car is still making the turn. Some modules reach the limit in most curves. Turn Exceeds Steering Limit still sounds when the car runs wide.'
   - key: mici_complication
     widget: multiple_button
     title: '[Visuals] Lower Right Display (C4)'
@@ -578,6 +623,10 @@ sections:
     widget: toggle
     title: '[Visuals] Show Radar Lead Overlay (Ford ACC)'
     description: Display a chevron with lead vehicle info when using Ford stock ACC.
+  - key: BPShowRadarTracks
+    widget: toggle
+    title: '[Visuals] Show Radar Tracks'
+    description: Mark additional radar returns with small rings. These may include roadside objects. Requires a source with multiple tracks.
   - key: FordPrefRadarOverlaySize
     widget: multiple_button
     title: '[Visuals] Radar Overlay Size'

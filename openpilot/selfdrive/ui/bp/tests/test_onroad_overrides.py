@@ -67,6 +67,39 @@ class TestOnroadOverrides(OpenpilotTestCase):
     from openpilot.selfdrive.ui.bp.onroad.model_renderer_bp import ModelRendererBP
     self._plain_model_renderer(ModelRendererBP)._draw_path()  # upstream tici _render calls self._draw_path()
 
+  def test_radar_rings_in_both_camera_renderers_without_longitudinal(self):
+    from openpilot.cereal import messaging
+    from openpilot.selfdrive.ui.bp.mici.onroad.model_renderer_bp import ModelRendererBP as Mici
+    from openpilot.selfdrive.ui.bp.onroad.model_renderer_bp import ModelRendererBP as Tici
+    sm = self.ui_state.sm
+    scan = messaging.new_message("radarTracks", valid=True)
+    points = scan.radarTracks.init("points", 3)
+    for i, point in enumerate(points):
+      point.trackId, point.dRel, point.yRel = i, 30., (i - 1) * 3.5
+
+    with (mock.patch.dict(sm.data, {"radarTracks": scan.radarTracks}),
+          mock.patch.dict(sm.valid, {"radarTracks": True, "modelV2": True, "radarState": False}),
+          mock.patch.dict(sm.recv_time, {"modelV2": 10., "radarTracks": 10.}),
+          mock.patch.dict(sm.logMonoTime, {"modelV2": 1, "radarTracks": 1}),
+          mock.patch.dict(sm.recv_frame, {"modelV2": 2, "radarTracks": 2, "extrinsicsCalibration": 2}),
+          mock.patch.object(self.ui_state, "_started_frame", 1),
+          mock.patch("time.monotonic", return_value=10.05) as clock,
+          mock.patch.object(rl, "draw_ring") as ring):
+      for cls, rect in ((Mici, MICI_RECT), (Tici, RECT)):
+        renderer = self._plain_model_renderer(cls)
+        renderer._rect = rect
+        renderer._counter = 1
+        renderer._transform_dirty = False
+        renderer._car_space_transform = MICI_TRANSFORM
+        renderer._path.raw_points = np.array([[0., 0., 0.], [100., 0., 0.]])
+        for enabled, now, count in ((False, 10.05, 0), (True, 10.05, 6), (True, 10.3, 0)):
+          with self.subTest(device=cls.__module__, enabled=enabled, now=now):
+            clock.return_value = now
+            renderer._show_radar_tracks = enabled
+            ring.reset_mock()
+            renderer._render(rect)
+            self.assertEqual(ring.call_count, count)
+
   def test_tici_render_reads_the_calibration_service_ui_subscribes_to(self):
     from openpilot.selfdrive.ui.bp.onroad.model_renderer_bp import ModelRendererBP
     renderer = self._plain_model_renderer(ModelRendererBP)
@@ -219,10 +252,10 @@ class TestOnroadOverrides(OpenpilotTestCase):
                  "turn_signal_controller", "circular_alerts_renderer"):
       setattr(hud, name, mock.Mock())
     car_state = SimpleNamespace(vEgo=26.8224, vEgoCluster=27.7166, vCruiseCluster=0.0,  # 60 mph true, 62 mph on the cluster
-                                cruiseState=SimpleNamespace(speedCluster=0.0))
+                                cruiseState=SimpleNamespace(speedCluster=0.0), aEgo=0.0, brakePressed=False)
     light = SimpleNamespace(dataAvailable=True, brakeLightsOn=brakes_on)
     sm = _HudSM(carState=car_state, controlsState=SimpleNamespace(deprecated=SimpleNamespace(vCruise=0.0)),
-                carStateBP=SimpleNamespace(brakeLightStatus=light))
+                carStateBP=SimpleNamespace(brakeLightStatus=light, longitudinal=SimpleNamespace(frictionBrake=False, regenDecel=0.0)))
     with (mock.patch.object(self.ui_state, "sm", sm), mock.patch.object(self.ui_state, "_started_frame", 0),
           mock.patch.object(self.ui_state, "is_metric", False), mock.patch.object(self.ui_state, "CP_SP", None),
           mock.patch.object(self.ui_state, "true_v_ego_ui", true_v_ego_ui, create=True), mock.patch.object(rl, "draw_text_ex") as draw):

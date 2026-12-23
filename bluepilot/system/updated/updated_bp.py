@@ -24,6 +24,16 @@ The stock loop, overlay and install path run unchanged: main() hands off to the 
   left it "checking" until TCP gave up.
 - Each failure is named (failure_reason): an SSH key origin refuses, no DNS, origin not answering, a branch origin
   doesn't have, and so on, shown in the Software panel and the history instead of git's last line.
+- The check asks origin (ask_origin). The stock check lists branches with a bare `git ls-remote --heads`, which asks
+  the checkout branch's upstream remote, while its fetch is always `git fetch origin <branch>`. A branch that tracks
+  another remote (a device set up to follow a fork) was found by the check and then failed to fetch, every attempt.
+- A branch origin doesn't have is not a failure (not_on_origin): when origin answers without the target branch, the
+  check says so and there is nothing to download. The stock updater would take the missing branch's empty commit for
+  an update, fetch a branch origin doesn't have, fail, and retry every five minutes.
+- No internet is not a failure (is_offline): when origin can't be reached at all (no DNS, no route, no answer, a
+  download that stalls) the attempt is recorded as offline. No failure in the history, no LastUpdateException, no
+  "Update failed" alert; the panel says the device is offline. The stock loop still counts the attempt (its retry
+  every 5 minutes and its connectivity-needed prompts are unchanged).
 
 The UI signals the updater by its process title (pkill -f openpilot.system.updated.updated), so this one takes the
 stock module's name as its title. Every addition is wrapped: if one raises, it is logged and the stock path goes on.
@@ -67,6 +77,7 @@ FAILURE_REASONS = (
   ("could not resolve host", "Can't look up origin's address: is the device online?"),
   ("temporary failure in name resolution", "Can't look up origin's address: is the device online?"),
   ("network is unreachable", "No network route to origin"),
+  ("no route to host", "No network route to origin"),
   ("connection timed out", "Origin didn't answer: the connection timed out"),
   ("timeout, server", "Origin stopped answering"),
   ("operation too slow", "The download stalled"),
@@ -77,6 +88,20 @@ FAILURE_REASONS = (
   ("repository not found", "Origin's repository wasn't found, or this device can't see it"),
   ("couldn't find remote ref", "The branch isn't on origin"),
   ("no space left on device", "The device is out of space"),
+)
+# what git or ssh says (case ignored) when the device can't reach origin: no internet, not a problem with the updater
+OFFLINE_SIGNS = (
+  "could not resolve host",  # also ssh's "could not resolve hostname"
+  "temporary failure in name resolution",
+  "name or service not known",
+  "network is unreachable",
+  "no route to host",
+  "connection timed out",
+  "timeout, server",
+  "operation too slow",
+  "connection reset",
+  TIMED_OUT.lower(),
+  FETCH_TIMED_OUT.lower(),
 )
 ORPHAN_STOP_S = 5.0
 OWNERSHIP_TIMEOUT = 120.0
@@ -190,6 +215,23 @@ def failure_reason(text: str) -> str:
     if needle in low:
       return reason
   return _first_line(text)
+
+
+def is_offline(text: str | None) -> bool:
+  """Whether a failure only says origin couldn't be reached (OFFLINE_SIGNS)."""
+  low = (text or "").lower()
+  return any(sign in low for sign in OFFLINE_SIGNS)
+
+
+def ask_origin(cmd: list[str]) -> list[str]:
+  """A `git ls-remote` that names no repository, asking origin: the one the stock fetch uses. Bare, git asks the
+  checkout branch's upstream remote, which on a branch that tracks another remote isn't origin."""
+  if git_subcommand(cmd) != "ls-remote":
+    return cmd
+  rest = cmd[cmd.index("ls-remote") + 1:]
+  if any(not a.startswith("-") for a in rest):
+    return cmd
+  return [*cmd, "origin"]
 
 
 def git_subcommand(cmd: list[str]) -> str:
@@ -351,8 +393,13 @@ class UpdaterBP(up.Updater):
     return self.result == st.KEPT_LOCAL and self._checked_remote == self.branches.get(self.target_branch, "")
 
   @property
+  def not_on_origin(self) -> bool:
+    """Origin answered the last check without the target branch (the stock check leaves it an empty commit)."""
+    return self.result == st.NOT_ON_ORIGIN and not self.branches.get(self.target_branch)
+
+  @property
   def update_available(self) -> bool:
-    return super().update_available and not self.kept_local
+    return super().update_available and not self.kept_local and not self.not_on_origin
 
   @property
   def update_ready(self) -> bool:
@@ -368,7 +415,9 @@ class UpdaterBP(up.Updater):
     remote = self.branches.get(target, "")
     local = self.get_commit_hash(BASEDIR)
     branch = self.get_branch(BASEDIR)
-    if branch != target and remote:
+    if not remote and self.has_internet:
+      result, ahead, behind = st.NOT_ON_ORIGIN, None, None
+    elif branch != target and remote:
       result, ahead, behind = st.SWITCH, None, None
     else:
       # the staging overlay has this build's objects and what earlier fetches brought: counts for an update too
@@ -383,12 +432,15 @@ class UpdaterBP(up.Updater):
     elif result == st.KEPT_LOCAL and (previous.get("result") != st.KEPT_LOCAL or previous.get("local") != local):
       w.add_event(st.LOCAL, "Local build kept", f"{ahead} commit{'s' if ahead != 1 else ''} ahead of origin, {local[:7]}"
                   if ahead is not None else local[:7])
+    elif result == st.NOT_ON_ORIGIN and (previous.get("result") != st.NOT_ON_ORIGIN or previous.get("branch") != target):
+      w.add_event(st.LOCAL, "Not on origin", target)
     elif result == st.FAILED and not remote:
       w.update(error={"at": st.wall_time(), "text": f"{target} is not on origin"})
 
   def fetch_update(self) -> None:
-    if self.kept_local:
-      # origin's commit is older than this build: nothing to download, and no copy to swap in at the next start
+    if self.kept_local or self.not_on_origin:
+      # origin's commit is older than this build, or origin has no such branch: nothing to download, and no copy to swap
+      # in at the next start
       up.set_consistent_flag(False)
       self.params.put_bool("UpdateAvailable", False, block=True)
       return
@@ -402,7 +454,8 @@ class UpdaterBP(up.Updater):
     self.writer.add_event(st.DOWNLOADED, "Ready to install", f"{self.get_branch(up.FINALIZED)} {new[:7]}")
 
   def set_params(self, update_success: bool, failed_count: int, exception: str | None) -> None:
-    super().set_params(update_success, failed_count, exception)
+    # offline: no LastUpdateException and no "Update failed" alert. The count stays the stock loop's.
+    super().set_params(update_success, failed_count, None if is_offline(exception) else exception)
     self._record(lambda: self._after_attempt(update_success, failed_count, exception))
 
   def _after_attempt(self, update_success: bool, failed_count: int, exception: str | None) -> None:
@@ -410,6 +463,10 @@ class UpdaterBP(up.Updater):
     if exception is not None:
       text = exception.strip()[-1200:]
       reason = failure_reason(text)
+      if is_offline(text):
+        # the failures and the last error are left as they were: being offline says nothing about them
+        w.update(check={**w.status.check, "at": st.wall_time(), "result": st.OFFLINE, "online": False, "reason": reason})
+        return
       if w.status.failures == 0 or reason != w.status.error.get("reason"):  # a streak's first, or a new cause
         w.add_event(st.FAILURE, "Update failed", reason)
       w.update(failures=w.status.failures + 1, error={"at": st.wall_time(), "text": text, "reason": reason},
@@ -458,7 +515,7 @@ class Hooks:
       pass  # a step's own git commands (finalize's reset) don't change its phase
     elif sub == "ls-remote":
       self._phase(st.CHECKING, "Asking origin")
-      return run_limited(cmd, cwd, LS_REMOTE_TIMEOUT)
+      return run_limited(ask_origin(cmd), cwd, LS_REMOTE_TIMEOUT)
     elif sub == "fetch":
       self._phase(st.DOWNLOADING, "Connecting")
       at = cmd.index("fetch") + 1

@@ -42,7 +42,7 @@ class DeveloperLayoutMici(NavScroller):
           if error is None:
             self._ssh_keys_btn.set_value(username)
           else:
-            self._ssh_keys_btn.set_value("not set")
+            self._ssh_keys_btn.set_value(ui_state.params.get("GithubUsername") or "not set")
             gui_app.push_widget(BigDialog("", error))
 
         self._ssh_fetcher.fetch(username, on_response)
@@ -123,6 +123,12 @@ class DeveloperLayoutMici(NavScroller):
     # Disable toggles that require offroad
     for item in onroad_blocked_toggles:
       item.set_enabled(lambda: ui_state.is_offroad())
+    # BluePilot: locked off while JetLink holds the USB port, with the reason on a card after it (#584)
+    from openpilot.common.bluepilot import is_bluepilot
+    if is_bluepilot():
+      from openpilot.selfdrive.ui.bp.mici.layouts.settings.jetlink_mici import lock_adb
+      lock_adb(self._scroller, self._adb_toggle)
+    # End BluePilot
 
     # Disable toggles that require not engaged
     for item in engaged_blocked_toggles:
