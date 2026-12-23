@@ -40,17 +40,22 @@ class MiciComplication(Widget):
     self._font_color: rl.Color = rl.Color(255, 255, 255, 180)
     self._car_state = None
     self._render_type = 1
+    self._engaged_only = False  # BluePilot: draw nothing while disengaged
     self._last_active_time = 0.0
 
     self.params = Params()
 
   def _update_state(self):
     self._render_type = self.params.get("mici_complication")
+    self._engaged_only = self.params.get_bool("BPComplicationEngagedOnly")
     bp_ui_log.state("MiciComplication", "render_type", self._render_type)
 
   def _render(self, rect: rl.Rectangle) -> None:
     """Draw the first lead vehicle speed and unit."""
     if self._render_type == ComplicationType.off:
+      return
+    # BluePilot: "Lower Right Only When Engaged" hides every readout while openpilot is disengaged
+    if self._engaged_only and not ui_state.engaged:
       return
 
     self.sm = ui_state.sm
