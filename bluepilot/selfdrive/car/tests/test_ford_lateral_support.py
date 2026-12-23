@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -525,3 +526,22 @@ class TestWhichDatabase(OpenpilotTestCase):
     support.record_start(_real_ci(harness.F150_2021), self.params)  # none kept: the build's own again
     stored = self.params.get(support.SUPPORT_PARAM)
     self.assertEqual((stored["level"], stored["database"]["source"]), (SupportLevel.full, "built-in"))
+
+  @unittest.skipIf(_database_module() is None, "this build's lateral library has no downloaded database (bluepilot-lateral#68)")
+  def test_car_init_uses_a_row_only_the_database_kept_has(self):
+    """A downloaded database that adds a row for software the build has none for: that module matches at the next
+    start, at the row's level."""
+    database = _database_module()
+    built_in = database.BUILT_IN_DATABASE
+    self.assertEqual(strategy.match_car(_real_ci(harness.UNKNOWN).CP).level, SupportLevel.fallback)  # the build: no row
+    f150 = next(r for r in built_in.rows if harness.F150_2021 in r.pairs)
+    added = replace(f150, vehicle="A module added by download", pairs=(harness.UNKNOWN,))
+    with tempfile.TemporaryDirectory() as out:
+      database.export(out, "0123456789abcdef0123456789abcdef01234567", "2026-12-20T23:30:00-05:00", [built_in.hash],
+                      (*built_in.rows, added))
+      kept = str(Path(out) / database.file_name())
+      support.record_start(_real_ci(harness.UNKNOWN, FIRMWARE + [{"FordDatabasePath": kept}]), self.params)
+    stored = self.params.get(support.SUPPORT_PARAM)
+    self.assertEqual((stored["level"], stored["controller"], stored["database"]["source"]),
+                     (SupportLevel[f150.level], LateralController.firmware, database.DOWNLOADED))
+    _real_ci(harness.F150_2021)  # leave the build's own for the tests after this one

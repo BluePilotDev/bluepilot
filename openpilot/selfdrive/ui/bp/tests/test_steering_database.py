@@ -196,6 +196,27 @@ class TestWhichDatabase(unittest.TestCase):
     self.assertEqual(ran_built_in.level, "Full")
     self.assertIsNotNone(ran_built_in.module_limit)
 
+  def test_a_row_only_the_downloaded_database_has(self):
+    import tempfile
+    from pathlib import Path
+    from opendbc.bluepilot_lateral.core import database
+    from openpilot.bluepilot.system import database_update
+    built_in = database.BUILT_IN_DATABASE
+    row = first_row(SupportLevel.full, limit=True)
+    source = next(r for r in built_in.rows if r.vehicle == row.vehicle)
+    unknown = ("ZZ9Z-14D003-AA", "ZZ9Z-14D007-AA")
+    added = replace(source, vehicle="A module added by download", pairs=(unknown,))
+    downloaded = {"source": database.DOWNLOADED, "commit": "0123456789abcdef0123456789abcdef01234567",
+                  "date": "2026-12-20T23:30:00-05:00", "reason": ""}
+    with tempfile.TemporaryDirectory() as out:
+      database.export(out, downloaded["commit"], downloaded["date"], [built_in.hash], (*built_in.rows, added))
+      with mock.patch.object(database_update, "PATH", Path(out) / database.file_name()):
+        v = sdb.view(record(None, strategy=unknown[0], dataFile=unknown[1], level=int(SupportLevel.full), database=downloaded), True)
+        sdb.view(record(row), True)  # back to the build's own for the tests after this one
+    self.assertEqual(v.level, "Full")
+    self.assertIn("A module added by download", v.subline)
+    self.assertIsNotNone(v.module_limit)
+
 
 if __name__ == "__main__":
   unittest.main()
