@@ -6,7 +6,8 @@ import unittest
 from dataclasses import replace
 from unittest import mock
 
-from opendbc.bluepilot_lateral.core.strategy import NO_ANSWER, OLDER_SOFTWARE, STRATEGY_TABLE, SUPERSEDED, UNKNOWN_DATA_FILE, \
+from opendbc.bluepilot_lateral.core import module_tables
+from opendbc.bluepilot_lateral.core.strategy import NO_ANSWER, OLDER_SOFTWARE, STRATEGY_TABLE, UNKNOWN_DATA_FILE, \
   UNKNOWN_STRATEGY, match_strategy
 from opendbc.bluepilot_lateral.host_types import LateralController, SupportLevel
 from openpilot.selfdrive.ui.bp.lib import steering_database as sdb
@@ -146,7 +147,7 @@ class TestSteeringDatabaseView(unittest.TestCase):
     self.assertEqual([(p.value, p.database) for p in v.detected], [(sdb.NOT_ANSWERED, sdb.NO_VALUE)] * 3 + [(sdb.NOT_ANSWERED, "Not used")])
 
   def test_an_older_level_is_named(self):
-    strategy = next(iter(SUPERSEDED))
+    strategy = module_tables.SUPERSEDED[0][0]  # (strategy, calibration, message)
     v = sdb.view(record(None, strategy=strategy, dataFile="ZZ9Z-14D004-AA", reason=OLDER_SOFTWARE), True)
     self.assertEqual(v.detected[0], sdb.Part("Strategy (F188)", strategy, "Older level", sdb.WARN))
 
@@ -165,6 +166,35 @@ class TestSteeringDatabaseView(unittest.TestCase):
       texts += [text for p in v.detected for text in (p.read, p.value, p.database)]
       for text in texts:
         self.assertLessEqual(set(text), allowed, text)
+
+
+
+class TestWhichDatabase(unittest.TestCase):
+  """The UI process never runs car init: the card looks rows up in the database the record says car start used, the
+  file kept for a downloaded one, as card's process did (#807)."""
+
+  def test_rows_come_from_the_database_car_start_used(self):
+    import tempfile
+    from pathlib import Path
+    from opendbc.bluepilot_lateral.core import database
+    from openpilot.bluepilot.system import database_update
+    row = first_row(SupportLevel.full, limit=True)
+    built_in = database.BUILT_IN_DATABASE
+    with tempfile.TemporaryDirectory() as out:
+      # newer than the build, without this row's module
+      database.export(out, "0123456789abcdef0123456789abcdef01234567", "2026-12-20T23:30:00-05:00", [built_in.hash],
+                      tuple(r for r in built_in.rows if r.vehicle != row.vehicle))
+      kept = Path(out) / database.file_name()
+      downloaded = {"source": "downloaded", "commit": "0123456789abcdef0123456789abcdef01234567",
+                    "date": "2026-12-20T23:30:00-05:00", "reason": ""}
+      with mock.patch.object(database_update, "PATH", kept):
+        ran_downloaded = sdb.view(record(row, level=int(SupportLevel.fallback), reason=UNKNOWN_STRATEGY,
+                                         controller=int(LateralController.classic), database=downloaded), True)
+        ran_built_in = sdb.view(record(row), True)
+    self.assertEqual(ran_downloaded.level, "Not in database")
+    self.assertIsNone(ran_downloaded.module_limit)
+    self.assertEqual(ran_built_in.level, "Full")
+    self.assertIsNotNone(ran_built_in.module_limit)
 
 
 if __name__ == "__main__":
