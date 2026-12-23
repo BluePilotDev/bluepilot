@@ -52,6 +52,7 @@ openpilot/selfdrive/ui/mici/layouts/settings/driving.py                         
 openpilot/selfdrive/ui/mici/onroad/long_indicator.py                                   # three arcs for five personalities (#572)
 openpilot/selfdrive/ui/mici/widgets/button.py                                          # a saved option this build doesn't offer shows the default, not a UI crash (#565); goes when upstream has the fix
 openpilot/selfdrive/ui/sunnypilot/layouts/settings/cruise.py                           # ICBM under openpilot longitudinal on a Ford (#344): the toggle stays available, Custom ACC Speed Intervals stay as they were
+openpilot/selfdrive/ui/sunnypilot/layouts/settings/cruise_sub_layouts/speed_limit_settings.py  # ICBM under openpilot longitudinal on a Ford (#344): the setting that takes a limit without a press
 openpilot/selfdrive/ui/sunnypilot/layouts/settings/settings.py                         # BluePilot, Big Model and Companion settings panels
 openpilot/selfdrive/ui/sunnypilot/layouts/settings/vehicle/__init__.py                 # BluePilot platform selector
 openpilot/selfdrive/ui/sunnypilot/mici/layouts/settings.py                             # BluePilot settings button; Models panel shared with the Driving Models page, BluePilot's with Camera Offset (comma four); BluePilot panel shared with the home row's shortcuts, Software panel with the home's update sheet
@@ -70,7 +71,7 @@ openpilot/sunnypilot/selfdrive/controls/controlsd_ext.py                        
 openpilot/sunnypilot/selfdrive/controls/lib/blinker_pause_lateral.py                   # enable param can be chosen
 openpilot/sunnypilot/selfdrive/controls/lib/smart_cruise_control/tests/test_vision_controller.py  # tests for the steering limit on the curve speed
 openpilot/sunnypilot/selfdrive/controls/lib/smart_cruise_control/vision_controller.py  # SCC-V curve speed held to the steering's lateral accel limit
-openpilot/sunnypilot/selfdrive/controls/lib/speed_limit/speed_limit_assist.py          # ICBM under openpilot longitudinal on a Ford (#344): Speed Limit Assist writes the limit into openpilot's set speed, and a press confirms a limit only while its prompt shows
+openpilot/sunnypilot/selfdrive/controls/lib/speed_limit/speed_limit_assist.py          # ICBM under openpilot longitudinal on a Ford (#344): Speed Limit Assist writes the limit into openpilot's set speed, and a press confirms a limit only while its prompt shows; the setting that takes a limit without a press
 openpilot/sunnypilot/selfdrive/controls/tests/test_lateral_params.py                   # Ford lateral: classic/'s params, the manifest registered in params_keys.h
 openpilot/sunnypilot/selfdrive/pandad/rivian_long_flasher.py                           # ignores an unreadable vehicle cache before checking for a Rivian
 openpilot/sunnypilot/selfdrive/selfdrived/events.py                                    # Speed Limit Assist prompt direction on the comma four: sunnypilot#1961 ahead of upstream (#272); ICBM under openpilot longitudinal on a Ford (#344): the prompt asks for a press, not for 70/80
@@ -78,7 +79,7 @@ openpilot/sunnypilot/sunnylink/capabilities.py                                  
 openpilot/sunnypilot/sunnylink/docs/README.md                                          # platform capability
 openpilot/sunnypilot/sunnylink/settings_ui.json                                        # compiled from the settings_ui_src changes below
 openpilot/sunnypilot/sunnylink/settings_ui_src/_macros.yaml                            # comma-four-only and Edge MK2 rules
-openpilot/sunnypilot/sunnylink/settings_ui_src/pages/cruise.yaml                       # YOLO and Texas driving personalities (#572); ICBM under openpilot longitudinal on a Ford (#344): the toggle stays available, Custom ACC Speed Intervals stay as they were
+openpilot/sunnypilot/sunnylink/settings_ui_src/pages/cruise.yaml                       # YOLO and Texas driving personalities (#572); ICBM under openpilot longitudinal on a Ford (#344): the toggle stays available, Custom ACC Speed Intervals stay as they were; limits without a press
 openpilot/sunnypilot/sunnylink/settings_ui_src/pages/vehicle.yaml                      # BluePilot's Ford settings
 openpilot/sunnypilot/sunnylink/tests/test_ford_settings.py                             # Ford lateral: sunnylink's Ford section against the manifest (Database Tuning, grayed tuning)
 openpilot/sunnypilot/sunnylink/tests/test_settings_changes.py                          # tests for BluePilot's Ford settings page

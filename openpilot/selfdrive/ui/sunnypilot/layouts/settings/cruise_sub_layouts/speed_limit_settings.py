@@ -14,10 +14,15 @@ from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.common import Mode 
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.common import OffsetType as SpeedLimitOffsetType
 from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.sunnypilot.widgets import get_highlighted_description
-from openpilot.system.ui.sunnypilot.widgets.list_view import multiple_button_item_sp, option_item_sp, simple_button_item_sp, LineSeparatorSP
+from openpilot.system.ui.sunnypilot.widgets.list_view import multiple_button_item_sp, option_item_sp, simple_button_item_sp, toggle_item_sp, LineSeparatorSP
 from openpilot.system.ui.widgets import Widget
 from openpilot.system.ui.widgets.network import NavButton
 from openpilot.system.ui.widgets.scroller_tici import Scroller
+# BluePilot: limits without a +/- press (bluepilot/selfdrive/car/bp_speed_limit_no_confirm.py)
+from openpilot.common.bluepilot import is_bluepilot
+if is_bluepilot():
+  from openpilot.bluepilot.selfdrive.car import bp_speed_limit_no_confirm
+# End BluePilot
 
 SPEED_LIMIT_MODE_BUTTONS = [tr("Off"), tr("Info"), tr("Warning"), tr("Assist")]
 SPEED_LIMIT_OFFSET_TYPE_BUTTONS = [tr("None"), tr("Fixed"), tr("%")]
@@ -94,6 +99,13 @@ class SpeedLimitSettingsLayout(Widget):
       self._speed_limit_offset_type,
       self._speed_limit_value_offset
     ]
+    # BluePilot: under the mode it belongs to
+    if is_bluepilot():
+      self._no_confirm = toggle_item_sp(title=lambda: tr(bp_speed_limit_no_confirm.TITLE),
+                                        description=lambda: tr(bp_speed_limit_no_confirm.DESCRIPTION),
+                                        param=bp_speed_limit_no_confirm.PARAM)
+      items.insert(1, self._no_confirm)
+    # End BluePilot
     return items
 
   def _set_current_panel(self, panel: PanelType):
@@ -154,6 +166,12 @@ class SpeedLimitSettingsLayout(Widget):
     else:
       self._speed_limit_mode.action_item.set_enabled_buttons(None)
 
+    # BluePilot: shown on a Ford with ICBM under openpilot longitudinal, and used in Assist only
+    if is_bluepilot():
+      self._no_confirm.set_visible(bp_speed_limit_no_confirm.available(ui_state.CP, ui_state.has_icbm, ui_state.has_longitudinal_control))
+      self._no_confirm.action_item.set_enabled(speed_limit_mode_param == int(SpeedLimitMode.assist))
+    # End BluePilot
+
     offset_type = ui_state.params.get("SpeedLimitOffsetType", return_default=True)
     self._speed_limit_value_offset.set_visible(offset_type != int(SpeedLimitOffsetType.off))
 
@@ -172,6 +190,10 @@ class SpeedLimitSettingsLayout(Widget):
     self._current_panel = PanelType.SETTINGS
     self._scroller.show_event()
     self._speed_limit_mode.show_description(True)
+    # BluePilot: Companion and sunnylink can change it too
+    if is_bluepilot():
+      self._no_confirm.action_item.set_state(ui_state.params.get_bool(bp_speed_limit_no_confirm.PARAM))
+    # End BluePilot
 
   def hide_event(self):
     self._current_panel = PanelType.SETTINGS
