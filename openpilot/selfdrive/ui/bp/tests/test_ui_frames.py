@@ -134,6 +134,7 @@ class TestUiFrames(unittest.TestCase):
     # the vehicle picker on the Vehicle page adds 7: presses on select and clear vehicle, the make and model pages, the
     # first make and first model pressed (the rest of each list is skipped), and the model's confirmation slider
     # Show Blendful Readout is gone from Visuals (sunnypilot removed the box it hid): one press fewer
+    # the Regen Coasting toggle on the Longitudinal page adds a press
     # Report Firmware Status on the Vehicle page adds 2: its press and its confirmation slider
     # the BlueCruise Emulation page adds 4: its press, the page and presses on its four rows, less the two cluster rows
     # that moved there from the Vehicle page
@@ -152,7 +153,7 @@ class TestUiFrames(unittest.TestCase):
     # in BP view
     # Drive place names adds its switch, the disclosure page and presses on the title, text and Allow lookups.
     # Ford Radar Leads and Show Radar Tracks each add a press.
-    self._check("mici", "settings/", 2 + 102 + 1 + 1 + 3 + 4 + JETSON_STATS_STATES + 1 + 7 + 2 + 4 + 4 + UPDATER_STATES +
+    self._check("mici", "settings/", 2 + 103 + 1 + 1 + 3 + 4 + JETSON_STATS_STATES + 1 + 7 + 2 + 4 + 4 + UPDATER_STATES +
                 COMMA_UTILITY_STATES + UTILITIES_KEY_STATES + 1 + MICI_REPAIR_STATES + MICI_RESET_PHASES +
                 MICI_SUBMODULE_STATES + 7 + MICI_REMOTE_SUPPORT_STATES + 2 + 5 + 1 + 4 + 5)
 
