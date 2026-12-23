@@ -25,12 +25,12 @@ from opendbc.bluepilot_lateral.layer.health import NOT_CONFIGURED_REASON
 from opendbc.bluepilot_lateral.core.strategy import NO_ANSWER, PscmIdentity, UNKNOWN_DATA_FILE, UNKNOWN_STRATEGY
 from opendbc.bluepilot_lateral.host_types import LateralController, SupportLevel
 from opendbc.bluepilot_lateral.params.manifest import SETTINGS, STARTUP_KEYS
-from openpilot.bluepilot.system.database_update import day
+from openpilot.bluepilot.system.database_update import day, remove_kept
 try:
-  # a kept file the build has caught up with (after a BluePilot update): the build's own is used, as designed
-  from opendbc.bluepilot_lateral.core.database import NOT_NEWER
+  # NOT_NEWER: a kept file the build has caught up with (after a BluePilot update): the build's own is used, as designed
+  from opendbc.bluepilot_lateral.core.database import BUILT_IN, DOWNLOADED, NOT_NEWER
 except ImportError:  # a library that downloads nothing
-  NOT_NEWER = None
+  BUILT_IN, DOWNLOADED, NOT_NEWER = "built-in", "downloaded", None
 
 SUPPORT_PARAM = "FordLateralSupport"
 FIRMWARE_SETTING = "FordPrefFirmwareLateral"
@@ -51,7 +51,7 @@ DATABASE_HAS_MODULE = ("BluePilot's database has this steering module: Database 
 # the database car start read (the library's match.database, bluepilot_lateral core/database.py): "built-in" or
 # "downloaded", a downloaded one's library commit and date, and why a downloaded file was refused
 DATABASE_FIELDS = ("source", "commit", "date", "reason")
-BUILT_IN_DATABASE = {"source": "built-in", "commit": "", "date": "", "reason": ""}  # a library that downloads nothing
+BUILT_IN_DATABASE = {"source": BUILT_IN, "commit": "", "date": "", "reason": ""}  # a library that downloads nothing
 NOT_IN_DATABASE_VALUE = "Not in the database yet: report, then update"
 NOT_IN_DATABASE = ("This steering module is not in the database yet: report it with Report Firmware Status, then use " +
                    "Update Database once it has been added. The new database applies at the next car start.")
@@ -148,8 +148,10 @@ def record_start(CI, params: Params) -> None:
   if bp is None or not hasattr(bp, "status"):
     return
   record = start_record(CI.CP, bp.status(), bool(params.get_bool(FIRMWARE_SETTING)), getattr(getattr(bp, "match", None), "database", None))
-  if refused := _refused(record["database"]):
-    cloudlog.warning(f"BluePilot: the downloaded database was not used: {refused}")
+  if refused := record["database"]["reason"]:
+    # car start refused the file kept: say why once, and remove it (never raises), so the next start is the build's own
+    (cloudlog.info if refused == NOT_NEWER else cloudlog.warning)(f"BluePilot: the downloaded database was not used: {refused}")
+    remove_kept()
   params.put_bool(FIRMWARE_ACTIVE_PARAM, record["controller"] == LateralController.firmware, block=True)
   last = params.get(SUPPORT_PARAM)
   stored, notice = compare_with_last(record, last)
@@ -204,25 +206,20 @@ def restart_notice(key: str, started: bool) -> tuple[str, str] | None:
   return "Applies at the next start", f"The change to {label} applies the next time you start the car."
 
 
-def _refused(database: dict) -> str:
-  """Why a downloaded database was refused: "" when none was, or when the build has caught up with the file kept."""
-  return "" if database["reason"] == NOT_NEWER else database["reason"]
-
-
 def database_row(record: dict | None) -> tuple[str, str]:
   """The Database Tuning heading: (which database the car ran at its last start, what to know about it). A steering
   module the database has no row for is told to report, then update."""
   if not record:
     return "Not read yet", "Shown after the car has been started once with this software."
   database = record.get("database") or BUILT_IN_DATABASE
-  if database["source"] == "downloaded":
+  if database["source"] == DOWNLOADED:
     value = f"Downloaded {day(database['date'])} ({database['commit'][:7]})"
     lines = [f"The car runs the database downloaded with Update Database, of {day(database['date'])}."]
   else:
     value = "Built in"
     lines = ["The car runs the database built into this BluePilot version."]
-  if refused := _refused(database):
-    lines.append(f"The downloaded database was not used: {refused}.")
+  if database["reason"]:  # at that start only: the file was removed then
+    lines.append(f"The downloaded database was not used: {database['reason']}.")
   if record.get("reason") in (UNKNOWN_STRATEGY, UNKNOWN_DATA_FILE):
     value = NOT_IN_DATABASE_VALUE
     lines.append(NOT_IN_DATABASE)
