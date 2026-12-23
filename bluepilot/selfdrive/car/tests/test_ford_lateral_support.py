@@ -1,4 +1,8 @@
+import tempfile
+import unittest
+from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 from openpilot.common.params import Params
 from openpilot.common.test import OpenpilotTestCase
@@ -416,3 +420,77 @@ class TestRestartNotice(OpenpilotTestCase):
     for key in ("custom_path_offset_curv", "FordPrefLateralControl", "LC_PID_gain_UI_curv", "not_a_setting"):
       with self.subTest(key=key):
         self.assertIsNone(support.restart_notice(key, started=True))
+
+
+def _database_module():
+  try:
+    from opendbc.bluepilot_lateral.core import database
+    return database
+  except ImportError:
+    return None
+
+
+class TestWhichDatabase(OpenpilotTestCase):
+  """The database car start used (the library's match.database), in the record the settings pages show, and the
+  reason a downloaded one was refused in the log."""
+  DOWNLOADED = SimpleNamespace(source="downloaded", commit="0123456789abcdef", date="2026-12-20T10:00:00Z", reason="")
+
+  def setup_method(self):
+    self.params = Params()
+    self.params.remove(support.SUPPORT_PARAM)
+    self.params.remove(support.NOTICE_ALERT)
+    self.params.put_bool(support.FIRMWARE_SETTING, True, block=True)
+
+  def _start(self, database=None, parts=F150) -> dict:
+    CI = _ci(parts=parts)
+    if database is not None:
+      CI.CC.bp.match = SimpleNamespace(database=database)
+    support.record_start(CI, self.params)
+    return self.params.get(support.SUPPORT_PARAM)
+
+  def test_a_downloaded_database_is_recorded(self):
+    stored = self._start(self.DOWNLOADED)
+    self.assertEqual(stored["database"], {"source": "downloaded", "commit": "0123456789abcdef", "date": "2026-12-20T10:00:00Z",
+                                          "reason": ""})
+    self.assertEqual(support.database_row(stored)[0], "Downloaded 2026-12-20 (0123456)")
+
+  def test_a_library_without_downloads_is_the_built_in_database(self):
+    stored = self._start()
+    self.assertEqual(stored["database"]["source"], "built-in")
+    self.assertEqual(support.database_row(stored)[0], "Built in")
+
+  def test_a_refused_file_is_logged_with_its_reason(self):
+    refused = SimpleNamespace(source="built-in", commit="", date="", reason="the downloaded database can't be read: bad")
+    with mock.patch.object(support.cloudlog, "warning") as warning:
+      stored = self._start(refused)
+    self.assertEqual(support.database_row(stored)[0], "Built in")
+    self.assertTrue(any("can't be read: bad" in str(c) for c in warning.call_args_list), warning.call_args_list)
+
+  def test_a_module_not_in_the_database_is_told_to_report_then_update(self):
+    value, text = support.database_row(self._start(parts=UNKNOWN))
+    self.assertEqual(value, "Built in")
+    self.assertIn("not in the database yet", text)
+    self.assertIn("Report Firmware Status", text)
+    self.assertIn("Update Database", text)
+    self.assertNotIn("not in the database yet", support.database_row(self._start(parts=F150))[1])
+
+  def test_before_the_first_start(self):
+    self.assertEqual(support.database_row(None)[0], "Not read yet")
+
+  @unittest.skipIf(_database_module() is None, "this build's lateral library has no downloaded database (bluepilot-lateral#68)")
+  def test_car_init_uses_the_database_kept(self):
+    """A downloaded database without the F-150's row, newer than the build: the next start reads it, so the F-150 is
+    on the fallback, and the record says which database was used."""
+    database = _database_module()
+    built_in = database.BUILT_IN_DATABASE
+    f150 = strategy.match_car(_ci(parts=F150).CP).row
+    rows = tuple(r for r in built_in.rows if r.vehicle != f150.vehicle)
+    with tempfile.TemporaryDirectory() as out:
+      database.export(out, "0123456789abcdef", "2026-12-20T10:00:00Z", [built_in.hash], rows)
+      kept = str(Path(out) / database.file_name())
+      support.record_start(_real_ci(harness.F150_2021, FIRMWARE + [{"FordDatabasePath": kept}]), self.params)
+    stored = self.params.get(support.SUPPORT_PARAM)
+    self.assertEqual((stored["level"], stored["database"]["source"]), (SupportLevel.fallback, "downloaded"))
+    support.record_start(_real_ci(harness.F150_2021), self.params)  # none kept: the build's own again
+    stored = self.params.get(support.SUPPORT_PARAM)
+    self.assertEqual((stored["level"], stored["database"]["source"]), (SupportLevel.full, "built-in"))

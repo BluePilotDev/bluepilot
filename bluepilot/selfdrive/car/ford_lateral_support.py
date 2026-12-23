@@ -42,6 +42,13 @@ READ_AGAIN_HINT = "The steering module is read again at the next start"
 DATABASE_HAS_MODULE = ("BluePilot's database has this steering module: Database Tuning (Alpha) can be turned on in the " +
                        "lateral settings, offroad, and applies at the next start.")
 
+# the database car start read (the library's match.database, bluepilot_lateral core/database.py): "built-in" or
+# "downloaded", a downloaded one's library commit and date, and why a downloaded file was refused
+DATABASE_FIELDS = ("source", "commit", "date", "reason")
+BUILT_IN_DATABASE = {"source": "built-in", "commit": "", "date": "", "reason": ""}  # a library that downloads nothing
+NOT_IN_DATABASE = ("This steering module is not in the database yet: report it with Report Firmware Status, then use " +
+                   "Update Database once it has been added. The new database applies at the next car start.")
+
 _stored: dict | None = None  # this start's record as record_start stored it, for record_degraded
 
 
@@ -55,9 +62,9 @@ def _parts(record: dict) -> str:
   return " / ".join(named)
 
 
-def start_record(CP, status, firmware_setting: bool = False) -> dict:
+def start_record(CP, status, firmware_setting: bool = False, database=None) -> dict:
   """This start, from CarParams and the library's status (BluePilotLateral.status()). firmware_setting: "Firmware
-  Lateral Control" was on at car init."""
+  Lateral Control" was on at car init. database: the library's match.database (None: a library without it)."""
   identity = PscmIdentity.from_car_fw(CP.carFw)
   return {
     "vin": str(CP.carVin),
@@ -82,6 +89,7 @@ def start_record(CP, status, firmware_setting: bool = False) -> dict:
     # as a dashcam (CP.dashcamOnly, set by the car interface) or when openpilot isn't enabled, before record_start
     "dashcamOnly": bool(CP.dashcamOnly),
     "passive": bool(CP.passive),
+    "database": BUILT_IN_DATABASE if database is None else {k: str(getattr(database, k)) for k in DATABASE_FIELDS},
   }
 
 
@@ -132,7 +140,9 @@ def record_start(CI, params: Params) -> None:
   bp = getattr(getattr(CI, "CC", None), "bp", None)
   if bp is None or not hasattr(bp, "status"):
     return
-  record = start_record(CI.CP, bp.status(), bool(params.get_bool(FIRMWARE_SETTING)))
+  record = start_record(CI.CP, bp.status(), bool(params.get_bool(FIRMWARE_SETTING)), getattr(getattr(bp, "match", None), "database", None))
+  if record["database"]["reason"]:
+    cloudlog.warning(f"BluePilot: the downloaded database was not used: {record['database']['reason']}")
   params.put_bool(FIRMWARE_ACTIVE_PARAM, record["controller"] == LateralController.firmware, block=True)
   last = params.get(SUPPORT_PARAM)
   stored, notice = compare_with_last(record, last)
@@ -185,6 +195,25 @@ def restart_notice(key: str, started: bool) -> tuple[str, str] | None:
             f"The change to {label} applies the next time the car starts. Until then the car keeps steering the way it " +
             "started: park, turn the car off, then start it again.")
   return "Applies at the next start", f"The change to {label} applies the next time you start the car."
+
+
+def database_row(record: dict | None) -> tuple[str, str]:
+  """The Database Tuning heading: (which database the car ran at its last start, what to know about it). A steering
+  module the database has no row for is told to report, then update."""
+  if not record:
+    return "Not read yet", "Shown after the car has been started once with this software."
+  database = record.get("database") or BUILT_IN_DATABASE
+  if database["source"] == "downloaded":
+    value = f"Downloaded {database['date'][:10]} ({database['commit'][:7]})"
+    lines = [f"The car runs the database downloaded with Update Database, of {database['date'][:10]}."]
+  else:
+    value = "Built in"
+    lines = ["The car runs the database built into this BluePilot version."]
+  if database["reason"]:
+    lines.append(f"The downloaded database was not used: {database['reason']}.")
+  if record.get("reason") in (UNKNOWN_STRATEGY, UNKNOWN_DATA_FILE):
+    lines.append(NOT_IN_DATABASE)
+  return value, " ".join(lines)
 
 
 def support_row(record: dict | None) -> tuple[str, str]:
