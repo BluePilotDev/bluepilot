@@ -548,6 +548,17 @@ class TestThisDrive(OpenpilotTestCase):
         self.assertEqual(icbm_manages_pcm_set_speed_this_drive(CI.CP), icbm_manages_pcm_set_speed(CI.CP, CI.CP_SP))
         self.assertEqual(icbm_manages_pcm_set_speed_this_drive(CI.CP), op_long and icbm)
 
+  def test_in_selfdrived_no_param_is_read_for_it(self):
+    # a param read on selfdrived's 100 Hz loop can block it: SelfdriveD hands over the CarParamsSP it runs on
+    from openpilot.selfdrive.selfdrived.selfdrived import SelfdriveD
+    for icbm in (True, False):
+      with self.subTest(icbm=icbm):
+        CI, _ = setup_car(FORD.FORD_EXPEDITION_MK4, op_long=True, icbm=icbm)
+        bp_icbm_op_long._DriveCarParamsSP.reset()
+        SelfdriveD(CI.CP.as_reader(), convert_to_capnp(CI.CP_SP).as_reader())
+        with mock.patch.object(bp_icbm_op_long, "Params", side_effect=AssertionError("read a param")):
+          self.assertEqual(icbm_manages_pcm_set_speed_this_drive(CI.CP), icbm)
+
 
 class TestSettings(OpenpilotTestCase):
   """The settings keep clearing the toggle where it does not apply: the UI's own clean-up and sunnylink's rule."""

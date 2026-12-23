@@ -11,8 +11,9 @@ sunnypilot removes the toggle under openpilot longitudinal, so there nothing cha
 that has it on with stock ACC keeps it on when openpilot longitudinal is turned on later, where it used to be removed.
 
 The hooks that call this file: sunnypilot's car interfaces.py (the toggle), speed_limit_assist.py and events.py
-(Speed Limit Assist), controlsd.py (acceleration limits), ICBM's controller.py (the cluster target), and the settings
-that offer the toggle (ui_state.py, the comma 3X cruise page, sunnylink's cruise page)."""
+(Speed Limit Assist), selfdrived.py (CarParamsSP for the prompt), controlsd.py (acceleration limits), ICBM's
+controller.py (the cluster target), and the settings that offer the toggle (ui_state.py, the comma 3X cruise page,
+sunnylink's cruise page)."""
 import numpy as np
 
 from openpilot.cereal import custom, messaging
@@ -68,9 +69,14 @@ def cluster_target(CS, LP_SP) -> float:
 
 
 class _DriveCarParamsSP:
-  """This drive's CarParamsSP, for code that is only handed CarParams (selfdrived's alert callbacks). card writes it
-  before selfdrived's loop starts and it does not change during a drive, so it is read once per process."""
+  """This drive's CarParamsSP, for code that is only handed CarParams (selfdrived's alert callbacks). selfdrived sets
+  it before its loop starts, so no alert reads a param on the 100 Hz loop. Another process that builds these alerts
+  reads it once."""
   value = None
+
+  @classmethod
+  def set(cls, CP_SP) -> None:
+    cls.value = CP_SP
 
   @classmethod
   def get(cls):
@@ -83,6 +89,11 @@ class _DriveCarParamsSP:
   @classmethod
   def reset(cls) -> None:
     cls.value = None
+
+
+def set_drive_car_params_sp(CP_SP) -> None:
+  """selfdrived hands over the CarParamsSP it runs on, for icbm_manages_pcm_set_speed_this_drive."""
+  _DriveCarParamsSP.set(CP_SP)
 
 
 def icbm_manages_pcm_set_speed_this_drive(CP) -> bool:

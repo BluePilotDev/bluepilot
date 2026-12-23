@@ -39,7 +39,7 @@ openpilot/selfdrive/modeld/modeld.py                                            
 openpilot/selfdrive/pandad/pandad.cc                                                   # ELM327 with OBD multiplexing (the OBD-II port) while a DC charge OBD session (dcChargeBP) holds the device offroad
 openpilot/selfdrive/selfdrived/alerts_offroad.json                                     # JetLink's offroad alert; the Ford lateral support notice
 openpilot/selfdrive/selfdrived/events.py                                               # personality alert shows YOLO in capitals (#572)
-openpilot/selfdrive/selfdrived/selfdrived.py                                           # commIssue debounce; steerSaturated when the Ford steering module is at its limit and the car runs wide; distance button cycles five personalities (#572)
+openpilot/selfdrive/selfdrived/selfdrived.py                                           # commIssue debounce; steerSaturated when the Ford steering module is at its limit and the car runs wide; distance button cycles five personalities (#572); ICBM under openpilot longitudinal on a Ford (#344): hands the Speed Limit Assist prompt its CarParamsSP
 openpilot/selfdrive/test/process_replay/test_processes.py                              # a replay difference fails the step, not only an error
 openpilot/selfdrive/ui/layouts/main.py                                                 # BluePilot sidebar (debug, network, BluePilot settings buttons), home, onroad view, debug panel; Driving Models card opens Models; Companion terminal and Wi-Fi approval prompts and BP view bookmarks; DC charge screen
 openpilot/selfdrive/ui/layouts/settings/developer.py                                   # Enable ADB locked off while JetLink holds the USB port (#584)
