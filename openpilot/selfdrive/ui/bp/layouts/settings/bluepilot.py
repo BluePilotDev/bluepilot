@@ -944,7 +944,7 @@ class BluePilotLayout(Widget):
       self._vehicle_note("regen", lambda: tr("Slow with regen like stock Ford ACC; friction brakes only for firmer braking. Applies after a restart.")),
       initial_state=self._safe_get_bool(self._params, "BPLongRegenBlend"),
       callback=lambda state: self._toggle_callback(state, "BPLongRegenBlend"),
-      icon="chffr_wheel.png",
+      icon=bp_list_icon("power_flow"),
       enabled=lambda: "regen" not in self._unsupported,
     )
 
