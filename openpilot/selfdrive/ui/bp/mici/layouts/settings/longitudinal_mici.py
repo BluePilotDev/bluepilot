@@ -18,7 +18,7 @@ class LongitudinalLayoutMici(NavScroller):
 
     self.disable_BP_long = BigParamControlBP("Bypass BP Longitudinal Control", "disable_BP_long_UI")
     self.disable_downhill_comp = BigParamControlBP("Disable Downhill Compensation", "disable_downhill_comp_UI")
-    self.regen_blend = BigParamControlBP("Regen Coasting (Stock-Like Decel)", "BPLongRegenBlend")
+    self.regen_blend = BigParamControlBP("Regen Coasting (Stock-Like Decel Experimental)", "BPLongRegenBlend")
     self._regen_supported = True
     self.regen_blend.set_enabled(lambda: self._regen_supported)
 

@@ -868,7 +868,7 @@ class BluePilotLayout(Widget):
 
     # Regen coasting: gentle decel through regen like stock Ford ACC; read at car init
     self._regen_blend = toggle_item(
-      lambda: tr("Regen Coasting (Stock-Like Decel)"),
+      lambda: tr("Regen Coasting (Stock-Like Decel Experimental)"),
       self._vehicle_note("regen", lambda: tr("Slow with regen like stock Ford ACC; friction brakes only for firmer braking. Applies after a restart.")),
       initial_state=self._safe_get_bool(self._params, "BPLongRegenBlend"),
       callback=lambda state: self._toggle_callback(state, "BPLongRegenBlend"),
