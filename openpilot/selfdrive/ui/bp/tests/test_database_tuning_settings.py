@@ -17,7 +17,7 @@ RECORD = {"vin": "", "fingerprint": "FORD_F_150_MK14", "matchedBy": "fw", "fuzzy
           "firmwareSetting": True, "level": 0, "reason": "", "pathAngle": False, "strategy": "ZZ9V-14D003-AA",
           "dataFile": "ZZ94-14D007-AAA", "calibration": "", "otaCounter": "", "fromLastAnswer": False, "degradedReason": "",
           "dashcamOnly": False, "passive": False, "database": support.BUILT_IN_DATABASE}
-DOWNLOADED = RECORD | {"database": {"source": "downloaded", "commit": "0123456789abcdef", "date": "2026-12-20T10:00:00Z", "reason": ""}}
+DOWNLOADED = RECORD | {"database": {"source": "downloaded", "commit": "0123456789abcdef0123456789abcdef01234567", "date": "2026-12-20T23:30:00-05:00", "reason": ""}}
 NOT_IN_DATABASE = RECORD | {"reason": "This steering software isn't in BluePilot's database yet"}
 UPDATED = (database_update.UPDATED, "Updated: the database of 2026-12-20 (0123456) is used from the next car start.")
 

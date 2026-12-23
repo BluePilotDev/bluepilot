@@ -25,6 +25,7 @@ from opendbc.bluepilot_lateral.layer.health import NOT_CONFIGURED_REASON
 from opendbc.bluepilot_lateral.core.strategy import NO_ANSWER, PscmIdentity, UNKNOWN_DATA_FILE, UNKNOWN_STRATEGY
 from opendbc.bluepilot_lateral.host_types import LateralController, SupportLevel
 from opendbc.bluepilot_lateral.params.manifest import SETTINGS, STARTUP_KEYS
+from openpilot.bluepilot.system.database_update import day
 try:
   # a kept file the build has caught up with (after a BluePilot update): the build's own is used, as designed
   from opendbc.bluepilot_lateral.core.database import NOT_NEWER
@@ -215,8 +216,8 @@ def database_row(record: dict | None) -> tuple[str, str]:
     return "Not read yet", "Shown after the car has been started once with this software."
   database = record.get("database") or BUILT_IN_DATABASE
   if database["source"] == "downloaded":
-    value = f"Downloaded {database['date'][:10]} ({database['commit'][:7]})"
-    lines = [f"The car runs the database downloaded with Update Database, of {database['date'][:10]}."]
+    value = f"Downloaded {day(database['date'])} ({database['commit'][:7]})"
+    lines = [f"The car runs the database downloaded with Update Database, of {day(database['date'])}."]
   else:
     value = "Built in"
     lines = ["The car runs the database built into this BluePilot version."]

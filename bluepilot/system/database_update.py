@@ -13,6 +13,7 @@ import hashlib
 import os
 import re
 import tempfile
+from datetime import datetime
 from pathlib import Path
 
 from openpilot.common.hardware import PC
@@ -33,6 +34,14 @@ def _library():
     return database
   except ImportError:
     return None
+
+
+def day(date: str) -> str:
+  """The day of a commit date in git's %cI form, in its own offset; text that isn't one is given back as it is."""
+  try:
+    return datetime.fromisoformat(date).date().isoformat()
+  except ValueError:
+    return date
 
 
 def kept_path() -> str:
@@ -102,7 +111,7 @@ def _update(params, get, path: Path) -> tuple[str, str]:
     checked = database.read_database(tmp)
     if checked.source == database.DOWNLOADED:
       os.replace(tmp, path)
-      return UPDATED, f"Updated: the database of {checked.date[:10]} ({checked.commit[:7]}) is used from the next car start."
+      return UPDATED, f"Updated: the database of {day(checked.date)} ({checked.commit[:7]}) is used from the next car start."
   finally:
     if os.path.exists(tmp):
       os.remove(tmp)

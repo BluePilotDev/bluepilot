@@ -433,7 +433,7 @@ def _database_module():
 class TestWhichDatabase(OpenpilotTestCase):
   """The database car start used (the library's match.database), in the record the settings pages show, and the
   reason a downloaded one was refused in the log."""
-  DOWNLOADED = SimpleNamespace(source="downloaded", commit="0123456789abcdef", date="2026-12-20T10:00:00Z", reason="")
+  DOWNLOADED = SimpleNamespace(source="downloaded", commit="0123456789abcdef0123456789abcdef01234567", date="2026-12-20T23:30:00-05:00", reason="")
 
   def setup_method(self):
     self.params = Params()
@@ -450,7 +450,7 @@ class TestWhichDatabase(OpenpilotTestCase):
 
   def test_a_downloaded_database_is_recorded(self):
     stored = self._start(self.DOWNLOADED)
-    self.assertEqual(stored["database"], {"source": "downloaded", "commit": "0123456789abcdef", "date": "2026-12-20T10:00:00Z",
+    self.assertEqual(stored["database"], {"source": "downloaded", "commit": "0123456789abcdef0123456789abcdef01234567", "date": "2026-12-20T23:30:00-05:00",
                                           "reason": ""})
     self.assertEqual(support.database_row(stored)[0], "Downloaded 2026-12-20 (0123456)")
 
@@ -502,7 +502,7 @@ class TestWhichDatabase(OpenpilotTestCase):
     assert f150 is not None
     rows = tuple(r for r in built_in.rows if r.vehicle != f150.vehicle)
     with tempfile.TemporaryDirectory() as out:
-      database.export(out, "0123456789abcdef", "2026-12-20T10:00:00Z", [built_in.hash], rows)
+      database.export(out, "0123456789abcdef0123456789abcdef01234567", "2026-12-20T23:30:00-05:00", [built_in.hash], rows)
       kept = str(Path(out) / database.file_name())
       support.record_start(_real_ci(harness.F150_2021, FIRMWARE + [{"FordDatabasePath": kept}]), self.params)
     stored = self.params.get(support.SUPPORT_PARAM)

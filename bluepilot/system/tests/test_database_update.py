@@ -55,7 +55,7 @@ class FakeServer:
     return Response(self.files[url]) if url in self.files else Response(b"", 404)
 
 
-def fake_library(source="downloaded", reason="", date="2026-12-20T10:00:00Z", commit="0123456789abcdef"):
+def fake_library(source="downloaded", reason="", date="2026-12-20T23:30:00-05:00", commit="0123456789abcdef0123456789abcdef01234567"):
   """The library's core/database.py as the module uses it."""
   def read_database(path):
     Path(path).read_bytes()  # the file is there to be read when it is checked
@@ -148,6 +148,15 @@ class TestAFailureKeepsTheDatabaseInPlace(UpdateCase):
       self.assertFailed(du.update(FakeParams(), get=FakeServer(), path=self.path), "can't use")
 
 
+class TestDay(unittest.TestCase):
+  def test_the_day_of_a_commit_date_in_its_own_offset(self):
+    self.assertEqual(du.day("2026-12-20T23:30:00-05:00"), "2026-12-20")
+    self.assertEqual(du.day("2026-12-21T01:15:00+09:30"), "2026-12-21")
+
+  def test_text_that_is_not_a_date_is_given_back(self):
+    self.assertEqual(du.day("soon"), "soon")
+
+
 class TestPathForCarInit(UpdateCase):
   def test_the_path_only_when_a_database_is_kept(self):
     with mock.patch.object(du, "PATH", self.path):
@@ -182,7 +191,7 @@ class TestWithTheLibrary(UpdateCase):
   def published(self, earlier: list[str], rows=None) -> FakeServer:
     database = _real_library()
     out = Path(self.dir.name) / "published"
-    database.export(out, "0123456789abcdef", "2026-12-20T10:00:00Z", earlier,
+    database.export(out, "0123456789abcdef0123456789abcdef01234567", "2026-12-20T23:30:00-05:00", earlier,
                     database.BUILT_IN_DATABASE.rows if rows is None else rows)
     name = database.file_name()
     server = FakeServer()
