@@ -8,7 +8,8 @@
 # who pushes a resolve to that branch: the job never rebuilds or merges a branch that carries someone's commits. The job merges
 # a sync PR or its own resolve PR (a merge commit) on green unless the review's first line is "Do not merge", or the review is
 # missing and files overlap; a failed required check holds the PR too (`sync-hold`, until a person merges it or a later run
-# finds the cause gone). The one issue it still opens: bp-sunnypilot pins a panda commit `bp-panda` doesn't have yet.
+# finds the cause gone). It opens no issues: while bp-sunnypilot pins a panda commit `bp-panda` doesn't have yet, it waits
+# and prints a notice on the run that links the panda sync PR (BluePilotDev/bluepilot-panda's own sync job brings the commit in).
 # The logic is in .github/bpx_sync.py. Full BluePilot only: this file doesn't exist in ford-op/bp-sunnypilot.
 #
 # The review model gets no tools: bpx_sync.py hands it every diff it reads.
@@ -26,7 +27,8 @@ name: bpx sync
 
 on:
   repository_dispatch:
-    # bpx-sync: sent by ford-op/bp-sunnypilot's public-sync after it publishes the mirror, and by this job after step 1.
+    # bpx-sync: sent by ford-op/bp-sunnypilot's public-sync after it publishes the mirror, by this job after step 1, and by
+    # BluePilotDev/bluepilot-panda's upstream sync job after a panda sync merges.
     # bpx-sync-review: a review request or an opened hand resolve PR on step 1, forwarded by ford-op/opendbc's upstream sync job.
     types: [bpx-sync, bpx-sync-review]
   workflow_dispatch:

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""BluePilot: the nightly upstream sync (ford-op/bp-sunnypilot#6, #76; the flow: BluePilotDev/bluepilot#699).
+"""BluePilot: the nightly upstream sync (ford-op/bp-sunnypilot#6, #76, BluePilotDev/bluepilot#699).
+The flow every BluePilot sync follows: https://github.com/BluePilotDev/bluepilot/blob/bp-dev/docs/contributing/syncs.md
 
 U = sunnypilot master (fast-forwarded onto `sunnypilot-clean`), I = the `bp-sunnypilot` branch. The sync PR is always
 `sunnypilot-clean` into `bp-sunnypilot`. When U moves its opendbc pin, `opendbc_repo` has to point at the ford-op/opendbc

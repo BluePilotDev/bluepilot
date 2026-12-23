@@ -23,7 +23,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from bluepilot.backend.companion import QLOG_NAMES, RLOG_NAMES, ROUTE, external_recording_root, recording_directory, route_clips
 from bluepilot.backend.config import CAMERA_FILES, ROUTES_DIR
-from bluepilot.system.bluetooth import bond, pairing
+from bluepilot.system.bluetooth import bond, pairing, route_power
 
 FILE_AAD = b"BluePilot Companion v1 route file\0"
 CHUNK_BYTES = 4 * 1024 * 1024
@@ -225,7 +225,9 @@ def send_route_file(handler, query: str):
     handler.send_json_response({"error": "A recording is already copying"}, 409)
     return
   try:
-    payload = seal_chunk(redeem(handler.headers.get("Authorization")), index)
+    grant = redeem(handler.headers.get("Authorization"))
+    route_power.note()
+    payload = seal_chunk(grant, index)
     if not pairing.parked():
       raise PermissionError("Park before copying recordings")
     handler.send_response(200)

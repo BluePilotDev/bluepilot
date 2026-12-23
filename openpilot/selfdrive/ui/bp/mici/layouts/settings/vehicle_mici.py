@@ -8,7 +8,7 @@ from openpilot.bluepilot.system.car_gps_bp import car_gps_supported
 from openpilot.bluepilot.system.fw_status import report as fw_status_report
 from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
-from openpilot.selfdrive.ui.bp.lib.vehicle_support import cabin_brightness_supported, dc_charge_supported
+from openpilot.selfdrive.ui.bp.lib.vehicle_support import cabin_brightness_supported, canfd_radar_supported, dc_charge_supported
 from openpilot.selfdrive.ui.bp.mici.widgets.button_bp import BigButtonBP, BigMultiParamToggleBP, BigParamControlBP
 from openpilot.selfdrive.ui.bp.mici.widgets.floatbutton import BigParamFloatControl
 from openpilot.selfdrive.ui.bp.mici.widgets.vehicle_select_mici import (VEHICLE_ICON, VEHICLE_ICON_SIZE, VehicleMakeSelectMici,
@@ -73,6 +73,11 @@ class VehicleLayoutMici(NavScroller):
     # reads the charge module over the OBD-II port (optional comma power), with BluePilot offroad for the charge
     self.dc_charge_screen = BigMultiParamToggleBP("DC Charge Screen", "BPDcChargeMode", ["off", "can", "can + obd"])
     self.dc_charge_screen.set_enabled(lambda: dc_charge_supported(ui_state.CP))
+    # Ford Radar Leads: the CAN FD front radar's own leads (opendbc radar_canfd.py). Read at car start: changed offroad
+    # only; grayed with a note on a car that can't use it (vehicle_support.py)
+    self.canfd_radar_leads = BigParamControlBP("Ford Radar Leads", "FordPrefCanFdRadarLeads")
+    self._radar_supported = True
+    self.canfd_radar_leads.set_enabled(lambda: self._radar_supported and ui_state.is_offroad())
     self.vbatt_pause_charging = BigParamFloatControl("12V Battery Limit", "vbatt_pause_charging", min=11.0, max=14.0, step=0.1)
 
     # Report Firmware Status: the steering module's part numbers to the BluePilot developers (fw_status/report.py), the
@@ -93,6 +98,7 @@ class VehicleLayoutMici(NavScroller):
       self.car_gps,
       self.cabin_brightness,
       self.dc_charge_screen,
+      self.canfd_radar_leads,
       self.vbatt_pause_charging,
       self.fw_report_btn,
     ])
@@ -101,6 +107,7 @@ class VehicleLayoutMici(NavScroller):
       ("FordPrefSteerAngleCurvature", self.steer_angle_curvature),
       ("BPCarGps", self.car_gps),
       ("BPCabinBrightness", self.cabin_brightness),
+      ("FordPrefCanFdRadarLeads", self.canfd_radar_leads),
     )
 
     ui_state.add_offroad_transition_callback(self._update_toggles)
@@ -125,6 +132,11 @@ class VehicleLayoutMici(NavScroller):
       item.set_checked(ui_state.params.get_bool(key))
     self.dc_charge_screen._load_value()
     self.steer_angle_curvature.set_value("" if ui_state.is_offroad() else "Offroad only")
+    self._radar_supported = canfd_radar_supported(ui_state.CP)
+    if not self._radar_supported:
+      self.canfd_radar_leads.set_value(tr("not supported on this vehicle"))
+    else:
+      self.canfd_radar_leads.set_value("" if ui_state.is_offroad() else "Offroad only")
     self._refresh_vehicle()
 
   def _refresh_vehicle(self):

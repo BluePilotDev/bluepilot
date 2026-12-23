@@ -1,5 +1,5 @@
 # BluePilot: nightly upstream sync (spec: ford-op/bp-sunnypilot#6, #76; the flow every BluePilot sync follows:
-# BluePilotDev/bluepilot#699). Fast-forwards `sunnypilot-clean` to sunnypilot `master` and keeps one sync PR open from it
+# https://github.com/BluePilotDev/bluepilot/blob/bp-dev/docs/contributing/syncs.md, BluePilotDev/bluepilot#699). Fast-forwards `sunnypilot-clean` to sunnypilot `master` and keeps one sync PR open from it
 # into `bp-sunnypilot`. When sunnypilot moves its opendbc pin and nothing else conflicts, the job builds the resolve on
 # `sync/resolve-bp-sunnypilot` (`opendbc_repo` at the ford-op/opendbc commit that has the pin) and opens a resolve PR.
 # A real conflict waits for a maintainer, who pushes a resolve to that branch: the job never rebuilds or merges a branch

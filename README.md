@@ -147,7 +147,6 @@ Compatibility varies by year, model, and trim — even between similar vehicles.
 
 Known limits:
 
-* **2025–26 F-150:** the device stays onroad for about 3 minutes after the ignition is turned off ([#592](https://github.com/BluePilotDev/bluepilot/issues/592)).
 * **2025–26 Maverick, Bronco Sport and Mustang Mach-E, 2024–26 Mustang:** when openpilot cancels (for example on a driver monitoring timeout), steering stops but the car's adaptive cruise stays engaged. Cancel it with the brake or the cruise button ([ford-op/opendbc#105](https://github.com/ford-op/opendbc/issues/105)).
 
 | Vehicle | No TRON | TRON, steered from BluePilot 8.0 | TRON, not supported |

@@ -65,7 +65,7 @@ def availability(params):
   if not parked(params):
     return dict.fromkeys(ACTIONS, PARK_FIRST)
   power = companion_power.supported(params)
-  held = power and companion_power.held(params)
+  held = power and companion_power.manual_hold(params)
   stop = restart_supported(params) and companion_restart.stop_supported(params)
   return {
     "restart_openpilot": None if _unit_loaded(OPENPILOT_UNIT) else "openpilot does not run as a service on this device.",

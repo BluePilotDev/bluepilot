@@ -138,6 +138,7 @@ class TestDeviceActions(unittest.TestCase):
     return armed if "error" in armed else actions.confirm(armed["token"])
 
   def test_power_save_is_held_off_until_let_go(self):
+    self.enterContext(patch.object(companion_power.route_power, "active", return_value=False))
     params = FakeParams()
     actions = device_actions.Actions(params, self.authorized)
     self.assertEqual(device_actions.availability(params)["power_save_on"], "Power save is already automatic.")

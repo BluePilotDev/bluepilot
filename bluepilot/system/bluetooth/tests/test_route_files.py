@@ -84,6 +84,11 @@ class TestPinnedRouteFiles(unittest.TestCase):
         files.listing_page(files.pinned_files(), 7)
 
   def test_chunks_are_sealed_to_their_place_and_the_whole_file_comes_back(self):
+    activity = self.enterContext(patch.object(files.route_power, "note"))
+    rejected = Handler("invalid")
+    files.send_route_file(rejected, "chunk=0")
+    self.assertEqual(rejected.status, 403)
+    activity.assert_not_called()
     recording_retention.prioritize("0000001a--8f8f8f8f8f", True)
     file = files.pinned_files()[0]
     grant = files.grant_file(file, self.identity)
@@ -93,6 +98,7 @@ class TestPinnedRouteFiles(unittest.TestCase):
     for index in range(3):
       handler = Handler(grant["token"])
       files.send_route_file(handler, f"chunk={index}")
+      self.assertEqual(activity.call_count, index + 1)
       self.assertEqual(handler.status, 200)
       sealed = handler.sent
       received += AESGCM(key).decrypt(sealed[:12], sealed[12:], files.chunk_aad(file, index))

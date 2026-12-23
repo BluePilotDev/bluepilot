@@ -146,7 +146,7 @@ TORQUE_BAR_DRAWS = {
 }
 
 # The display params the cases touch; reset to their defaults before every case.
-DISPLAY_PARAMS = ("FordPrefShowRadarLeadOverlay", "FordPrefRadarOverlayStyle", "BPThemePack", "BPThemeAutoSeasonal", "mici_complication",
+DISPLAY_PARAMS = ("BPShowRadarTracks", "FordPrefShowRadarLeadOverlay", "FordPrefRadarOverlayStyle", "BPThemePack", "BPThemeAutoSeasonal", "mici_complication",
                   "BPSteeringWheelIconStyle", "BPAnimateSteeringWheel", "BpShowLateralControl", "BlindSpot",
                   "ShowBlindspotOverlay", "ShowBrakeStatus", "BPRainbowLines", "BPHideCameraView", "BPHideOnroadBorder",
                   "mici_hide_onroad_fade", "FordPrefHybridBatteryStatus", "FordPrefHybridPowerFlow", "FordPrefGaugeStyle", "RainbowMode",
@@ -245,6 +245,11 @@ def build_messages(opts: dict) -> dict:
   cal.rpyCalib = [0.0, 0.0, 0.0]
   cal.height = [1.22]
 
+  scan = msg("radarTracks")
+  if opts.get("tracks"):
+    points = scan.init("points", 3)
+    for i, (d, y) in enumerate(((30., 3.6), (40., -3.6), (60., -3.6))):
+      points[i].trackId, points[i].dRel, points[i].yRel = i, d, y
   rs = msg("radarState")
   for lead, d in ((rs.leadOne, 30.0), (rs.leadTwo, 60.0)):
     lead.present = True
@@ -438,6 +443,7 @@ def main() -> None:
     print("onroad view", view_cls.__module__, view_cls.__name__)
 
     # COUNTED wraps go on after the main layout exists, so module-level draw_polygon imports are all loaded
+    wrap("openpilot.selfdrive.ui.bp.onroad.radar_tracks_bp", None, "camera_points")
     for spec in COUNTED[FAMILY]:
       wrap(*spec)
     for modname, clsname, meth, label, draw_modname, draw_names in TORQUE_BAR_DRAWS[FAMILY]:

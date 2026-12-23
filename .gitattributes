@@ -28,3 +28,7 @@ bluepilot/**/*.wav -filter -diff -merge
 bluepilot/**/*.onnx -filter -diff -merge
 openpilot/selfdrive/assets/bp_themes/** -filter -diff -merge
 openpilot/selfdrive/assets/sounds/bluepilot/*.wav -filter -diff -merge
+
+# BluePilot (BPx): upstream's QR decoder fixtures are committed as plain files although the *.npz rule above
+# claims them for LFS, so every checkout showed them modified. Match how they are stored.
+openpilot/common/tests/fixtures/qrcode_*.npz -filter -diff -merge

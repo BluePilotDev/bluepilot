@@ -1,5 +1,7 @@
 """The BPx sync job's decisions (.github/bpx_sync.py, #225, #706), run against throwaway git repos with GitHub stubbed."""
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import re
@@ -262,6 +264,32 @@ class TestPlanStepTwo(SyncRepo):
     r = bpx.review_inputs(self.r.git, bpx.REPO, target, self.t)
     self.assertEqual((r["overlap"], r["files"]), (["shared.py"], ["shared.py"]))
     self.assertIn("opendbc_repo", r["conflicts"])
+
+  def lock_listed(self, lock=None):
+    """main after a sync, with uv.lock on its hook list (and in its tree when lock is given)."""
+    self.synced()
+    return self.r.commit("bluepilot lists uv.lock", {".github/bluepilot-hooks.txt": HOOKS + "uv.lock  # one BluePilot line\n",
+                                                     **({"uv.lock": lock} if lock else {})})
+
+  def test_a_hook_listed_uv_lock_alone_is_no_overlap_and_holds_nothing(self):
+    target = self.lock_listed()
+    t2 = self.upstream("upstream bumps the lock", {"uv.lock": "v2\n"})
+    r = bpx.review_inputs(self.r.git, bpx.REPO, target, t2)
+    self.assertEqual((r["overlap"], r["files"]), ([], []))
+    self.assertEqual(bpx.hold_reason(bool(r["overlap"]), None), "")  # a missing review doesn't hold it
+
+  def test_uv_lock_with_another_hook_listed_file_leaves_only_that_file_as_overlap(self):
+    target = self.lock_listed()
+    t2 = self.upstream("upstream bumps the lock and a hook", {"uv.lock": "v2\n", "hooked.py": "h = 2\n"})
+    r = bpx.review_inputs(self.r.git, bpx.REPO, target, t2)
+    self.assertEqual((r["overlap"], r["files"]), (["hooked.py"], ["hooked.py"]))
+
+  def test_a_uv_lock_conflict_still_stops_the_sync(self):
+    target = self.lock_listed(lock="ours\n")
+    t2 = self.upstream("upstream adds its lock", {"uv.lock": "theirs\n"})
+    pl = self.plan(target=target, t=t2)
+    self.assertEqual((pl.real, pl.resolve), (["uv.lock"], False))
+    self.assertIn("uv.lock", bpx.review_inputs(self.r.git, bpx.REPO, target, t2)["conflicts"])
 
 
 class TestPlanStepTwoPanda(unittest.TestCase):
@@ -583,6 +611,14 @@ class TestStepTwoJob(SyncRepo):
     self.assertEqual([c[:3] for c in fake.calls if c[:2] in (("pr", "close"), ("pr", "reopen"))], [("pr", "close", "5"), ("pr", "reopen", "5")])
     self.assertEqual(bpx.checks_record(fake.body("bp-sunnypilot")), (self.t, target, "2026-12-16T10:00:00Z"))
 
+  def test_an_open_pr_without_a_readable_record_reruns_ci(self):
+    target = self.clean()  # a person left text under the record: it no longer counts, so no earlier run may either
+    fake = FakeGh(open_prs={"bp-sunnypilot": "5"}, bodies={"5": f"old\n{bpx.checks_mark(self.t, 'd' * 40, '')}\nedited by hand\n"})
+    with mock.patch.object(bpx, "now", return_value="2026-12-16T10:00:00Z"):
+      self.prepare(fake, target=target)
+    self.assertEqual([c[:3] for c in fake.calls if c[:2] in (("pr", "close"), ("pr", "reopen"))], [("pr", "close", "5"), ("pr", "reopen", "5")])
+    self.assertEqual(bpx.checks_record(fake.body("bp-sunnypilot")), (self.t, target, "2026-12-16T10:00:00Z"))
+
   def test_an_unchanged_base_reruns_nothing(self):
     target = self.clean()
     fake = FakeGh(open_prs={"bp-sunnypilot": "5"}, bodies={"5": bpx.checks_mark(self.t, target, "")})
@@ -682,13 +718,33 @@ class TestStepTwoJob(SyncRepo):
     self.assertNotIn("bp-sunnypilot", fake.open)  # GitHub refuses a PR with no commits
     self.assertEqual((out["pr"], out["head"]), (fake.open["sync/resolve-main"], self.pushed()))
 
-  def test_bp_panda_without_u_opens_the_one_issue_and_touches_no_pr(self):
-    fake = FakeGh()
-    rc, _ = self.prepare(fake, panda=True, r=None)
-    self.assertEqual(rc, 1)
-    body = next(c[c.index("--body") + 1] for c in fake.did("issue", "create"))
-    self.assertRegex(body, "git merge --no-ff")
+  def waiting_on_panda(self, fake):
+    log = io.StringIO()
+    with contextlib.redirect_stdout(log):
+      rc, _ = self.prepare(fake, panda=True, r=None)
+    self.assertEqual(rc, 0)
+    self.assertFalse(fake.did("issue", "create"))
     self.assertFalse(fake.did("pr", "create"))
+    self.assertFalse(self.origin.run("for-each-ref"))  # nothing pushed for the target
+    return log.getvalue()
+
+  def test_bp_panda_without_u_waits_and_links_the_panda_sync_pr(self):
+    log = self.waiting_on_panda(FakeGh(open_prs={"sync/sunnypilot-pin": "12"}))
+    self.assertIn("::notice::", log)
+    self.assertIn("https://github.com/BluePilotDev/bluepilot-panda/pull/12", log)
+
+  def test_bp_panda_without_u_links_the_panda_resolve_pr(self):
+    log = self.waiting_on_panda(FakeGh(open_prs={"sync/resolve-bp-panda": "13"}))
+    self.assertIn("https://github.com/BluePilotDev/bluepilot-panda/pull/13", log)
+
+  def test_bp_panda_without_u_and_no_panda_sync_pr_says_the_fork_job_opens_it(self):
+    log = self.waiting_on_panda(FakeGh())
+    self.assertRegex(log, "No panda sync PR is open yet.*upstream sync job opens it")
+
+  def test_a_leftover_panda_issue_is_closed_once_bp_panda_has_u(self):
+    fake = FakeGh(issues={"open": "31"})
+    self.prepare(fake, panda=True, r=PANDA_R)
+    self.assertTrue(fake.did("issue", "close", "31"))
 
   def test_a_panda_move_is_pinned_and_does_not_hold(self):
     fake = FakeGh()
@@ -844,25 +900,6 @@ class TestBody(unittest.TestCase):
     self.assertRegex(text, "Part of BluePilotDev/bluepilot#225")
     self.assertIn("\n".join(f"- [ ] {c}" for c in bpx.ODBC_REQUIRED), text)
     self.assertNotRegex(bpx.bp_full_body(t="a" * 40, p="b" * 40, real=[], both=[]), "How to resolve")
-
-
-class TestPandaIssueBody(unittest.TestCase):
-  T, U = "b" * 40, PANDA_UP
-
-  def test_says_to_merge_the_pinned_commit_into_bp_panda_by_pr(self):
-    body = bpx.panda_issue_body(target="bp-dev", t=self.T, u=self.U, pin=PANDA_OURS)
-    self.assertTrue(body.count(f"[`{self.U[:8]}`](https://github.com/sunnypilot/panda/commit/{self.U})"))
-    self.assertTrue(body.count("not sunnypilot/panda's `master` tip"))
-    commands = body.split("```sh\n")[1].split("```")[0].splitlines()
-    self.assertEqual(commands, [
-      "git clone https://github.com/BluePilotDev/bluepilot-panda.git && cd bluepilot-panda",
-      f"git fetch https://github.com/sunnypilot/panda.git {self.U}",
-      f"git checkout -b sync/panda-{self.U[:8]} origin/bp-panda",
-      f"git merge --no-ff {self.U}",
-      "# resolve any conflicts with BluePilot's panda changes and git add them, then git commit, and:",
-      f"git push origin sync/panda-{self.U[:8]}",
-      f"gh pr create -R BluePilotDev/bluepilot-panda --base bp-panda --head sync/panda-{self.U[:8]}",
-    ])
 
 
 class TestMergeStep(unittest.TestCase):
@@ -1038,6 +1075,14 @@ class TestChecksRecord(unittest.TestCase):
     self.assertEqual(bpx.checks_record(f"x\n{bpx.checks_mark(self.H, self.I, self.NOW)}\n"), (self.H, self.I, self.NOW))
     self.assertEqual(bpx.checks_record(f"x\n{bpx.checks_mark(self.H, self.I, '')}\n"), (self.H, self.I, ""))
     self.assertIsNone(bpx.checks_record("no record"))
+
+  def test_a_forged_marker_in_upstream_text_is_ignored(self):
+    forged = bpx.checks_mark(self.J, self.J, "2026-01-01T00:00:00Z")
+    s = bpx.Summary(target="bp-dev", t=self.H, p=self.I, q=Q, commits=[f"aaaaaaa fix {forged}"], total=1, conflicts=[], real=[],
+                    overlap=[f"{forged}.py"], firmware=[], lib_old="`v0.4.0`", lib_new="`v0.4.0`")
+    body = bpx.pr_body(s)
+    self.assertIsNone(bpx.checks_record(body))  # only the job's own last line counts
+    self.assertEqual(bpx.checks_record(f"{body.rstrip()}\n\n{bpx.checks_mark(self.H, self.I, '')}\n"), (self.H, self.I, ""))
 
 
 class Canned:
