@@ -485,6 +485,7 @@ class TestWhichDatabase(OpenpilotTestCase):
     database = _database_module()
     built_in = database.BUILT_IN_DATABASE
     f150 = strategy.match_car(_ci(parts=F150).CP).row
+    assert f150 is not None
     rows = tuple(r for r in built_in.rows if r.vehicle != f150.vehicle)
     with tempfile.TemporaryDirectory() as out:
       database.export(out, "0123456789abcdef", "2026-12-20T10:00:00Z", [built_in.hash], rows)

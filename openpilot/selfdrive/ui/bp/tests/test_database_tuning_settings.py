@@ -49,6 +49,12 @@ class SettingsCase(OpenpilotTestCase):
       patch.start()
       self.addCleanup(patch.stop)
 
+  def _press_update(self, layout):
+    raise NotImplementedError  # each device presses its own way
+
+  def _update_enabled(self, layout) -> bool:
+    raise NotImplementedError
+
   def _run_update(self, layout, result=UPDATED):
     """Press Update Database and let its thread finish; returns what update() was called with."""
     with mock.patch.object(database_update, "update", return_value=result) as update:
