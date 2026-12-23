@@ -115,7 +115,7 @@ class BluePilotLayoutMici(NavScroller):
     )
     long_btn.set_click_callback(lambda: gui_app.push_widget(long_panel))
 
-    lat_panel = LateralLayoutMici()
+    lat_panel = LateralLayoutMici(fw_report=vehicle_panel)  # its Report Firmware Status runs the Vehicle panel's
     lat_btn = BluePilotBigButton(
       tr("lat. tuning"), "", bp_icon("curvature"), icon_size=ROW_ICON_SIZE,
     )

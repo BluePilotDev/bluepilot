@@ -134,7 +134,7 @@ class TestUiFrames(unittest.TestCase):
     # the vehicle picker on the Vehicle page adds 7: presses on select and clear vehicle, the make and model pages, the
     # first make and first model pressed (the rest of each list is skipped), and the model's confirmation slider
     # Show Blendful Readout is gone from Visuals (sunnypilot removed the box it hid): one press fewer
-    # Report Firmware Status (on the Lateral page since #807) adds 2: its press and its confirmation slider
+    # Report Firmware Status on the Vehicle page adds 2: its press and its confirmation slider
     # the BlueCruise Emulation page adds 4: its press, the page and presses on its four rows, less the two cluster rows
     # that moved there from the Vehicle page
     # the Companion entry adds 7 (its press, the page and presses on its five rows) and replaces the BP Portal's 3 (the
@@ -152,11 +152,11 @@ class TestUiFrames(unittest.TestCase):
     # in BP view
     # Drive place names adds its switch, the disclosure page and presses on the title, text and Allow lookups.
     # Ford Radar Leads and Show Radar Tracks each add a press.
-    # The Database Tuning heading on Lateral adds 2: presses on its heading and on Update Database (whose slider has the
-    # same name as Report Firmware Status's, which moved there from the Vehicle page)
+    # The Database Tuning heading on Lateral adds 4: presses on its heading, Update Database and its Report Firmware
+    # Status (the Vehicle page's report), and the confirmation slider they open
     self._check("mici", "settings/", 2 + 102 + 1 + 1 + 3 + 4 + JETSON_STATS_STATES + 1 + 7 + 2 + 4 + 4 + UPDATER_STATES +
                 COMMA_UTILITY_STATES + UTILITIES_KEY_STATES + 1 + MICI_REPAIR_STATES + MICI_RESET_PHASES +
-                MICI_SUBMODULE_STATES + 7 + MICI_REMOTE_SUPPORT_STATES + 2 + 5 + 1 + 4 + 5 + 2)
+                MICI_SUBMODULE_STATES + 7 + MICI_REMOTE_SUPPORT_STATES + 2 + 5 + 1 + 4 + 5 + 4)
 
   def test_dc_charge_screen_drawn_in_each_state(self):
     for family in ("tici", "mici"):

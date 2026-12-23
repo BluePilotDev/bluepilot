@@ -993,6 +993,15 @@ class BluePilotLayout(Widget):
       action_item=self._fw_report_action,
       callback=self._report_fw_status
     )
+    # the same report under the Database Tuning heading (#807): its own row, the one call site and state above
+    self._fw_report_db_action = ButtonAction(lambda: tr("REPORT"), enabled=lambda: self._fw_report_thread is None)
+    self._fw_report_db_action.set_value(lambda: tr("Sending...") if self._fw_report_thread is not None else "")
+    self._fw_report_db_btn = ListItem(
+      lambda: tr("Report Firmware Status"),
+      description=lambda: self._fw_report_btn.description,
+      action_item=self._fw_report_db_action,
+      callback=self._report_fw_status
+    )
 
     # Update Database: the database published for this build (bluepilot/system/database_update.py), only while the car is
     # off; it runs on its own thread and its outcome opens a dialog. Under the Database Tuning heading
@@ -1066,11 +1075,12 @@ class BluePilotLayout(Widget):
     # Lateral Tuning: outer section. Disable toggle and mode selector up top, then mode-agnostic
     # lane-change items, then the two nested sub-sections (always visible, grayed by mode above).
     # Database Tuning: nested collapsible sub-section, its subtitle the database the car ran at its last start
-    # (ford_lateral_support.database_row, _update_toggles); the setting, Update Database and Report Firmware Status
+    # (ford_lateral_support.database_row, _update_toggles); the setting, Update Database and Report Firmware Status (the
+    # Vehicle section keeps its own)
     database_items = [
       self._firmware_lateral,
       self._update_database_btn,
-      self._fw_report_btn,
+      self._fw_report_db_btn,
     ]
     database_header = CollapsibleSectionHeader(tr("Database Tuning"), subtitle=self._database[0], icon=bp_icon("database"))
     database_header.set_items(database_items)
@@ -1104,6 +1114,7 @@ class BluePilotLayout(Widget):
       self._dc_charge_screen,
       self._canfd_radar_leads,
       self._vbatt_pause_charging,
+      self._fw_report_btn,
     ])
     self._vehicle_header = vehicle_section[0]
 
@@ -1306,7 +1317,8 @@ class BluePilotLayout(Widget):
     ui_state.update_params()
     fresh = just_toggled or {}
     # Report Firmware Status: Fords only (the car last fingerprinted)
-    self._database_header.set_item_visible(self._fw_report_btn, ui_state.CP is not None and str(ui_state.CP.brand) == "ford")
+    self._vehicle_header.set_item_visible(self._fw_report_btn, ui_state.CP is not None and str(ui_state.CP.brand) == "ford")
+    self._database_header.set_item_visible(self._fw_report_db_btn, ui_state.CP is not None and str(ui_state.CP.brand) == "ford")
 
     self._unsupported = {kind for kind, supported in (("battery", battery_supported(ui_state.CP)),
                                                       ("power_flow", power_flow_supported(ui_state.CP)),

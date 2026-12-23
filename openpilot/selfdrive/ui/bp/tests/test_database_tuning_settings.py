@@ -17,7 +17,8 @@ RECORD = {"vin": "", "fingerprint": "FORD_F_150_MK14", "matchedBy": "fw", "fuzzy
           "firmwareSetting": True, "level": 0, "reason": "", "pathAngle": False, "strategy": "ZZ9V-14D003-AA",
           "dataFile": "ZZ94-14D007-AAA", "calibration": "", "otaCounter": "", "fromLastAnswer": False, "degradedReason": "",
           "dashcamOnly": False, "passive": False, "database": support.BUILT_IN_DATABASE}
-DOWNLOADED = RECORD | {"database": {"source": "downloaded", "commit": "0123456789abcdef0123456789abcdef01234567", "date": "2026-12-20T23:30:00-05:00", "reason": ""}}
+DOWNLOADED = RECORD | {"database": {"source": "downloaded", "commit": "0123456789abcdef0123456789abcdef01234567",
+                                    "date": "2026-12-20T23:30:00-05:00", "reason": ""}}
 NOT_IN_DATABASE = RECORD | {"reason": "This steering software isn't in BluePilot's database yet"}
 UPDATED = (database_update.UPDATED, "Updated: the database of 2026-12-20 (0123456) is used from the next car start.")
 
@@ -87,8 +88,8 @@ class TestComma3X(SettingsCase):
     layout = self._layout()
     header = layout._database_header
     self.assertTrue(layout._lateral_header.owns_header(header))
-    self.assertEqual(header._managed_items, [layout._firmware_lateral, layout._update_database_btn, layout._fw_report_btn])
-    self.assertNotIn(layout._fw_report_btn, layout._vehicle_header._managed_items)
+    self.assertEqual(header._managed_items, [layout._firmware_lateral, layout._update_database_btn, layout._fw_report_db_btn])
+    self.assertIn(layout._fw_report_btn, layout._vehicle_header._managed_items)  # the original stays where it was
 
   def test_the_heading_says_which_database_the_car_runs(self):
     self.assertEqual(self._layout(DOWNLOADED)._database_header._subtitle, "Downloaded 2026-12-20 (0123456)")
@@ -146,7 +147,8 @@ class TestCommaFour(SettingsCase):
     items = layout._scroller._items
     start = items.index(layout.database)
     self.assertEqual(items[start:start + 4], [layout.database, layout.firmware_lateral, layout.update_database, layout.fw_report_btn])
-    self.assertFalse(hasattr(VehicleLayoutMici(), "fw_report_btn"))
+    vehicle = VehicleLayoutMici()
+    self.assertIs(vehicle._scroller._items[-1], vehicle.fw_report_btn)  # the original stays where it was, last
 
   def test_the_heading_says_which_database_the_car_runs(self):
     from openpilot.selfdrive.ui.mici.widgets.dialog import BigDialog

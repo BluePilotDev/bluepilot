@@ -1,5 +1,4 @@
-"""BluePilot: "Report Firmware Status", sent from the Database Tuning heading of the lateral settings to the BluePilot
-developers.
+"""BluePilot: "Report Firmware Status", sent from the vehicle settings to the BluePilot developers.
 
 The steering module's part numbers (strategy F188, data file F10A, calibration F124) key its row in BluePilot's
 firmware tuning table. Ford's firmware query asks them at every start (opendbc car/ford/values.py), so they are in

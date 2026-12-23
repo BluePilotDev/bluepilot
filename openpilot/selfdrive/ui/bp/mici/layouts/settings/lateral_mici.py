@@ -20,17 +20,8 @@ from opendbc.bluepilot_lateral.classic.lateral_curv_ext import PrimaryLateralCon
 from openpilot.bluepilot.selfdrive.car.ford_lateral_support import OFFROAD_ONLY_KEYS, SUPPORT_PARAM, database_row, \
   restart_notice, support_row, tuning_grayed
 from openpilot.bluepilot.system import database_update
-from openpilot.bluepilot.system.fw_status import report as fw_status_report
 from openpilot.selfdrive.ui.bp.lib.bp_icon import bp_icon
 from openpilot.selfdrive.ui.bp.lib.setting_icons import ROW_ICON_SIZE
-
-FW_REPORT_ICON = "icons_mici/settings/device/info.png"
-# What a report holds, the comma 3X button's confirmation text; here it opens on a long press, as setting descriptions do.
-FW_REPORT_DETAILS = ("Sends this car's steering module part numbers, the other modules' software numbers, the fingerprint, " +
-                     "the first 12 characters of the VIN (not the serial number) and this device's dongle ID to the " +
-                     "BluePilot developers, to check them against BluePilot's firmware tuning tables. The car must have " +
-                     "been on since the device started.")
-FW_REPORT_HINT = "hold to see what's sent"
 
 # sunnypilot's AutoLaneChangeTimer values, named as its comma 3X lane change settings name them
 AUTO_LANE_CHANGE_LABELS = {
@@ -63,7 +54,9 @@ def show_restart_notice(key: str):
 
 
 class LateralLayoutMici(NavScroller):
-  def __init__(self, back_callback: Callable[[], None] | None = None):
+  def __init__(self, back_callback: Callable[[], None] | None = None, fw_report=None):
+    """fw_report: the Vehicle panel (vehicle_mici.VehicleLayoutMici), whose Report Firmware Status the Database Tuning
+    heading's button runs; None: that button is not shown."""
     super().__init__()
     if back_callback is not None:
       self.set_back_callback(back_callback)
@@ -88,16 +81,17 @@ class LateralLayoutMici(NavScroller):
     self.update_database = BigButtonBP(tr("update database"), "")
     self.update_database.set_click_callback(self._update_database)
     self.update_database.set_enabled(lambda: self._database_update_thread is None and ui_state.is_offroad())
-    # Report Firmware Status: the steering module's part numbers to the BluePilot developers (fw_status/report.py), the
-    # comma 4 twin of the comma 3X button. Fords only; the send runs on its own thread and its outcome opens a dialog.
-    self._fw_report_thread: threading.Thread | None = None
-    self._fw_report_result: tuple[bool, str] | None = None
-    self.fw_report_btn = BigButtonBP(tr("Report Firmware Status"), tr(FW_REPORT_HINT))
-    self.fw_report_btn.set_click_callback(self._report_fw_status)
-    self.fw_report_btn.set_long_press_callback(
-      lambda: gui_app.push_widget(SettingDescriptionDialog(tr("Report Firmware Status"), tr(FW_REPORT_DETAILS))))
-    self.fw_report_btn.set_enabled(lambda: self._fw_report_thread is None)
-    self.fw_report_btn.set_visible(lambda: ui_state.CP is not None and str(ui_state.CP.brand) == "ford")
+    # Report Firmware Status, a second button for the Vehicle panel's (vehicle_mici.py): it runs that panel's report, so
+    # one send at a time whichever page it was tapped on, and shows that button's state. Fords only, as that one is
+    self._fw_report = fw_report
+    self.fw_report_btn = BigButtonBP(tr("Report Firmware Status"), "")
+    self.fw_report_btn.set_visible(lambda: fw_report is not None and fw_report.fw_report_btn.is_visible)
+    if fw_report is not None:
+      from openpilot.selfdrive.ui.bp.mici.layouts.settings.vehicle_mici import FW_REPORT_DETAILS  # here: it imports this module
+      self.fw_report_btn.set_click_callback(fw_report._report_fw_status)
+      self.fw_report_btn.set_long_press_callback(
+        lambda: gui_app.push_widget(SettingDescriptionDialog(tr("Report Firmware Status"), tr(FW_REPORT_DETAILS))))
+      self.fw_report_btn.set_enabled(lambda: fw_report.fw_report_btn.enabled)
 
     # --- Angle-mode-only items ---
     self.low_speed_factor = BigParamFloatControl(
@@ -228,8 +222,6 @@ class LateralLayoutMici(NavScroller):
   def show_event(self):
     super().show_event()
     self._update_toggles()
-    if self._fw_report_thread is None:  # back to what it sends, after a past send's "sent" / "not sent"
-      self.fw_report_btn.set_value(tr(FW_REPORT_HINT))
     if self._database_update_thread is None:  # back from a past update's outcome
       self.update_database.set_value("" if ui_state.is_offroad() else "Offroad only")
 
@@ -328,39 +320,9 @@ class LateralLayoutMici(NavScroller):
     else:
       gui_app.push_widget(BigDialog(tr(status), message))
 
-  def _report_fw_status(self):
-    """Confirm, then send on a thread; _update_state opens the outcome's dialog."""
-    if self._fw_report_thread is not None:
-      return
-
-    def run():
-      self._fw_report_result = fw_status_report.report_now()
-
-    def start():
-      if self._fw_report_thread is None:
-        self._fw_report_result = None
-        self.fw_report_btn.set_value(tr("sending..."))
-        self._fw_report_thread = threading.Thread(target=run, name="bp_fw_status_report", daemon=True)
-        self._fw_report_thread.start()
-
-    # What's sent opens on a long press (FW_REPORT_DETAILS); the slider only has room for a short phrase.
-    gui_app.push_widget(BigConfirmationDialog(f"{tr('slide to send')}\n{tr('firmware status')}",
-                                              gui_app.texture(FW_REPORT_ICON, 64, 64), confirm_callback=start))
-
-  def _check_fw_report_done(self):
-    """On the UI thread: when the send has finished, show what happened."""
-    thread = self._fw_report_thread
-    if thread is None or thread.is_alive():
-      return
-    self._fw_report_thread = None
-    ok, message = self._fw_report_result or (False, "Not sent: the report stopped unexpectedly.")
-    self.fw_report_btn.set_value(tr("sent") if ok else tr("not sent"))
-    if ok:
-      gui_app.push_widget(BigDialog(tr("sent"), tr("thank you!")))
-    else:
-      gui_app.push_widget(SettingDescriptionDialog(tr("not sent"), message))
-
   def _update_state(self):
     super()._update_state()
-    self._check_fw_report_done()
     self._check_database_update_done()
+    if self._fw_report is not None:  # a send started here ends here too, without a visit to the Vehicle page
+      self._fw_report._check_fw_report_done()
+      self.fw_report_btn.set_value(self._fw_report.fw_report_btn.value)
