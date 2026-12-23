@@ -143,4 +143,13 @@ def initialize_params(params) -> list[dict[str, Any]]:
     "ToyotaTSS2Smooth",
   ])
 
+  # BluePilot: car init reads the Database Tuning database the driver downloaded, when one is kept (bluepilot_lateral
+  # strategy.use_database)
+  from openpilot.common.bluepilot import is_bluepilot
+  if is_bluepilot():
+    from openpilot.bluepilot.system.database_update import kept_path
+    if path := kept_path():
+      return [{k: params.get(k, return_default=True)} for k in keys] + [{"FordDatabasePath": path}]
+  # End BluePilot
+
   return [{k: params.get(k, return_default=True)} for k in keys]

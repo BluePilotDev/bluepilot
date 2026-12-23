@@ -35,9 +35,9 @@ def _library():
     return None
 
 
-def kept_path(path: Path = PATH) -> str:
+def kept_path() -> str:
   """For car init: the database kept, or "" when there is none (the build's own is used, and nothing is logged)."""
-  return str(path) if path.is_file() else ""
+  return str(PATH) if PATH.is_file() else ""
 
 
 def _download(get, url: str) -> bytes:

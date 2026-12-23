@@ -150,12 +150,21 @@ class TestAFailureKeepsTheDatabaseInPlace(UpdateCase):
 
 class TestPathForCarInit(UpdateCase):
   def test_the_path_only_when_a_database_is_kept(self):
-    self.assertEqual(du.kept_path(self.path), "")
-    self.keep(BODY)
-    self.assertEqual(du.kept_path(self.path), str(self.path))
+    with mock.patch.object(du, "PATH", self.path):
+      self.assertEqual(du.kept_path(), "")
+      self.keep(BODY)
+      self.assertEqual(du.kept_path(), str(self.path))
 
   def test_kept_outside_the_install_folder(self):
     self.assertFalse(str(du.PATH).startswith("/data/openpilot"))
+
+  def test_car_init_is_given_the_database_kept(self):
+    from openpilot.common.params import Params
+    from openpilot.sunnypilot.selfdrive.car.interfaces import initialize_params
+    with mock.patch.object(du, "PATH", self.path):
+      self.assertNotIn("FordDatabasePath", {k for d in initialize_params(Params()) for k in d})
+      self.keep(BODY)
+      self.assertIn({"FordDatabasePath": str(self.path)}, initialize_params(Params()))
 
 
 def _real_library():
