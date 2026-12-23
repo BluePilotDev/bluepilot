@@ -111,9 +111,23 @@ sections:
             type: capability
             field: pcm_cruise
             equals: true
-      - type: capability
-        field: has_icbm
-        equals: true
+      # BluePilot: as the section above: not on a Ford under openpilot longitudinal; upstream's rule is the "has_icbm"
+      - type: all
+        conditions:
+        - type: capability
+          field: has_icbm
+          equals: true
+        - type: not
+          condition:
+            type: all
+            conditions:
+            - type: capability
+              field: brand
+              equals: ford
+            - type: capability
+              field: has_longitudinal_control
+              equals: true
+      # End BluePilot
   sub_panels:
   - id: custom_acc_intervals
     label: Custom ACC Speed Intervals Settings

@@ -697,8 +697,10 @@ class TestSettings(OpenpilotTestCase):
 
   def test_sunnylink_keeps_custom_acc_speed_intervals_as_they_were(self):
     def enabled(has_long, pcm_cruise, has_icbm, brand="ford"):
-      return self.sunnylink_enabled("id", "custom_acc_increments", brand=brand, has_longitudinal_control=has_long, pcm_cruise=pcm_cruise,
-                                    has_icbm=has_icbm)
+      caps: Any = {"brand": brand, "has_longitudinal_control": has_long, "pcm_cruise": pcm_cruise, "has_icbm": has_icbm}
+      section = self.sunnylink_enabled("id", "custom_acc_increments", **caps)
+      self.assertEqual(self.sunnylink_enabled("key", "CustomAccIncrementsEnabled", **caps), section)  # the item's own rule agrees
+      return section
 
     self.assertFalse(enabled(has_long=True, pcm_cruise=True, has_icbm=True))    # the new combination: a Ford in the mode
     self.assertFalse(enabled(has_long=True, pcm_cruise=True, has_icbm=False))
