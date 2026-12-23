@@ -82,7 +82,9 @@ Nothing downloads by itself, and a car that already works never needs it.
 - It downloads the database published for your BluePilot version over HTTPS and checks it against its published
   checksum. BluePilot then checks it again before keeping it.
 - The file is kept outside the BluePilot install folder, so a BluePilot update does not remove it. At each start the
-  car uses whichever is newer, the database that came with BluePilot or the downloaded one.
+  car uses whichever is newer, the database that came with BluePilot or the downloaded one. A downloaded file the car
+  can't use (after a BluePilot update, for example) is removed at that start, and the next start uses the database
+  that came with BluePilot.
 - On the comma 3X press **UPDATE**. On the comma four press it, then slide to update.
 
 | Result | What it means |

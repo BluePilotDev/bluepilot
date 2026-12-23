@@ -14,6 +14,7 @@ The UI fonts carry ASCII and a few symbols (application.EXTRA_FONT_CHARS): no mi
 from dataclasses import dataclass
 
 from opendbc.bluepilot_lateral.core import module_tables
+from opendbc.bluepilot_lateral.core.database import DOWNLOADED
 from opendbc.bluepilot_lateral.core.strategy import ANY_DATA_FILE, NO_ANSWER, STRATEGY_TABLE, PscmIdentity, StrategyRow, \
   match_strategy, use_database
 from opendbc.bluepilot_lateral.host_types import LateralController, SupportLevel
@@ -88,7 +89,7 @@ def _follow(record: dict | None) -> None:
   for a downloaded one), as card's process did."""
   global _followed
   database = (record or {}).get("database") or {}
-  key = (database.get("source") == "downloaded", database.get("commit"))
+  key = (database.get("source") == DOWNLOADED, database.get("commit"))
   if key != _followed:
     _followed = key
     # ponytail: after Update Database and before the next start, the file kept is newer than the one that start read
@@ -218,7 +219,8 @@ def _detected(record: dict | None, row: StrategyRow | None) -> tuple[Part, ...]:
 
 def view(record: dict | None, setting_on: bool) -> View:
   """record: the FordLateralSupport param (None before the first start with this software). setting_on: "Database
-  Tuning" as saved now, which can differ from the record's until the next start."""
+  Tuning" as saved now, which can differ from the record's until the next start. Not pure: it points this process's
+  library at the database the record says that start used (_follow)."""
   record = record if isinstance(record, dict) and record else None
   _follow(record)
   row = _row(record) if record is not None else None
