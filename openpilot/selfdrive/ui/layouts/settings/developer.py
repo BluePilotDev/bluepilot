@@ -46,6 +46,14 @@ class DeveloperLayout(Widget):
       callback=self._on_enable_adb,
       enabled=ui_state.is_offroad,
     )
+    # BluePilot: locked off while JetLink holds the USB port, the reason first in the description (#584)
+    from openpilot.common.bluepilot import is_bluepilot
+    if is_bluepilot():
+      from openpilot.selfdrive.ui.bp.lib import jetlink_settings
+      adb = self._adb_toggle.action_item
+      adb.set_enabled(lambda: ui_state.is_offroad() and not jetlink_settings.lock_adb(self._params, adb.set_state))
+      self._adb_toggle.set_description(lambda: jetlink_settings.adb_description(self._params, tr(DESCRIPTIONS["enable_adb"])))
+    # End BluePilot
 
     # SSH enable toggle + SSH key management
     self._ssh_toggle = toggle_item(

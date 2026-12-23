@@ -154,6 +154,35 @@ def _version(tag: str, prefix: str) -> tuple[int, int, int] | None:
     return None
 
 
+# the device's Changes dialog sections (openpilot/selfdrive/ui/bp/lib/update_notes.py BP_CATEGORIES; a test keeps them equal)
+SECTIONS = (("changes", "New and changed"), ("fixes", "Fixes"), ("removals", "Removed"), ("known_issues", "Known issues"))
+DEVICES = {"C3X": "comma 3X", "C4": "comma four"}  # an item's "|C4" device tags
+
+
+def highlights(changes: dict, version: str) -> str:
+  """The top of the release notes: the version's BP_CHANGES.json entry in markdown. No entry: no text (the notes are then
+  GitHub's generated list only). Anything of the wrong shape is skipped, as the device dialog skips it."""
+  versions = changes.get("versions") if isinstance(changes, dict) else None
+  entry = versions.get(version) if isinstance(versions, dict) else None
+  if not isinstance(entry, dict) or not entry:
+    return ""
+  lines = ["## Highlights", ""]
+  if entry.get("agnos_version"):
+    lines += [f"AGNOS {entry['agnos_version']}", ""]
+  for key, title in SECTIONS:
+    items = []
+    raw = entry.get(key)
+    for item in raw if isinstance(raw, list) else []:
+      if not isinstance(item, str) or not item.strip():
+        continue
+      text, *tags = item.split("|")
+      devices = ", ".join(DEVICES.get(t.strip(), t.strip()) for t in tags if t.strip())
+      items.append(f"- {text.strip()}" + (f" ({devices})" if devices else ""))
+    if items:
+      lines += [f"### {title}", *items, ""]
+  return "\n".join(lines)
+
+
 # --- the job: everything below talks to GitHub ---
 
 def gather(git: Git, cfg: Config, tag: str, version: tuple[int, int, int], token: str) -> Facts:
@@ -184,14 +213,19 @@ def gather(git: Git, cfg: Config, tag: str, version: tuple[int, int, int], token
   source = remote_branch(git, cfg.source)
   current = remote_branch(git, cfg.current)
   current_bpversion = git("show", f"{current}:BPVERSION") if current and git.ok("cat-file", "-e", f"{current}:BPVERSION") else None
+  return Facts(commit=commit, bpversion=bpversion, on_source=bool(source) and git.is_ancestor(commit, source),
+               version_branch=remote_branch(git, version_branch(cfg, version)), current=current,
+               tags=[tag, *filter(released, commits)], current_bpversion=current_bpversion,
+               not_green=push_not_green(token, commit))
+
+
+def push_not_green(token: str, commit: str) -> list[str]:
+  """not_green() for a commit, read from the Actions and Checks APIs (the release preflight uses it too)."""
   suites = gh(token, "api", "--paginate", f"repos/{REPO}/actions/runs?head_sha={commit}&event=push&per_page=100",
               "-q", ".workflow_runs[].check_suite_id")
   runs = gh(token, "api", "--paginate", f"repos/{REPO}/commits/{commit}/check-runs?per_page=100",
             "-q", ".check_runs[] | {name, status, conclusion, suite: .check_suite.id}")
-  return Facts(commit=commit, bpversion=bpversion, on_source=bool(source) and git.is_ancestor(commit, source),
-               version_branch=remote_branch(git, version_branch(cfg, version)), current=current,
-               tags=[tag, *filter(released, commits)], current_bpversion=current_bpversion,
-               not_green=not_green([json.loads(line) for line in runs.splitlines()], {int(s) for s in suites.split()}))
+  return not_green([json.loads(line) for line in runs.splitlines()], {int(s) for s in suites.split()})
 
 
 def release(environ, git: Git) -> int:
@@ -201,8 +235,24 @@ def release(environ, git: Git) -> int:
   facts = gather(git, cfg, tag, version, environ["GH_TOKEN"])
   updates = plan(version, facts, cfg)
   dry = environ.get("DRY_RUN") == "true"
-  if stays := current_stays(version, facts, cfg):
+  stays = current_stays(version, facts, cfg)
+  if stays:
     print(stays)
+  # for the publish step: the notes from the tagged commit (a patch's BP_CHANGES.json is on its version branch, not in this
+  # checkout), the latest mark only when bp-current is on this release, and a draft for any run with test names (whatever
+  # the tag looks like: a draft notifies nobody)
+  path, notes = f"{facts.commit}:BP_CHANGES.json", ""
+  if git.ok("cat-file", "-e", path):
+    try:  # the notes never stop a release: unreadable, they are the generated list only
+      notes = highlights(json.loads(git("show", path)), ".".join(map(str, version)))
+    except ValueError:
+      print(f"BP_CHANGES.json in {facts.commit[:8]} isn't valid JSON: the notes are the generated list only.")
+  if environ.get("NOTES_FILE"):
+    with open(environ["NOTES_FILE"], "w") as f:
+      f.write(notes)
+  if environ.get("GITHUB_OUTPUT"):
+    with open(environ["GITHUB_OUTPUT"], "a") as f:
+      f.write(f"latest={'false' if stays else 'true'}\ndraft={'false' if cfg == Config() else 'true'}\n")
   if not updates:
     print(f"Nothing to do: the branches are already where {tag} puts them.")
   for u in updates:

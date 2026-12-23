@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+from collections.abc import Callable
+
 import raylib_nb as rl
 from openpilot.cereal import log
 
-from openpilot.selfdrive.ui.onroad.alert_renderer import ALERT_PADDING, get_alert
+from openpilot.selfdrive.ui.onroad.alert_renderer import ALERT_PADDING, Alert, get_alert
 from openpilot.selfdrive.ui.sunnypilot.onroad.alert_renderer import AlertRendererSP
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.system.ui.lib.text_measure import measure_text_cached
@@ -31,6 +33,11 @@ PILL_BACKGROUND_COLOR = rl.Color(45, 45, 45, 255)
 class AlertRendererBP(AlertRendererSP):
   """BluePilot AlertRenderer with pill-shaped notifications below speed display."""
 
+  def __init__(self):
+    super().__init__()
+    # Whether to draw an alert: the road view leaves out info alerts on BP view's screen (bpview_screen.py)
+    self.shows: Callable[[Alert], bool] = lambda _alert: True
+
   def _render(self, rect: rl.Rectangle):
     from openpilot.selfdrive.ui.ui_state import ui_state
     alert = get_alert(ui_state.sm)
@@ -45,7 +52,7 @@ class AlertRendererBP(AlertRendererSP):
     if gui_app.sunnypilot_ui():
       ui_state.onroad_brightness_handle_alerts(ui_state, alert)
 
-    if not alert:
+    if not alert or not self.shows(alert):
       return
 
     is_informational = (alert.status == AlertStatus.normal and alert.size != AlertSize.full)

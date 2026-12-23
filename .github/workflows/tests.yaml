@@ -25,6 +25,64 @@ env:
   GIT_CONFIG_VALUE_0: openpilot/selfdrive/modeld/models/big_driving_tinygrad.pkl
 
 jobs:
+  bluepilot_pr_scope:
+    # Only the two optional jobs consume these outputs.
+    name: Classify BluePilot PR files
+    if: github.repository == 'BluePilotDev/bluepilot' && github.event_name == 'pull_request'
+    runs-on: ubuntu-slim
+    timeout-minutes: 2
+    permissions:
+      pull-requests: read
+    outputs:
+      macos: ${{ steps.files.outputs.macos }}
+      docs_only: ${{ steps.files.outputs.docs_only }}
+    steps:
+    - uses: actions/github-script@v9
+      id: files
+      with:
+        script: |
+          const keepOptionalJobs = () => core.warning("Could not verify the PR file list. Running the optional jobs.");
+          const pr = context.payload.pull_request;
+          if (!pr) {
+            return keepOptionalJobs();
+          }
+          const params = { ...context.repo, pull_number: pr.number };
+          const matchesEvent = pull => pull.head.sha === pr.head.sha && pull.base.sha === pr.base.sha;
+
+          let files;
+          try {
+            const { data: before } = await github.rest.pulls.get(params);
+            // GitHub's PR files endpoint returns at most 3,000 files.
+            if (!matchesEvent(before) || !Number.isInteger(before.changed_files) ||
+                before.changed_files < 1 || before.changed_files > 3000) {
+              return keepOptionalJobs();
+            }
+            files = await github.paginate(github.rest.pulls.listFiles, { ...params, per_page: 100 });
+            const { data: after } = await github.rest.pulls.get(params);
+            if (!matchesEvent(after) || before.changed_files !== files.length || after.changed_files !== files.length) {
+              return keepOptionalJobs();
+            }
+          } catch {
+            return keepOptionalJobs();
+          }
+
+          if (files.some(file => !file.filename || (file.status === 'renamed' && !file.previous_filename))) {
+            return keepOptionalJobs();
+          }
+          const paths = files.flatMap(file => file.previous_filename
+            ? [file.filename, file.previous_filename]
+            : [file.filename]);
+          const rootDocs = new Set([
+            'AGENTS.md', 'CHANGELOG.md', 'CLAUDE.md', 'CONTRIBUTING.md', 'README.md', 'RELEASES.md', 'SECURITY.md',
+            '.cursorrules', '.github/pull_request_template.md',
+          ]);
+          const isDoc = path => rootDocs.has(path) || /^\.cursor\/rules\/.+\.mdc$/.test(path)
+            || /^docs\/.+\.(md|rst|txt|svg|png|jpe?g|gif|webp|ico)$/i.test(path);
+          // The portal and the upstream hook allowlist are separate from the macOS build.
+          const affectsMacos = path => !isDoc(path) && path !== '.github/bluepilot-hooks.txt' && !/^bluepilot\/(backend|web)\//.test(path);
+          core.setOutput('docs_only', paths.every(isDoc));
+          core.setOutput('macos', paths.some(affectsMacos));
+
   build_release:
     name: build release
     runs-on: ${{
@@ -50,6 +108,7 @@ jobs:
       timeout-minutes: 3
       run: TARGET_DIR=$STRIPPED_DIR tools/release/build_stripped.sh
     - run: ./tools/op.sh setup
+      timeout-minutes: 10  # bp-sunnypilot: setup takes one to two minutes; a stalled apt mirror once held a job for six hours
     - name: Restore scons cache
       uses: actions/cache@v6
       with:
@@ -87,6 +146,8 @@ jobs:
 
   build_mac:
     name: build macOS
+    needs: bluepilot_pr_scope
+    if: ${{ !cancelled() && needs.bluepilot_pr_scope.outputs.macos != 'false' }}
     runs-on: ${{ ((github.repository == 'commaai/openpilot') && ((github.event_name != 'pull_request') || (github.event.pull_request.head.repo.full_name == 'commaai/openpilot'))) && 'namespace-profile-macos-8x14' || 'macos-latest' }}
     steps:
     - uses: actions/checkout@v7
@@ -95,6 +156,7 @@ jobs:
         FILTERED=$(echo "$PATH" | tr ':' '\n' | grep -v '/opt/homebrew' | tr '\n' ':')
         echo "PATH=${FILTERED}/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin" >> $GITHUB_ENV
     - run: ./tools/op.sh setup
+      timeout-minutes: 10  # bp-sunnypilot
     - name: Restore scons cache
       uses: actions/cache@v6
       with:
@@ -115,6 +177,7 @@ jobs:
     steps:
     - uses: actions/checkout@v7
     - run: ./tools/op.sh setup
+      timeout-minutes: 10  # bp-sunnypilot
     - name: Static analysis
       timeout-minutes: 1
       run: scripts/lint/lint.sh
@@ -130,6 +193,7 @@ jobs:
     steps:
     - uses: actions/checkout@v7
     - run: ./tools/op.sh setup
+      timeout-minutes: 10  # bp-sunnypilot
     - name: Install raylib headless dependencies
       if: ${{ !contains(runner.name, 'nsc') }}
       run: sudo apt-get install -y --no-install-recommends libgles2 libegl1
@@ -165,6 +229,7 @@ jobs:
     steps:
     - uses: actions/checkout@v7
     - run: ./tools/op.sh setup
+      timeout-minutes: 10  # bp-sunnypilot
     - name: Restore scons cache
       uses: actions/cache@v6
       with:
@@ -173,6 +238,13 @@ jobs:
         restore-keys: scons-${{ runner.os }}-${{ github.job }}-
     - name: Build openpilot
       run: scons
+    - name: BluePilot refs branch  # BluePilot: where this push publishes its refs; bp_refs.py picks the same branch
+      id: refs-branch
+      if: github.repository == 'BluePilotDev/bluepilot' && github.event_name == 'push'
+      run: |
+        if [ "$GITHUB_REF_NAME" = bp-dev ]; then echo "name=process-replay"
+        elif [[ "$GITHUB_REF_NAME" =~ ^bp-[0-9]+\.[0-9]+$ ]]; then echo "name=process-replay-$GITHUB_REF_NAME"
+        fi >> "$GITHUB_OUTPUT"
     - name: Check for the replay-accepted label  # BluePilot: a PR's replay difference passes only with the label
       id: accepted
       if: github.event_name == 'pull_request'
@@ -181,8 +253,8 @@ jobs:
       run: echo "label=$(gh api repos/${{ github.repository }}/issues/${{ github.event.pull_request.number }}/labels --jq 'any(.[]; .name == "replay-accepted")')" >> "$GITHUB_OUTPUT"
     - name: Run replay
       timeout-minutes: ${{ contains(runner.name, 'nsc') && 2 || 20 }}
-      # BluePilot: a merge into the integration branch (or full BluePilot's work branch) publishes new refs whatever the diff
-      continue-on-error: ${{ github.ref == 'refs/heads/master' || github.ref == 'refs/heads/bp-sunnypilot' || (github.repository == 'BluePilotDev/bluepilot' && github.event_name == 'push' && (github.ref == 'refs/heads/bp-7.1-dev' || github.ref == 'refs/heads/bp-dev')) || steps.accepted.outputs.label == 'true' }}
+      # BluePilot: a merge into the integration branch (or full BluePilot's work or version branch) publishes new refs whatever the diff
+      continue-on-error: ${{ github.ref == 'refs/heads/master' || github.ref == 'refs/heads/bp-sunnypilot' || steps.refs-branch.outputs.name != '' || steps.accepted.outputs.label == 'true' }}
       env:  # BluePilot: bp_refs.py reads these (with GITHUB_HEAD_REF) to tell a sync PR and the source commit it merges
         BP_PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
         BP_PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
@@ -195,7 +267,7 @@ jobs:
       run: cat openpilot/selfdrive/test/process_replay/diff.txt
     - name: Print diff report
       if: always()
-      run: cat openpilot/selfdrive/test/process_replay/diff_report.txt
+      run: jq -r '.summary, .body' openpilot/selfdrive/test/process_replay/diff_report.json
     - uses: actions/upload-artifact@v7
       if: always()
       continue-on-error: true
@@ -208,7 +280,7 @@ jobs:
       continue-on-error: true
       with:
         name: diff_report_${{ github.event.number }}
-        path: openpilot/selfdrive/test/process_replay/diff_report.txt
+        path: openpilot/selfdrive/test/process_replay/diff_report.json
     - name: Checkout ci-artifacts
       if: github.repository == 'sunnypilot/sunnypilot' && github.ref == 'refs/heads/master'
       uses: actions/checkout@v7
@@ -246,21 +318,21 @@ jobs:
     - name: Publish BluePilot refs  # BluePilot: test_processes.py compares against this branch (bp_refs.py)
       if: >-
         (github.repository == 'ford-op/bp-sunnypilot' && github.ref == 'refs/heads/bp-sunnypilot') ||
-        (github.repository == 'BluePilotDev/bluepilot' && github.event_name == 'push' &&
-         (github.ref == 'refs/heads/bp-7.1-dev' || github.ref == 'refs/heads/bp-dev'))
+        steps.refs-branch.outputs.name != ''
       env:
         GH_TOKEN: ${{ steps.publish-token.outputs.token || github.token }}
         SHA: ${{ github.sha }}
+        REFS_BRANCH: ${{ steps.refs-branch.outputs.name || 'process-replay' }}
       run: |
         fakedata=${{ github.workspace }}/openpilot/selfdrive/test/process_replay/fakedata
         repo="https://github.com/${{ github.repository }}.git"
         # a later merge publishes its own refs; this one's would overwrite them
         [ "$(git ls-remote "$repo" ${{ github.ref }} | cut -f1)" = "${{ github.sha }}" ] || { echo "not the branch head, skipping"; exit 0; }
-        mkdir "$RUNNER_TEMP/bp-refs" && cd "$RUNNER_TEMP/bp-refs" && git init -q -b process-replay
+        mkdir "$RUNNER_TEMP/bp-refs" && cd "$RUNNER_TEMP/bp-refs" && git init -q -b "$REFS_BRANCH"
         # keep the two previous refs too: a PR run that read an older ref_commit (or a cached one) still finds its
         # files when merges land minutes apart. ref_commits lists the kept refs, newest last.
         keep=""
-        if git fetch -q --depth=1 "$repo" process-replay; then
+        if git fetch -q --depth=1 "$repo" "$REFS_BRANCH"; then
           git checkout -q FETCH_HEAD -- .
           keep=$( { cat ref_commits 2>/dev/null || cat ref_commit; } | grep -vx "${{ github.sha }}" | tail -n 2)
           for f in *.zst; do
@@ -273,7 +345,7 @@ jobs:
         echo "${{ github.sha }}" > ref_commit
         git add -A
         git -c user.name="GitHub Actions Bot" -c user.email="<>" commit -qm "process-replay refs for ${{ github.repository }}@${{ github.sha }}"
-        git push --force "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" process-replay
+        git push --force "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" "$REFS_BRANCH"
 
   simulator_driving:
     name: simulator driving
@@ -287,6 +359,7 @@ jobs:
     steps:
     - uses: actions/checkout@v7
     - run: ./tools/op.sh setup
+      timeout-minutes: 10  # bp-sunnypilot
     - name: Build openpilot
       run: scons
     - name: Driving test
@@ -298,6 +371,8 @@ jobs:
 
   create_ui_report:
     name: Create UI Report
+    needs: bluepilot_pr_scope
+    if: ${{ !cancelled() && needs.bluepilot_pr_scope.outputs.docs_only != 'true' }}
     runs-on: ${{
       (github.repository == 'commaai/openpilot') &&
       ((github.event_name != 'pull_request') ||
@@ -307,6 +382,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: ./tools/op.sh setup
+        timeout-minutes: 10  # bp-sunnypilot
       - name: Install raylib headless dependencies
         if: ${{ !contains(runner.name, 'nsc') }}
         run: sudo apt-get install -y --no-install-recommends libgles2 libegl1

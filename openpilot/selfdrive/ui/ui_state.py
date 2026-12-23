@@ -24,6 +24,12 @@ if is_bluepilot():
 # End BluePilot
 from openpilot.selfdrive.ui.sunnypilot.ui_state import UIStateSP, DeviceSP
 
+# BluePilot: skip an unreadable vehicle cache left by another fork.
+if is_bluepilot():
+  from bluepilot.selfdrive.car.cached_car_params import read_cached_params
+# End BluePilot
+
+
 BACKLIGHT_OFFROAD = 65 if HARDWARE.get_device_type() == "mici" else 50
 BACKLIGHT_MIN = 30  # the lowest backlight the display shows properly
 # auto brightness goes below the backlight's floor by dimming the UI, down to 40% black
@@ -273,11 +279,18 @@ class UIState(UIStateSP):
     # Update longitudinal control state
     CP_bytes = self.params.get("CarParamsPersistent")
     if CP_bytes is not None:
-      self.CP = messaging.log_from_bytes(CP_bytes, car.CarParams)
-      if self.CP.alphaLongitudinalAvailable:
-        self.has_longitudinal_control = self.params.get_bool("AlphaLongitudinalEnabled")
+      # BluePilot: keep the last readable vehicle parameters when the cache is invalid.
+      if is_bluepilot():
+        CP = read_cached_params(CP_bytes, car.CarParams, "CarParamsPersistent")
       else:
-        self.has_longitudinal_control = self.CP.openpilotLongitudinalControl
+        CP = messaging.log_from_bytes(CP_bytes, car.CarParams)
+      if CP is not None:
+        self.CP = CP
+        if self.CP.alphaLongitudinalAvailable:
+          self.has_longitudinal_control = self.params.get_bool("AlphaLongitudinalEnabled")
+        else:
+          self.has_longitudinal_control = self.CP.openpilotLongitudinalControl
+      # End BluePilot
 
     self.recording_audio = self.params.get_bool("RecordAudio") and self.started
     self.is_metric = self.params.get_bool("IsMetric")
@@ -404,6 +417,12 @@ class Device(DeviceSP):
         min_brightness = DeviceSP.set_min_onroad_brightness(ui_state, min_brightness)
 
       clipped_brightness = float(np.interp(clipped_brightness, [0, 1], [min_brightness, 100]))
+
+      # BluePilot: at night a Ford's screen follows the dash brightness (BPCabinBrightness)
+      if is_bluepilot():
+        from openpilot.selfdrive.ui.bp.lib.cabin_brightness import cabin_brightness
+        clipped_brightness = cabin_brightness.apply(ui_state, clipped_brightness, min_brightness)
+      # End BluePilot
 
     brightness = self._brightness_filter.update(clipped_brightness)
 

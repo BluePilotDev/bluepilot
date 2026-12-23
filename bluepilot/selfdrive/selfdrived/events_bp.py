@@ -30,14 +30,25 @@ EVENTS_BP: dict[int, dict[str, Alert | AlertCallbackType]] = {
   },
 
   # JetLink's link fell, or lagged, while in control (`link_lost`): the small model drives on from a reset history
-  # and nothing disengages, for HANDBACK_S (5 s). The driver is told to take control while it settles; a disengage
-  # ends it
+  # and nothing disengages, for HANDBACK_S (5 s). An advisory with one chime (#310); a disengage ends it
   EventNameBP.bigModelLinkLost: {
     ET.WARNING: Alert(
-      "TAKE CONTROL",
-      "Big model lost: small model driving",
-      AlertStatus.userPrompt, AlertSize.mid,
-      Priority.MID, VisualAlert.steerRequired, AudibleAlert.warningSoft, .2),
+      "Big Model Lost",
+      "On-device model driving",
+      AlertStatus.normal, AlertSize.mid,
+      Priority.LOW, VisualAlert.none, AudibleAlert.prompt, .2),
+  },
+
+  # A Ford's steering module is at its torque limit in a turn, and the car is still making the turn
+  # (steer_limit_bp.py): a quiet note, no chime, with Show Steering at Limit on (BPShowSteerAtLimit). Running wide raises
+  # openpilot's steerSaturated instead (#658). Held 1 s
+  # so the module's flicker between "close" and "reached" doesn't flash it
+  EventNameBP.steerAtLimit: {
+    ET.WARNING: Alert(
+      "Steering at Limit",
+      "",
+      AlertStatus.normal, AlertSize.small,
+      Priority.LOWEST, VisualAlert.none, AudibleAlert.none, 1.),
   },
 }
 

@@ -148,6 +148,15 @@ class CollapsibleSectionHeader(Widget):
     return sum(item.item_count() if isinstance(item, CollapsibleSectionHeader) else 1
                for item in self._managed_items if self._item_visible.get(id(item), True))
 
+  def set_subtitle(self, subtitle: str) -> None:
+    """The one-line summary under the title, for a section that reports live state."""
+    self._subtitle = subtitle
+
+  def expand(self) -> None:
+    self._expanded = True
+    self._chevron_angle = 90.0
+    self._apply_visibility()
+
   def collapse(self) -> None:
     self._expanded = False
     for header in self._nested_headers:
@@ -262,6 +271,11 @@ class SectionScroller(Scroller):
     header: CollapsibleSectionHeader | None = None
     prev: Widget | None = None
     for item in self._items:
+      # An item outside the sections (OUTSIDE_SECTIONS, e.g. the Steering Database card) ends the section above it
+      if getattr(item, "OUTSIDE_SECTIONS", False) and header is not None:
+        if header.expanded and prev is not None and prev is not header:
+          y += SECTION_BODY_PAD_BOTTOM
+        header = None
       # A nested sub-header (and its items) belongs to the open section above it, inside that section's card
       if isinstance(item, CollapsibleSectionHeader) and not (header is not None and header.owns_header(item)):
         if header is not None and header.expanded and prev is not None and prev is not header:

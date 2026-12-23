@@ -6,6 +6,9 @@ from openpilot.selfdrive.ui.mici.onroad.status import StatusFade
 from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.system.ui.widgets import Widget
+# BluePilot: arcs for the five personalities (#572)
+from openpilot.bluepilot.selfdrive.controls.personality_bp import lead_distance_bars
+# End BluePilot
 
 
 class LongIndicator(Widget):
@@ -41,7 +44,9 @@ class LongIndicator(Widget):
     personality = ui_state.sm['selfdriveState'].personality.raw if live else ui_state.personality_param
     lit_alpha = 0.9 + (0.63 - 0.9) * disengaged
     for i, ((txt, y), f) in enumerate(zip(self._icons, self._lit_filters, strict=True)):
-      lit = f.update(self._has_lead if i == 0 else i <= personality + 1)
+      # BluePilot: three arcs, the three closest gaps share one (#572)
+      lit = f.update(self._has_lead if i == 0 else i <= lead_distance_bars(personality, five_bars=False))
+      # End BluePilot
       self._draw_centered(txt, rect, y, (0.35 + (lit_alpha - 0.35) * lit) * icons_alpha)
 
   @staticmethod

@@ -32,7 +32,7 @@ UNKNOWN_PHASE = "Working"
 NO_JETLINK = "Not available"
 
 PORT_LINES = {'empty': "Nothing on the USB port.", 'device': "A device is on the USB port."}
-ADB_NOTE = "ADB over USB is unavailable while JetLink holds the port; the BluePilot portal over WiFi still works."
+ADB_NOTE = "ADB over USB is unavailable while JetLink holds the port; the Companion app over Bluetooth and Wi-Fi still works."
 
 
 # the USB speed the host negotiated (jetlink_adapter.usb_speed) -> its USB generation
@@ -78,6 +78,18 @@ def shown(status) -> bool:
   """Anything to show: JetLink is checked out and usable here, and the link is on, a host is there or something is
   in progress (Status.shown), or the link cannot run (its reason)."""
   return status is not None and (bool(status.shown) or status.reason is not None)
+
+
+def big_model_in_play(chestnut_state) -> bool:
+  """Is there a big model to show, for the comma 3X sidebar's and the comma four home's Big Model shortcut: a chestnut on
+  the port (ui_state.chestnut_state, anything but disconnected), or JetLink on, a host on its port or JetLink unable to
+  run (shown)? JetLink's status is a few file reads, so callers look once a second, not per frame."""
+  if getattr(chestnut_state, 'value', 'disconnected') != 'disconnected':
+    return True
+  try:
+    return shown(jetlink_adapter.status())
+  except Exception:
+    return False
 
 
 def phase_label(status) -> str:

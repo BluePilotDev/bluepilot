@@ -10,6 +10,7 @@ from enum import Enum
 from openpilot.cereal import messaging, log, custom
 from opendbc.car.structs import car
 from opendbc.sunnypilot.car.interfaces import has_bsm
+from openpilot.common.bluepilot import is_bluepilot
 from openpilot.common.params import Params
 from openpilot.selfdrive.ui.sunnypilot.layouts.settings.display import OnroadBrightness
 from openpilot.sunnypilot.models.helpers import ACTIVE_BUNDLE_KEYS, get_active_source
@@ -17,10 +18,15 @@ from openpilot.sunnypilot.sunnylink.sunnylink_state import SunnylinkState
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.system.ui.sunnypilot.widgets.screen_saver import ScreenSaverSP
 # BluePilot: on a Ford the ICBM toggle stays under openpilot longitudinal (bluepilot/selfdrive/car/bp_icbm_op_long.py)
-from openpilot.common.bluepilot import is_bluepilot
 if is_bluepilot():
   from openpilot.bluepilot.selfdrive.car.bp_icbm_op_long import icbm_stays_with_op_long
 # End BluePilot
+
+# BluePilot: skip an unreadable vehicle cache left by another fork.
+if is_bluepilot():
+  from bluepilot.selfdrive.car.cached_car_params import read_cached_params
+# End BluePilot
+
 
 OpenpilotState = log.SelfdriveState.OpenpilotState
 MADSState = custom.ModularAssistiveDrivingSystem.ModularAssistiveDrivingSystemState
@@ -51,6 +57,7 @@ class UIStateSP:
       "modelManagerSP", "selfdriveStateSP", "longitudinalPlanSP", "backupManagerSP",
       "lateralTorqueParameters", "carStateSP", "liveMapDataSP", "carParamsSP", "lateralDelay", "modelDataV2SP",
       "controllerStateBP",  # BluePilot: lateral uncertainty for torque bar
+      "chestnutState",  # BluePilot: eGPU power draw, load and temperature for the road view icon
     ]
 
     self.sunnylink_state = SunnylinkState()
@@ -172,8 +179,15 @@ class UIStateSP:
   def update_params(self) -> None:
     CP_SP_bytes = self.params.get("CarParamsSPPersistent")
     if CP_SP_bytes is not None:
-      self.CP_SP = messaging.log_from_bytes(CP_SP_bytes, custom.CarParamsSP)
-      self.has_icbm = self.CP_SP.intelligentCruiseButtonManagementAvailable and self.params.get_bool("IntelligentCruiseButtonManagement")
+      # BluePilot: keep the last readable sunnypilot parameters when the cache is invalid.
+      if is_bluepilot():
+        CP_SP = read_cached_params(CP_SP_bytes, custom.CarParamsSP, "CarParamsSPPersistent")
+      else:
+        CP_SP = messaging.log_from_bytes(CP_SP_bytes, custom.CarParamsSP)
+      if CP_SP is not None:
+        self.CP_SP = CP_SP
+        self.has_icbm = self.CP_SP.intelligentCruiseButtonManagementAvailable and self.params.get_bool("IntelligentCruiseButtonManagement")
+      # End BluePilot
 
     self._enforce_constraints()
     source = get_active_source(chestnut=self.chestnut_present, chestnut_active=self.chestnut_active,
@@ -227,8 +241,8 @@ class UIStateSP:
         self.params.put_bool("LateralJerkTorqueController", False, block=True)
         self.params.put_bool("NeuralNetworkLateralControl", False, block=True)
 
-      # Angle steering: no torque-based lateral controls
-      if CP.steerControlType == car.CarParams.SteerControlType.angle:
+      # Angle or curvature steering: no torque-based lateral controls
+      if CP.steerControlType != car.CarParams.SteerControlType.torque:
         self.params.remove("EnforceTorqueControl")
         self.params.remove("NeuralNetworkLateralControl")
         self.params.remove("LateralJerkTorqueController")
@@ -301,8 +315,26 @@ class DeviceSP:
     if not awake or not _ui_state.started:
       return cur_brightness
 
+    # BluePilot: BP view on the phone with the comma's screen set off: dark, unless an alert this screen shows
+    from openpilot.common.bluepilot import is_bluepilot
+    if is_bluepilot():
+      from openpilot.selfdrive.ui.bp.lib.bpview_screen import bpview_screen
+      from openpilot.selfdrive.ui.onroad.alert_renderer import get_alert
+      dark = bpview_screen.dark(lambda: get_alert(_ui_state.sm))
+      if dark is not None:
+        return 0.0 if dark else max(auto_floor, cur_brightness)
+    # End BluePilot
+
     if _ui_state.sm['selfdriveState'].alertSize != log.SelfdriveState.AlertSize.none:
       return max(auto_floor, cur_brightness)
+
+    # BluePilot: a phone mirroring this screen asked for the comma's own to go dark; an alert above still lights it
+    from openpilot.common.bluepilot import is_bluepilot
+    if is_bluepilot():
+      from openpilot.selfdrive.ui.bp.lib.screen_mirror import screen_mirror
+      if screen_mirror.blanks():
+        return 0.0
+    # End BluePilot
 
     if _ui_state.onroad_brightness_timer != 0:
       if _ui_state.onroad_brightness == OnroadBrightness.AUTO_DARK:

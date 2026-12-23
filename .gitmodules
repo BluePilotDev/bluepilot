@@ -1,6 +1,6 @@
 [submodule "panda"]
   path = panda
-  url = https://github.com/sunnyhaibin/panda.git
+  url = https://github.com/BluePilotDev/bluepilot-panda.git
 [submodule "opendbc"]
   path = opendbc_repo
   url = https://github.com/ford-op/opendbc.git
@@ -16,6 +16,7 @@
 [submodule "tinygrad"]
   path = tinygrad_repo
   url = https://github.com/sunnypilot/tinygrad.git
+  shallow = true
 [submodule "sunnypilot/neural_network_data"]
 	path = openpilot/sunnypilot/neural_network_data
   url = https://github.com/sunnypilot/neural-network-data.git

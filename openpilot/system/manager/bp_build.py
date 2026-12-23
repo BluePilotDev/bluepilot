@@ -10,6 +10,7 @@ import subprocess
 from openpilot.common.basedir import BASEDIR
 from openpilot.common.bp_spinner import BPSpinner
 from openpilot.common.hardware import HARDWARE, AGNOS
+import sys
 
 
 def _fail(spinner: BPSpinner, message: str) -> None:
@@ -20,7 +21,7 @@ def _fail(spinner: BPSpinner, message: str) -> None:
   if not os.getenv("CI"):
     spinner.wait_for_exit()  # stays on the error screen until the user reboots
   spinner.close()
-  exit(1)
+  sys.exit(1)
 
 
 def build() -> None:

@@ -71,6 +71,28 @@ class MainLayout(Widget):
 
     gui_app.push_widget(self)
 
+    # BluePilot: receive parked Companion terminal and Wi-Fi approval requests anywhere in the UI, and BP view's bookmark
+    # button, which presses this screen's own bookmark (only the UI may publish bookmarks).
+    if is_bluepilot():
+      from openpilot.selfdrive.ui.bp.widgets.companion_terminal import register_terminal_prompt
+      from openpilot.selfdrive.ui.bp.widgets.companion_wifi import register_wifi_prompt
+      from openpilot.selfdrive.ui.bp.widgets.companion_bookmark import register_phone_bookmarks
+      register_terminal_prompt()
+      register_wifi_prompt()
+      register_phone_bookmarks(self._on_bookmark_clicked)
+    # End BluePilot
+    # BluePilot: the F-150 Lightning DC charge screen covers the UI while a DC charge session runs
+    if is_bluepilot():
+      from openpilot.selfdrive.ui.bp.widgets.dc_charge_screen import register_dc_charge_screen
+      register_dc_charge_screen()
+    # End BluePilot
+
+    # BluePilot: the Companion page once, under the onboarding so it shows when the walkthrough finishes
+    if is_bluepilot():
+      from openpilot.selfdrive.ui.bp.widgets.companion_intro import push_companion_intro_tici
+      push_companion_intro_tici()
+    # End BluePilot
+
     # Start onboarding if terms or training not completed, make sure to push after self
     self._onboarding_window = OnboardingWindow()
     if not self._onboarding_window.completed:
@@ -85,17 +107,23 @@ class MainLayout(Widget):
   def _setup_callbacks(self):
     self._sidebar.set_callbacks(on_settings=self._on_settings_clicked,
                                 on_flag=self._on_bookmark_clicked,
-                                # BluePilot: sidebar debug, network and BluePilot settings buttons
+                                # BluePilot: sidebar debug, network, BluePilot, Companion and Big Model settings buttons
                                 **({"on_debug": self._on_debug_clicked,
                                     "on_network": lambda: self.open_settings(PanelType.NETWORK),
                                     # by name: sunnypilot builds PanelType's BluePilot members at runtime, where ty can't see them
-                                    "on_bluepilot": lambda: self.open_settings(PanelType["BLUEPILOT"])} if is_bluepilot() else {}),
+                                    "on_bluepilot": lambda: self.open_settings(PanelType["BLUEPILOT"]),
+                                    "on_companion": lambda: self.open_settings(PanelType["COMPANION"]),
+                                    "on_big_model": lambda: self.open_settings(PanelType["BIG_MODEL"])} if is_bluepilot() else {}),
                                 open_settings=lambda: self.open_settings(PanelType.TOGGLES))
     self._home_layout._setup_widget.set_open_settings_callback(lambda: self.open_settings(PanelType.FIREHOSE))
     # BluePilot: model info click opens Models settings panel
     if is_bluepilot() and hasattr(self._home_layout, 'set_model_settings_callback'):
       # ty: HomeLayout is HomeLayoutBP here, which ty can't see; MODELS by name as above
       self._home_layout.set_model_settings_callback(lambda: self.open_settings(PanelType["MODELS"]))  # ty: ignore[not-callable]
+    # BluePilot: the home Software card opens the Software panel.
+    if is_bluepilot() and hasattr(self._home_layout, 'set_software_settings_callback'):
+      self._home_layout.set_software_settings_callback(lambda: self.open_settings(PanelType.SOFTWARE))  # ty: ignore[not-callable]
+    # End BluePilot
     self._settings_layout.set_callbacks(on_close=self._set_mode_for_state)
 
     for layout in (self._layouts[MainState.ONROAD], self._home_body_layout):

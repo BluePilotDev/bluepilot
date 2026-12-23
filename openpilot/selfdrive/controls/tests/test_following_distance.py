@@ -32,7 +32,11 @@ def run_following_distance_simulation(v_lead, t_end=100.0, personality=0):
 @parameterized_class(("personality", "speed"), itertools.product(
                       [log.LongitudinalPersonality.relaxed, # personality
                        log.LongitudinalPersonality.standard,
-                       log.LongitudinalPersonality.aggressive],
+                       log.LongitudinalPersonality.aggressive,
+                       # BluePilot: the closer gaps hold too (#572)
+                       log.LongitudinalPersonality.yolo,
+                       log.LongitudinalPersonality.texas],
+                       # End BluePilot
                       [0,10,35])) # speed
 class TestFollowingDistance(OpenpilotTestCase):
   personality: int

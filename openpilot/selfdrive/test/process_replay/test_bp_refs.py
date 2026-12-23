@@ -1,4 +1,5 @@
 import io
+from contextlib import redirect_stdout
 import tempfile
 import unittest
 import urllib.error
@@ -103,6 +104,14 @@ class TestRefSources(unittest.TestCase):
     self.assertEqual(self.sources("ford-op/bp-sunnypilot", "sync/resolve-0badc0de", "R_BASE_IN", "B2").others,
                      Source("sunnypilot/ci-artifacts", "S2"))
 
+  def test_resolve_pr_on_the_jobs_branch_reads_sunnypilot_at_the_merged_commit(self):
+    s = self.sources("ford-op/bp-sunnypilot", "sync/resolve-bp-sunnypilot", "R", "B1")
+    self.assertEqual((s.bluepilot, s.others), (Source("ford-op/bp-sunnypilot", None), Source("sunnypilot/ci-artifacts", "S2")))
+
+  def test_bluepilot_resolve_pr_reads_ford_op_at_the_merged_mirror_commit(self):
+    s = self.sources("BluePilotDev/bluepilot", "sync/resolve-bp-dev", "X", "D1")
+    self.assertEqual((s.bluepilot, s.others), (Source("BluePilotDev/bluepilot", None), Source("ford-op/bp-sunnypilot", "T2")))
+
   def test_bpx_sync_pr_reads_ford_op_at_the_merged_mirror_commit(self):
     s = self.sources("BluePilotDev/bluepilot", "bpx-sync/bp-dev", "X", "D1")
     self.assertEqual((s.bluepilot, s.others), (Source("BluePilotDev/bluepilot", None), Source("ford-op/bp-sunnypilot", "T2")))
@@ -197,6 +206,74 @@ class TestRefBases(unittest.TestCase):
     refs = self.bases("c0ffee")
     self.assertIs(refs.for_brand("FORD"), refs.bluepilot)
     self.assertIs(refs.for_brand("TOYOTA"), refs.others)
+
+
+class TestVersionBranchRefs(unittest.TestCase):
+  """A version branch (bp-X.Y) keeps its own results on process-replay-bp-X.Y; everything else reads process-replay."""
+  BP = "https://raw.githubusercontent.com/BluePilotDev/bluepilot/refs/heads/"
+
+  def setUp(self):
+    tmp = tempfile.TemporaryDirectory()
+    self.addCleanup(tmp.cleanup)
+    (Path(tmp.name) / "BPVERSION").write_text("7.1\n")
+    self.root = tmp.name
+    self.read = []
+
+  def bases(self, environ):
+    def read(url):
+      self.read.append(url)
+      return "c1"
+    return ref_bases(None, {"GITHUB_REPOSITORY": "BluePilotDev/bluepilot"} | environ, self.root, read, fake_merge_base)
+
+  def assert_reads(self, environ, branch):
+    refs = self.bases(environ)
+    own = Ref(f"{self.BP}{branch}/", "c1")
+    self.assertEqual((refs.bluepilot, refs.others), (own, own))
+    self.assertEqual(set(self.read), {f"{self.BP}{branch}/ref_commit"})
+
+  def test_pr_into_a_version_branch(self):
+    self.assert_reads({"GITHUB_BASE_REF": "bp-7.1", "GITHUB_REF_NAME": "524/merge"}, "process-replay-bp-7.1")
+
+  def test_push_to_a_version_branch(self):
+    # Actions sets GITHUB_BASE_REF empty on a push
+    self.assert_reads({"GITHUB_BASE_REF": "", "GITHUB_REF_NAME": "bp-7.12"}, "process-replay-bp-7.12")
+
+  def test_pr_into_bp_dev(self):
+    self.assert_reads({"GITHUB_BASE_REF": "bp-dev", "GITHUB_REF_NAME": "525/merge"}, "process-replay")
+
+  def test_push_to_bp_dev(self):
+    self.assert_reads({"GITHUB_BASE_REF": "", "GITHUB_REF_NAME": "bp-dev"}, "process-replay")
+
+  def test_pr_from_a_version_branch_into_bp_dev(self):
+    self.assert_reads({"GITHUB_BASE_REF": "bp-dev", "GITHUB_REF_NAME": "bp-7.1"}, "process-replay")
+
+  def test_names_that_only_start_like_a_version_branch(self):
+    for name in ("bp-7.1-dev", "bp-7.1-tony", "bp-7", "xbp-7.1", "bpx-test/bp-7.1"):
+      with self.subTest(name=name):
+        self.read = []
+        self.assert_reads({"GITHUB_BASE_REF": name}, "process-replay")
+        self.read = []
+        self.assert_reads({"GITHUB_REF_NAME": name}, "process-replay")
+
+  def test_local_run(self):
+    self.assert_reads({}, "process-replay")
+
+  def test_sync_pr_reads_its_source_from_the_default_branch(self):
+    env = {"GITHUB_BASE_REF": "bp-7.1", "GITHUB_HEAD_REF": "bpx-sync/bp-7.1", "BP_PR_HEAD_SHA": "X", "BP_PR_BASE_SHA": "D1",
+           "BP_PR_HEAD_REPO": "BluePilotDev/bluepilot"}
+    refs = self.bases(env)
+    self.assertEqual(refs.bluepilot, Ref(f"{self.BP}process-replay-bp-7.1/", "c1"))
+    self.assertEqual(refs.others, Ref(RAW.format("ford-op/bp-sunnypilot"), "T2"))
+
+  def test_says_which_branch(self):
+    out = io.StringIO()
+    with redirect_stdout(out):
+      self.bases({"GITHUB_BASE_REF": "bp-7.1"})
+    self.assertTrue("against BluePilotDev/bluepilot process-replay-bp-7.1 commit c1" in out.getvalue(), out.getvalue())
+    out = io.StringIO()
+    with redirect_stdout(out):
+      self.bases({"GITHUB_BASE_REF": "bp-dev"})
+    self.assertTrue("against BluePilotDev/bluepilot commit c1" in out.getvalue(), out.getvalue())
 
 
 if __name__ == "__main__":

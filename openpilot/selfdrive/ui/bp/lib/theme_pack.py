@@ -5,11 +5,13 @@ A theme pack is a directory of plain assets — no code:
   <pack>/colors/colors.json        RGBA entries: Path, PathEdge, LaneLines, LeadMarker
   <pack>/sounds/<name>.wav         overrides for matching alert sounds (engage.wav, disengage.wav, ...)
   <pack>/steering_wheel/wheel.png  steering wheel icon override
+  <pack>/steering_wheel/hand.png   the hand drawn on that wheel while the driver steers (see wheel_hand.py)
 
 Packs are discovered in BUNDLED_DIR (shipped with the repo) and USER_DIR (device-local,
 drop packs in over SSH). Selection is the BPThemePack string param holding the pack's
 directory name; empty/missing/unknown means no theme pack, and the special value
-RAD_RACER selects the built-in 8-Bit Racer code theme instead of a pack.
+RAD_RACER selects the built-in 8-Bit Racer code theme instead of a pack, and DASHBOARD
+the comma four's instrument-panel layout (no camera; see mici/onroad/dashboard_mici.py).
 
 This module is imported by soundd as well as the UI, so raylib_nb is only imported inside
 the texture/color helpers, never at module level.
@@ -25,6 +27,7 @@ from openpilot.common.params import Params
 PARAM_KEY = "BPThemePack"
 AUTO_PARAM_KEY = "BPThemeAutoSeasonal"
 RAD_RACER = "rad_racer"  # param value: the built-in 8-Bit Racer code theme (not a pack on disk)
+DASHBOARD = "dashboard"  # param value: the comma four's Dashboard layout (a code theme, MICI only for now)
 BUNDLED_DIR = os.path.join(BASEDIR, "openpilot", "selfdrive", "assets", "bp_themes")
 USER_DIR = "/data/bp_themes"
 _PARAM_POLL_S = 2.0
@@ -44,6 +47,7 @@ class ThemePack:
     self.colors: dict[str, tuple[int, int, int, int]] = {}
     self._rl_colors: dict | None = None
     self._wheel_textures: dict[int, object] = {}
+    self._hand_textures: dict[int, object] = {}
 
     colors_path = os.path.join(root, "colors", "colors.json")
     if os.path.isfile(colors_path):
@@ -71,22 +75,34 @@ class ThemePack:
       self._rl_colors = {k: rl.Color(*v) for k, v in self.colors.items()}
     return self._rl_colors
 
+  @property
+  def hand_png(self) -> str | None:
+    p = os.path.join(self.root, "steering_wheel", "hand.png")
+    return p if os.path.isfile(p) else None
+
   def wheel_texture(self, size: int):
     """Steering wheel icon as a texture resized to size x size, or None. UI processes only."""
+    return self._texture(self.wheel_png, size, self._wheel_textures)
+
+  def hand_texture(self, size: int):
+    """The hand drawn on the pack's wheel, resized to size x size, or None. UI processes only."""
+    return self._texture(self.hand_png, size, self._hand_textures)
+
+  @staticmethod
+  def _texture(path: str | None, size: int, cache: dict):
     size = int(size)
-    if size not in self._wheel_textures:
-      self._wheel_textures[size] = None
-      if self.wheel_png is not None:
+    if size not in cache:
+      cache[size] = None
+      if path is not None:
         import raylib_nb as rl
-        img = rl.load_image(self.wheel_png)
+        img = rl.load_image(path)
         if img.width > 0:
           rl.image_resize(img, size, size)
           tex = rl.load_texture_from_image(img)
           rl.set_texture_filter(tex, rl.TextureFilter.TEXTURE_FILTER_BILINEAR)
-          self._wheel_textures[size] = tex
+          cache[size] = tex
         rl.unload_image(img)
-    return self._wheel_textures[size]
-
+    return cache[size]
 
 def list_packs() -> list[str]:
   """Names of all discoverable packs, bundled first, then user packs, each sorted."""
@@ -203,6 +219,9 @@ def _effective_name(params: Params | None = None) -> str:
   """
   p = params or Params()
   name = _param_value(p)
+  # Dashboard is a layout, not decoration: a holiday pack never takes its place
+  if name.lower() == DASHBOARD:
+    return name
   if p.get_bool(AUTO_PARAM_KEY):
     season = seasonal_pack()
     if season and _resolve(season) is not None:
@@ -219,11 +238,17 @@ def rad_racer_active(params: Params | None = None) -> bool:
   return _effective_name(params).lower() == RAD_RACER
 
 
-def selector_entries() -> list[tuple[str, str]]:
+def dashboard_active(params: Params | None = None) -> bool:
+  """True when the theme selector is set to the Dashboard layout (comma four only; a comma 3X ignores the value)."""
+  return _effective_name(params).lower() == DASHBOARD
+
+
+def selector_entries(include_dashboard: bool = False) -> list[tuple[str, str]]:
   """(label, param value) pairs for the theme selector — the single source of truth for
   both the C3X and MICI settings pages, so the toggle behaves identically on each.
   Packs are listed in calendar order of their season windows (Jan→Dec); packs without
-  a season.json follow, alphabetical."""
+  a season.json follow, alphabetical. include_dashboard adds Dashboard, which only the
+  comma four (MICI) draws so far."""
   year = datetime.date.today().year
 
   def _calendar_key(name: str):
@@ -233,7 +258,8 @@ def selector_entries() -> list[tuple[str, str]]:
       return (1, 0, 0, name)
     return (0, win[0].month, win[0].day, name)
 
-  return [("Off", ""), ("8-Bit Racer", RAD_RACER)] + [(name, name) for name in sorted(list_packs(), key=_calendar_key)]
+  code_themes = [("Off", ""), ("8-Bit Racer", RAD_RACER)] + ([("Dashboard", DASHBOARD)] if include_dashboard else [])
+  return code_themes + [(name, name) for name in sorted(list_packs(), key=_calendar_key)]
 
 
 _cache: dict = {"checked_at": 0.0, "name": None, "pack": None}
@@ -259,15 +285,15 @@ def active_pack_name() -> str:
 
 
 if __name__ == "__main__":
-  # CLI for scripts/launchers: python3 -m openpilot.selfdrive.ui.bp.lib.theme_pack [pack|off|rad_racer] [minimal|camera]
+  # CLI for scripts/launchers: python3 -m openpilot.selfdrive.ui.bp.lib.theme_pack [pack|off|rad_racer|dashboard] [minimal|camera]
   # The optional second arg toggles BPHideCameraView, for previewing over rlog-only replays
   # where the camera feed is black.
   import sys
   _name = sys.argv[1] if len(sys.argv) > 1 else ""
   if _name.lower() == "off":
     _name = ""
-  if _name and _name.lower() != RAD_RACER and _resolve(_name) is None:
-    print(f"unknown pack '{_name}' (available: {', '.join(list_packs()) or 'none'}, or '{RAD_RACER}')")
+  if _name and _name.lower() not in (RAD_RACER, DASHBOARD) and _resolve(_name) is None:
+    print(f"unknown pack '{_name}' (available: {', '.join(list_packs()) or 'none'}, '{RAD_RACER}' or '{DASHBOARD}')")
     sys.exit(1)
   params = Params()
   # block: launchers start the UI right after this process — the value must be on disk

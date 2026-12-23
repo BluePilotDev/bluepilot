@@ -7,22 +7,27 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.ui.bp.mici.widgets.button_bp import (
   BigButtonBP, BigParamControlBP, BigMultiParamToggleBP,
 )
-from openpilot.selfdrive.ui.bp.mici.widgets.web_server_qr_dialog import WebServerQRDialog
 from openpilot.selfdrive.ui.bp.mici.widgets.preferred_network_select import PreferredNetworkSelectMici
 from openpilot.selfdrive.ui.bp.mici.widgets.connect_backend_select import ConnectBackendSelectMici
 from bluepilot.backend_switch import BACKEND_LABELS, BACKENDS
 from openpilot.selfdrive.ui.ui_state import ui_state
+from openpilot.bluepilot.selfdrive.car.ford_lateral_support import tuning_grayed
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.lib.wifi_manager import WifiManager, Network
 from openpilot.selfdrive.ui.mici.widgets.dialog import BigConfirmationDialog
 from openpilot.system.ui.widgets.scroller import NavScroller
 from openpilot.selfdrive.ui.bp.mici.layouts.settings.vehicle_mici import VehicleLayoutMici
+from openpilot.selfdrive.ui.bp.mici.layouts.settings.bluecruise_mici import BlueCruiseLayoutMici
 from openpilot.selfdrive.ui.bp.mici.layouts.settings.audio_mici import AudioLayoutMici
 from openpilot.selfdrive.ui.bp.mici.layouts.settings.visuals_mici import VisualsLayoutMici
 from openpilot.selfdrive.ui.bp.mici.layouts.settings.longitudinal_mici import LongitudinalLayoutMici
 from openpilot.selfdrive.ui.bp.mici.layouts.settings.lateral_mici import LateralLayoutMici
+from openpilot.selfdrive.ui.bp.lib.bp_icon import bp_icon
+from openpilot.selfdrive.ui.bp.lib.setting_icons import ROW_ICON_SIZE
 from openpilot.selfdrive.ui.bp.mici.layouts.settings.jetlink_mici import JetlinkLayoutMici
+from openpilot.selfdrive.ui.bp.mici.layouts.settings.remote_support_mici import RemoteSupportMici, entry_value
+from openpilot.selfdrive.ui.bp.widgets.companion_setup import open_companion_setup
 
 
 class BluePilotBigButton(BigButtonBP):
@@ -47,26 +52,27 @@ class BluePilotLayoutMici(NavScroller):
     self._wifi_manager.add_callbacks(networks_updated=self._on_network_updated)
 
     # System inline items
-    self.enable_web_routes = BigParamControlBP("web routes server", "EnableWebRoutesServer")
     self.preferred_network_btn = BigButtonBP(
-      tr("pref. wifi net"), "", "icons_mici/settings/network/wifi_strength_full.png", icon_size=80,
+      tr("pref. wifi net"), "", bp_icon("preferred_wifi"), icon_size=ROW_ICON_SIZE,
     )
     self.preferred_network_btn.set_click_callback(self._select_preferred_network)
-    self.show_web_routes_qr = BigButtonBP(
-      "QR code", "", "icons_mici/settings/network/wifi_strength_full.png", icon_size=80,
-    )
-    self.show_web_routes_qr.set_click_callback(self._show_qr_dialog)
+    companion = BigButtonBP(tr("companion"), "", bp_icon("companion"), icon_size=ROW_ICON_SIZE)
+    companion.set_click_callback(open_companion_setup)
+    # a developer logs in to help, for a while (bluepilot/system/remote_support); its value is the session in a few words
+    self.remote_support_btn = BigButtonBP(tr("remote support"), "", bp_icon("connect_backend"), icon_size=ROW_ICON_SIZE)
+    remote_support_panel = RemoteSupportMici()
+    self.remote_support_btn.set_click_callback(lambda: gui_app.push_widget(remote_support_panel))
     self.clear_model_cache = BigButtonBP(
-      "clear crashed model", "", "icons_mici/settings/device/reboot.png", icon_size=80,
+      "clear crashed model", "", bp_icon("clear_model"), icon_size=ROW_ICON_SIZE,
     )
     self.clear_model_cache.set_click_callback(self._clear_model_cache)
     self.ui_debug_log = BigParamControlBP("ui debug logging", "BPUIDebugLog")
     self.connect_backend_btn = BigButtonBP(
-      tr("connect backend"), "", "icons_mici/settings/device/reboot.png", icon_size=80,
+      tr("connect backend"), "", bp_icon("connect_backend"), icon_size=ROW_ICON_SIZE,
     )
     self.connect_backend_btn.set_click_callback(self._select_connect_backend)
     self.restore_dongle_btn = BigButtonBP(
-      tr("restore dongle id"), "", "icons_mici/settings/device/reboot.png", icon_size=80,
+      tr("restore dongle id"), "", bp_icon("restore_id"), icon_size=ROW_ICON_SIZE,
     )
     self.restore_dongle_btn.set_click_callback(self._restore_dongle_id)
     self.restore_dongle_btn.set_enabled(self._has_recoverable_dongle_id)
@@ -75,49 +81,58 @@ class BluePilotLayoutMici(NavScroller):
     self.primary_lateral_control = BigMultiParamToggleBP(
       "Primary Control Variable", "FordPrefLateralControl", ["curvature", "angle"],
     )
+    # grayed out while firmware control steers the car (its tuning isn't used then)
+    self.primary_lateral_control.set_enabled(lambda: not tuning_grayed(ui_state.params))
 
     # Sub-panels
     vehicle_panel = VehicleLayoutMici()
     vehicle_btn = BluePilotBigButton(
-      tr("vehicle"), "", "icons_mici/settings/device_icon.png", icon_size=80,
+      tr("vehicle"), "", bp_icon("cluster"), icon_size=ROW_ICON_SIZE,
     )
     vehicle_btn.set_click_callback(lambda: gui_app.push_widget(vehicle_panel))
 
+    bluecruise_panel = BlueCruiseLayoutMici()
+    bluecruise_btn = BluePilotBigButton(
+      tr("bluecruise"), "", bp_icon("lane_change"), icon_size=ROW_ICON_SIZE,
+    )
+    bluecruise_btn.set_click_callback(lambda: gui_app.push_widget(bluecruise_panel))
+
     audio_panel = AudioLayoutMici()
     audio_btn = BluePilotBigButton(
-      tr("audio"), "", "icons_mici/microphone.png", icon_size=80,
+      tr("audio"), "", bp_icon("speaker"), icon_size=ROW_ICON_SIZE,
     )
     audio_btn.set_click_callback(lambda: gui_app.push_widget(audio_panel))
 
     visuals_panel = VisualsLayoutMici()
     visuals_btn = BluePilotBigButton(
-      tr("visuals"), "", "icons_mici/settings.png", icon_size=80,
+      tr("visuals"), "", bp_icon("scenery"), icon_size=ROW_ICON_SIZE,
     )
     visuals_btn.set_click_callback(lambda: gui_app.push_widget(visuals_panel))
 
     long_panel = LongitudinalLayoutMici()
     long_btn = BluePilotBigButton(
-      tr("long. tuning"), "", "icons_mici/settings/developer_icon.png", icon_size=80,
+      tr("long. tuning"), "", bp_icon("gauge"), icon_size=ROW_ICON_SIZE,
     )
     long_btn.set_click_callback(lambda: gui_app.push_widget(long_panel))
 
     lat_panel = LateralLayoutMici()
     lat_btn = BluePilotBigButton(
-      tr("lat. tuning"), "", "icons_mici/settings/developer_icon.png", icon_size=80,
+      tr("lat. tuning"), "", bp_icon("curvature"), icon_size=ROW_ICON_SIZE,
     )
     lat_btn.set_click_callback(lambda: gui_app.push_widget(lat_panel))
 
-    jetlink_panel = JetlinkLayoutMici()
+    jetlink_panel = self.jetlink_panel = JetlinkLayoutMici()  # also the home row's Big Model shortcut (bp/mici/layouts/home.py)
     jetlink_btn = BluePilotBigButton(
-      tr("jetlink"), "", "icons_mici/settings/developer_icon.png", icon_size=80,
+      tr("jetlink"), "", bp_icon("big_model"), icon_size=ROW_ICON_SIZE,
     )
     jetlink_btn.set_click_callback(lambda: gui_app.push_widget(jetlink_panel))
 
     self._scroller.add_widgets([
-      self.enable_web_routes,
-      self.show_web_routes_qr,
+      companion,
+      self.remote_support_btn,
       self.preferred_network_btn,
       vehicle_btn,
+      bluecruise_btn,
       audio_btn,
       visuals_btn,
       self.primary_lateral_control,
@@ -131,7 +146,6 @@ class BluePilotLayoutMici(NavScroller):
     ])
 
     self._refresh_toggles = (
-      ("EnableWebRoutesServer", self.enable_web_routes),
       ("BPUIDebugLog", self.ui_debug_log),
     )
 
@@ -146,6 +160,7 @@ class BluePilotLayoutMici(NavScroller):
     self.preferred_network_btn.set_value(self._get_preferred_network_display())
     self.connect_backend_btn.set_value(self._get_connect_backend_display())
     self.restore_dongle_btn.set_value(self._get_recoverable_dongle_id_preview())
+    self.remote_support_btn.set_value(entry_value())
 
   def hide_event(self):
     super().hide_event()
@@ -306,20 +321,9 @@ class BluePilotLayoutMici(NavScroller):
     )
     gui_app.push_widget(dialog)
 
-  def _show_qr_dialog(self):
-    if not self._params.get_bool("EnableWebRoutesServer"):
-      return
-    try:
-      qr_dialog = WebServerQRDialog(back_callback=gui_app.pop_widget)
-      gui_app.push_widget(qr_dialog)
-    except Exception as e:
-      cloudlog.warning(f"Failed to show QR dialog: {e}")
-
   # --- State sync ---
 
   def _update_buttons(self):
-    server_enabled = ui_state.params.get_bool("EnableWebRoutesServer")
-    self.show_web_routes_qr.set_enabled(server_enabled)
     self.preferred_network_btn.set_enabled(len(self._saved_networks) > 0)
     self.preferred_network_btn.set_value(self._get_preferred_network_display())
 

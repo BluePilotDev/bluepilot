@@ -227,18 +227,32 @@ void Params::clearAll(ParamKeyFlag key_flag) {
 }
 
 void Params::putNonBlocking(const std::string &key, const std::string &val) {
+  // BluePilot: queue and start the writer under the lock the writer exits under, so a write can't land after the
+  // writer's last look at the queue and be left behind (#743). The old writer holds no lock when its future is replaced.
+  std::lock_guard<std::mutex> lk(writer_lock);
+  // End BluePilot
    queue.push(std::make_pair(key, val));
   // start thread on demand
-  if (!future.valid() || future.wait_for(std::chrono::milliseconds(0)) == std::future_status::ready) {
+  if (!writer_running) {  // BluePilot: was the future's state, which lags the writer's exit decision (#743)
     future = std::async(std::launch::async, &Params::asyncWriteThread, this);
+    writer_running = true;  // BluePilot: after the start, so a failed start is tried again; the writer waits on this lock (#743)
   }
 }
 
 void Params::asyncWriteThread() {
   // TODO: write the latest one if a key has multiple values in the queue.
   std::pair<std::string, std::string> p;
-  while (queue.try_pop(p, 0)) {
+  // BluePilot: the writer exits only under the lock putNonBlocking queues under (#743)
+  while (true) {
+    {
+      std::lock_guard<std::mutex> lk(writer_lock);
+      if (!queue.try_pop(p, 0)) {
+        writer_running = false;
+        return;
+      }
+    }
     // Params::put is Thread-Safe
     put(p.first, p.second);
   }
+  // End BluePilot
 }

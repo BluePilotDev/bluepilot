@@ -187,16 +187,19 @@ procs += [
   PythonProcess("gps_fuser", "openpilot.sunnypilot.selfdrive.locationd.gps_fuser", only_onroad),
 ]
 
-# BluePilot: portal and route preprocessor processes
+# BluePilot: optional Companion drive place names, only while paired and parked.
 if is_bluepilot():
-  def _bp_portal_enabled(started, params, CP):
-    return params.get_bool("EnableWebRoutesServer")
-  def _bp_route_preprocessor_enabled(started, params, CP):
-    return params.get_bool("EnableWebRoutesServer") and only_offroad(started, params, CP)
+  from openpilot.bluepilot.system.bluetooth import setup as bluetooth_setup
+
+  def _bp_route_places_enabled(started, params, CP):
+    return only_offroad(started, params, CP) and bluetooth_setup.can_name_drives()
   procs += [
-    PythonProcess("bp_portal", "bluepilot.backend.bp_portal", _bp_portal_enabled),
-    PythonProcess("bp_route_preprocessor", "bluepilot.backend.routes.preprocessor", _bp_route_preprocessor_enabled),
+    PythonProcess("bp_route_places", "bluepilot.backend.route_places", _bp_route_places_enabled),
   ]
+
+  # BluePilot: paired phones can reconnect onroad. The live profile enforces the separate preview permissions.
+  procs += [PythonProcess("bp_bluetooth", bluetooth_setup.__name__, bluetooth_setup.should_run, enabled=COMMA_HARDWARE)]
+  # End BluePilot
 
   # BluePilot: JetLink's gadget owner, after models_manager. Onroad and offroad while the link is on: a gadget whose
   # owner exits drops off the bus. Restarted if it dies; selfdrived leaves it out of processNotRunning
@@ -205,6 +208,56 @@ if is_bluepilot():
   procs += [
     RestartingPythonProcess(jetlink_adapter.OWNER, jetlink_adapter.__name__, jetlink_adapter.should_run),
   ]
+  # BluePilot: poll Jetson host health offroad while a JetLink status screen requests it
+  from openpilot.bluepilot.system.jetson import stats as jetson_stats
+  procs += [
+    PythonProcess(jetson_stats.PROCESS, "openpilot.bluepilot.system.jetson.stats_poller", jetson_stats.should_run),
+  ]
+  # BluePilot: download the Ford VIN rules offroad, once a day
+  procs += [
+    PythonProcess("vin_rulesd", "openpilot.bluepilot.system.vin_rules.fetcher", only_offroad),
+  ]
+  # BluePilot: publish downloaded map roads for the rendered driving view when enabled
+  from openpilot.bluepilot.selfdrive.map_ahead import gate as map_ahead_gate
+  procs += [
+    RestartingPythonProcess(map_ahead_gate.PROCESS, "openpilot.bluepilot.selfdrive.map_ahead.map_aheadd",
+                            map_ahead_gate.should_run),
+  ]
+
+  # BluePilot: a paired Companion phone may watch the cameras while parked (bluepilot/system/bluetooth/parked_cameras.py)
+  from openpilot.bluepilot.system.bluetooth import mount_level, parked_cameras
+  for _proc in procs:
+    if _proc.name in ("camerad", "stream_encoderd"):
+      _proc.should_run = or_(_proc.should_run, parked_cameras.wanted)
+    elif _proc.name == "sensord":
+      # BluePilot: the parked mounting level shares manager's single sensor process with driving.
+      _proc.should_run = or_(_proc.should_run, mount_level.wanted)
+
+  # BluePilot: remote support, parked only, while the user has a session open
+  from openpilot.bluepilot.system.remote_support import session as remote_support
+  procs += [
+    PythonProcess(remote_support.PROCESS, "openpilot.bluepilot.system.remote_support.remote_supportd",
+                  remote_support.should_run),
+  ]
+
+  # BluePilot: Companion remote access, parked only, while the owner has it on (bluepilot/system/companion_tailnet).
+  # Its node runs in userspace mode, apart from remote support's.
+  from openpilot.bluepilot.system.companion_tailnet import tailnet as companion_tailnet
+  procs += [
+    RestartingPythonProcess(companion_tailnet.PROCESS, "openpilot.bluepilot.system.companion_tailnet.tailnetd",
+                            companion_tailnet.should_run),
+  ]
+
+  # BluePilot: the F-150 Lightning DC charge screen: watches for a DC charge in Park, then reads the charge module over
+  # the OBD-II port while the device is offroad (bluepilot/selfdrive/dc_charge). Off by default
+  from openpilot.bluepilot.selfdrive.dc_charge import gate as dc_charge_gate
+  procs += [
+    RestartingPythonProcess(dc_charge_gate.PROCESS, "openpilot.bluepilot.selfdrive.dc_charge.dc_charged", dc_charge_gate.should_run),
+  ]
+
+  # BluePilot: keep updated's manager entry and conditions while publishing BluePilot progress and history.
+  from openpilot.bluepilot.system.updated import process as bp_updated
+  procs = bp_updated.replace(procs)
   # End BluePilot
 
 if os.path.exists("../../sunnypilot/sunnylink/uploader.py"):

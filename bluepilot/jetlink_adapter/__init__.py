@@ -25,6 +25,7 @@ import functools
 import math
 import os
 import threading
+import time
 from collections import namedtuple
 from pathlib import Path
 
@@ -41,6 +42,12 @@ MODES = ('off', 'usb', 'ios')
 # the modes BluePilot's selector offers: all three. USB is a Jetson, Mac or PC, or an Android phone through a USB 3
 # hub (JetLink's Android app uses the USB mode); iOS is an iPhone or iPad. Phones are experimental upstream
 SELECTABLE_MODES = (0, 1, 2)
+# the modes that hold the comma's USB port, so ADB cannot have it (jetlink.openpilot.interface.PORT_MODES). JetLink's
+# Wi-Fi mode (3, set over SSH only) does not
+PORT_MODES = ('usb', 'ios')
+# AGNOS's ADB setting. JetLink will not take the USB port while ADB's gadget holds it: it retries every 2 s, waiting
+# for BluePilot to turn ADB off
+ADB = 'AdbEnabled'
 
 # the params JetLink reads and writes, all declared in params_keys.h. JetLink's canonical names, plus sunnypilot's
 # model manager slots: big_model and catalog are its big-model pick and catalog (models.helpers'
@@ -73,6 +80,11 @@ def link_on() -> bool:
     return 0 < int((_params_dir() / KEYS.link).read_bytes()) < len(MODES)
   except (OSError, ValueError):
     return False
+
+
+def holds_port(mode) -> bool:
+  """Does the JetLink setting `mode` (JetlinkLink's value) hold the comma's USB port: USB or iOS."""
+  return mode in range(len(MODES)) and MODES[mode] in PORT_MODES
 
 
 def chestnut_cable(connected: bool | None = None) -> bool:
@@ -158,12 +170,35 @@ def owner_config():
   return _adapter_class().owner_config()
 
 
+def turn_adb_off(params) -> bool:
+  """ADB off while the link holds the port, for the ways the link is turned on without a screen to ask on: sunnylink,
+  SSH, a settings restore, or both already on at an update. True when it turned ADB off."""
+  if not (holds_port(params.get(KEYS.link)) and params.get_bool(ADB)):
+    return False
+  params.put_bool(ADB, False, block=True)
+  _cloudlog().warning("jetlink: ADB turned off, the link holds the USB port")
+  return True
+
+
+def adb_guard(period: float = 1.) -> None:
+  """jetlinkd's ADB guard thread: turn_adb_off() every `period`, faster than JetLink's 2 s retry. Never raises."""
+  from openpilot.common.params import Params
+  params = Params()
+  while True:
+    try:
+      turn_adb_off(params)
+    except Exception:
+      _cloudlog().exception("jetlink: the ADB guard failed")
+    time.sleep(period)
+
+
 def main() -> None:
   """jetlinkd: hold the USB gadget until manager stops this process. First, on a comma, the Charge Phone guard
-  (charge_guard.py), which never raises."""
+  (charge_guard.py), which never raises, and the ADB guard's thread."""
   if _AGNOS:
     from openpilot.bluepilot.jetlink_adapter import charge_guard
     charge_guard.run()
+    threading.Thread(target=adb_guard, name='adb_guard', daemon=True).start()
   _adapter_class().main()
 
 

@@ -81,6 +81,35 @@ class TestOnroadOverrides(OpenpilotTestCase):
       renderer._render(RECT)
     draw_path.assert_called_once_with()
 
+  def test_scene_path_colors_with_the_far_path_doubling_back(self):
+    from openpilot.selfdrive.ui.bp.onroad.model_renderer_bp import ModelRendererBP
+    renderer = self._plain_model_renderer(ModelRendererBP)
+    x = np.array([0.0, 10.0, 20.0, 30.0, 25.0], dtype=np.float32)
+    renderer._path.raw_points = np.column_stack((x, np.zeros_like(x), np.zeros_like(x)))
+    acceleration = np.array([-2.0, -2.0, -2.0, 1.0, 1.0], dtype=np.float32)
+    renderer._acceleration_x = acceleration
+    projected = renderer._path.projected_points
+    sampled = []
+
+    with mock.patch.object(renderer, "_update_path_gradient", side_effect=lambda: sampled.append(renderer._acceleration_x.copy())), \
+         mock.patch.object(renderer, "_draw_path") as draw_path:
+      renderer._paint_scene_path(np.zeros((4, 2), np.float32), np.array([5.0, 15.0, 5.0, 15.0], np.float32))
+
+    draw_path.assert_called_once_with(edges=False)  # the rendered road's path has no status edges
+    self.assertEqual(len(sampled), 1)
+    np.testing.assert_allclose(sampled[0], [-2.0, -2.0, -2.0, -2.0])
+    self.assertIs(renderer._acceleration_x, acceleration)
+    self.assertIs(renderer._path.projected_points, projected)
+
+  def test_path_edges_only_when_asked(self):
+    from openpilot.selfdrive.ui.bp.onroad.model_renderer_bp import ModelRendererBP
+    renderer = self._plain_model_renderer(ModelRendererBP)
+    for edges in (True, False):
+      with mock.patch("openpilot.selfdrive.ui.onroad.model_renderer.ModelRenderer._draw_path"), \
+           mock.patch.object(renderer, "_draw_path_edges") as draw_edges:
+        renderer._draw_path(edges=edges)
+      self.assertEqual(draw_edges.called, edges)
+
   def test_tici_path_narrows_while_lateral_is_inactive(self):
     # upstream's _render sets the path's half width each frame (0.9 m steering, 0.4 m not)
     from openpilot.selfdrive.ui.bp.onroad.model_renderer_bp import ModelRendererBP
@@ -190,10 +219,10 @@ class TestOnroadOverrides(OpenpilotTestCase):
                  "turn_signal_controller", "circular_alerts_renderer"):
       setattr(hud, name, mock.Mock())
     car_state = SimpleNamespace(vEgo=26.8224, vEgoCluster=27.7166, vCruiseCluster=0.0,  # 60 mph true, 62 mph on the cluster
-                                cruiseState=SimpleNamespace(speedCluster=0.0))
+                                cruiseState=SimpleNamespace(speedCluster=0.0), aEgo=0.0, brakePressed=False)
     light = SimpleNamespace(dataAvailable=True, brakeLightsOn=brakes_on)
     sm = _HudSM(carState=car_state, controlsState=SimpleNamespace(deprecated=SimpleNamespace(vCruise=0.0)),
-                carStateBP=SimpleNamespace(brakeLightStatus=light))
+                carStateBP=SimpleNamespace(brakeLightStatus=light, longitudinal=SimpleNamespace(frictionBrake=False, regenDecel=0.0)))
     with (mock.patch.object(self.ui_state, "sm", sm), mock.patch.object(self.ui_state, "_started_frame", 0),
           mock.patch.object(self.ui_state, "is_metric", False), mock.patch.object(self.ui_state, "CP_SP", None),
           mock.patch.object(self.ui_state, "true_v_ego_ui", true_v_ego_ui, create=True), mock.patch.object(rl, "draw_text_ex") as draw):
@@ -269,7 +298,7 @@ class TestOnroadOverrides(OpenpilotTestCase):
   def _lead_sprites(self, renderer, theme, sm):
     """Run upstream's lead update for one frame, then the theme's foreground; return the lead sprites' rects."""
     with mock.patch.object(self.ui_state, "sm", sm), mock.patch.object(rl, "draw_texture_pro") as draw:
-      renderer._update_lead_bars(sm, sm['selfdriveState'].enabled)  # upstream passes openpilot_available()
+      renderer._update_lead_bars(sm)
       theme.render_foreground(MICI_RECT, renderer, MICI_RECT.y + MICI_RECT.height - 4)
     return [args[2] for args, _ in draw.call_args_list if any(args[0] is t for t in theme._lead_tex)]
 
@@ -291,6 +320,24 @@ class TestOnroadOverrides(OpenpilotTestCase):
     self.assertEqual(len(self._lead_sprites(renderer, theme, _lead_frame())), 1)
     # openpilot unavailable: upstream keeps the last bar and fades it out, though radar still has the lead
     self.assertEqual(self._lead_sprites(renderer, theme, _lead_frame(available=False)), [])
+
+  def test_mici_rad_racer_ego_car_sits_on_the_road_at_its_own_row(self):
+    renderer, theme = self._mici_rad_racer()
+    # a path 0.1 m left of the camera (Camera Offset, say) that starts 1 m out: its nearest point projects ~500 px
+    # below the 240 px screen, where the 0.1 m reads as 50 px
+    renderer._path.raw_points = np.array([[x, 0.1, 0.0] for x in (1, 2, 3, *range(5, 101, 5))], dtype=np.float32)
+    rect = rl.Rectangle(0, 0, 536, 240)
+    renderer._clip_region = rl.Rectangle(-500, -500, 536 + 1000, 240 + 1000)
+    renderer._path.projected_points = renderer._map_line_to_polygon(
+      renderer._path.raw_points, 0.9, ROAD_Z, len(renderer._path.raw_points) - 1, 100.0, allow_invert=False)
+    with mock.patch.object(self.ui_state, "sm", _lead_frame(present=False)), \
+         mock.patch.object(rl, "draw_texture_pro") as draw:
+      theme.render_foreground(rect, renderer, rect.height - 4)
+    (dst,) = [args[2] for args, _ in draw.call_args_list if args[0] is theme._ego_tex]
+    # the car's bottom row (240 - 4 - 2) is 500 * 1.2 / (234 - 120) m out; there the path is 500 * 0.1 / that left
+    distance = 500.0 * ROAD_Z / (dst.y + dst.height - 120.0)
+    self.assertAlmostEqual(dst.y + dst.height, 234.0, places=3)
+    self.assertAlmostEqual(dst.x + dst.width / 2, 268.0 - 500.0 * 0.1 / distance, places=2)
 
   def _mici_bars_drawn(self, rad_racer):
     renderer, theme = self._mici_rad_racer()

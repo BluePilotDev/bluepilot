@@ -204,13 +204,6 @@ def main():
   _capture("22-dialog-input", frames=20)
   gui_app.pop_widget()
 
-  # ---- BP QR dialog ----
-  from openpilot.selfdrive.ui.bp.mici.widgets.web_server_qr_dialog_bp import BPWebServerQRDialog
-  gui_app.push_widget(BPWebServerQRDialog(back_callback=gui_app.pop_widget))
-  _capture("23-dialog-qr", frames=30)
-  if gui_app._nav_stack[-1].__class__.__name__ == "BPWebServerQRDialog":
-    gui_app.pop_widget()
-
   # Cycle the lower-right complication through each option so the multi-toggle
   # captures show the longest text path through the auto-shrink logic.
   ui_state.params.put("mici_complication", 4)  # "time to lead car"

@@ -17,6 +17,8 @@ class MiciCameraViewBP(MiciCameraView):
     self._bp_hide_camera_view = self._bp_camera_params.get_bool("BPHideCameraView")
     # BluePilot: Rad Racer theme draws its own scene over a black sky (mirrors TICI)
     self._bp_rad_racer_theme = theme_pack.rad_racer_active(self._bp_camera_params)
+    # BluePilot: the Dashboard theme draws an instrument panel instead of the camera
+    self._bp_dashboard_theme = theme_pack.dashboard_active(self._bp_camera_params)
     self._bp_camera_param_counter = 0
 
   def _update_state(self):
@@ -30,10 +32,11 @@ class MiciCameraViewBP(MiciCameraView):
     """Rereads the cached settings, every 60 frames. Subclasses add theirs and call super()."""
     self._bp_hide_camera_view = self._bp_camera_params.get_bool("BPHideCameraView")
     self._bp_rad_racer_theme = theme_pack.rad_racer_active(self._bp_camera_params)
+    self._bp_dashboard_theme = theme_pack.dashboard_active(self._bp_camera_params)
 
   def _should_hide_camera_view(self) -> bool:
     return (
-      (self._bp_hide_camera_view or self._bp_rad_racer_theme) and
+      (self._bp_hide_camera_view or self._bp_rad_racer_theme or self._bp_dashboard_theme) and
       ui_state.is_onroad() and
       self._stream_type != VisionStreamType.VISION_STREAM_CABIN
     )

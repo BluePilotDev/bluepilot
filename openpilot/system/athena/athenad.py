@@ -42,6 +42,7 @@ from openpilot.cereal.services import SERVICE_LIST
 from openpilot.common.api import Api, get_key_pair
 from openpilot.common.basedir import BASEDIR
 from openpilot.common.utils import CallbackReader, get_upload_stream
+from openpilot.common.bluepilot import is_bluepilot
 from openpilot.common.params import Params
 from openpilot.common.realtime import set_core_affinity
 from openpilot.common.hardware import HARDWARE, PC
@@ -53,6 +54,12 @@ from openpilot.common.version import get_build_metadata
 from openpilot.common.hardware.hw import Paths
 from openpilot.system.athena.rpc import (boolean, dict_of, dispatcher, either, handle, integer, is_call, is_response,
                                          list_of, loads, number, one_of, regex, struct)
+
+
+# BluePilot: recover if the previous fork wrote a different vehicle cache format.
+if is_bluepilot():
+  from bluepilot.selfdrive.car.cached_car_params import is_cached_simulator
+# End BluePilot
 
 
 ATHENA_HOST = os.getenv('ATHENA_HOST', 'wss://athena.comma.ai')
@@ -478,6 +485,9 @@ class VideoClips:
     self.clip_path = os.path.join(Paths.log_root(), "clips")
     self.queue_path = os.path.join(self.clip_path, ".queue")
 
+  def _offroad(self) -> bool:
+    return PC or Params().get_bool("IsOffroad")
+
   @contextmanager
   def _locked(self):
     # requests are created and deleted by the session process, finished by the worker process
@@ -521,7 +531,7 @@ class VideoClips:
                  "--speedup", str(clip.speedup), "--metadata", metadata, "--", *inputs]
 
     process = subprocess.Popen(command, stdin=subprocess.PIPE if PC else subprocess.DEVNULL,
-                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, text=True, preexec_fn=die_with_parent)
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, text=True, preexec_fn=die_with_parent)  # noqa: PLW1509
     try:
       if PC:
         if process.stdin is None:
@@ -532,7 +542,7 @@ class VideoClips:
           process.stdin.write(f"file 'file:{escaped_path}'\noption framerate {CAMERA_FPS}\nduration {SEGMENT_LENGTH}\n")
         process.stdin.close()
       while process.poll() is None:
-        if self._request(clip.filename) != clip:  # deleted or replaced
+        if self._request(clip.filename) != clip or not self._offroad():  # deleted or replaced, or a drive needs the encoder
           process.kill()  # encoderd ignores SIGTERM
         time.sleep(0.5)
       if process.returncode != 0:
@@ -552,7 +562,7 @@ class VideoClips:
         if entry.name.startswith(".") and entry.is_file():
           os.unlink(entry.path)  # left over from a killed encode, including encoderd's lock that blocks the deleter
     while True:
-      if not (queued := self._requests()):
+      if not self._offroad() or not (queued := self._requests()):
         time.sleep(1)
         continue
       clip = queued[0]
@@ -572,7 +582,7 @@ class VideoClips:
             os.unlink(self._request_path(clip.filename))
       except Exception:
         with self._locked():
-          if self._request(clip.filename) == clip:
+          if self._request(clip.filename) == clip and self._offroad():  # stopped by a drive: try again after it
             os.unlink(self._request_path(clip.filename))
             cloudlog.exception("athena.video_clip.failed")
       finally:
@@ -632,8 +642,6 @@ class VideoClips:
     return available
 
   def createClip(self, route: str, source_start_time: float, source_end_time: float, clip: dict):
-    if not PC and not Params().get_bool("IsOffroad"):
-      raise RuntimeError("video clips can only be created while offroad")
     route_match = re.fullmatch(RE.ROUTE_NAME, route)
     assert route_match is not None, "invalid route"
     route_name = route_match.group("log_id")
@@ -859,6 +867,10 @@ def getGithubUsername() -> str:
 def getNotCar() -> bool:
   cp_bytes = Params().get("CarParamsPersistent")
   if cp_bytes is not None:
+    # BluePilot: treat an unreadable cache as a normal car.
+    if is_bluepilot():
+      return is_cached_simulator(cp_bytes)
+    # End BluePilot
     with car.CarParams.from_bytes(cp_bytes) as CP:
       return CP.notCar
   return False
@@ -889,9 +901,15 @@ def startStream(sdp: str, enabled: bool) -> dict:
   # stale car params case taken care of by webrtcd being shut off on ignition
   cp_bytes = params.get("CarParamsPersistent")
   if cp_bytes is not None:
-    with car.CarParams.from_bytes(cp_bytes) as CP:
-      if CP.notCar:
+    # BluePilot: require a readable simulator cache to add its input service.
+    if is_bluepilot():
+      if is_cached_simulator(cp_bytes):
         bridge_services_in.append("testJoystick")
+    else:
+      # End BluePilot
+      with car.CarParams.from_bytes(cp_bytes) as CP:
+        if CP.notCar:
+          bridge_services_in.append("testJoystick")
 
   if params.get_bool("IsOffroad"):
     # manager owns camerad/stream_encoderd/webrtcd; flip the param and let it bring them up.

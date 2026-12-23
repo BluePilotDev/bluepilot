@@ -286,6 +286,7 @@ class TestKnownVehicleSettings(OpenpilotTestCase):
     keys = {i["key"] for i in _brand_items(schema["vehicle_settings"].get("toyota"))}
     assert "ToyotaEnforceStockLongitudinal" in keys
     assert "ToyotaStopAndGoHack" in keys
+    assert "ToyotaEnhancedBsm" in keys
     assert "ToyotaTSS2Smooth" in keys
 
   def test_tesla_has_coop_steering(self, schema):
@@ -350,9 +351,11 @@ class TestItemCompleteness(OpenpilotTestCase):
           f"{item['key']}: min ({item['min']}) must be < max ({item['max']})"
 
   def test_known_param_has_options(self, schema):
-    """LongitudinalPersonality should have 3 options."""
+    """LongitudinalPersonality should have 5 options (BluePilot: YOLO and Texas, #572)."""
     cruise = next(p for p in schema["panels"] if p["id"] == "cruise")
     lp = next((i for i in _iter_panel_items(cruise) if i["key"] == "LongitudinalPersonality"), None)
     assert lp is not None
     assert "options" in lp
-    assert len(lp["options"]) == 3
+    # BluePilot: five with YOLO and Texas (#572)
+    assert len(lp["options"]) == 5
+    # End BluePilot

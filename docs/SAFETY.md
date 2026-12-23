@@ -50,3 +50,12 @@ For additional safety implementation details, refer to [panda safety model](http
 Failure to comply with these standards will get you and your users banned from comma.ai servers.
 
 **comma.ai strongly discourages the use of openpilot forks with safety code either missing or not fully meeting the above requirements.**
+
+## Driving changes in BluePilot
+
+- A change to what the car does ships behind a setting that defaults to off, with the existing behavior unchanged
+  when it is off, unless the PR is a fix to existing behavior.
+- A driving change needs evidence from a real drive: the route, the car, the device, and what the logs show.
+  Replays and unit tests support a drive; they do not replace one. State plainly what was and wasn't driven.
+- Panda safety and its limits change only in the repos in the
+  [routing table](CONTRIBUTING.md#where-a-change-goes), with their own tests.

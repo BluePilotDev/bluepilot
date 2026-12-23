@@ -1,7 +1,7 @@
 # How BluePilot is put together
 
 A map of BluePilot's own code for someone opening the repo for the first time. The rules for changing it (which repo,
-which branch, what CI checks) are in [AGENTS.md](../AGENTS.md); this page explains what is where and why.
+which branch, what CI checks) are in [Contributing](CONTRIBUTING.md); this page explains what is where and why.
 
 ## Three layers
 
@@ -38,7 +38,10 @@ arrive here as git submodules under `opendbc_repo/`.
 | Ford steering (lateral control and its safety code) | [BluePilotDev/bluepilot-lateral](https://github.com/BluePilotDev/bluepilot-lateral) |
 | Ford car code (CAN messages, speed control, cluster, hybrid data) | [ford-op/opendbc](https://github.com/ford-op/opendbc), branch `bp-full` |
 | sunnypilot plus Ford steering only, no BluePilot UI | [ford-op/bp-sunnypilot](https://github.com/ford-op/bp-sunnypilot) |
-| Everything else: UI, portal, settings, sounds, crash reporting | this repo, branch `bp-dev` |
+| Everything else: UI, the Companion's device side, settings, sounds, crash reporting | this repo, branch `bp-dev` |
+
+[How code reaches each branch](CONTRIBUTING.md#how-code-reaches-each-branch) shows how upstream changes move through
+these repos and which sync job moves each one.
 
 ## Where BluePilot's code lives in this repo
 
@@ -46,9 +49,9 @@ arrive here as git submodules under `opendbc_repo/`.
 |---|---|
 | `openpilot/selfdrive/ui/bp/` | The driving-screen and settings UI. `onroad/`, `layouts/`, `widgets/` are the comma 3X; `mici/` is the comma four; `lib/` is shared (theme packs, sounds, icon styles). |
 | `bluepilot/ui/` | The comma 3X home screen, sidebar and the onroad debug panels. |
-| `bluepilot/backend/`, `bluepilot/web/` | The portal: a web server on the device and the web app it serves. |
+| `bluepilot/system/bluetooth/`, `bluepilot/backend/` | The Companion's device side: its Bluetooth service and the drive, media and settings code that service uses. The phone app isn't in this repository. |
 | `bluepilot/selfdrive/` | BluePilot logic that runs inside openpilot's processes: the extra log messages, the cluster set speed, blinker pause. |
-| `bluepilot/system/` | Crash reporting (`sentry.py`, to glitchtip.bluepilot.dev) and Wi-Fi helpers. |
+| `bluepilot/system/` | Crash reporting (`sentry.py`, to glitchtip.bluepilot.dev), the updater wrapper, recording cleanup and Wi-Fi helpers. |
 | `bluepilot/backend_switch.py` | Where the device sends drives: comma connect, Konik, or nowhere (offline). |
 | `bluepilot/vendor/` | Third-party Python shipped with BluePilot. |
 | `bluepilot/assets/` | Images and icons (boot logo, spinner). Theme packs are in `openpilot/selfdrive/assets/bp_themes/`. |
@@ -99,23 +102,74 @@ They are defined in `openpilot/cereal/custom.capnp` and registered in `openpilot
 
 ## Processes
 
-BluePilot adds processes at the end of `openpilot/system/manager/process_config.py` rather than replacing upstream's:
-`bp_portal` and `bp_route_preprocessor`. The one exception is `soundd`, where BluePilot runs a subclass
-(`openpilot/selfdrive/ui/bp/soundd_bp.py`) for custom sounds.
+BluePilot adds processes at the end of `openpilot/system/manager/process_config.py` rather than replacing upstream's,
+such as `bp_bluetooth` and `bp_route_places`. Two exceptions: `soundd`, where BluePilot runs a subclass
+(`openpilot/selfdrive/ui/bp/soundd_bp.py`) for custom sounds, and `updated`.
 
-## The portal
+**The updater.** The `updated` entry runs `bluepilot/system/updated/updated_bp.py`, which swaps a few names in
+upstream's `openpilot/system/updated/updated.py` and then calls its `main()`, so upstream's update logic runs
+unchanged. The wrapper writes what the updater is doing (phase, progress, the last check against origin, the last
+failure) to `BPUpdaterStatus` and a short history to `BPUpdaterHistory`; it stops a leftover updater that holds the
+update lock, gives back to the updater's user any file in the checkout another user (root) owns, which the stock
+`git clean` can't remove, and keeps a build that is ahead of origin rather than replacing it with origin's older
+commit. The manager starts it again if it dies. `test_updated_contract.py` beside it fails when upstream renames or reshapes
+what the wrapper depends on. The comma 3X's Software panel (`openpilot/selfdrive/ui/bp/layouts/settings/software_bp.py`),
+the comma four's (`openpilot/selfdrive/ui/bp/mici/layouts/settings/software_mici.py`) and the home's Software card all
+show it through `openpilot/selfdrive/ui/bp/lib/updater_view.py`.
 
-The portal is a website the device serves on your Wi-Fi at `http://<device-ip>:8088` for browsing and exporting
-drives, changing settings and reading logs. It is off until turned on in settings.
+**Repairs.** `bluepilot/system/software_repair.py` holds the Software panel's repairs: repair file ownership, discard
+the downloaded update, rebuild on the next start, and reset to origin (which fetches the new submodule pins first,
+then saves everything it drops on a `bp-backup/<date>` branch, in each submodule with work in it too). Each runs as its own process as the checkout's owner, one at a time, and only while
+parked; the ones that touch the staging area stop the updater and hold its overlay lock while they work. The comma
+3X's Repair & Utilities page (`openpilot/selfdrive/ui/bp/layouts/settings/utilities_dialog.py`) and its Reset to
+Origin page (`reset_dialog.py`) start them, as do the comma four's repair & tools page and its reset and submodules
+pages (`openpilot/selfdrive/ui/bp/mici/layouts/settings/repair_mici.py`), which confirm with a slider instead of a
+hold. The Companion app's **Device → Software → Repair & Utilities** starts them over Bluetooth through
+`bluepilot/system/bluetooth/repairs.py`, which arms each one and runs it on the phone's confirmation, as the
+Diagnostics device actions do.
 
-- **Server:** `bluepilot/backend/bp_portal.py`, plain Python, with the work split into folders beside it (`routes/`,
-  `video/`, `params/`, `system/`, `realtime/`, `cache/`). Live updates go over a WebSocket on port 8089.
-- **Web app:** `bluepilot/web/src/`, written in React and TypeScript and built with Vite. The built files in
-  `bluepilot/web/public/` are committed, because the device has no Node to build them; a change to `src/` is rebuilt
-  and committed with it.
-- **While driving** the portal answers only a short list of read-only requests; everything else is refused.
-- **Route preprocessor:** a second process that, while parked, reads new drives and prepares thumbnails, distances
-  and place names for the portal.
+**Paired software controls.** `bluepilot/system/bluetooth/software_tools.py` exposes the parked Software panel to
+local paired sessions. The third capability byte reserves mask 32 for commands 126 (read), 127 (review) and 128
+(confirm). Branch choices use 256 plus the index in the device’s list. The phone supplies no shell text, file
+paths, branch strings or key material. A single-use confirmation expires after 30 seconds. The comma rechecks
+the session, offroad state, updater activity, staged build and selected branch. A required GitHub SSH key backup
+must succeed before requesting a reboot. Key operations and Comma Utility downloads run as the checkout owner.
+The download never runs the script. Commands 19 and 20 still supply updater status and check/download.
+
+## The Companion
+
+The BluePilot Companion is a phone app for drives, video, logs, live view and settings. It pairs with the comma once,
+by scanning a one-time code, and then connects over Bluetooth.
+
+- **App:** the iOS and Android app isn't in this repository; this one holds what runs on the comma.
+- **Device service:** `bluepilot/system/bluetooth/`, run by the `bp_bluetooth` process. It handles pairing, the
+  authenticated Bluetooth link and the device operations. With Bluetooth enabled it runs parked and stays available
+  onroad for already paired phones. At ignition the phone authenticates again using the driving profile. The comma
+  requires **Live view while driving** for telemetry, screen mirroring, driving settings and phone hotspot requests.
+  BP view and live cameras also require **Cameras in live view**. Both switches are changed only while parked.
+  While parked, paired phones can request a scan and read recent WPA personal network names (operation 107).
+  Scanning leaves saved profiles and the current association alone. A paired phone can also have the comma try its
+  saved hotspot parked (operation 107, arguments 4 and 5). With Live view while driving on, the comma tries the
+  saved hotspot in a drive's first 5 minutes only when Wi-Fi is idle. It leaves an active or connecting router
+  alone. The phone can explicitly request a switch to the saved hotspot with live operation 11.
+  During an authenticated session the
+  preferred Wi-Fi manager defers automatic switches until the network hold expires.
+  Video and other large files go over a separate
+  listener for the paired session: on shared Wi-Fi at a random port, or on the comma's hotspot at `172.29.165.1:8089`.
+  The radio is AGNOS's own: sunnypilot's AGNOS (20.8-sunnypilot.1 and later) ships the Bluetooth kernel and BlueZ, and
+  `setup.py` starts its `btattach` and `bluetooth` units while the service runs. dbus-next is vendored in
+  `bluepilot/vendor/`.
+- **Wi-Fi power** is managed by the hardware state thread in `hardwared`. It requests power save off throughout
+  a drive while Companion Bluetooth is on and a phone is paired, and while a parked camera grant is active; a drive
+  without a paired phone leaves power save as NetworkManager set it. It repeats the request every two seconds to
+  cover network changes. The parked CPU power control is separate.
+- **Backend:** `bluepilot/backend/`, the drive, clip, export and settings code the service calls. Its
+  [README](../bluepilot/backend/README.md) lists the modules.
+- **Drive place names:** `bp_route_places` runs while parked once a phone is paired, and names where each drive
+  started and ended through OpenStreetMap, sending coordinates rounded to about 1 km.
+- **On the comma:** the comma 3X's **Companion** settings panel is
+  `openpilot/selfdrive/ui/bp/layouts/settings/companion_panel.py`; the comma four's `companion` entry in the BluePilot
+  menu opens `openpilot/selfdrive/ui/bp/widgets/companion_setup.py`.
 
 ## Where to start for common changes
 
@@ -127,9 +181,9 @@ drives, changing settings and reading logs. It is off until turned on in setting
 | A BluePilot setting | `params_keys.h`, then the settings files named under "Settings" above, for both devices |
 | The comma 3X home screen or sidebar | `bluepilot/ui/layouts/home_bp.py`, `bluepilot/ui/widgets/sidebar.py` |
 | Which class draws a part of the screen | the two `layouts/main.py` files |
-| A portal page | `bluepilot/web/src/` |
-| A portal API | `bluepilot/backend/bp_portal.py` and the folder for that area |
+| A Companion device operation | `bluepilot/system/bluetooth/`, then `bluepilot/backend/` |
 | A new log field | `openpilot/cereal/custom.capnp`, `bluepilot/selfdrive/car/bp_card_publisher.py` |
 | A new process | `openpilot/system/manager/process_config.py` (BluePilot block at the end) |
+| What the updater does or shows | `bluepilot/system/updated/`, then `openpilot/selfdrive/ui/bp/lib/updater_view.py` |
 | How the Ford steers | not here: [bluepilot-lateral](https://github.com/BluePilotDev/bluepilot-lateral) |
 | Ford speed control, cruise buttons, cluster | not here: [ford-op/opendbc](https://github.com/ford-op/opendbc) `bp-full` |

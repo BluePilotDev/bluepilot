@@ -11,6 +11,12 @@ from openpilot.system.ui.lib.application import gui_app
 from openpilot.selfdrive.ui.layouts.main import MainLayout
 from openpilot.selfdrive.ui.mici.layouts.main import MiciMainLayout
 from openpilot.selfdrive.ui.ui_state import ui_state
+# BluePilot: a paired Companion phone may mirror this screen
+from openpilot.common.bluepilot import is_bluepilot
+SCREEN_MIRROR = None
+if is_bluepilot():
+  from openpilot.selfdrive.ui.bp.lib.screen_mirror import screen_mirror as SCREEN_MIRROR
+# End BluePilot
 
 BIG_UI = gui_app.big_ui()
 
@@ -29,10 +35,14 @@ def set_core_affinity(cores: set[int]):
 
 def main():
   cores = {5, }
-  # above plannerd and radard. the threads it starts don't inherit that, so they can't hold off the renderer
+  # the threads it starts don't inherit realtime priority, so they can't hold off the renderer
   config_realtime_process(0, Priority.CTRL_HIGH)
   if COMMA_HARDWARE:
     os.sched_setscheduler(0, os.SCHED_FIFO | os.SCHED_RESET_ON_FORK, os.sched_param(Priority.CTRL_HIGH))
+    try:
+      set_core_affinity(cores)
+    except OSError:  # offline in power save, the render loop moves us once it's back
+      pass
   # a thread waiting for the GIL takes it from the one holding it after this long
   sys.setswitchinterval(0.001)
 
@@ -48,6 +58,11 @@ def main():
     ui_state.update()
 
     if should_render:
+      # BluePilot: hand the finished frame (before the dim overlay) to a phone mirroring this screen
+      if SCREEN_MIRROR is not None:
+        SCREEN_MIRROR.tick()
+      # End BluePilot
+
       # reaffine after power save offlines our core
       if COMMA_HARDWARE and os.sched_getaffinity(0) != cores:
         try:

@@ -1,0 +1,158 @@
+"""Companion phone rows and pairing checks for the two device layouts."""
+from contextlib import contextmanager
+from unittest import mock
+from uuid import UUID
+
+from openpilot.selfdrive.ui.bp.tests.test_ui_frames import COMPANION_PHONE_COUNTS
+
+
+def draw_companion_pairing(family, layout, draw, attempt, snap) -> None:
+  from openpilot.bluepilot.system.bluetooth import pair_code, pairing
+  from openpilot.system.ui.lib.application import gui_app
+
+  grant = pairing.Grant(UUID(int=1), bytes(32), 120)
+  for state, code in (("select", None), ("digits", "001234"), ("locked", "locked")):
+    def run(state=state, code=code):
+      with (ready_radio([]), mock.patch.object(pairing, "active_grant", return_value=grant) as active, mock.patch.object(pairing, "close_window") as close,
+            mock.patch.object(pair_code, "sodium", return_value=True), mock.patch.object(pair_code, "display", return_value=code)):
+        if family == "tici":
+          from openpilot.selfdrive.ui.bp.layouts.settings import companion_panel
+          page = companion_panel.CompanionPanel()
+          with mock.patch.object(companion_panel, "start_pairing", return_value=grant):
+            page._show_pairing()
+          page._refresh()
+          draw(page, 3, last_frame=lambda: snap(f"pair phone {state}"))
+          card = page._qr_card()
+          if card is None:
+            raise AssertionError("Pair phone card missing")
+          title = card[0]
+          active.return_value = None
+          page._refresh()
+          if page._grant is not None:
+            raise AssertionError("Expired pairing code still visible")
+          if state == "digits":
+            draw(page, 3, last_frame=lambda: snap("pair phone expired"))
+          expected = "Choose New code" if code == "locked" else code or f"BP-{grant.tag()}"
+        else:
+          from openpilot.selfdrive.ui.bp.widgets.companion_setup import PhonePairing
+          page = PhonePairing(grant)
+          gui_app.push_widget(page)
+          try:
+            draw(page, 20, last_frame=lambda: snap(f"pair phone {state}"))
+            title = page._value._text
+            if state == "locked":
+              if page._instruction._text != "Reopen Pair phone" or len(page._instruction._text_size) != 1:
+                raise AssertionError("The retry instruction must name the Pair phone card and fit on one line")
+              if page._hint._text != "or scan QR":
+                raise AssertionError("The QR fallback must stay visible after code lockout")
+            active.return_value = None
+            page._last_poll = 0
+            draw(page, 1)
+          finally:
+            gui_app.pop_widgets_to(layout, instant=True)
+          expected = code if state == "digits" else f"BP-{grant.tag()}"
+        close.assert_called_with(grant)
+        if title != expected:
+          raise AssertionError(f"Pair phone displayed {title} instead of {expected}")
+    attempt(f"companion/pairing, {state}", run)
+
+
+@contextmanager
+def ready_radio(phones):
+  """Use the real status and pairing predicates against a parked, registered adapter."""
+  from openpilot.bluepilot.system.bluetooth import bond, links, setup
+  from openpilot.selfdrive.ui.ui_state import ui_state
+
+  with (mock.patch.object(setup, "enabled", return_value=True), mock.patch.object(setup, "available", return_value=True),
+        mock.patch.object(setup, "ADAPTER") as adapter, mock.patch.object(setup, "radio_ready", return_value=True),
+        mock.patch.object(setup, "read", return_value=""), mock.patch.object(setup, "app_url", return_value=None),
+        mock.patch.object(bond, "listing", return_value=phones), mock.patch.object(bond, "paired", return_value=bool(phones)),
+        mock.patch.object(links, "read", return_value=[]), mock.patch.object(ui_state, "is_offroad", return_value=True)):
+    adapter.exists.return_value = True
+    if setup.status() != "Bluetooth is on" or not setup.pairing_available():
+      raise AssertionError("Pairing fixture needs a ready Bluetooth adapter")
+    yield
+
+
+def draw_companion_phones(family, layout, draw, attempt, snap=lambda name: None) -> None:
+  """The Companion page with zero to bond.MAX_PHONES phones paired: a row with its own Forget for each, named or
+  numbered, and Pair phone off once the comma keeps no more."""
+  import raylib_nb as rl
+  from openpilot.bluepilot.system.bluetooth import bond
+  from openpilot.system.ui.lib.application import gui_app
+
+  named = [bond.Phone("a" * 16, "Sam's iPhone", 1.0), bond.Phone("b" * 16, "", 2.0), bond.Phone("c" * 16, "Pat's Pixel", 3.0)]
+  for count in COMPANION_PHONE_COUNTS:
+    def run(count=count):
+      phones = named[:count]
+      with ready_radio(phones):
+        if family == "tici":
+          from openpilot.selfdrive.ui.bp.layouts.settings.companion_panel import CompanionPanel
+          panel = CompanionPanel()
+          with mock.patch.object(rl, "draw_text_ex", wraps=rl.draw_text_ex) as text:
+            draw(panel, 3, last_frame=lambda: snap(f"companion {count} phones"))
+          if not count and not any(call.args[1] == "Choose Pair phone." for call in text.call_args_list):
+            raise AssertionError("Missing or clipped instruction for the first phone")
+          rows, pair_enabled = panel._phone_rows, panel._pair_phone.action_item.enabled
+          titles = [panel._phone_title(place) for place in range(count)]
+        else:
+          from openpilot.selfdrive.ui.bp.widgets.companion_setup import CompanionSetup
+          page = CompanionSetup()
+          gui_app.push_widget(page)
+          try:
+            draw(page, 20)  # past the push animation
+            if not count and page._pair_phone.rect.x >= page._connected.rect.x:
+              raise AssertionError("Pair phone should follow Bluetooth, before the inactive connection summary")
+            # The rows sit to the right of Bluetooth and Pair phone: scroll to the first phone for the picture
+            row = page._phone_rows[0] if phones else page._pair_phone
+            page._scroller.scroll_to(row.rect.x - page._scroller.rect.x)
+            draw(page, 3, last_frame=lambda: snap(f"companion {count} phones"))
+            rows, pair_enabled = page._phone_rows, page._pair_phone.enabled
+            titles = [row.text for row in rows[:count]]
+          finally:
+            gui_app.pop_widgets_to(layout, instant=True)
+        shown = [row.is_visible for row in rows]
+        if shown != [place < count for place in range(bond.MAX_PHONES)]:
+          raise AssertionError(f"{count} phones paired, rows shown {shown}")
+        if titles != [phone.name or f"Phone {place + 1}" for place, phone in enumerate(phones)]:
+          raise AssertionError(f"phone rows titled {titles}")
+        if pair_enabled != (count < bond.MAX_PHONES):
+          raise AssertionError(f"Pair phone enabled={pair_enabled} with {count} phones paired")
+    attempt(f"companion/phones, {count}", run)
+
+
+def check_pairing_qr(layout, draw):
+  import raylib_nb as rl
+  from openpilot.common import qrcode
+  from openpilot.bluepilot.system.bluetooth import pairing
+  from openpilot.selfdrive.ui.bp.widgets.companion_setup import PhonePairing
+  from openpilot.system.ui.lib.application import gui_app
+
+  grant = pairing.Grant(UUID(int=1), bytes(32), 120)
+  with mock.patch.object(pairing, "active_grant", return_value=grant), mock.patch.object(pairing, "close_window"):
+    page = PhonePairing(grant)
+    gui_app.push_widget(page)
+
+    def check_pixels():
+      # Sample the code itself after presentation. The instruction and margins must not count.
+      screen = rl.cpu.screen()[::-1, :, :3]
+      rect = page._qr.rect
+      scale = screen.shape[1] / gui_app.width
+      size = round(min(rect.width, rect.height) * scale)
+      x = round((rect.x + rect.width / 2) * scale - size / 2)
+      y = round(rect.y * scale)
+      code = screen[y:y + size, x:x + size]
+      if not size or code.shape[:2] != (size, size) or qrcode.decode(code[:, :, 0].copy()) != grant.qr():
+        raise AssertionError("The displayed pairing code could not be read back")
+
+    try:
+      draw(page, 20)
+      check_pixels()
+      # Texture allocation can fail after other pages have been drawn. Exercise that case even on a fresh renderer.
+      page._qr.hide_event()
+      with mock.patch.object(qrcode, "make_texture", return_value=mock.Mock(id=0, width=0, height=0)) as load:
+        draw(page, 2)
+        check_pixels()
+        load.assert_called_once_with(grant.qr())
+    finally:
+      gui_app.pop_widgets_to(layout, instant=True)

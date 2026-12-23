@@ -4,7 +4,7 @@ Copyright (c) 2021-, Haibin Wen, sunnypilot, and a number of other contributors.
 This file is part of sunnypilot and is licensed under the MIT License.
 See the LICENSE.md file in the root directory for more details.
 """
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 from openpilot.common.parameterized import parameterized
@@ -207,3 +207,55 @@ class TestSmartCruiseControlVision(OpenpilotTestCase):
       assert self.scc_v.state == VisionState.enabled
 
   # TODO-SP: mock modelV2 data to test other states
+
+
+class TestSteeringLimitSetsTheCurveSpeed(OpenpilotTestCase):
+  """BluePilot: the curve speed is planned for no more lateral acceleration than the car's steering
+  gives (the Ford lateral library's limit), where that is below SCC-V's own."""
+
+  def _target(self, reported, subscribed=True, level=2, active=True, bp_lateral_off=False, database_tuning=True):
+    from openpilot.sunnypilot.selfdrive.controls.lib.smart_cruise_control import vision_controller as vc
+    Params().put_bool("disable_BP_lat_UI", bp_lateral_off)
+    Params().put_bool("FordPrefFirmwareLateral", database_tuning)
+    sm = {'modelV2': generate_modelV2().modelV2, 'carState': generate_carState().carState,
+          'controlsState': generate_controlsState().controlsState}
+    if subscribed:
+      state = custom.ControllerStateBP.new_message()
+      state.lateral.lateralAccelLimit = reported
+      state.lateral.supportLevel = level
+      state.lateral.active = active
+      sm['controllerStateBP'] = state
+    scc_v = vc.SmartCruiseControlVision()
+    scc_v.update(cast(Any, sm), True, False, 30., 0., 50.)  # a dict of the services it reads
+    max_curve = scc_v.max_pred_lat_acc / 30. ** 2
+    return scc_v.v_target, max_curve, vc._A_LAT_REG_MAX
+
+  def test_a_lower_steering_limit_lowers_the_target(self):
+    v, max_curve, _ = self._target(1.2)
+    self.assertAlmostEqual(v, (1.2 / max_curve) ** 0.5, places=4)
+
+  def test_the_fallback_plans_for_the_lowest_module_limit(self):
+    """A Ford steered on the fallback plans for the lowest of every held module's limit at its speed, not
+    SCC-V's flat 2.0: at 30 m/s (108 km/h) that is 1.933, between 2.0 at 100 km/h and 1.75 at 130. The panda's
+    cap (reported, 2.4 on CAN FD) is above it. A module with a row keeps SCC-V's own. With "Disable BP Lateral
+    Control" on, SCC-V's own too, as before the fallback became comma's stock code."""
+    from opendbc.bluepilot_lateral.core.strategy import fallback_curve_speed_lat_accel
+    want = fallback_curve_speed_lat_accel(30.)
+    self.assertAlmostEqual(want, 2.0 - 0.25 * 8 / 30, places=4)
+    for level in (0, 3):  # fallback (openpilot's stock code steers), not supported; the setting off
+      v, max_curve, _ = self._target(2.4, level=level, active=False)
+      self.assertAlmostEqual(v, (want / max_curve) ** 0.5, places=4)
+    for level, active, off in ((2, True, False), (1, True, False), (2, False, True), (0, False, True), (3, False, True)):
+      v, max_curve, own = self._target(2.4, level=level, active=active, bp_lateral_off=off)
+      self.assertAlmostEqual(v, (own / max_curve) ** 0.5, places=4, msg=(level, off))
+
+  def test_database_tuning_off_keeps_sccvs_own(self):
+    """With "Database Tuning" off (the default), the fallback's limit is not used: SCC-V plans as before."""
+    for level in (0, 3):
+      v, max_curve, own = self._target(2.4, level=level, active=False, database_tuning=False)
+      self.assertAlmostEqual(v, (own / max_curve) ** 0.5, places=4, msg=level)
+
+  def test_sccvs_own_limit_otherwise(self):
+    for reported, subscribed in ((2.6, True), (0., True), (1.2, False)):
+      v, max_curve, own = self._target(reported, subscribed)
+      self.assertAlmostEqual(v, (own / max_curve) ** 0.5, places=4)

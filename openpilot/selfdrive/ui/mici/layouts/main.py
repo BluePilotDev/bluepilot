@@ -16,11 +16,13 @@ if gui_app.sunnypilot_ui():
   from openpilot.selfdrive.ui.sunnypilot.mici.layouts.settings import SettingsLayoutSP as SettingsLayout
   from openpilot.selfdrive.ui.sunnypilot.mici.layouts.home import MiciHomeLayoutSP as MiciHomeLayout
 
-# BluePilot: home layout (BluePilot label) and onroad view (blindspot, complication, brake coloring, power flow),
+# BluePilot: home layout (BluePilot label), offroad alerts (BluePilot's version in the update alert) and onroad view
+# (blindspot, complication, brake coloring, power flow),
 # after the sunnypilot imports so BluePilot's win
 from openpilot.common.bluepilot import is_bluepilot
 if is_bluepilot():
   from openpilot.selfdrive.ui.bp.mici.layouts.home import BpMiciHomeLayout as MiciHomeLayout
+  from openpilot.selfdrive.ui.bp.mici.layouts.offroad_alerts_bp import MiciOffroadAlertsBP as MiciOffroadAlerts
   from openpilot.selfdrive.ui.bp.mici.onroad.augmented_road_view_bp import MiciAugmentedRoadViewBP as AugmentedRoadView
 
 ONROAD_DELAY = 2.5  # seconds
@@ -58,19 +60,30 @@ class MiciMainLayout(Scroller):
       self._body_onroad_layout,
     ])
     # BluePilot: the Driving Models page (TICI's home card), right of home, offroad and only with a big model in play
-    # (the page decides); tapping it opens the Models settings panel, and if it goes while in view home is shown. Added
-    # like the others (add_widget wraps its touch callback), then moved from the end to just after home, the first page.
+    # (the page decides); tapping it opens the Models settings panel, and if it goes while in view home is shown; if it
+    # comes or goes while a page past it is in view (the parked preview), that page stays in view. Added like the others
+    # (add_widget wraps its touch callback), then moved from the end to just after home, the first page.
     if is_bluepilot():
-      from openpilot.selfdrive.ui.bp.mici.layouts.driving_models_page import DrivingModelsPageMici
+      from openpilot.selfdrive.ui.bp.mici.layouts.driving_models_page import DrivingModelsPageMici, keep_page_in_view
       self._models_page = DrivingModelsPageMici()
       self._models_page.set_rect(rl.Rectangle(0, 0, gui_app.width, gui_app.height))
       self._models_page.set_hidden_callback(lambda: self._scroll_to(self._home_layout))
+      self._models_page.set_order_callback(lambda joined: keep_page_in_view(self._scroller, self._home_layout, joined))
       models_panel = getattr(self._settings_layout, 'models_panel', None)
       if models_panel is not None:
         self._models_page.set_click_callback(lambda: gui_app.push_widget(models_panel))
       self._scroller.add_widget(self._models_page)
       pages = self._scroller.items
       pages.insert(pages.index(self._home_layout) + 1, pages.pop())
+      # the home row's BluePilot, Companion and Big Model shortcuts, as the comma 3X sidebar has them, open these panels;
+      # the home's update sheet opens the Software panel
+      from openpilot.selfdrive.ui.bp.mici.layouts.home import BpMiciHomeLayout
+      if isinstance(self._home_layout, BpMiciHomeLayout):
+        self._home_layout.set_shortcut_panels(getattr(self._settings_layout, 'bluepilot_panel', None),
+                                              getattr(self._settings_layout, 'software_panel', None))
+      # the update alert backs the GitHub SSH key up before an install that flashes AGNOS
+      from openpilot.selfdrive.ui.bp.mici.layouts.settings.utilities_mici import guard_update_alert
+      guard_update_alert(self._alerts_layout)
     # End BluePilot
     self._scroller.set_reset_scroll_at_show(False)
 
@@ -82,11 +95,32 @@ class MiciMainLayout(Scroller):
 
     gui_app.add_nav_stack_tick(self._handle_transitions)
     gui_app.push_widget(self)
+    # BluePilot: receive parked Companion terminal and Wi-Fi approval requests anywhere in the UI, and BP view's bookmark
+    # button, which presses this screen's own bookmark (only the UI may publish bookmarks).
+    if is_bluepilot():
+      from openpilot.selfdrive.ui.bp.widgets.companion_terminal import register_terminal_prompt
+      from openpilot.selfdrive.ui.bp.widgets.companion_wifi import register_wifi_prompt
+      from openpilot.selfdrive.ui.bp.widgets.companion_bookmark import register_phone_bookmarks
+      register_terminal_prompt()
+      register_wifi_prompt()
+      register_phone_bookmarks(self._on_bookmark_clicked)
+    # End BluePilot
+    # BluePilot: the F-150 Lightning DC charge screen covers the UI while a DC charge session runs
+    if is_bluepilot():
+      from openpilot.selfdrive.ui.bp.widgets.dc_charge_screen import register_dc_charge_screen
+      register_dc_charge_screen()
+    # End BluePilot
 
     # Start onboarding if terms or training not completed, make sure to push after self
-    self._onboarding_window = OnboardingWindow(lambda: gui_app.pop_widgets_to(self))
+    # BluePilot: the Companion page once, after the walkthrough's exit animation or now if it already finished
+    from openpilot.selfdrive.ui.bp.widgets.companion_intro import push_companion_intro_mici
+    companion_intro = push_companion_intro_mici if is_bluepilot() else None
+    self._onboarding_window = OnboardingWindow(lambda: gui_app.pop_widgets_to(self, companion_intro))
     if not self._onboarding_window.completed:
       gui_app.push_widget(self._onboarding_window)
+    elif companion_intro is not None:
+      companion_intro()
+    # End BluePilot
 
     # initialize correct onroad layout
     self._on_body_changed()
@@ -135,6 +169,7 @@ class MiciMainLayout(Scroller):
       if ui_state.started:
         self._onroad_time_delay = rl.get_time()
       else:
+        self._onroad_time_delay = None
         self._scroll_to(self._home_layout)
 
     # FIXME: these two pops can interrupt user interacting in the settings

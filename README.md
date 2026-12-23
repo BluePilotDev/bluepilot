@@ -45,7 +45,7 @@ Type either the short link or the install URL on the device; they go to the same
 
 * **`bp-current`** always points at the newest release. Install it once and the on-device updater brings each new release; there is no branch name to retype.
 * **`bp-X.Y`** (`bp-7.1`, `bp-7.2`, …) is one branch per version. A device on `bp-7.1` gets fixes for 7.1 and nothing else: how the car drives does not change until you pick the next version yourself. BluePilot never forces an update.
-* **`bp-sunnypilot`** is sunnypilot with BluePilot's Ford lateral control and none of the other BluePilot features (no BluePilot UI, portal or Ford longitudinal extras). It is published automatically and has no version branches.
+* **`bp-sunnypilot`** is sunnypilot with BluePilot's Ford lateral control and none of the other BluePilot features (no BluePilot UI, Companion app or Ford longitudinal extras). It is published automatically and has no version branches.
 * **`bp-dev`** is the development branch, where every change lands first. It is for people who submit pull requests: it changes daily, is often broken, and is not recommended for driving.
 
 ### Older versions
@@ -99,7 +99,7 @@ BluePilot includes **all** features from the upstream SunnyPilot project, plus i
 
 | Origin | What it covers |
 |---|---|
-| **BluePilot** | Ford lateral control (Curvature and Angle schemes with per-scheme tuning), Ford longitudinal refinements (coasting, downhill compensation), Ford radar parsing and vision-only mode, BlueCruise cluster UI, hybrid/EV gauges, radar lead overlay, the BluePilot Portal web app, Connect Backend selection (Comma / Konik / Offline), custom engage sounds, extra visual themes, the entire **BluePilot** settings menu, and the Ford extension of ICBM |
+| **BluePilot** | Ford lateral control (Curvature and Angle schemes with per-scheme tuning), Ford longitudinal refinements (coasting, downhill compensation), Ford radar parsing, BlueCruise cluster UI, hybrid/EV gauges, radar lead overlay, the BluePilot Companion phone app, Connect Backend selection (Comma / Konik / Offline), custom engage sounds, extra visual themes, the entire **BluePilot** settings menu, and the Ford extension of ICBM |
 | **sunnypilot** | MADS, NNLC, DEC, Speed Limit Assist, ICBM core, Smart Cruise Control (Map & Vision), Driving Model Manager, sunnylink, lane change customization, torque tuning suite, OSM offline maps, and all the standard settings panels (Device, Toggles, Steering, Cruise, Visuals, etc.) |
 
 For complete upstream documentation see the [sunnypilot docs](https://docs.sunnypilot.ai/) and [README_SP.md](README_SP.md).
@@ -135,29 +135,38 @@ Ford has shipped two different lane-assist generations, and only one of them wor
 
 Compatibility varies by year, model, and trim — even between similar vehicles. When in doubt, ask in the [BluePilot Discord](https://discord.gg/z8KAQ4qrkW) before buying hardware.
 
-### TRON — Ford's encrypted CAN bus
+### TRON: Ford's authenticated CAN bus
 
-**TRON** ("Trusted Realtime Operating Network") is Ford's encrypted/authenticated CAN bus, rolling out since the 2023 Super Duty as models get refreshed. It only affects CAN-FD (Q4 harness) vehicles. **Any vehicle with TRON will not work with comma/openpilot/sunnypilot/bluepilot.** Rule of thumb: if the vehicle has Ford's new "Phoenix" entertainment system (Android Automotive), it has TRON. Comma has a standing $10,000 bounty (as of 2025) on breaking TRON, but there is no guarantee a crack will ever arrive or persist.
+**TRON** ("Trusted Realtime Operating Network") is Ford's authenticated CAN bus, rolling out since the 2023 Super Duty as models are refreshed. It only affects CAN-FD (Q4 harness) vehicles. Rule of thumb: if the vehicle has Ford's "Phoenix" entertainment system (Android Automotive), it has TRON.
 
-Confirmed TRON status (last updated Aug 19, 2025 — check [bluepilot.dev](https://bluepilot.dev/announcements) for updates):
+**From BluePilot 8.0, BluePilot steers the TRON vehicles in the table below.** On these vehicles:
 
-| Vehicle | No TRON (works) | TRON (will not work) |
-|---|---|---|
-| Ford Bronco Sport | —* | 2025+ |
-| Ford Escape | 2023–2025 | — |
-| Ford Explorer / Lincoln Aviator | —* | 2025+ |
-| Ford Expedition / Lincoln Navigator | 2022–2024 | 2025+ |
-| Ford F-150 | 2021–2023 | 2024+ |
-| Ford F-150 Lightning | 2022–2025 | — |
-| Ford Mustang Coupe | — | 2024+ |
-| Ford Mustang Mach-E | 2021–2024 | 2025+ |
-| Ford Maverick | —* | 2025+ |
-| Ford Ranger | 2024–2025 | — |
-| Ford Super Duty | — | 2023+ |
-| Ford Transit | — | 2026+ |
-| Lincoln Nautilus | — | 2024+ |
+* **Steering only.** The car's own adaptive cruise controls the speed. openpilot longitudinal and Intelligent Cruise Button Management are not available.
+* **Select the vehicle yourself if it is not recognized:** Settings → BluePilot → Vehicle on the comma 3X, Settings → bluepilot → vehicle on the comma four.
+* **Support is new.** Report how it drives in the [BluePilot Discord](https://discord.gg/z8KAQ4qrkW).
 
-\* Earlier model years of these vehicles are CAN (Q3) platforms, which TRON does not affect — see the known-to-work list below; the confirmed-TRON post only lists their TRON side.
+Known limits:
+
+* **2025–26 F-150:** the device stays onroad for about 3 minutes after the ignition is turned off ([#592](https://github.com/BluePilotDev/bluepilot/issues/592)).
+* **2025–26 Maverick, Bronco Sport and Mustang Mach-E, 2024–26 Mustang:** when openpilot cancels (for example on a driver monitoring timeout), steering stops but the car's adaptive cruise stays engaged. Cancel it with the brake or the cruise button ([ford-op/opendbc#105](https://github.com/ford-op/opendbc/issues/105)).
+
+| Vehicle | No TRON | TRON, steered from BluePilot 8.0 | TRON, not supported |
+|---|---|---|---|
+| Ford Bronco Sport | —* | 2025–26 | — |
+| Ford Escape | 2023–2025 | — | — |
+| Ford Explorer / Lincoln Aviator | —* | 2025–26 | — |
+| Ford Expedition / Lincoln Navigator | 2022–2024 | 2025–26 | — |
+| Ford F-150 | 2021–2023 | 2024–26 | — |
+| Ford F-150 Lightning | 2022–2025 | — | — |
+| Ford Mustang Coupe | — | 2024–26 | — |
+| Ford Mustang Mach-E | 2021–2024 | 2025–26 | — |
+| Ford Maverick | —* | 2025–26 | — |
+| Ford Ranger | 2024–2025 | — | — |
+| Ford Super Duty | — | 2023–26 | — |
+| Ford Transit | — | 2025–26 | — |
+| Lincoln Nautilus | — | — | 2024+ |
+
+\* Earlier model years of these vehicles are CAN (Q3) platforms, which TRON does not affect: see the known-to-work list below.
 
 ### Vehicles known to work
 
@@ -293,7 +302,7 @@ Curvature and angle control no longer share any tuning values:
 * **BluePilot longitudinal tuning** - When using sunnypilot longitudinal control, BluePilot softens openpilot's binary gas/brake behavior with more coasting, mimicking Ford's own CAN-FD ACC feel (bypassable in settings)
 * **Ford ACC remains the default** - in community polls, about 90% of CAN-FD drivers prefer stock Ford ACC; BluePilot fully supports either
 * **Downhill compensation** - pitch-based gas/brake compensation, with a disable toggle if your Ford already handles hills and the two systems conflict
-* **Ford radar parsing** - real radar data for lead tracking (~98% parse accuracy), with an optional vision-only mode
+* **Ford radar parsing** - real radar data for lead tracking (~98% parse accuracy)
 
 ### Visuals
 
@@ -311,10 +320,6 @@ Curvature and angle control no longer share any tuning values:
 * Display initialization fixes for git-clone installs (EGL/GLES driver re-pointing on boot)
 * is_bluepilot() detection system; all stock file overrides are guarded and labeled for clean upstream merges
 * Ford opendbc code refactored into a sunnypilot extension layer, with the safety test harness synced to upstream
-
-### BluePilot Portal
-
-The React-based Progressive Web App served directly from the device — home dashboard, routes with video playback and GPS maps, browser settings with live updates, and diagnostics. See [Technical Documentation](#-technical-documentation).
 
 </details>
 
@@ -388,7 +393,6 @@ Many settings can only be changed while the vehicle is off (or in `Always Offroa
 |---|---|---|
 | Bypass BP Longitudinal Control | toggle | Use stock longitudinal logic instead of BluePilot's coasting/TTC tuning (no effect when using Ford ACC). |
 | Disable Downhill Compensation | toggle | Disable pitch-based gas/brake compensation. Turn on if you get jerky braking on hills — most Fords already manage downhill speed and the two systems can fight. |
-| Disable Ford Radar (Vision-Only Leads) | toggle | Ignore the vehicle radar and track leads exclusively from the vision model. Requires reboot. |
 
 ### Lateral Tuning
 
@@ -396,6 +400,8 @@ Top-level items (always available):
 
 | Setting | Type | Description |
 |---|---|---|
+| Steering Support | read-only | What BluePilot found in the steering module at the last start, and who steers. Tap for the part numbers. |
+| Database Tuning (Alpha) | toggle | At each start, read the steering module's software and, when it is in BluePilot's database, steer with the tuning the database holds for it. Off by default. Offroad only; applies at the next start. See [docs/database-tuning](docs/database-tuning/README.md). |
 | Primary Control Variable | selector: Angle / Curvature | Angle drives path_angle directly, sidestepping the PSCM's internal filter; Curvature is the proven 4-signal strategy and the current default. Switchable at any time; each scheme keeps its own tuning. The unselected scheme's controls grey out on the comma 3X and are hidden on the comma 4 (where this selector sits on the BluePilot menu's top level). |
 | Disable Lane Change Under Speed | toggle | Pause lateral control when the blinker is on below the minimum speed (prevents lane-changing into the median when signaling a turn). |
 | Minimum Speed to Pause Lane Change | value: 5–50 | The speed threshold for the above. |
@@ -438,13 +444,19 @@ Experimental: the big driving model on a computer on the comma's USB-C port. See
 | JetLink Status | read-only | What the link is doing: Off, Connecting, Preparing, Ready, Big model driving, Reconnecting, Failed or Unavailable. On the C3X, tap for the details. |
 | JetLink: Charge Phone | toggle | Let a phone running JetLink charge from the comma's USB-C port. Offroad only. |
 
-### BP Portal panel (C3X)
+### Companion
+
+Pairs the BluePilot Companion phone app, which connects over Bluetooth while the car is off, and while driving only for the live view if that is turned on in the app. On the C3X it is its own **Companion** panel in `Settings`; on the C4 it is the `companion` entry in the BluePilot menu.
 
 | Setting | Type | Description |
 |---|---|---|
-| Enable Web Routes Server | toggle | Serves the BluePilot Portal on your WiFi at `http://<device-ip>:8088` — with a QR code, live route stats, and a Refresh button in the panel. |
+| Bluetooth | toggle | Turns on the Companion's Bluetooth service. Only with the car off. Needs sunnypilot's AGNOS (20.8-sunnypilot.1 or later), which has the Bluetooth radio. |
+| Pair phone | button | Shows a one-time code to scan in the app. Up to 3 phones can be paired; with 3 paired, forget one first. Pairing needs the car off, so on a vehicle where the comma only has power with the ignition on, pair before installing it in the vehicle. |
+| Paired phones | button: Forget, one per phone | Lists each paired phone by the name its app sent. Forget removes only that phone; it has to pair again, and the others stay paired. |
+| Live view while driving | toggle, off | Keeps Bluetooth on while driving so the paired phone's Live view can show speed, the road and alerts. Read-only. Change it with the car off. |
+| Cameras in live view | toggle, off | Adds the road, wide and cabin cameras to the phone's Live view while driving, over Wi-Fi. Needs Live view while driving. With the car off, a paired phone can watch the cameras without it. |
 
-On the comma 4 there is no separate BP Portal panel: the `web routes server` toggle and a `QR code` button (enabled while the server is on) sit directly in the BluePilot menu.
+When the build carries the app's App Store link, the panel also shows its QR code (on the C3X, only until a phone is paired).
 
 </details>
 
@@ -483,7 +495,7 @@ Everything in this section is **upstream sunnypilot** (BluePilot includes it all
 * **Firehose** — comma's Firehose data program.
 * **Developer** — Show Advanced Controls, copyparty file server, Quickboot Mode, GitHub runner, error log, and the stock developer toggles.
 
-On BluePilot builds, two extra panels appear in this list: **BluePilot** and **BP Portal** (documented in the [BluePilot Settings Reference](#-bluepilot-settings-reference)).
+On BluePilot builds, extra panels appear in this list, among them **BluePilot** and **Companion** (documented in the [BluePilot Settings Reference](#-bluepilot-settings-reference)).
 
 </details>
 
@@ -573,9 +585,9 @@ Common questions, known quirks, and their fixes.
 
 #### Settings
 
-**A setting is greyed out / can't be modified.** Most settings can't change while the vehicle is running — turn the vehicle off or use `Settings` ▶️ `Device` ▶️ `Always Offroad` (which itself can't engage until the dash shows cruise fully OFF, not just canceled). Tuning settings also depend on the selected control scheme: angle-mode items are inactive in curvature mode and vice versa (Lanefull Mode is curvature-only).
+**A setting is grayed out / can't be modified.** Most settings can't change while the vehicle is running — turn the vehicle off or use `Settings` ▶️ `Device` ▶️ `Always Offroad` (which itself can't engage until the dash shows cruise fully OFF, not just canceled). Tuning settings also depend on the selected control scheme: angle-mode items are inactive in curvature mode and vice versa (Lanefull Mode is curvature-only).
 
-**Experimental Mode is greyed out.** Experimental Mode requires openpilot longitudinal control instead of stock Ford ACC — enable sunnypilot Longitudinal Control (Alpha). Note most Ford drivers prefer stock ACC and skip Experimental Mode.
+**Experimental Mode is grayed out.** Experimental Mode requires openpilot longitudinal control instead of stock Ford ACC — enable sunnypilot Longitudinal Control (Alpha). Note most Ford drivers prefer stock ACC and skip Experimental Mode.
 
 **MADS doesn't engage with the main cruise button anymore.** Check `Steering` ▶️ `Customize MADS` ▶️ `Toggle with Main Cruise` — updates have been known to flip it off; toggle it off and on if it seems stuck.
 
@@ -593,7 +605,7 @@ Common questions, known quirks, and their fixes.
 
 **Are the recommended settings still valid on bp-7.0?** The [recommended settings post](https://bluepilot.dev/2026/03/19/bluepilot-most-frequently-reccomended-settings/) applies to **curvature mode only**. For 7.0 the community recommendation is: switch to Angle, then follow the tuning video.
 
-**Occasional radar errors on CAN-FD Fords.** Known cosmetic bug: BluePilot parses raw Ford radar data (~98% accuracy) and occasionally hits frames it can't interpret (believed to be roadside objects, never a lead vehicle). It clears itself within ~10 seconds. If you must restart the vehicle to restore ACC, that's a physical radar module problem, not BluePilot. The `Disable Ford Radar (Vision-Only Leads)` toggle avoids radar entirely.
+**Occasional radar errors on CAN-FD Fords.** Known cosmetic bug: BluePilot parses raw Ford radar data (~98% accuracy) and occasionally hits frames it can't interpret (believed to be roadside objects, never a lead vehicle). It clears itself within ~10 seconds. If you must restart the vehicle to restore ACC, that's a physical radar module problem, not BluePilot.
 
 **Hard brake slams in stop-and-go (openpilot longitudinal).** The radar loses a too-slow lead and AEB kicks in — one reason the recommended setup keeps stock Ford ACC (Alpha Long off). If you do run openpilot longitudinal: enable Dynamic Experimental Control, disable Downhill Compensation, and on hybrids avoid Eco mode (aggressive regen makes braking harsh).
 
@@ -611,7 +623,7 @@ Common questions, known quirks, and their fixes.
 
 **Do I need OBD power?** No — the harness powers the device. OBD power only keeps it alive with the car off (useful for WiFi uploads).
 
-**Where is my dashcam footage?** On-device at `/data/media/0/realdata` (via SSH), or use comma connect / the BluePilot Portal. The Portal runs on port **8088**.
+**Where is my dashcam footage?** On-device at `/data/media/0/realdata` (via SSH), in comma connect, or in the BluePilot Companion app's **Routes** while parked.
 
 **One device across multiple vehicles?** No per-vehicle profiles yet — you'll be re-selecting the vehicle and re-tuning when you swap.
 
@@ -723,16 +735,10 @@ By becoming a sponsor, you will gain access to exclusive content, early access t
 
 ---
 
-### BluePilot Portal (technical)
+### BluePilot Companion (technical)
 
-The BluePilot Portal is a React-based Progressive Web App served directly from the device at `http://<device-ip>:8088` (WebSocket updates on port 8089):
-
-* **Home Dashboard** - System status, drive stats, and disk space visualization
-* **Routes** - Browse recorded routes with video playback, GPS maps, camera exports, and qlog/rlog downloads
-* **Settings** - Configure all parameters from the browser with live WebSocket updates
-* **Diagnostics** - Real-time TMUX streaming and parameter browser
-
-Modification endpoints are blocked (HTTP 403) while the vehicle is driving.
+* `bluepilot/system/bluetooth/`: the Companion service on the comma (`bp_bluetooth`): pairing, the authenticated Bluetooth link, and the Wi-Fi media session (shared Wi-Fi, or the comma's hotspot)
+* [bluepilot/backend](bluepilot/backend/README.md): recorded drives, clip downloads and exports, settings, and drive place names (`bp_route_places`)
 
 ### JetLink docs
 
@@ -742,41 +748,14 @@ Modification endpoints are blocked (HTTP 403) while the vehicle is driving.
 
 * Announcement deep-dives: [documenting Ford CAN-FD ADAS lateral control](https://bluepilot.dev/announcements) (message-level detail of Lane_Assist_Data, LateralMotionControl2, ACCDATA_3, and friends)
 
-### Backend Architecture
-
-```
-bluepilot/backend/
-├── bp_portal.py             # Main HTTP server (BluePilot Portal)
-├── config.py                # Configuration and constants
-├── handlers/                # HTTP endpoint handlers
-├── params/                  # Parameter management and watching
-├── routes/                  # Route discovery, GPS metrics, preprocessing
-├── video/                   # FFmpeg export and HEVC to MP4 remuxing
-├── realtime/                # WebSocket broadcasting
-├── logs/                    # Cereal log parsing
-├── cache/                   # Metrics/thumbnail/remux caching
-├── storage/                 # Preserved-route markers (read only), deletion order
-├── network/                 # Network utilities
-├── system/                  # CPU/memory/disk metrics
-├── core/                    # Thread-safe state and lifecycle
-└── utils/                   # Helper functions
-```
-
 ### Development
 
 Contributing code? Start with [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md); the working rules for people and AI agents are in [AGENTS.md](AGENTS.md).
 
-**Backend testing:**
+**Companion device-side tests:**
 ```bash
-python3 -m bluepilot.backend.bp_portal   # Run local server for testing
-```
-
-**Frontend development (React + Vite):**
-```bash
-cd bluepilot/web
-npm install
-npm run dev      # Development server
-npm run build    # Production build
+python tools/test_runner.py bluepilot/backend/tests
+python tools/test_runner.py bluepilot/system/bluetooth/tests
 ```
 
 </details>

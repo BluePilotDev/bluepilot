@@ -43,6 +43,16 @@ class ViewReader:
       self._link_on = jetlink_adapter.link_on()
     return self._link_on
 
+  @property
+  def status(self):
+    """JetLink's last status() snapshot, as update() used it (StatusReader's 5 Hz cache)."""
+    return self._reader.get()
+
+  @property
+  def speed(self) -> str | None:
+    """The link's USB speed, as update() used it."""
+    return self._reader.speed()
+
   def update(self) -> driving_models.View:
     status = self._reader.get()
     chestnut_state = getattr(ui_state.chestnut_state, 'value', 'disconnected')

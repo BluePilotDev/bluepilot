@@ -1,7 +1,10 @@
+import time
+
 import raylib_nb as rl
 from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.common.params import Params
-from opendbc.bluepilot_lateral.core.lateral_curv_ext import PrimaryLateralControl
+from openpilot.bluepilot.selfdrive.car.ford_lateral_support import tuning_grayed
+from opendbc.bluepilot_lateral.classic.lateral_curv_ext import PrimaryLateralControl
 from openpilot.cereal import custom, log
 from openpilot.selfdrive.ui.mici.onroad.hud_renderer import (
   FONT_SIZES, KM_TO_MILE, CRUISE_DISABLED_CHAR, SET_SPEED_PERSISTENCE,
@@ -18,15 +21,20 @@ from openpilot.selfdrive.ui.bp.lib.steering_wheel_style import (
 )
 from openpilot.selfdrive.ui.bp.lib.ui_debug_logger import bp_ui_log
 # BluePilot: seasonal theme packs (steering wheel icon override)
-from openpilot.selfdrive.ui.bp.lib import theme_pack
-from openpilot.system.ui.lib.text_measure import measure_text_cached
+from openpilot.selfdrive.ui.bp.lib import theme_pack, wheel_hand
 from openpilot.system.ui.lib.application import gui_app
-from openpilot.bluepilot.ui.lib.bp_shaders import draw_shader_circle_gradient
+from openpilot.selfdrive.ui.bp.lib.lateral_mode_badge import LateralBadge, draw_lateral_mode_badge
+from openpilot.selfdrive.ui.bp.lib.brake_indicator import BrakeKind, brake_color, brake_kind_from_car_state_bp
 # BluePilot: Override upstream Mici torque bar with BP shared state math.
 from openpilot.selfdrive.ui.bp.mici.onroad.torque_bar_bp import TorqueBarBP as TorqueBar
 from openpilot.system.ui.widgets import Widget
 
 LateralMode = custom.ControllerStateBP.LateralMode
+# BluePilot: the lateral mode badge on the 50 px wheel
+LATERAL_BADGE_TEXT_SIZE = 22
+LATERAL_BADGE_OVERHANG = 12
+WHEEL_SHOWN_ALPHA = 255 * 0.9  # the wheel while openpilot is engaged; it fades to 0 when disengaged
+
 EventName = log.OnroadEvent.EventName
 
 
@@ -100,9 +108,14 @@ class MiciHudRendererBP(HudRendererSP):
     self._txt_wheel_critical = gui_app.texture('../../../bluepilot/assets/icons_mici/onroad/wheel_critical.png', self._txt_wheel.width, self._txt_wheel.height)
     self._txt_exclamation_point = gui_app.texture('../../../bluepilot/assets/icons_mici/onroad/exclamation_point.png', 9, 44)
     self._wheel_alpha_filter = FirstOrderFilter(0, 0.05, 1 / gui_app.target_fps)
+    hand_size = wheel_hand.hand_size(self._txt_wheel.width)
+    self._txt_wheel_hand = gui_app.texture(wheel_hand.TEXTURE, hand_size, hand_size)
+    self._hand_fade_filter = FirstOrderFilter(0, 0.08, 1 / gui_app.target_fps)
     self._wheel_y_filter = FirstOrderFilter(0, 0.1, 1 / gui_app.target_fps)
     self._bp_params = Params()
+    self._show_wheel_hand = self._bp_params.get_bool(wheel_hand.PARAM)
     self._brakes_on = False
+    self._brake_kind = BrakeKind.NONE
     self._power_flow = MiciPowerflowGauge()
     self._txt_wheel_comma_3x = gui_app.texture("icons/chffr_wheel.png", self._txt_wheel.width, self._txt_wheel.height)
     self._animate_steering_wheel = self._bp_params.get_bool("BPAnimateSteeringWheel")
@@ -111,12 +124,14 @@ class MiciHudRendererBP(HudRendererSP):
     self._animate_wheel_param_counter = 0
     self._show_brake_status = self._bp_params.get_bool("ShowBrakeStatus")
     self.show_lateral_control = self._bp_params.get_bool("BpShowLateralControl")
-    # BluePilot: actual mode from controllerStateBP (None = not published, e.g. non-Ford)
-    self.lateral_mode = None
+    # BluePilot: the mode and path angle from controllerStateBP (mode None: not published, e.g. non-Ford)
+    self.lateral_mode = LateralBadge()
     # BluePilot: Track overlay hit-area for click-to-toggle
     self._overlay_center_x = 0
     self._overlay_center_y = 0
     self._overlay_size = 0
+    # BluePilot: the road view's external GPU badge is drawn this frame; it stands in for the chestnut icon
+    self.egpu_badge_shown = False
 
   def _update_state(self) -> None:
     super()._update_state()
@@ -128,6 +143,7 @@ class MiciHudRendererBP(HudRendererSP):
       self._animate_steering_wheel = self._bp_params.get_bool("BPAnimateSteeringWheel")
       self._wheel_icon_style = get_steering_wheel_icon_style(self._bp_params, SteeringWheelIconStyle.COMMA_4)
       self._theme_pack = theme_pack.get_active_pack()
+      self._show_wheel_hand = self._bp_params.get_bool(wheel_hand.PARAM)
       self._show_brake_status = self._bp_params.get_bool("ShowBrakeStatus")
       self.show_lateral_control = self._bp_params.get_bool("BpShowLateralControl")
 
@@ -135,16 +151,16 @@ class MiciHudRendererBP(HudRendererSP):
       sm = ui_state.sm
       try:
         car_state_bp = sm['carStateBP']
-        brake_light_status = car_state_bp.brakeLightStatus
-        self._brakes_on = brake_light_status.dataAvailable and brake_light_status.brakeLightsOn
+        self._brake_kind = brake_kind_from_car_state_bp(car_state_bp, sm['carState'])
       except (KeyError, AttributeError):
-        self._brakes_on = False
+        self._brake_kind = BrakeKind.NONE
     else:
-      self._brakes_on = False
+      self._brake_kind = BrakeKind.NONE
+    self._brakes_on = self._brake_kind != BrakeKind.NONE
 
     if self.show_lateral_control:
       sm = ui_state.sm
-      self.lateral_mode = sm['controllerStateBP'].activeLateralMode if sm.alive['controllerStateBP'] else None
+      self.lateral_mode.update(sm, time.monotonic())
 
     bp_ui_log.state("MiciHudRenderer", "brakes_on", self._brakes_on)
 
@@ -154,6 +170,9 @@ class MiciHudRendererBP(HudRendererSP):
     self._draw_steering_wheel(rect)
 
   def _draw_model_source(self, rect: rl.Rectangle) -> None:
+    # BluePilot: the external GPU badge says more about the chestnut, so the icon stays hidden while it is drawn
+    if self.egpu_badge_shown:
+      return
     # BluePilot: upstream moved the icon to the bottom left, where the BP wheel is; keep it at the bottom right
     x = rect.x + rect.width - 24 - self._txt_chestnut_orange.width
     super()._draw_model_source(rl.Rectangle(x, rect.y, rect.width, rect.height))
@@ -184,7 +203,7 @@ class MiciHudRendererBP(HudRendererSP):
         self._wheel_y_filter.update(wheel_txt.height / 2)
         show_lateral = False
       else:
-        self._wheel_alpha_filter.update(255 * 0.9)
+        self._wheel_alpha_filter.update(WHEEL_SHOWN_ALPHA)
         self._wheel_y_filter.update(0)
 
     pos_x = int(rect.x + 21 + wheel_txt.width / 2)
@@ -203,12 +222,20 @@ class MiciHudRendererBP(HudRendererSP):
     dest_rect = rl.Rectangle(pos_x, pos_y, wheel_txt.width, wheel_txt.height)
     origin = rl.Vector2(wheel_txt.width / 2, wheel_txt.height / 2)
 
-    # BluePilot: Red color when braking
-    if self._brakes_on:
-      color = rl.Color(255, 60, 60, int(self._wheel_alpha_filter.x))
-    else:
-      color = rl.Color(255, 255, 255, int(self._wheel_alpha_filter.x))
+    # BluePilot: red friction or pedal, orange regen
+    r, g, b = brake_color(self._brake_kind)
+    color = rl.Color(r, g, b, int(self._wheel_alpha_filter.x))
     rl.draw_texture_pro(wheel_txt, src_rect, dest_rect, origin, rotation, color)
+
+    # BluePilot: a hand on the wheel while the driver steers, turning with the wheel in the wheel's color (red or orange
+    # while braking). Opaque, so the rim doesn't show through it; it fades out with the wheel.
+    hand_on = self._show_wheel_hand and ui_state.sm['carState'].steeringPressed and not self._show_wheel_critical
+    fade = self._hand_fade_filter.update(1.0 if hand_on else 0.0)
+    hand = wheel_hand.hand_texture(self._theme_pack, self._txt_wheel.width, self._txt_wheel_hand)
+    alpha = wheel_hand.hand_alpha(fade, self._wheel_alpha_filter.x, WHEEL_SHOWN_ALPHA)
+    if hand is not None and alpha > 2:
+      rl.draw_texture_pro(hand, rl.Rectangle(0, 0, hand.width, hand.height), rl.Rectangle(pos_x, pos_y, hand.width, hand.height),
+                          rl.Vector2(hand.width / 2, hand.height / 2), rotation, rl.Color(r, g, b, alpha))
 
     if self._show_wheel_critical:
       EXCLAMATION_POINT_SPACING = 10
@@ -261,36 +288,21 @@ class MiciHudRendererBP(HudRendererSP):
                     FONT_SIZES.max_speed, 0, max_color)
 
   def _draw_lateral_control_overlay(self, center_x: int, center_y: int, wheel_size: int) -> None:
-    """Draw a letter overlay indicating current lateral control mode (only when wheel is visible)."""
-    if not self.show_lateral_control or self._wheel_alpha_filter.x <= 0 or self.lateral_mode is None:
+    """Draw the lateral-mode badge beside the wheel while keeping its center as the existing touch target."""
+    if not self.show_lateral_control or self._show_wheel_critical or self._wheel_alpha_filter.x <= 0 or self.lateral_mode.mode is None:
       self._overlay_size = 0
       return
-
-    text_size = int(wheel_size * 0.65)
     self._overlay_center_x = center_x
     self._overlay_center_y = center_y
-    self._overlay_size = text_size
-
-    if self.lateral_mode == LateralMode.angle:
-      letter, color = "A", rl.Color(50, 100, 255, 220)  # Blue-ish
-    elif self.lateral_mode == LateralMode.curvature:
-      letter, color = "C", rl.Color(255, 165, 0, 220)  # Orange
-    else:
-      letter, color = "OP", rl.Color(100, 100, 100, 220)  # Grey
-
-    text_dims = measure_text_cached(self._font_bold, letter, text_size)
-    text_x = center_x - text_dims.x / 2
-    text_y = center_y - text_dims.y / 2
-
-    top = rl.Color(250, 250, 250, 200)
-    bottom = rl.Color(200, 200, 200, 200)
-    draw_shader_circle_gradient(center_x, center_y, text_size / 2, top, bottom)
-
-    rl.draw_text_ex(self._font_bold, letter, rl.Vector2(text_x, text_y), text_size, 0, color)
+    self._overlay_size = int(wheel_size * 0.65)
+    half = wheel_size / 2
+    draw_lateral_mode_badge(self._font_bold, self.lateral_mode, center_x + half + LATERAL_BADGE_OVERHANG,
+                            center_y + half + LATERAL_BADGE_OVERHANG, LATERAL_BADGE_TEXT_SIZE, self._wheel_alpha_filter.x)
 
   def _handle_mouse_press(self, mouse_pos):
-    """Toggle FordPrefLateralControl between PrimaryLateralControl.curvature and .angle on overlay click."""
-    if self._overlay_size <= 0 or self.lateral_mode not in (LateralMode.curvature, LateralMode.angle):
+    """Toggle FordPrefLateralControl between PrimaryLateralControl.curvature and .angle on overlay click; ignored while
+    Database Tuning steers (the setting isn't used then)."""
+    if self._overlay_size <= 0 or self.lateral_mode.mode not in (LateralMode.curvature, LateralMode.angle):
       return
 
     hit_rect = rl.Rectangle(
@@ -301,6 +313,8 @@ class MiciHudRendererBP(HudRendererSP):
     )
     if rl.check_collision_point_rec(rl.Vector2(mouse_pos.x, mouse_pos.y), hit_rect):
       gui_app._mouse_events.clear()
+      if tuning_grayed(self._bp_params):
+        return
       current = PrimaryLateralControl(self._bp_params.get("FordPrefLateralControl") or 0)
       new_value = PrimaryLateralControl.curvature if current == PrimaryLateralControl.angle else PrimaryLateralControl.angle
       self._bp_params.put("FordPrefLateralControl", int(new_value))

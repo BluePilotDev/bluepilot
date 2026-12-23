@@ -1,0 +1,36 @@
+name: Feature request
+description: Suggest a change to BluePilot
+labels: ["enhancement"]
+body:
+
+  - type: markdown
+    attributes:
+      value: >
+        Ideas that need discussion first belong in [Discussions](https://github.com/BluePilotDev/bluepilot/discussions)
+        or on Discord. A change to what the car does ships behind a setting that is off by default.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem does it solve
+      description: What you are trying to do and what gets in the way today.
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What you would like
+    validations:
+      required: true
+
+  - type: input
+    id: car
+    attributes:
+      label: Car and device it matters for
+      placeholder: 2022 Ford Mustang Mach-E, comma four
+
+  - type: textarea
+    id: additional
+    attributes:
+      label: Additional info

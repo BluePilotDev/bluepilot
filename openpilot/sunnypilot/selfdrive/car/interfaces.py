@@ -25,7 +25,7 @@ def _enforce_torque_lateral_control(CP: structs.CarParams, params: Params | None
   if params is None:
     params = Params()
 
-  if CP.steerControlType != structs.CarParams.SteerControlType.angle:
+  if CP.steerControlType == structs.CarParams.SteerControlType.torque:
     enabled = params.get_bool("EnforceTorqueControl")
 
   return enabled
@@ -41,7 +41,7 @@ def _initialize_neural_network_lateral_control(CP: structs.CarParams, CP_SP: str
   if nnlc_model_name == "MOCK":
     cloudlog.error({"nnlc event": "car doesn't match any Neural Network model"})
 
-  if nnlc_model_name != "MOCK" and CP.steerControlType != structs.CarParams.SteerControlType.angle:
+  if nnlc_model_name != "MOCK" and CP.steerControlType == structs.CarParams.SteerControlType.torque:
     enabled = params.get_bool("NeuralNetworkLateralControl")
 
   CP_SP.neuralNetworkLateralControl.model.path = nnlc_model_path
@@ -78,8 +78,8 @@ def _cleanup_unsupported_params(CP: structs.CarParams, CP_SP: structs.CarParamsS
     params.put_bool("LateralJerkTorqueController", False, block=True)
     params.put_bool("NeuralNetworkLateralControl", False, block=True)
 
-  if CP.steerControlType == structs.CarParams.SteerControlType.angle:
-    cloudlog.warning("SteerControlType is angle, cleaning up params")
+  if CP.steerControlType != structs.CarParams.SteerControlType.torque:
+    cloudlog.warning("SteerControlType is not torque, cleaning up params")
     params.remove("NeuralNetworkLateralControl")
     params.remove("EnforceTorqueControl")
     params.remove("LateralJerkTorqueController")
@@ -119,8 +119,12 @@ def initialize_params(params) -> list[dict[str, Any]]:
 
   # ford
   keys.extend([
-    "FordPrefSteerAngleCurvature",
-    "disable_BP_lat_UI",  # BluePilot: init_ford_safety_param_sp sets the BP_LATERAL safety-param bit unless this is set
+    "disable_BP_lat_UI",  # BluePilot: init_ford_lateral_sp gives no BluePilot safety bits when this is set
+    "FordPrefFirmwareLateral",  # BluePilot: firmware control where the module has a row (bluepilot_lateral values_ext)
+    "FordPrefSteerAngleCurvature",  # BluePilot: its own lateral's pinion source (bluepilot_lateral classic/values.py)
+    # BluePilot: what the steering module last answered on this car (by VIN), given back at car init when it misses
+    # the start-up read (bluepilot_lateral strategy.fill_from_last_answer)
+    "FordLateralSupport",
     "send_hands_free_cluster_msg",  # BluePilot: with BPLaneChangeCluster, apply_lane_change_safety_param sets the lane-change display bit
     "BPLaneChangeCluster",
   ])
@@ -146,6 +150,7 @@ def initialize_params(params) -> list[dict[str, Any]]:
   keys.extend([
     "ToyotaEnforceStockLongitudinal",
     "ToyotaStopAndGoHack",
+    "ToyotaEnhancedBsm",
     "ToyotaTSS2Smooth",
   ])
 

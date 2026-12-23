@@ -1,13 +1,17 @@
+import time
+
 import raylib_nb as rl
 from openpilot.common.params import Params
 from openpilot.cereal import custom
-from openpilot.bluepilot.ui.lib.bp_shaders import draw_shader_circle_gradient
 from openpilot.selfdrive.ui.onroad.hud_renderer import UI_CONFIG, FONT_SIZES, COLORS
 from openpilot.selfdrive.ui.sunnypilot.onroad.hud_renderer import HudRendererSP
 from openpilot.selfdrive.ui.bp.onroad.steering_wheel_bp import SteeringWheelBP
+from openpilot.selfdrive.ui.bp.onroad.map_roads_bp import draw_map_status
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.selfdrive.ui.bp.lib.ui_debug_logger import bp_ui_log
+from openpilot.selfdrive.ui.bp.lib.lateral_mode_badge import LateralBadge, draw_lateral_mode_badge
+from openpilot.selfdrive.ui.bp.lib.brake_indicator import BrakeKind, brake_color, brake_kind_from_car_state_bp
 
 LateralMode = custom.ControllerStateBP.LateralMode
 
@@ -18,6 +22,9 @@ SPEED_UNIT_CENTER_Y = 290
 BORDER_SIZE = 30
 BUTTON_SIZE = 192
 WHEEL_ICON_SIZE = 144
+# BluePilot: the lateral mode badge on the wheel button (40+ px text on the 3X's display)
+LATERAL_BADGE_TEXT_SIZE = 48
+LATERAL_BADGE_OVERHANG = 12
 
 
 class HudRendererBP(HudRendererSP):
@@ -34,16 +41,18 @@ class HudRendererBP(HudRendererSP):
     self._steering_wheel = SteeringWheelBP(WHEEL_ICON_SIZE)
     self._bp_params = Params()
     self._brakes_on = False
+    self._brake_kind = BrakeKind.NONE
     self.speed_right = 0
     self._gradient_rect = None  # BluePilot: Full-width rect for header gradient
+    self.map_status: str | None = None  # BluePilot: set each frame by AugmentedRoadViewBP from ModelRendererBP
 
     # BluePilot: Cache params to avoid per-frame disk I/O (refresh every ~60 frames)
     self._param_counter = 0
     self._show_brake_status = self._bp_params.get_bool("ShowBrakeStatus")
     self._hide_v_ego_ui = self._bp_params.get_bool("HideVEgoUI")
     self._show_lateral_control = self._bp_params.get_bool("BpShowLateralControl")
-    # BluePilot: actual mode from controllerStateBP (None = not published, e.g. non-Ford)
-    self._lateral_mode = None
+    # BluePilot: the mode and path angle from controllerStateBP (mode None: not published, e.g. non-Ford)
+    self._lateral_mode = LateralBadge()
 
   def set_gradient_rect(self, rect: rl.Rectangle):
     """Set full-width rect for header gradient (when HUD renders offset for confidence ball)."""
@@ -65,7 +74,7 @@ class HudRendererBP(HudRendererSP):
 
     if self._show_lateral_control:
       sm = ui_state.sm
-      self._lateral_mode = sm['controllerStateBP'].activeLateralMode if sm.alive['controllerStateBP'] else None
+      self._lateral_mode.update(sm, time.monotonic())
 
     # Check brake status if enabled
     if self._show_brake_status:
@@ -73,14 +82,14 @@ class HudRendererBP(HudRendererSP):
       if sm.valid['carStateBP']:
         try:
           car_state_bp = sm['carStateBP']
-          brake_light_status = car_state_bp.brakeLightStatus
-          self._brakes_on = brake_light_status.dataAvailable and brake_light_status.brakeLightsOn
+          self._brake_kind = brake_kind_from_car_state_bp(car_state_bp, sm['carState'])
         except (KeyError, AttributeError):
-          self._brakes_on = False
+          self._brake_kind = BrakeKind.NONE
       else:
-        self._brakes_on = False
+        self._brake_kind = BrakeKind.NONE
     else:
-      self._brakes_on = False
+      self._brake_kind = BrakeKind.NONE
+    self._brakes_on = self._brake_kind != BrakeKind.NONE
 
     bp_ui_log.state("HudRendererBP", "brakes_on", self._brakes_on)
 
@@ -110,6 +119,9 @@ class HudRendererBP(HudRendererSP):
     # SP additions (dev UI, road name, speed limit, SCC, turn signals, circular alerts, rocket fuel)
     self.developer_ui.render(rect)
     self.road_name_renderer.render(rect)
+    if self.map_status:  # BluePilot: why the rendered world's map roads don't show, in the road name's place
+      draw_map_status(rect, self.map_status,
+                      below_road_name=bool(self.road_name_renderer.road_name and ui_state.road_name_toggle))
     self.speed_limit_renderer.render(rect)
     self.smart_cruise_control_renderer.render(rect)
     self.turn_signal_controller.render(rect)
@@ -117,25 +129,12 @@ class HudRendererBP(HudRendererSP):
     self.rocket_fuel.render(rect, ui_state.sm)
 
   def _draw_lateral_control_overlay(self, center_x: float, center_y: float, wheel_size: int) -> None:
-    """Draw the current lateral control mode over the steering wheel icon."""
-    if not self._show_lateral_control or self._lateral_mode is None:
+    """The current lateral control mode as a level badge at the wheel button's lower right (the wheel turns)."""
+    if not self._show_lateral_control or self._lateral_mode.mode is None:
       return
-
-    text_size = int(wheel_size * 0.4)
-    if self._lateral_mode == LateralMode.angle:
-      letter, color = "A", rl.Color(50, 100, 255, 220)
-    elif self._lateral_mode == LateralMode.curvature:
-      letter, color = "C", rl.Color(255, 165, 0, 220)
-    else:
-      letter, color = "OP", rl.Color(100, 100, 100, 220)
-
-    text_dims = measure_text_cached(self._font_bold, letter, text_size)
-    text_pos = rl.Vector2(center_x - text_dims.x / 2, center_y - text_dims.y / 2)
-
-    top = rl.Color(250, 250, 250, 200)
-    bottom = rl.Color(200, 200, 200, 200)
-    draw_shader_circle_gradient(center_x, center_y, text_size / 2, top, bottom)
-    rl.draw_text_ex(self._font_bold, letter, text_pos, text_size, 0, color)
+    half = wheel_size / 2
+    draw_lateral_mode_badge(self._font_bold, self._lateral_mode, center_x + half + LATERAL_BADGE_OVERHANG,
+                            center_y + half + LATERAL_BADGE_OVERHANG, LATERAL_BADGE_TEXT_SIZE)
 
   def _draw_current_speed(self, rect: rl.Rectangle) -> None:
     """Override to add brake status red coloring and track speed_right."""
@@ -153,7 +152,7 @@ class HudRendererBP(HudRendererSP):
     self.speed_right = speed_pos.x + speed_text_size.x
 
     # BluePilot: Show red when braking if brake status is enabled
-    speed_color = rl.Color(255, 60, 60, 255) if self._brakes_on else COLORS.WHITE
+    speed_color = rl.Color(*brake_color(self._brake_kind), 255) if self._brakes_on else COLORS.WHITE
     rl.draw_text_ex(self._font_bold, speed_text, speed_pos, FONT_SIZES.current_speed, 0, speed_color)
 
     unit_text = "km/h" if ui_state.is_metric else "mph"

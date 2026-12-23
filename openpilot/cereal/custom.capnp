@@ -65,6 +65,9 @@ struct LateralInputs {
   roll @14 :Float32;
   angleOffsetDeg @15 :Float32;
   lateralDelay @16 :Float32;         # lateralDelay.lateralDelay
+  pandaLateralAllowed @17 :Bool = true;  # pandaStates: every panda allows lateral control
+  safetyTxBlocked @18 :UInt32;       # pandaStates.safetyTxBlocked, summed over the pandas
+  pandaCarSafety @19 :Bool = true;   # pandaStates: current, and every panda runs a car's safety mode
 }
 
 # Same struct as Log.RadarState.LeadData
@@ -524,6 +527,35 @@ struct GpsLocationSP @0xcb9fd56c7057593a {
 struct ModelDataV2BP @0xc2243c65e0340384 {
   acceleratorState @0 :AcceleratorState;  # jetlink.openpilot STATES; none with the link off or no usable JetLink
   handovers @1 :UInt32;  # swaps and hand-backs since this modeld started: each step is a change of driving model
+  # while the big model drives (valid false otherwise): the host's health from its last answer that carried it, about
+  # once a second, and the link's numbers for the last frame
+  host @2 :HostTelemetry;
+  link @3 :LinkStats;
+
+  # JetLink's server telemetry (a Jetson's TegraTelemetry); a field the host does not send stays 0
+  struct HostTelemetry {
+    valid @0 :Bool;
+    tempC @1 :Float32;         # junction (tj) or GPU zone
+    memoryTempC @2 :Float32;   # SoC or CPU zone
+    powerW @3 :Float32;        # the board's input
+    powerLimitW @4 :Float32;   # the power mode's budget
+    supplyMv @5 :UInt32;
+    supplyMa @6 :UInt32;
+    gpuLoadPct @7 :UInt8;
+    gpuClockMhz @8 :UInt32;
+    fanRpm @9 :UInt32;
+  }
+
+  # the frame as the server timed it, and the link's counts since the big model took over
+  struct LinkStats {
+    valid @0 :Bool;
+    serverGpuMs @1 :Float32;
+    serverQueueMs @2 :Float32;
+    serverTotalMs @3 :Float32;  # excludes USB
+    heldFrames @4 :UInt32;      # late replies: the previous output published again
+    overFrames @5 :UInt32;      # frames past the 50 ms budget
+    framesLost @6 :UInt32;      # frames sent and never answered
+  }
 
   # zoompilot's ModelDataV2ZP.AcceleratorState ordinals, so one reader serves both forks' logs
   enum AcceleratorState {
@@ -561,6 +593,7 @@ struct OnroadEventBP @0x9ccdc8676701b412 {
   enum EventName {
     bigModelAvailable @0;  # JetLink: the big model is ready while engaged; re-engage to switch to it
     bigModelLinkLost @1;   # JetLink: the big model's link fell while engaged; the small model drives on
+    steerAtLimit @2;       # a Ford's steering module is at its torque limit in a turn the car is still making (#658)
   }
 }
 # End BluePilot
@@ -588,7 +621,7 @@ struct ControllerStateBP @0xcd96dafb67a082d0 {
   # --- System ---
   bmsUiDebugLogging @6 :Bool;  # BPUIDebugLog
   bmsConnectBackend @7 :UInt8;  # BPConnectBackend: 0=Comma Connect, 1=Konik Stable, 2=Offline Mode
-  bmsWebRoutesServerEnabled @8 :Bool;  # EnableWebRoutesServer
+  bmsRemovedSpare8 @8 :Bool;  # was EnableWebRoutesServer (BP Portal, removed)
   bmsPreferredWifiNetwork @9 :Text;  # WifiFavoriteSSID
 
   # --- Vehicle ---
@@ -603,7 +636,7 @@ struct ControllerStateBP @0xcd96dafb67a082d0 {
   bmsRainbowLaneLines @16 :Bool;  # BPRainbowLines
   bmsShowBlindspotOverlay @17 :Bool;  # ShowBlindspotOverlay
   bmsShowBrakeStatus @18 :Bool;  # ShowBrakeStatus
-  bmsShowConfidenceBall @19 :Bool;  # BPShowConfidenceBall (TICI only)
+  bmsShowConfidenceBall @19 :Bool;  # BPShowConfidenceBall (both devices)
   bmsAnimateSteeringWheel @20 :Bool;  # BPAnimateSteeringWheel
   bmsWheelIconStyle @21 :UInt8;  # BPSteeringWheelIconStyle: 0=Comma 4, 1=Comma 3x
   bmsShowRadarLeadOverlay @22 :Bool;  # FordPrefShowRadarLeadOverlay
@@ -620,7 +653,7 @@ struct ControllerStateBP @0xcd96dafb67a082d0 {
   # --- Longitudinal Tuning ---
   bmsBypassBpLongitudinalControl @32 :Bool;  # disable_BP_long_UI
   bmsDisableDownhillCompensation @33 :Bool;  # disable_downhill_comp_UI
-  bmsDisableFordRadarVisionOnly @34 :Bool;  # disable_ford_radar_UI
+  bmsRemovedSpare34 @34 :Bool;  # removed: Ford radar toggle (#240)
 
   # --- Lateral Tuning ---
   bmsDisableBpLateralControl @35 :Bool;  # disable_BP_lat_UI
@@ -657,7 +690,46 @@ struct ControllerStateBP @0xcd96dafb67a082d0 {
   enum LateralMode {
     openpilot @0;  # BP lateral bypassed (disable_BP_lat_UI)
     curvature @1;
-    angle @2;
+    angle @2;      # BluePilot's own lateral in angle mode
+    database @3;   # firmware control ("Database Tuning"): the steering module's own numbers
+  }
+
+  # BluePilot: the Ford lateral controller's status, one field per field of
+  # opendbc/bluepilot_lateral/host_types.py LateralStatus (same names, same meaning). The six
+  # diagnostics at @0-@5 are BluePilot's own lateral's (host_types.ClassicStatus), written while it steers.
+  lateral @56 :Lateral;
+
+  struct Lateral {
+    active @0 :Bool;                 # BluePilot's controller ran (false: openpilot's stock Ford command)
+    supportLevel @1 :UInt8;          # 0 fallback, 1 curvature, 2 full, 3 not supported (dashcam only)
+    supportReason @2 :Text;
+    strategy @3 :Text;               # the steering module's part numbers as read this start; "" = no answer
+    dataFile @4 :Text;
+    calibration @5 :Text;
+    requestState @6 :UInt8;          # 0 off, 1 requesting, 2 active, 3 waiting for the module, 4 waiting for the panda, 5 denied, 6 driver's own turn (reset)
+    pscmState @7 :Int8;              # LatCtlSte_D_Stat; -1 on a car that doesn't report it
+    pscmLimit @8 :Int8;              # LatCtlLim_D_Stat
+    pscmCapability @9 :Int8;         # LatCtlCpblty_D_Stat
+    requestedCurvature @10 :Float32;
+    commandedCurvature @11 :Float32;
+    curvature @12 :Float32;
+    pathAngle @13 :Float32;
+    measuredCurvature @14 :Float32;
+    limited @15 :Bool;
+    lateralAccelLimit @16 :Float32;
+    degraded @17 :Bool;
+    degradedReason @18 :Text;
+    # the health check's gain windows and sensor zeros, no longer computed: never written, so never renumbered or reused
+    curvatureGainDEPRECATED @19 :Float32;
+    limitedShareDEPRECATED @20 :Float32;
+    pandaTxBlockedDEPRECATED @21 :UInt32;
+    standstillYawRateDEPRECATED @22 :Float32;
+    standstillSteeringTorqueDEPRECATED @23 :Float32;
+    laneMessage @24 :Text;           # the lane-message variant the frames are built by
+    lag @25 :Float32;                # the table row's lag at this speed, s; 0 where it has none
+    pathAngleEnabled @26 :Bool;      # path angle is switched on for this module's table row, and the panda was told
+    pscmLimitAlert @27 :Bool;        # the module reported its torque limit reached for the dwell: selfdrived's steerSaturated
+    controller @28 :UInt8;           # who steers (host_types.LateralController): 0 stock, 1 BluePilot's own lateral, 2 firmware control
   }
 }
 
@@ -666,6 +738,9 @@ struct CarStateBP @0xb057204d7deadf3f {
   hybridBattery @1 :HybridBattery;
   brakeLightStatus @2 :BrakeLightStatus;
   gps @3 :Gps;
+  parkAid @4 :ParkAid;
+  longitudinal @5 :Longitudinal;
+  illumination @6 :Illumination;
 
   # Ford APIM GPS; ubloxd's fallback when the u-blox has no fix
   struct Gps {
@@ -704,11 +779,41 @@ struct CarStateBP @0xb057204d7deadf3f {
     socMinPerc @5 :Float32;
     socMaxPerc @6 :Float32;
     socActual @7 :Float32;
+    packTempC @8 :Float32;  # BattTrac_Te_Actl (0x24C)
+    coolantTempC @9 :Float32;  # BattTracClnt_Te_Actl (0x24B): battery coolant; above the pack = heating it, below = cooling it
+    thermalDataAvailable @10 :Bool;  # false on a sensor fault/unknown code or without battery data
   }
 
   struct BrakeLightStatus {
     dataAvailable @0 :Bool;
     brakeLightsOn @1 :Bool;
+  }
+
+  # Ford park aid (camera bus ParkAid_Aud_Warn_Stat/Stat2). Each zone is a step, not a distance: 15 clear,
+  # lower closer, 0 off. Zones run left to right as seen from the driver's seat: corner, center, center, corner.
+  struct ParkAid {
+    dataAvailable @0 :Bool;     # both park aid frames arrived in the last second
+    frontStatus @1 :UInt8;      # the module's: 0 disabled, 1 enabled, 3 faulted
+    rearStatus @2 :UInt8;
+    frontZones @3 :List(UInt8);
+    rearZones @4 :List(UInt8);
+    frontChime @5 :UInt8;       # the chime step the module asks for, 0 none
+    rearChime @6 :UInt8;
+    fault @7 :UInt8;            # PrkAid_D_Falt: 0 no fault
+  }
+
+  # Ford body module interior lighting (BodyInfo_3_FD1); the comma's screen follows it at night
+  struct Illumination {
+    dataAvailable @0 :Bool;
+    dimmingLevel @1 :UInt8;     # Dimming_Lvl: 1-12 Night_1..12 (the dimmer setting), 13-18 Day_1..6, 0 off, 254/255 unknown
+    dayNight @2 :UInt8;         # Day_Night_Status: 1 day, 2 night, 0 null
+    ambientLight @3 :UInt8;     # Litval: 0 night, 1-4 twilight, 5 day
+  }
+
+  # BluePilot: for the onroad braking indicator
+  struct Longitudinal {
+    frictionBrake @0 :Bool;
+    regenDecel @1 :Float32;  # m/s^2, 0 when not regen braking
   }
 }
 
@@ -721,8 +826,107 @@ struct CustomReserved16 @0xfc6241ed8877b611 {
 struct CustomReserved17 @0xa30662f84033036c {
 }
 
-struct CustomReserved18 @0xc86a3d38d13eb3ef {
+# BluePilot: a DC fast-charge session on an F-150 Lightning, for the charge screen (claims the CustomReserved18 slot).
+# bluepilot/selfdrive/dc_charge/dc_charged.py sends it once a second while a session runs, and once with active false
+# when it ends. Bus 0 values, and with comma power the values of its last poll of the charge module over the OBD-II
+# port. holdOffroad: an OBD session runs; hardwared keeps the device offroad and pandad keeps the OBD-II port on while
+# this message is alive with it set, so a process that dies releases the device within 10 s.
+# NaN: not read (yet). Temperatures C, power kW, energy kWh, current A, voltage V.
+struct DcChargeBP @0xc86a3d38d13eb3ef {
+  active @0 :Bool;
+  holdOffroad @1 :Bool;
+  obd @2 :Bool;                    # the OBD-II port answered: pins, station and truck limits, heater
+  elapsedS @3 :Float32;            # since the session started
+  pollAgeS @4 :Float32;            # since the last poll
+  dcStatus @5 :Text;               # CHARGING, or the charge module's / the display's other states
+  limit @6 :Limit;                 # what limits the power now
+  history @7 :List(Point);         # the power since plug-in
+
+  # bus 0, or the OBD-II port when it answers
+  powerKw @8 :Float32;             # into the pack
+  socDisplayed @9 :Float32;        # %
+  energyKwh @10 :Float32;          # left in the pack
+  packVoltage @11 :Float32;
+  packCurrent @12 :Float32;        # negative while charging
+  packTempMin @13 :Float32;
+  packTempMax @14 :Float32;
+  # bus 0 only
+  cellMvMin @15 :Float32;
+  cellMvMax @16 :Float32;
+  coolantTemp @17 :Float32;
+  # OBD-II port only
+  packTempAvg @18 :Float32;
+  currentRequested @19 :Float32;   # what the truck asks the station for
+  truckMaxCurrent @20 :Float32;
+  powerLimitKw @21 :Float32;       # what the pack takes now
+  stationMaxCurrent @22 :Float32;
+  stationMaxVoltage @23 :Float32;
+  chargerOutputPercent @24 :Float32;   # below 100: reduced for temperature
+  pinTemp1 @25 :Float32;           # DC coupler (charge port pin) temperatures
+  pinTemp3 @26 :Float32;
+  coolantInletTemp @27 :Float32;
+  heaterKw @28 :Float32;           # coolant heater
+  # this session
+  powerKwMax @29 :Float32;
+  powerKwAvg @30 :Float32;         # time-weighted from the first point above 5 kW
+  socStart @31 :Float32;
+  packTempMaxSession @32 :Float32;
+  energyAddedKwh @33 :Float32;
+  etaTargetPercent @34 :Float32;   # the time-to estimate: to this displayed SOC
+  etaMinutes @35 :Float32;
+
+  struct Point {
+    t @0 :Float32;                 # s since the session started
+    powerKw @1 :Float32;
+    limit @2 :Limit;
+  }
+
+  enum Limit {
+    unknown @0;    # no current yet, or no request read (CAN mode)
+    full @1;       # the truck asks for its full current
+    station @2;    # the station gives less than the truck asks
+    pins @3;       # charge port pins at their limit
+    packHot @4;
+    packCold @5;
+    socCurve @6;   # the truck's request falls with the SOC
+  }
 }
 
-struct CustomReserved19 @0xa4f1eb3323f5f582 {
+# BluePilot: the roads that leave yours ahead, from mapd's downloaded map tiles, for the comma 3X scenic road
+# (claims the CustomReserved19 slot). bluepilot/selfdrive/map_ahead/map_aheadd.py fills it, only while the scenic
+# road and its map roads setting are on
+struct MapAheadBP @0xa4f1eb3323f5f582 {
+  status @0 :Status;
+  roadLanes @1 :UInt8;         # the lane count tagged on your road; 0: not tagged
+  roadOneWay @2 :Bool;
+  matchOffset @3 :Float32;     # m from the GPS fix to your road's centerline
+  sideRoads @4 :List(SideRoad);  # nearest first
+  # your road's center line ahead, as the side roads follow it (to LOOK_AHEAD, onto the straightest road where it
+  # ends): points in m along and to the right of your road's heading where you are, from the matched point (0, 0)
+  aheadAlong @5 :List(Float32);
+  aheadRight @6 :List(Float32);
+
+  enum Status {
+    noMaps @0;    # no downloaded maps on the device
+    noFix @1;     # no GPS fix
+    noTile @2;    # no map tile for where you are, or it could not be read
+    noRoad @3;    # no mapped road that runs the way you are going
+    matched @4;
+  }
+
+  struct SideRoad {
+    distance @0 :Float32;   # m ahead along your road, as of the fix
+    angleDeg @1 :Float32;   # from your heading there, positive to the right
+    lanes @2 :UInt8;        # 0: not tagged
+    oneWay @3 :Bool;
+    named @4 :Bool;
+    ramp @5 :Bool;          # looks like a ramp: one-way, unnamed, leaving at a shallow angle (the map has no road types)
+    id @6 :UInt32;          # this road: its first node past the junction, stable while the same tile is loaded
+    # its shape from the junction: points in m along and to the right of your heading there, starting at 0, 0
+    shapeAlong @7 :List(Float32);
+    shapeRight @8 :List(Float32);
+    # the roundabout where your road ahead ends (the end of aheadAlong/aheadRight), or a road off it: listed at that
+    # distance, its shape starting where it leaves the ring
+    roundabout @9 :Bool;
+  }
 }

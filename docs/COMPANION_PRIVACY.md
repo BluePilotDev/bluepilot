@@ -1,0 +1,117 @@
+# BluePilot Companion privacy policy
+
+Effective 19 December 2026.
+
+BluePilot Companion is the phone app for a comma device running BluePilot. This policy covers the app on iOS and
+Android.
+
+## What we collect
+
+Nothing. The BluePilot project runs no server for the app, and the app contains no analytics, advertising, crash
+reporting or tracking code. No data from the app is sent to the BluePilot project or its developers.
+
+## What stays between your phone and your comma
+
+The app talks directly to your comma over Bluetooth, your local Wi-Fi network or the comma's own Wi-Fi hotspot.
+Settings, diagnostics, camera views and recordings move only between the phone and the comma, unless you turn on iCloud
+sync (below). Pairing keys and downloaded clips are kept on the phone. A video is saved to Photos only when you choose
+to save it.
+
+**Remote access** is off until you turn it on. When it is on, your comma, not the app, joins your own Tailscale
+network, and the app reaches the parked comma over it through the Tailscale app on your phone. The app sends nothing to
+Tailscale itself: the Tailscale sign-in page opens in your browser. Tailscale's own privacy policy covers your
+Tailscale account.
+
+## iCloud
+
+Only the iPhone and iPad app uses iCloud, and only for the items you turn on. Each one is off until you turn it on, in
+the setup guide or App settings › iCloud, and the choice applies to that phone or iPad only:
+
+- **Phone settings:** the app's theme, haptics, BP view's look and launch choice, console preferences and snippets, and
+  the screen mirroring choice.
+- **Network settings:** Auto-connect to hotspots and Wi-Fi for parked controls.
+- **Comma settings backups:** the backups of your comma's settings that you save in the app.
+- **Pinned routes:** every file of each drive you pin on your comma: the videos from its road cameras, the video from
+  its driver-facing camera if your comma records one (it shows the people in the front seats), and the drive's logs,
+  which include GPS positions and data from your car. The app copies them from your parked comma over its hotspot or
+  your local Wi-Fi, never over remote access, into a folder named after your comma.
+
+They go to your own iCloud account: settings to iCloud's key-value storage, files to the BluePilot Companion folder in
+iCloud Drive. Apple stores them under its iCloud terms and privacy policy. The BluePilot project has no access to them.
+
+A video you saved in the app goes to iCloud only when you choose **Export to iCloud** for that video. Pairing keys,
+your comma account sign-in, comma addresses and the app's CarPlay setup never go to iCloud.
+
+Turning an item off stops syncing it. What is already in iCloud stays there until you delete it in the Files app or in
+your Apple account's iCloud settings. When you unpin a drive, or delete a pinned drive from the comma, the app asks
+whether to keep its copy in iCloud or remove it. For each comma, you choose whether the phone keeps its own copy of
+pinned files once they are in iCloud.
+
+## Your location
+
+Only the iPhone app uses your location, and only for BP view: to draw Apple Maps under the rendered road and to follow
+a route you choose. It watches your location only while the map is on, the destination search is open or a route is
+active, and only with your permission while you use the app. The app does not save your location and never sends it
+to your comma or to the BluePilot project. To draw the map and find routes it uses Apple Maps, which receives what is
+listed under Apple below. Your last few destinations are kept on the phone.
+
+The Android app never reads your location. Android 12 and earlier require the location permission for the app to look
+for your comma over Bluetooth (Android 11 and earlier) and to join the comma's Wi-Fi hotspot (Android 10 to 12), and
+the app asks for it only for that.
+
+## Services the app contacts for you
+
+Some features ask another company's server for data. These requests go straight from your phone to that service, and
+the BluePilot project does not see them. Each service's own privacy policy applies to what it receives.
+
+- **comma** (`api.comma.ai` and comma's video storage): only if you sign in to your comma account in the app, so it
+  can list and play your drives. Your comma sign-in is kept in the phone's secure storage on that device only.
+  Signing out in the app removes it.
+- **Ford** (`build.ford.com`): to show a picture of your car, the app sends the VIN your comma reports for a Ford
+  vehicle to Ford's vehicle configurator the first time the phone sees that VIN, and again after a day if Ford had no
+  picture for it. The pictures are kept on the phone.
+- **GitHub** (`raw.githubusercontent.com`): to list the offline map regions you can choose, the app downloads the
+  public region list from the openpilot-mapd project. No personal data is sent.
+- **Apple** (iCloud, iPhone and iPad): only the items you turn on, as described under iCloud above.
+- **Apple** (Apple Maps, iPhone only): BP view's map and navigation and the maps of your drives use Apple's MapKit,
+  which sends Apple:
+  - the area around your position, for the map under the rendered road;
+  - what you type or paste into the destination search, or an address you send to BP view from another app, with the
+    area around you to search in;
+  - your position and your destination, to find a route, to find a new one when you leave it, and about every two
+    minutes for a fresh arrival time;
+  - the area a drive covers, when you open one of your drives. The drive's own trace is drawn on the phone.
+
+Like any internet request, these requests show the service your phone's IP address.
+
+## Permissions
+
+- **Bluetooth, local network and nearby Wi-Fi devices:** to find your comma, connect to it and join its Wi-Fi hotspot.
+- **Location (iPhone, while using the app):** for BP view's map and navigation, as described above.
+- **Location (Android 12 and earlier):** Android requires it for the Bluetooth search and the hotspot join. The app
+  does not read your location.
+- **Camera:** to scan the pairing code on your comma's screen. Camera images are not stored or sent anywhere.
+- **Photos (add only):** to save a video from your comma when you choose to.
+- **Paste (iPhone):** BP view can tell that you copied an address without reading it, and reads it only when you tap
+  it. iOS may ask you to allow the paste.
+
+You can turn any of these off in the phone's settings. Only the feature that needs it stops working.
+
+## Children
+
+The app is not directed at children under 13 and collects no data from anyone.
+
+## Removing your data
+
+Deleting the app removes everything it kept on the phone. Data on your comma stays there until you delete it on the
+comma. Data in your comma account is managed by comma. Copies in your iCloud stay there until you delete them in the
+Files app or in your Apple account's iCloud settings.
+
+## Changes
+
+Changes to this policy are made on this page with a new effective date. The page's history on GitHub shows every
+change.
+
+## Contact
+
+Open an issue at [github.com/BluePilotDev/bluepilot/issues](https://github.com/BluePilotDev/bluepilot/issues).

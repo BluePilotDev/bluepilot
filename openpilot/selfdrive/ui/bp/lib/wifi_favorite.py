@@ -1,19 +1,23 @@
 """
-BluePilot: WiFi favorite network auto-connect manager.
+BluePilot: move to a better saved Wi-Fi network while parked.
 
-Periodically checks if the user's preferred WiFi network (set via WifiFavoriteSSID param)
-is in range and auto-connects to it if the device is connected to a different network.
+NetworkManager joins the best saved network in range on its own when it connects, but it never leaves a network it is
+on for a better one. Every FAVORITE_CHECK_PERIOD_SECONDS this checks whether a saved network that ranks above the
+current one is in range with a usable signal, and moves to it (bluepilot/system/wifi_networks.py switch_target): the
+preferred network (WifiFavoriteSSID) above all, then the order the Companion app set. A comma with no preferred network
+and no order set is never moved.
+
+It runs once per process, though the UI makes a WifiManager for each settings screen, and only while parked: a drive's
+phone hotspot is never dropped for the home network as the car pulls in. It leaves the comma alone while the comma's own
+hotspot is on, while a network is joining, and on a network the Companion app joined on request.
 """
 
 import threading
 import time
 
-from jeepney import DBusAddress
-from jeepney.wrappers import Properties
-
+from bluepilot.system.bluetooth.setup import network_held
+from openpilot.bluepilot.system import wifi_networks
 from openpilot.common.swaglog import cloudlog
-from openpilot.system.ui.lib.networkmanager import (NM, NM_ACTIVE_CONNECTION_IFACE,
-                                                    NM_ACCESS_POINT_IFACE)
 
 try:
   from openpilot.common.params import Params
@@ -23,19 +27,33 @@ except Exception:
 FAVORITE_CHECK_PERIOD_SECONDS = 30  # Wait 30 seconds between checks
 INITIAL_CHECK_DELAY = 30.0  # Wait 30 seconds after startup before first check
 SCAN_WAIT_SECONDS = 5.0  # Wait 5 seconds after requesting scan for results to populate
-MIN_SIGNAL_STRENGTH = 20  # Minimum signal strength (0-100) required to auto-connect
+
+# The first manager started in this process owns the check
+_OWNER = threading.Lock()
+
+
+def _text(value) -> str:
+  if isinstance(value, bytes):
+    value = value.decode('utf-8', errors='replace')
+  return (value or '').strip('\x00')
 
 
 class WifiFavoriteManager:
-  """Monitors for a favorite WiFi network and auto-connects when in range."""
+  """Moves the parked comma to a better saved network in range."""
 
-  def __init__(self, wifi_manager):
+  def __init__(self, wifi_manager, manager_factory=wifi_networks.NetworkManager, sleep=time.sleep):
     self._wifi_manager = wifi_manager
+    self._factory = manager_factory
+    self._sleep = sleep
     self._exit = False
+    self._owner = False
     self._thread = threading.Thread(target=self._run, daemon=True)
 
   def start(self):
-    """Start the favorite network monitoring thread."""
+    """Start the check, unless another manager in this process already runs it."""
+    if not _OWNER.acquire(blocking=False):
+      return
+    self._owner = True
     self._thread.start()
 
   def stop(self):
@@ -43,131 +61,57 @@ class WifiFavoriteManager:
     self._exit = True
     if self._thread.is_alive():
       self._thread.join()
+    if self._owner:
+      self._owner = False
+      _OWNER.release()
 
   def _run(self):
-    """Main loop: scan WiFi, check for favorite network, and auto-connect."""
     startup_time = time.monotonic()
     last_check_time = 0.0
 
     while not self._exit:
       current_time = time.monotonic()
-
-      # Wait 30 seconds after startup before first check
-      if current_time - startup_time < INITIAL_CHECK_DELAY:
+      if current_time - startup_time < INITIAL_CHECK_DELAY or current_time - last_check_time < FAVORITE_CHECK_PERIOD_SECONDS:
         time.sleep(1)
         continue
-
-      # Wait 30 seconds between checks
-      if current_time - last_check_time < FAVORITE_CHECK_PERIOD_SECONDS:
-        time.sleep(1)
-        continue
-
       last_check_time = current_time
-
       try:
-        if Params is None:
-          continue
-
-        # Check if DBus is available
-        if self._wifi_manager._router_main is None:
-          continue
-
-        params = Params()
-        favorite_value = params.get("WifiFavoriteSSID")
-        favorite_ssid = ""
-        if favorite_value:
-          if isinstance(favorite_value, bytes):
-            favorite_ssid = favorite_value.decode('utf-8', errors='replace').strip('\x00')
-          else:
-            favorite_ssid = str(favorite_value).strip('\x00')
-
-        if not favorite_ssid:
-          # No favorite set, skip scanning
-          continue
-
-        # Verify favorite network is saved in NetworkManager
-        saved_connections = self._wifi_manager._connections
-        if favorite_ssid not in saved_connections:
-          cloudlog.debug(f"BluePilot: Favorite network '{favorite_ssid}' is not saved in NetworkManager")
-          continue
-
-        # Request WiFi scan and update networks list
-        cloudlog.debug(f"BluePilot: Scanning for networks (checking for favorite '{favorite_ssid}')...")
-        try:
-          self._wifi_manager._request_scan()
-          # force=True: _update_networks() no-ops when settings UI set_active(False); preferred
-          # WiFi must still populate _networks while user is on home screen / MICI nav.
-          self._wifi_manager._update_networks(force=True)
-          # Wait for scan results to populate
-          time.sleep(SCAN_WAIT_SECONDS)
-          self._wifi_manager._update_networks(force=True)
-        except Exception as e:
-          cloudlog.warning(f"BluePilot: Failed to scan networks: {e}")
-          continue
-
-        # Check NetworkManager's active connections directly
-        active_connections = self._wifi_manager._get_active_connections()
-        current_connected_ssid = None
-        for conn_path in active_connections:
-          try:
-            conn_addr = DBusAddress(conn_path, bus_name=NM, interface=NM_ACTIVE_CONNECTION_IFACE)
-            conn_type = self._wifi_manager._router_main.send_and_get_reply(Properties(conn_addr).get('Type')).body[0][1]
-            if conn_type == '802-11-wireless':
-              specific_obj_path = self._wifi_manager._router_main.send_and_get_reply(Properties(conn_addr).get('SpecificObject')).body[0][1]
-              if specific_obj_path != "/":
-                ap_addr = DBusAddress(specific_obj_path, bus_name=NM, interface=NM_ACCESS_POINT_IFACE)
-                ap_ssid_bytes = self._wifi_manager._router_main.send_and_get_reply(Properties(ap_addr).get('Ssid')).body[0][1]
-                current_connected_ssid = bytes(ap_ssid_bytes).decode("utf-8", "replace")
-                break
-          except Exception:
-            continue
-
-        # If favorite is already connected, nothing to do
-        if current_connected_ssid == favorite_ssid:
-          cloudlog.debug(f"BluePilot: Favorite network '{favorite_ssid}' is already connected")
-          continue
-
-        # Check if favorite is in scan results with sufficient signal strength
-        favorite_network = None
-        favorite_signal_strength = 0
-        # Match WifiManager: scan results are updated under _scan_lock (not _lock — upstream rename).
-        with self._wifi_manager._scan_lock:
-          for network in self._wifi_manager._networks:
-            if network.ssid == favorite_ssid:
-              favorite_network = network
-              favorite_signal_strength = network.strength
-              break
-
-        # Only attempt connection if favorite is visible in scan results AND has sufficient signal strength
-        if favorite_network is None:
-          cloudlog.debug(f"BluePilot: Favorite network '{favorite_ssid}' not in scan results (out of range)")
-          continue
-
-        if favorite_signal_strength < MIN_SIGNAL_STRENGTH:
-          cloudlog.debug(f"BluePilot: Favorite network '{favorite_ssid}' signal strength ({favorite_signal_strength}%) below minimum ({MIN_SIGNAL_STRENGTH}%)")
-          continue
-
-        # Favorite is available with good signal strength - attempt connection
-        if current_connected_ssid:
-          cloudlog.info(f"BluePilot: Connected to '{current_connected_ssid}', switching to favorite '{favorite_ssid}' (signal: {favorite_signal_strength}%)...")
-          try:
-            # Disconnect from current network first
-            self._wifi_manager._deactivate_connection(current_connected_ssid)
-            time.sleep(2)
-          except Exception as e:
-            cloudlog.warning(f"BluePilot: Failed to disconnect from '{current_connected_ssid}': {e}")
-            continue
-        else:
-          cloudlog.info(f"BluePilot: Connecting to favorite network '{favorite_ssid}' (signal: {favorite_signal_strength}%)...")
-
-        # Try to activate favorite network
-        try:
-          self._wifi_manager.activate_connection(favorite_ssid, block=False)
-        except Exception as e:
-          cloudlog.warning(f"BluePilot: Failed to connect to favorite network '{favorite_ssid}': {e}")
-
+        self.check()
       except Exception as e:
-        cloudlog.exception(f"BluePilot: Error checking favorite network: {e}")
+        cloudlog.exception(f"BluePilot: Error checking preferred Wi-Fi networks: {e}")
 
-      # Small sleep to prevent tight loop
-      time.sleep(1)
+  def check(self, params=None):
+    """One check. Returns the network it moved to, or None."""
+    if params is None:
+      if Params is None:
+        return None
+      params = Params()
+    if not params.get_bool("IsOffroad") or network_held():
+      return None
+    preferred = _text(params.get("WifiFavoriteSSID"))
+
+    with self._factory() as manager:
+      device = manager.device()
+      if manager.mode(device) == wifi_networks.MODE_AP:
+        return None  # the comma's own hotspot is on
+      saved = manager.saved()
+      ranked = (preferred and any(network.ssid == preferred for network in saved)) or len({network.priority for network in saved}) > 1
+      if not ranked:
+        return None  # nothing ranks above anything else: NetworkManager's own choice stands
+      path, state = manager.active(device)
+      if state == wifi_networks.ACTIVATING:
+        return None
+      current = next((network.ssid for network in saved if network.path == path), None) if state == wifi_networks.ACTIVATED else None
+      if current is not None and current == wifi_networks.held():
+        return None  # joined on request from the Companion app
+      manager.request_scan(device)
+      self._sleep(SCAN_WAIT_SECONDS)
+      visible = wifi_networks.in_range(manager.access_points(device))
+
+    target = wifi_networks.switch_target(current, visible, saved, preferred)
+    # The phone can connect or ignition can change during the scan.
+    if target is None or not params.get_bool("IsOffroad") or network_held():
+      return None
+    cloudlog.info(f"BluePilot: moving from '{current}' to the better saved network '{target}' (signal {visible[target]}%)")
+    self._wifi_manager.activate_connection(target, block=False)
+    return target
