@@ -28,6 +28,7 @@ class _SM(dict):
 
 
 class _HudSM(dict):
+  data: dict = {}  # no laneNudgeBP: the HUD's Move Over for Trucks panel reads it (lane_shift_bp.py)
   recv_frame = {"carState": 1}
   valid = {"carStateBP": True}
   alive = {"controllerStateBP": False}
