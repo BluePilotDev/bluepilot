@@ -2,7 +2,7 @@
 """Zero-patch standalone HS2 CAN (/dev/ttyACM0) ICBM daemon for 2025 Ford Maverick TRON.
 
 Runs alongside stock BluePilot bp-7.1-tron (zero /data/openpilot edits) on comma four:
-  - Subscribes to Cereal (carState, carControl, longitudinalPlanSP, radarState; + can if --dynamic-gap)
+  - Subscribes to Cereal (carState, carControl, longitudinalPlanSP, radarState; + can if --dynamic-gap or --live-state)
   - Reads live SCCM 0x083 frames on /dev/ttyACM0 (CANable 2.0 / RH02 PRO slcan)
   - Drives stock Ford ACC set speed via post-RX phase-locked 0x083 pulses down to 15 mph
     while keeping stock Ford ACC + AEB 100% ON and preserving instant physical driver priority.
@@ -45,6 +45,7 @@ from typing import Any, Callable
 
 ADDR_083 = 0x083
 ADDR_18A = 0x18A
+ADDR_3B3 = 0x3B3
 MS_TO_MPH = 2.2369362920544
 MPH_TO_MS = 1.0 / MS_TO_MPH
 V_UNSET_MS = 90.0  # > ~201 mph; sunnypilot V_CRUISE_UNSET is 255.0
@@ -86,6 +87,7 @@ SLCAN_MAX_BUF_BYTES = 16384
 SLCAN_MAX_POLL_BYTES = 65536
 CAR_STATE_STALE_S = 0.5
 PLANNER_STALE_S = 1.0
+LIGHT_STALE_S = 10.0  # 0x3B3 comes at 2 Hz and the conflated `can` socket misses some of it
 DEBUG_PROBE_JSONL_INTERVAL_S = 0.25
 
 
@@ -1724,6 +1726,16 @@ def decode_18a_gap(data: bytes) -> tuple[bool, int]:
     return popup_open, (bars if 1 <= bars <= 4 else 0)
 
 
+def decode_3b3_light(data: bytes) -> int | None:
+    """Decode the truck's ambient light sensor (Litval) from 0x3B3 BodyInfo_3_FD1: 5 day, 4..1 twilight, 0 night.
+
+    Display data for --live-state only. 254 (unknown), 255 (invalid) and unassigned values read as None.
+    """
+    if len(data) < 6:
+        return None
+    return data[5] if data[5] <= 5 else None
+
+
 def validate_gap_bands(edges: tuple[float, ...], bars: tuple[int, ...], hysteresis_mph: float) -> None:
     """Raise ValueError unless (edges, bars) is a table the two-edge band machine can run."""
     if len(edges) != 2:
@@ -2104,6 +2116,7 @@ def build_live_state(
     features: dict[str, bool],
     a_ego: float | None = None,
     control: dict[str, Any] | None = None,
+    light: int | None = None,
 ) -> dict[str, Any]:
     """Build a JSON-serializable snapshot of daemon state for --live-state."""
     lead = snap.lead_status and snap.lead_d_rel_m < 250.0
@@ -2183,6 +2196,7 @@ def build_live_state(
             "map_mph": _r(snap.scc_map_v_target_ms * MS_TO_MPH) if snap.scc_map_v_target_ms < V_UNSET_MS else None,
         },
         "prebrake": None if not cand else {"a_req": cand.get("a_req"), "suppressed": cand.get("suppressed")},
+        "light": light,
         "control": control,
     }
 
@@ -2760,7 +2774,7 @@ def run_daemon(args: argparse.Namespace) -> int:
         )
 
     services = ["carState", "carControl", "longitudinalPlanSP", "radarState"]
-    if cfg.enable_dynamic_gap:
+    if cfg.enable_dynamic_gap or args.live_state:
         services.append("can")
     sm = messaging.SubMaster(services)
     model_sm = messaging.SubMaster(["modelV2"]) if cfg.enable_autospeed else None
@@ -2792,6 +2806,7 @@ def run_daemon(args: argparse.Namespace) -> int:
     last_real_cluster_mph: int | None = None
     live_gap_bars: int = 0
     live_gap_popup: bool = False
+    live_light: int | None = None
     sim_gap_bars: int = 0
     sim_gap_popup: bool = False
     recent_tx: list[dict[str, Any]] = []
@@ -2824,14 +2839,19 @@ def run_daemon(args: argparse.Namespace) -> int:
                     freshness.mark_updated("modelV2", now)
                 mv = model_sm["modelV2"]
 
-            if cfg.enable_dynamic_gap and sm.updated["can"]:
+            if "can" in services and sm.updated["can"]:
                 for frame in sm["can"]:
-                    if frame.src == 2 and frame.address == ADDR_18A and len(frame.dat) >= 5:
-                        live_gap_popup, live_gap_bars = decode_18a_gap(bytes(frame.dat))
-                        freshness.mark_updated("gap_18a", now)
-                        if dry_run and sim_gap_bars == 0 and live_gap_bars > 0:
-                            sim_gap_bars = live_gap_bars
-                            sim_gap_popup = live_gap_popup
+                    addr = frame.address  # one capnp field per frame: a second one doubles the cost of this loop
+                    if addr == ADDR_18A:
+                        if cfg.enable_dynamic_gap and frame.src == 2 and len(frame.dat) >= 5:
+                            live_gap_popup, live_gap_bars = decode_18a_gap(bytes(frame.dat))
+                            freshness.mark_updated("gap_18a", now)
+                            if dry_run and sim_gap_bars == 0 and live_gap_bars > 0:
+                                sim_gap_bars = live_gap_bars
+                                sim_gap_popup = live_gap_popup
+                    elif addr == ADDR_3B3 and frame.src == 0:
+                        live_light = decode_3b3_light(bytes(frame.dat))
+                        freshness.mark_updated("light_3b3", now)
 
             cs = sm["carState"]
             cc = sm["carControl"]
@@ -3043,6 +3063,7 @@ def run_daemon(args: argparse.Namespace) -> int:
                     gap_desired_bar=gap_ctrl.desired_bar, recent=recent_tx,
                     tx_count=link.tx_count, mode=mode_tag, features=rt_ctrl.effective(),
                     a_ego=a_ego, control=rt_ctrl.state(snap),
+                    light=live_light if freshness.is_fresh("light_3b3", now, LIGHT_STALE_S) else None,
                 ))
 
             if (now - last_status_t) >= args.status_interval_s:

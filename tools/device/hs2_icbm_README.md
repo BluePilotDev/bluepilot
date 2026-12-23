@@ -156,6 +156,11 @@ tmux kill-session -t hs2_icbm
 /usr/local/venv/bin/python /data/openpilot/tools/device/hs2_icbm_daemon.py --dry-run --debug --seconds 30
 ```
 
+`--live-state PATH` writes what the daemon is doing as JSON, 4 times a second, for a side display. One field comes
+straight from the truck: `light`, its ambient light sensor (`0x3B3` `Litval`: 5 day, 4 to 1 twilight, 0 night, `null` when
+not heard for 10 s). It is sent as read: it drops for 1 to 2 s under an overpass, and can say 4 for the first 12 s after a
+start at night. Nothing in the daemon acts on it.
+
 Host unit tests (no device needed):
 
 ```bash

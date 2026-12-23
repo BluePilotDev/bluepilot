@@ -2270,6 +2270,98 @@ class TestRuntimeControlAndLiveState(unittest.TestCase):
         loaded = json.loads(self.state_path.read_text(encoding="utf-8"))
         self.assertEqual(loaded["tx_count"], 3)
         self.assertEqual(loaded["control"]["seq"], 0)
+        self.assertIsNone(loaded["light"])
+
+
+class TestTruckLight(unittest.TestCase):
+    """Truck light sensor (0x3B3 Litval) in --live-state: display data, never an input to a decision."""
+
+    DAY = bytes.fromhex("4048c20f10050002")
+    DUSK = bytes.fromhex("4088c20c10010002")
+    NIGHT = bytes.fromhex("4488c20c10000002")
+
+    def test_decode_frames_recorded_on_the_truck(self) -> None:
+        self.assertEqual(d.decode_3b3_light(self.DAY), 5)
+        self.assertEqual(d.decode_3b3_light(self.DUSK), 1)
+        self.assertEqual(d.decode_3b3_light(self.NIGHT), 0)
+
+    def test_unknown_invalid_and_short_frames_are_none(self) -> None:
+        for raw in (6, 253, 254, 255):
+            self.assertIsNone(d.decode_3b3_light(self.DAY[:5] + bytes([raw]) + self.DAY[6:]))
+        self.assertIsNone(d.decode_3b3_light(self.DAY[:5]))
+        self.assertIsNone(d.decode_3b3_light(b""))
+
+    def _run_loop(self, frames: list, *flags: str) -> tuple[dict, list[str]]:
+        """Run the real daemon loop for 0.4 s in listen-only mode on a pty, with `frames` on the can socket."""
+        import pty
+        import tempfile
+        import types
+        from unittest import mock
+
+        subscribed: list[str] = []
+        curve = SimpleNamespace(enabled=False, active=False, vTarget=255.0)
+        data = {
+            "carState": SimpleNamespace(cruiseState=SimpleNamespace(speedCluster=0.0, enabled=False), aEgo=0.0),
+            "carControl": SimpleNamespace(),
+            "longitudinalPlanSP": SimpleNamespace(smartCruiseControl=SimpleNamespace(map=curve, vision=curve)),
+            "radarState": SimpleNamespace(leadOne=SimpleNamespace(present=False)),
+            "can": frames,
+        }
+
+        class FakeSubMaster:
+            def __init__(self, services: list[str]) -> None:
+                subscribed.extend(services)
+                self.updated = {svc: svc == "can" for svc in services}
+
+            def update(self, _timeout: int) -> None:
+                pass
+
+            def __getitem__(self, svc: str):
+                return data[svc]
+
+        messaging = types.ModuleType("cereal.messaging")
+        messaging.SubMaster = FakeSubMaster
+        cereal = types.ModuleType("cereal")
+        cereal.messaging = messaging
+        master_fd, slave_fd = pty.openpty()
+        handlers = {sig: d.signal.getsignal(sig) for sig in (d.signal.SIGINT, d.signal.SIGTERM)}
+        path = list(sys.path)
+        try:
+            with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()), \
+                    mock.patch.dict(sys.modules, {"cereal": cereal, "cereal.messaging": messaging}):
+                state = pathlib.Path(tmp) / "state.json"
+                args = d.build_arg_parser().parse_args(
+                    ["--port", os.ttyname(slave_fd), "--dry-run", "--no-dashcam-lock", "--seconds", "0.4",
+                     "--live-state", str(state), "--live-state-hz", "50", *flags])
+                self.assertEqual(d.run_daemon(args), 0)
+                return json.loads(state.read_text(encoding="utf-8")), subscribed
+        finally:
+            sys.path[:] = path
+            for sig, handler in handlers.items():
+                d.signal.signal(sig, handler)
+            os.close(master_fd)
+            os.close(slave_fd)
+
+    @staticmethod
+    def _frame(src: int, address: int, dat: bytes) -> SimpleNamespace:
+        return SimpleNamespace(src=src, address=address, dat=dat)
+
+    def test_loop_reports_light_and_gap_from_the_same_batch(self) -> None:
+        gap = self._frame(2, d.ADDR_18A, bytes([0, 0, 0, 0, 0x02, 0, 0, 0]))
+        st, _ = self._run_loop([gap, self._frame(0, d.ADDR_3B3, self.NIGHT)], "--dynamic-gap")
+        self.assertEqual(st["light"], 0)
+        self.assertEqual(st["gap_bars"], 2)
+
+    def test_loop_reports_light_without_dynamic_gap(self) -> None:
+        gap = self._frame(2, d.ADDR_18A, bytes([0, 0, 0, 0, 0x02, 0, 0, 0]))
+        st, subscribed = self._run_loop([gap, self._frame(0, d.ADDR_3B3, self.DAY)], "--no-dynamic-gap")
+        self.assertIn("can", subscribed)
+        self.assertEqual(st["light"], 5)
+        self.assertEqual(st["gap_bars"], 0)  # the gap frame stays ignored while that feature is off
+
+    def test_loop_ignores_the_relayed_copy_and_reports_none_when_absent(self) -> None:
+        st, _ = self._run_loop([self._frame(130, d.ADDR_3B3, self.DAY)], "--dynamic-gap")
+        self.assertIsNone(st["light"])
 
 
 class TestAutospeed(unittest.TestCase):
