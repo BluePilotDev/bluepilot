@@ -51,9 +51,7 @@ class SpeedLimitNoConfirm:
     self.last_limit = 0.        # the limit last posted, m/s
     self.gap = 0                # samples since a limit was posted
     self.overridden = None      # the limit the driver pressed away from
-    self.ahead = None           # a lower limit taken before its sign: [limit in m/s, m left to it]
-    self.waiting = False        # the limit before it shows again, and the sign is still ahead
-    self.take_after = False     # that limit is taken if the sign never comes
+    self.engaged = 0            # samples since the engage
 
   def read_params(self, params) -> None:
     self.on = params.get_bool(PARAM)
@@ -71,79 +69,70 @@ class SpeedLimitNoConfirm:
     stored = round(sla._speed_limit_final_last * CV.MS_TO_KPH, 1)
     return stored * CV.KPH_TO_MS if stored == self.written_kph(sla) else sla._speed_limit_final_last
 
-  def _track_limits(self, sla) -> tuple[bool, bool, bool]:
-    """Whether a limit is posted now (not only kept from before), whether it is new, and whether a wait has run out."""
+  def _track_limits(self, sla) -> tuple[bool, bool]:
+    """Whether a limit is posted now, not only kept from before, and whether it is new."""
     limit = sla._speed_limit if sla._has_speed_limit else 0.
     posted = limit > 0
     new = posted and sla.speed_limit_changed
-
-    # A lower map limit is taken before its sign, but only while the car is faster than it: once the car has slowed to
-    # it, sunnypilot's resolver gives the limit before it again until the sign. That one waits for the sign
-    was_waiting = self.waiting
-    if posted and sla._distance > 0:
-      self.ahead = [limit, sla._distance]
-    elif self.ahead is not None:
-      self.ahead[1] -= max(sla.v_ego, 0.) * DT_MDL
-      if self.ahead[1] <= 0 or same(limit, self.ahead[0]):
-        self.ahead = None
-    self.waiting = self.ahead is not None and sla._distance <= 0 and posted and limit > self.ahead[0]
-
     self.gap = 0 if posted else self.gap + 1
-    if self.gap > SAME_LIMIT_GAP / DT_MDL or (new and not same(limit, self.overridden) and not self.waiting):
+    if self.gap > SAME_LIMIT_GAP / DT_MDL or (new and not same(limit, self.overridden)):
       self.overridden = None
     if posted:
       self.last_limit = limit
-    return posted, new, was_waiting and not self.waiting and self.take_after
+    return posted, new
 
-  def _press_holds(self) -> None:
-    self.overridden = self.ahead[0] if self.waiting else self.last_limit
-    self.write_again = self.take_after = False
+  def _press_holds(self, sla) -> None:
+    sla.state = State.inactive
+    self.overridden = self.last_limit
+    self.write_again = False
 
   def update_state_machine(self, sla) -> tuple[bool, bool]:
     sla.long_engaged_timer = max(0, sla.long_engaged_timer - 1)
     sla.pre_active_timer = 0
-    posted, new, waited = self._track_limits(sla)
-    drivers = posted and same(sla._speed_limit, self.overridden)  # the driver has already pressed away from this limit
+    posted, new = self._track_limits(sla)
+    can_take = posted and not same(sla._speed_limit, self.overridden)  # not one the driver has already pressed away from
     changed = sla.v_cruise_cluster_changed
+    lower = sla.speed_limit_final_last_conv < sla.v_cruise_cluster_conv
     own_write = self.own_write_conv is not None and sla.v_cruise_cluster_conv == self.own_write_conv
 
     if not sla.long_enabled or not sla.enabled:
       sla.state = State.disabled
+      self.engaged = 0
 
     elif sla.state == State.disabled:
-      if not sla.long_enabled_prev or changed:
+      self.engaged += 1
+      if changed and self.engaged > ENGAGE_GUARD / DT_MDL:
+        self._press_holds(sla)  # the car's own set speed has long shown: this is the driver's
+      elif not sla.long_enabled_prev or changed:
         sla.long_engaged_timer = int(ENGAGE_GUARD / DT_MDL)
       elif sla.long_engaged_timer <= 0:
         # a limit kept from an earlier road does not move the set speed at an engage: nobody is asked about it here
-        sla.state = State.active if posted and not drivers and not self.waiting else State.inactive
-        self.take_after = self.waiting
+        sla.state = State.active if can_take else State.inactive
 
     elif sla.state in ACTIVE:
-      new_limit = posted and sla.speed_limit_final_last_conv != sla.prev_speed_limit_final_last_conv
-      if self.waiting:
-        sla.state = State.inactive  # the set speed stays at the limit ahead
-        self.take_after = True
-      elif new_limit and (not changed or own_write or sla.speed_limit_final_last_conv < sla.v_cruise_cluster_conv):
-        pass  # the helper writes it. A higher one does not override a press on the same sample
+      if posted and sla.speed_limit_final_last_conv != sla.prev_speed_limit_final_last_conv:
+        if changed and not own_write and not lower:
+          self._press_holds(sla)  # a higher limit does not override a press on the same sample; else the helper writes it
       elif self.settling > 0:
         # a press still being followed puts the cluster's set speed back over the write. Shown twice in a row it stays
         self.shown = self.shown + 1 if own_write else 0
         self.settling = 0 if self.shown >= 2 else self.settling - 1
         if self.settling == 0 and self.shown == 0:
-          sla.state = State.inactive
           if self.retried:
-            self._press_holds()
+            self._press_holds(sla)
+          sla.state = State.inactive
           self.write_again = self.retried = not self.retried
       elif changed:
-        sla.state = State.inactive
-        self._press_holds()
+        self._press_holds(sla)
 
+    elif can_take and (self.write_again or new or sla.state == State.preActive):  # preActive: turned on with a prompt showing
+      if changed and not lower:
+        self._press_holds(sla)
+      else:
+        sla.state = State.active
     else:
-      if self.waiting and changed:
-        self._press_holds()
-      take = self.write_again or sla.state == State.preActive or new or waited  # preActive: turned on with a prompt showing
-      sla.state = State.active if take and posted and not drivers and not self.waiting else State.inactive
-      self.write_again = self.write_again and sla.state == State.active
+      sla.state = State.inactive
+      self.write_again = False
 
     # the cruise helper writes the limit on this sample: what the set speed will show for it
     if sla.state in ACTIVE and (sla._state_prev not in ACTIVE or sla.speed_limit_final_last_conv != sla.prev_speed_limit_final_last_conv):
