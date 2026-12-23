@@ -72,7 +72,7 @@ class TestComma3X(SettingsCase):
     if record is None:
       self.params.remove(support.SUPPORT_PARAM)
     else:
-      self.params.put(support.SUPPORT_PARAM, record)
+      self.params.put(support.SUPPORT_PARAM, record, block=True)  # written before the layout reads it
     layout = BluePilotLayout()
     layout.show_event()
     return layout
@@ -117,7 +117,7 @@ class TestCommaFour(SettingsCase):
     if record is None:
       self.params.remove(support.SUPPORT_PARAM)
     else:
-      self.params.put(support.SUPPORT_PARAM, record)
+      self.params.put(support.SUPPORT_PARAM, record, block=True)  # written before the layout reads it
     layout = LateralLayoutMici()
     layout.show_event()
     return layout
