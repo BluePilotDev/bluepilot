@@ -454,7 +454,7 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
     if path.shape[0] < 2:
       return
     path[:, 2] += self._path_offset_z
-    lead_d = float(lead_one.dRel) if lead_one is not None and lead_one.status else None
+    lead_d = float(lead_one.dRel) if lead_one is not None and lead_one.present else None
     lane_shift.draw_ribbons(self._rect, path, self._path_half_width, self._project_lane_change, lead_d=lead_d)
 
   def _update_lead_radar_status(self, radar_state):
