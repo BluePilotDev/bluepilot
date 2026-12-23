@@ -130,7 +130,7 @@ class CruiseLayout(Widget):
         self.icbm_toggle.set_description(tr(ICBM_DESC))
         # BluePilot: under openpilot longitudinal the description says what the toggle does there
         if has_long:
-          self.icbm_toggle.set_description(tr(ICBM_DESC) + "\n\n" + OP_LONG_NOTE)
+          self.icbm_toggle.set_description(tr(ICBM_DESC) + "\n\n" + tr(OP_LONG_NOTE))
         # End BluePilot
       else:
         ui_state.params.remove("IntelligentCruiseButtonManagement")

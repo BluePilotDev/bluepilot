@@ -265,7 +265,7 @@ class TestLimitToCluster(OpenpilotTestCase):
     self.assertTrue(drive.sla.state in ACTIVE_STATES)
     self.assertEqual((drive.target_mph, drive.pcm_mph), (35, 35))
 
-  def test_an_unconfirmed_limit_under_the_pcms_lowest_set_speed_does_not_slow_the_truck(self):
+  def test_an_unconfirmed_limit_under_the_pcms_lowest_set_speed_does_not_slow_the_car(self):
     # the PCM's set speed cannot follow a limit under 20 mph, so here only openpilot's own command would act on it
     drive = self.early_tap(21, 15)
     self.assertEqual(drive.sla.state, SlaState.preActive)
@@ -483,7 +483,7 @@ class TestAccelLimits(OpenpilotTestCase):
     return update.call_args.args[4]
 
   def test_limits_taper_at_the_pcm_set_speed_while_it_is_under_openpilots(self):
-    # openpilot's set speed is 65 mph, the PCM's still 40, the truck at 39.5: the PCM stops accelerating here
+    # openpilot's set speed is 65 mph, the PCM's still 40, the car at 39.5: the PCM stops accelerating here
     _, accel_max = self.limits_from_controlsd(icbm=True, pcm_mph=40)
     self.assertAlmostEqual(accel_max, 0.2)
 
