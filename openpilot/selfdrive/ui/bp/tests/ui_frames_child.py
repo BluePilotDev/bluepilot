@@ -284,8 +284,8 @@ def build_messages(opts: dict) -> dict:
     near = opts["park_aid"] == "near"
     aid.frontZones = [15, 15, 3, 7] if near else [15] * 4
     aid.rearZones = [12, 15, 15, 15] if near else [15] * 4
-  nudge = msg("laneNudgeBP")  # built every case: a case's shift stays otherwise
-  if (fill := opts.get("lane_nudge")) is not None:  # Move Over for Trucks' move (radard_bp)
+  nudge = msg("laneNudgeBP")  # every case, or one case's shift stays for the next
+  if (fill := opts.get("lane_nudge")) is not None:  # Move Over for Trucks
     nudge.enabled = True
     for key, value in fill.items():
       setattr(nudge, key, value)
