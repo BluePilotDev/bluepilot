@@ -85,7 +85,7 @@ class TestOnroadFrame(unittest.TestCase):
     frame = build_frame(drive())
     self.assertEqual(set(frame), {"frameId", "path", "pathAccel", "lanes", "edges", "leads", "car", "assist", "driver", "hybrid",
                                   "speedLimitMps", "alert", "laneChange", "roadName", "laneChangeState", "speedLimit",
-                                  "smartCruise", "e2eAlert", "standstill", "reverse", "parkAid", "dev", "settings",
+                                  "smartCruise", "e2eAlert", "standstill", "reverse", "parkAid", "laneShift", "dev", "settings",
                                   "longitudinal", "batteryThermal", "navigation", "egpu", "egpuStyle", "egpuIcon"})
     self.assertEqual(frame["frameId"], 1234)
     self.assertEqual(frame["path"]["x"], [0., 10.5, 20.123])
@@ -118,8 +118,8 @@ class TestOnroadFrame(unittest.TestCase):
     only = build_frame({k: msgs[k] for k in ("modelV2", "carState", "selfdriveState")})
     self.assertEqual((only["leads"], only["driver"], only["hybrid"], only["speedLimitMps"], only["roadName"]), ([], None, None, None, None))
     self.assertEqual((only["assist"]["experimental"], only["assist"]["lateralMode"], only["car"]["steeringTorque"]), (False, None, 0.))
-    self.assertEqual((only["speedLimit"], only["smartCruise"], only["parkAid"], only["e2eAlert"], only["laneChangeState"]),
-                     (None, None, None, None, None))
+    self.assertEqual((only["speedLimit"], only["smartCruise"], only["parkAid"], only["e2eAlert"], only["laneChangeState"],
+                      only["laneShift"]), (None, None, None, None, None, None))
     self.assertEqual(only["dev"], {"latActive": None, "steeringPressed": False, "lateralControl": None, "steerDesiredDeg": None,
                                    "desiredLatAccelMps2": None, "steeringTorqueEps": 0.})
     self.assertEqual(only["settings"], onroad_frame.DEFAULT_SETTINGS)
@@ -257,6 +257,24 @@ class TestOnroadFrame(unittest.TestCase):
     self.assertFalse(build_frame(drive())["reverse"])
     self.assertTrue(build_frame(with_change(drive(), "carState", lambda c: setattr(c, "gearShifter", "reverse")))["reverse"])
 
+  def test_move_over_for_trucks_shift(self):
+    def shift(**fill):
+      nudge_msg, _ = struct("laneNudgeBP", **fill)
+      return build_frame({**drive(), "laneNudgeBP": nudge_msg.as_reader().laneNudgeBP})["laneShift"]
+
+    # moving left (left-positive) away from a truck on the right; no vehicle near on the left
+    self.assertEqual(shift(enabled=True, offset=.31234, target=.4, threatSide=2, state=1, gate=0, gapLeft=99., gapRight=1.1,
+                           largeRight=True, room=.47),
+                     {"offsetM": .312, "targetM": .4, "side": "right", "state": "nudge", "gate": "ok", "largeLeft": False,
+                      "largeRight": True, "gapLeftM": None, "gapRightM": 1.1, "roomM": .47})
+    boxed = shift(enabled=True, state=3, gate=0, gapLeft=1.5, gapRight=.2, largeLeft=True)
+    self.assertEqual((boxed["side"], boxed["state"], boxed["offsetM"], boxed["largeLeft"]), (None, "blocked", 0., True))
+    self.assertEqual((shift(enabled=True, state=2, threatSide=1)["state"], shift(enabled=True, gate=1)["gate"]), ("hold", "speed"))
+    self.assertEqual((shift(enabled=True, state=7)["state"], shift(enabled=True, gate=42)["gate"]), ("7", "42"))  # a newer comma's
+    # Move Over for Trucks off, or Blendful off: a shadow computation, nothing moves, nothing shown
+    self.assertIsNone(shift(enabled=False, offset=.3, threatSide=2, state=1))
+    self.assertIsNone(build_frame(drive())["laneShift"])
+
   def test_developer_readouts(self):
     msgs = with_change(drive(), "controlsState", lambda c: (setattr(c, "desiredCurvature", .002), c.lateralControlState.init("angleState"),
                                                              setattr(c.lateralControlState.angleState, "steeringAngleDesiredDeg", -12.34)))
@@ -308,13 +326,13 @@ class TestOnroadFrame(unittest.TestCase):
 
     unread = {"longitudinal": False, "batteryTemp": False, "navigation": False}  # keys this fake lacks keep their defaults
     self.assertEqual(read_settings(Params({"SpeedLimitMode": 2, "StandstillTimer": True, "BPParkSensors": True, "DevUIInfo": 3,
-                                           "BPShowWheelHand": True})),
+                                           "BPShowWheelHand": True, "BPLaneNudge": True, "BPShowLaneShift": False})),
                      {"speedLimitMode": "warning", "standstillTimer": True, "parkSensors": True, "devUi": "both", "wheelHand": True,
-                      **unread})
+                      "moveOver": True, "laneShift": False, **unread})
     broken = read_settings(Params({"SpeedLimitMode": 9, "StandstillTimer": KeyError("x"), "BPParkSensors": False, "DevUIInfo": None,
-                                   "BPShowWheelHand": KeyError("x")}))
+                                   "BPShowWheelHand": KeyError("x"), "BPLaneNudge": KeyError("x"), "BPShowLaneShift": KeyError("x")}))
     self.assertEqual(broken, {"speedLimitMode": "information", "standstillTimer": False, "parkSensors": False, "devUi": "off",
-                              "wheelHand": False, **unread})
+                              "wheelHand": False, "moveOver": False, "laneShift": True, **unread})
     settings = {**onroad_frame.DEFAULT_SETTINGS, "speedLimitMode": "off"}
     self.assertEqual(build_frame(drive(), settings)["settings"]["speedLimitMode"], "off")
     self.assertEqual(message(drive(), Trip(), settings=settings)["frame"]["settings"], settings)
@@ -647,7 +665,8 @@ class TestOnroadSender(unittest.TestCase):
     self.assertEqual(Params.reads, reads)
     # this fake's CarParamsPersistent (0) is not a CarParams, so openpilot longitudinal reads as off
     self.assertEqual(source.settings, {"metric": True, "speedLimitMode": "off", "standstillTimer": True, "parkSensors": True, "devUi": "off",
-                                       "longitudinal": False, "batteryTemp": True, "navigation": True, "wheelHand": True})
+                                       "longitudinal": False, "batteryTemp": True, "navigation": True, "wheelHand": True,
+                                       "moveOver": True, "laneShift": False})
     self.assertEqual(source.held.e2e_alert, "leadDepart")
     self.assertEqual(source.held.standstill_seconds, 0.)
 

@@ -103,10 +103,10 @@ class TestUiFrames(unittest.TestCase):
 
   # theme pack cases: one per folder in openpilot/selfdrive/assets/bp_themes (11), plus any user packs in /data/bp_themes
   def test_tici_onroad(self):
-    # onroad_cases: 42 3X-only + 30 shared (including radar tracks on and off) + 11 theme packs; vision overlay
+    # onroad_cases: 42 3X-only + 10 Move Over for Trucks + 30 shared (including radar tracks on and off) + 11 theme packs; vision overlay
     # motion, main layout, controls debug panel; the eGPU icon style's 10 cases beside the badge's (#697); and BP view's
     # screen, with and without its settings
-    self._check("tici", "onroad/", 42 + 30 + 11 + 3 + 10 + 2)
+    self._check("tici", "onroad/", 42 + 10 + 30 + 11 + 3 + 10 + 2)
 
   def test_tici_settings(self):
     # One per settings panel, radar overlay size, Lanefull locked, Big Model states, the Jetson stats states, the Software
@@ -135,7 +135,7 @@ class TestUiFrames(unittest.TestCase):
     # first make and first model pressed (the rest of each list is skipped), and the model's confirmation slider
     # Show Blendful Readout is gone from Visuals (sunnypilot removed the box it hid): one press fewer
     # Report Firmware Status on the Vehicle page adds 2: its press and its confirmation slider
-    # the BlueCruise Emulation page adds 4: its press, the page and presses on its four rows, less the two cluster rows
+    # the BlueCruise Emulation page adds 5: its press, the page and presses on its five rows, less the two cluster rows
     # that moved there from the Vehicle page
     # the Companion entry adds 7 (its press, the page and presses on its five rows) and replaces the BP Portal's 3 (the
     # web routes server toggle, the QR code button and its dialog): 4 more
@@ -152,7 +152,7 @@ class TestUiFrames(unittest.TestCase):
     # in BP view
     # Drive place names adds its switch, the disclosure page and presses on the title, text and Allow lookups.
     # Ford Radar Leads and Show Radar Tracks each add a press.
-    self._check("mici", "settings/", 2 + 102 + 1 + 1 + 3 + 4 + JETSON_STATS_STATES + 1 + 7 + 2 + 4 + 4 + UPDATER_STATES +
+    self._check("mici", "settings/", 2 + 102 + 1 + 1 + 3 + 4 + JETSON_STATS_STATES + 1 + 7 + 2 + 5 + 4 + UPDATER_STATES +
                 COMMA_UTILITY_STATES + UTILITIES_KEY_STATES + 1 + MICI_REPAIR_STATES + MICI_RESET_PHASES +
                 MICI_SUBMODULE_STATES + 7 + MICI_REMOTE_SUPPORT_STATES + 2 + 5 + 1 + 4 + 5)
 

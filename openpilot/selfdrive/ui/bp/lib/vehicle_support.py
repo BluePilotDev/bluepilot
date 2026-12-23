@@ -14,6 +14,7 @@ With no car known yet, or with an empty opendbc_repo, everything counts as suppo
   only ones the camera's turn request was decoded on (bluepilot/selfdrive/controls/bp_desire_helper.py BPLaneChangeHold).
 - The DC charge screen: the F-150 Lightning, the car its bus 0 signals and DIDs were found on
   (bluepilot/selfdrive/dc_charge).
+- Move Over for Trucks: CAN FD Fords, as Ford Radar Leads; it reads the same radar.
 """
 
 DC_CHARGE_CARS = ("FORD_F_150_LIGHTNING_MK1",)
@@ -83,7 +84,7 @@ def dc_charge_supported(CP) -> bool:
 
 
 def canfd_radar_supported(CP) -> bool:
-  """Ford Radar Leads can read the front radar: a CAN FD Ford."""
+  """Ford Radar Leads and Move Over for Trucks can read the front radar: a CAN FD Ford."""
   if CP is None:
     return True
   try:

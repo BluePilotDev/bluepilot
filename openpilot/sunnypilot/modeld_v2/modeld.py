@@ -371,7 +371,8 @@ def main(demo=False):
   # End BluePilot
   pm = PubMaster(pub_socks)
   sm = SubMaster(["deviceState", "carState", "narrowRoadCameraState", "extrinsicsCalibration", "driverMonitoringState",
-                  "carControl", "controlsState", "lateralDelay"])
+                  "carControl", "controlsState", "lateralDelay",
+                  "laneNudgeBP"])  # BluePilot
 
   publish_state = PublishState()
   chestnut_state = ChestnutGpuState(pm, model.chestnut) if CHESTNUT else None
@@ -544,8 +545,14 @@ def main(demo=False):
       if not sm['carControl'].latActive:
         prev_action.desiredCurvature = sm['controlsState'].curvature
       blendful_active = desire == log.Desire.none and DH.lane_change_state == log.LaneChangeState.off
+      # BluePilot: in-lane nudge, zero unless enabled, valid and fresh
+      ln = sm['laneNudgeBP']
+      nudge = float(ln.offset) if (ln.enabled and sm.valid['laneNudgeBP'] and sm.seen['laneNudgeBP'] and
+                                   time.monotonic() - sm.recv_time['laneNudgeBP'] < 0.3) else 0.0
+      # End BluePilot
       action = model.get_action_from_model(model_output, prev_action, lat_action_t, long_action_t, v_ego,
-                                           partial(blendful.update, model_output, v_ego, blendful_active, enabled=blendful_enabled))
+                                           partial(blendful.update, model_output, v_ego, blendful_active, enabled=blendful_enabled,
+                                                   nudge=nudge))
       prev_action = action
       fill_model_msg(drivingdata_send, modelv2_send, model_output, action,
                      publish_state, meta_main.frame_id, meta_extra.frame_id, frame_id,

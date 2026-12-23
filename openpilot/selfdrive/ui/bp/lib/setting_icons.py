@@ -22,6 +22,8 @@ _BP = {
   "BPLaneChangeCluster": "lane_change",
   "BPLaneChangeBlinkerHold": "turn",
   "BPLaneChangeOnTap": "blindspot",
+  "BPLaneNudge": "blindspot",  # Move Over for Trucks, as on the comma 3X
+  "BPShowLaneShift": "lane_offset",
   # Audio
   "BPUseCustomSounds": "speaker",
   "BPCustSoundsSelection": "sound",

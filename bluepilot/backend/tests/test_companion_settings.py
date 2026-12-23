@@ -184,7 +184,8 @@ class TestCompanionSettingsCatalog(unittest.TestCase):
     document, vehicle = items_of(catalog, cs.VEHICLE_PANEL)
     section = next(section for section in document["sections"] if section["title"] == "BlueCruise Emulation")
     keys = ["send_hands_free_cluster_msg", "BPLaneChangeCluster", "BPLaneChangeBlinkerHold", "BPLaneChangeOnTap"]
-    self.assertEqual([item["key"] for item in section["items"]], keys)
+    # Move Over for Trucks and showing its move on the screen are its last rows
+    self.assertEqual([item["key"] for item in section["items"]], keys + ["BPLaneNudge", "BPShowLaneShift"])
     for key in ("BPLaneChangeBlinkerHold", "BPLaneChangeOnTap"):
       self.assertEqual((vehicle[key]["driving"], vehicle[key]["onroad"], vehicle[key]["confirm"]), (True, True, True), key)
       self.assertFalse(vehicle[key].get("disabledReason"), key)
@@ -195,6 +196,14 @@ class TestCompanionSettingsCatalog(unittest.TestCase):
       self.assertTrue(vehicle[key]["disabledReason"], key)
     _, vehicle = items_of(self.build({"BPLaneChangeBlinkerHold": False})[1], cs.VEHICLE_PANEL)
     self.assertEqual(vehicle["BPLaneChangeOnTap"]["disabledReason"], "Turn on Hold Blinker Through Lane Change first.")
+    # Move Over for Trucks and its screen display need the CAN FD front radar; the display needs Move Over for Trucks on
+    _, vehicle = items_of(self.build({"BPLaneNudge": True, "Blendful": True}, bp_canfd_radar=False)[1], cs.VEHICLE_PANEL)
+    for key in ("BPLaneNudge", "BPShowLaneShift"):
+      self.assertEqual(vehicle[key]["disabledReason"], "Requires the CAN FD front radar on this vehicle.", key)
+    _, vehicle = items_of(self.build({"BPLaneNudge": False, "Blendful": True})[1], cs.VEHICLE_PANEL)
+    self.assertEqual(vehicle["BPShowLaneShift"]["disabledReason"], "Turn on Move Over for Trucks first.")
+    _, vehicle = items_of(self.build({"BPLaneNudge": True, "Blendful": True})[1], cs.VEHICLE_PANEL)
+    self.assertFalse(vehicle["BPShowLaneShift"].get("disabledReason"))
 
   def test_driving_marks_come_from_the_code_that_reads_each_setting(self):
     _, catalog = self.build()

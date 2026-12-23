@@ -17,7 +17,7 @@ from bluepilot.system.bluetooth.camera import queue_path
 SERVICES = ("modelV2", "carState", "selfdriveState", "radarState", "radarTracks", "controlsState", "extrinsicsCalibration",
             "narrowRoadCameraState", "deviceState", "driverStateV2", "driverMonitoringState", "longitudinalPlan",
             "carOutput", "controllerStateBP", "carStateBP", "longitudinalPlanSP", "liveMapDataSP", "carControl",
-            "selfdriveStateSP", "onroadEvents", "pandaStates", "navInstruction", "chestnutState")
+            "selfdriveStateSP", "onroadEvents", "pandaStates", "navInstruction", "chestnutState", "laneNudgeBP")
 POLL_SECONDS = .05
 FALLBACK_HEIGHT_M = 1.22
 SETTINGS_SECONDS = 5.
@@ -28,7 +28,12 @@ SPEED_LIMIT_MODES = ("off", "information", "warning", "assist")  # sunnypilot sp
 DEV_UI = ("off", "bottom", "right", "both")  # developer_ui DeveloperUiState
 PERSONALITIES = ("relaxed", "standard", "aggressive", "yolo", "texas")  # BluePilot adds YOLO and Texas (personality_bp.py)
 DEFAULT_SETTINGS = {"speedLimitMode": "information", "standstillTimer": False, "parkSensors": False, "devUi": "off",
-                    "longitudinal": False, "batteryTemp": False, "navigation": False, "wheelHand": False}
+                    "longitudinal": False, "batteryTemp": False, "navigation": False, "wheelHand": False,
+                    "moveOver": False, "laneShift": True}
+# Move Over for Trucks (bluepilot/selfdrive/controls/radar/lane_nudge.py): laneNudgeBP's state and gate, by number
+LANE_SHIFT_STATES = ("idle", "nudge", "hold", "blocked")
+LANE_SHIFT_GATES = ("ok", "speed", "lat", "laneChange", "blinker", "driver", "lines", "curve", "noModel", "radar")
+NO_GAP_M = 99.  # laneNudgeBP's gap when no vehicle is near on that side
 RADAR_TO_CAMERA = 1.52  # m, selfdrive/controls/radard.py
 STOP_SPEED = 1.  # m/s, a planned speed that counts as stopping (the comma four's mici/onroad/model_renderer.py StopPoint)
 MODEL_LEAD_PROB = .5
@@ -182,6 +187,25 @@ def _leads(radar):
            "radar": bool(lead.radar)} for lead in leads]
 
 
+def _lane_shift(nudge):
+  """Move Over for Trucks' move in the lane while it runs (laneNudgeBP, enabled: Move Over for Trucks and Blendful on);
+  None when it doesn't. Offsets are left-positive meters; side is where the vehicle is, the car moves the other way."""
+  if nudge is None or not nudge.enabled:
+    return None
+
+  def name(names, value):
+    return names[value] if 0 <= value < len(names) else str(value)
+
+  def gap(value):
+    return _num(value, 2) if value < NO_GAP_M else None
+
+  return {"offsetM": _num(nudge.offset), "targetM": _num(nudge.target),
+          "side": {1: "left", 2: "right"}.get(int(nudge.threatSide)),
+          "state": name(LANE_SHIFT_STATES, int(nudge.state)), "gate": name(LANE_SHIFT_GATES, int(nudge.gate)),
+          "largeLeft": bool(nudge.largeLeft), "largeRight": bool(nudge.largeRight),
+          "gapLeftM": gap(nudge.gapLeft), "gapRightM": gap(nudge.gapRight), "roomM": _num(nudge.room, 2)}
+
+
 def openpilot_longitudinal(params):
   """Whether openpilot controls the speed, as the comma's ui_state decides it: the alpha switch where the car offers
   one, else the car's own parameters."""
@@ -210,6 +234,8 @@ def read_settings(params):
     # whether the comma has somewhere to go, never where
     "navigation": lambda: bool(params.get_bool("NavigationEnabled")) and params.get("NavDestination") is not None,
     "wheelHand": lambda: bool(params.get_bool("BPShowWheelHand")),  # the hand on the wheel while the driver steers
+    "moveOver": lambda: bool(params.get_bool("BPLaneNudge")),  # Move Over for Trucks
+    "laneShift": lambda: bool(params.get("BPShowLaneShift", return_default=True)),  # its move shown on the screen
   }
   for key, read in readers.items():
     try:
@@ -428,6 +454,7 @@ def build_frame(msgs, settings=None, held=None):
     "standstill": {"seconds": _num(held.standstill_seconds if held is not None else 0., 1)} if car.standstill else None,
     "reverse": str(car.gearShifter) == "reverse",
     "parkAid": _park_aid(car_bp),
+    "laneShift": _lane_shift(msgs.get("laneNudgeBP")),
     "dev": _dev(car, controls, msgs.get("carControl")),
     "settings": dict(settings) if settings is not None else dict(DEFAULT_SETTINGS),
     # Added for the comma four's looks in BP view; older apps ignore them.

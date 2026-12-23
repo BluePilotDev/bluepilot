@@ -93,6 +93,29 @@ def onroad_cases(family: str, theme_packs: list[str]) -> list[tuple[str, dict, d
       ("rendered world under rad racer", {**world, "BPThemePack": "rad_racer"}, {},
        ["RadRacerTheme.render_background", "!RenderedWorld.draw"]),
     ]
+    # Move Over for Trucks' shift (BPShowLaneShift, on by default): the panel under the wheel and the ribbon over the path.
+    # laneNudgeBP's offset and target are left-positive m; threatSide 1 left, 2 right; state 1 nudging, 2 holding for
+    # the blind spot, 3 boxed in
+    shift = ["draw_lane_shift", "draw_shift_ribbons"]
+    left_from_truck = {"offset": 0.25, "target": 0.4, "threatSide": 2, "state": 1, "largeRight": True}
+    hidden = ["!draw_lane_shift", "!draw_shift_ribbons"]
+    cases += [
+      ("move over, left from a truck", {}, {"lane_nudge": left_from_truck}, model + hud + shift),
+      ("move over, right from a car", {}, {"lane_nudge": {"offset": -0.2, "target": -0.2, "threatSide": 1, "state": 1}},
+       model + hud + shift),
+      ("move over, holding for the blind spot", {"BlindSpot": True, "ShowBlindspotOverlay": True},
+       {"lane_nudge": {**left_from_truck, "offset": 0.4, "state": 2}, "right_blind_spot": True}, model + hud + shift),
+      ("move over, boxed in", {}, {"lane_nudge": {"state": 3, "largeLeft": True}},
+       model + hud + ["draw_lane_shift", "!draw_shift_ribbons"]),
+      ("move over, back to the middle", {}, {"lane_nudge": {"offset": 0.15}}, model + hud + shift),
+      ("move over, metric", {"IsMetric": True}, {"lane_nudge": {"offset": -0.3, "target": -0.4, "threatSide": 1, "state": 1,
+                                                                "largeLeft": True}}, model + hud + shift),
+      ("move over, developer UI", {"DevUIInfo": 3}, {"lane_nudge": left_from_truck}, model + hud + shift),
+      ("move over, rendered world", world, {"lane_nudge": left_from_truck}, scene + hud + shift),
+      ("move over, shown off", {"BPShowLaneShift": False}, {"lane_nudge": left_from_truck}, model + hud + hidden),
+      # Move Over for Trucks or Blendful off: radard_bp's shadow computation, nothing moves
+      ("move over, not running", {}, {"lane_nudge": {**left_from_truck, "enabled": False}}, model + hud + hidden),
+    ]
   else:
     # the longitudinal indicator as 7.1 drew it: only engaged with openpilot longitudinal, in the camera view's left
     # column, the car lit by the planner's lead, green on an end-to-end plan, the bars blinking on a gas override and

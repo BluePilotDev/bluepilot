@@ -7,7 +7,9 @@
         "Show Lane Changes on Cluster: openpilot's lane changes on the cluster's BlueCruise lane-change display, with Show BlueCruise UI on Cluster on (CAN FD Fords)",
         "Use Car GPS: your Ford's GPS stands in when the comma has no fix or a weak one, as behind a windshield film that blocks GPS (CAN FD Fords)",
         "Show MADS Beam: turn it off for sunnypilot's look, a MADS-colored ball with no beam",
-        "comma four: the vehicle picker is back, in BluePilot > Vehicle, for when your vehicle isn't recognized"
+        "comma four: the vehicle picker is back, in BluePilot > Vehicle, for when your vehicle isn't recognized",
+        "Move Over for Trucks: shift up to 40 cm toward the clear side of your lane while passing a truck, like BlueCruise (CAN FD Fords, needs Blendful, off by default)",
+        "Ford Radar Leads: the front radar's own detections as lead tracks instead of the camera's single object (CAN FD Fords, off by default, being road-tested)"
       ],
       "removals": [
         "Disable Ford Radar toggle removed: it never did anything"

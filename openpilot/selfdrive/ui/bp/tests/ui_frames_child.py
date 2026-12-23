@@ -64,6 +64,8 @@ CAMERA_W, CAMERA_H = 1928, 1208
 COUNTED = {
   "tici": [
     ("openpilot.selfdrive.ui.bp.onroad.park_sensors_bp", None, "draw_park_sensors"),
+    ("openpilot.selfdrive.ui.bp.onroad.lane_shift_bp", None, "draw_lane_shift"),
+    ("openpilot.selfdrive.ui.bp.onroad.lane_shift_bp", None, "draw_shift_ribbons"),
     ("openpilot.selfdrive.ui.bp.onroad.model_renderer_bp", "ModelRendererBP", "_draw_lane_lines"),
     ("openpilot.selfdrive.ui.bp.onroad.model_renderer_bp", "ModelRendererBP", "_draw_path"),
     ("openpilot.selfdrive.ui.bp.onroad.model_renderer_bp", "ModelRendererBP", "_draw_lane_change"),
@@ -154,7 +156,7 @@ DISPLAY_PARAMS = ("BPShowRadarTracks", "FordPrefShowRadarLeadOverlay", "FordPref
                   "FordPrefHybridPowerFlowAlternate", "DevUIInfo", "BPEgpuBadge", "BPEgpuBadgeBar", "BPEgpuBadgeStyle", "BPDrivingScene", "BPSceneRoadMotion",
                   "BPSceneDashedLines", "BPSceneLeadVehicle", "BPSceneScenery", "BPSceneGround", "BPSceneSky",
                   "BPSceneMapRoads", "BPLaneChangeAnimation", "BPParkSensors",
-                  "BPShowConfidenceBall")
+                  "BPShowConfidenceBall", "BPShowLaneShift", "IsMetric")
 
 
 def build_messages(opts: dict) -> dict:
@@ -282,6 +284,11 @@ def build_messages(opts: dict) -> dict:
     near = opts["park_aid"] == "near"
     aid.frontZones = [15, 15, 3, 7] if near else [15] * 4
     aid.rearZones = [12, 15, 15, 15] if near else [15] * 4
+  nudge = msg("laneNudgeBP")  # every case, or one case's shift stays for the next
+  if (fill := opts.get("lane_nudge")) is not None:  # Move Over for Trucks
+    nudge.enabled = True
+    for key, value in fill.items():
+      setattr(nudge, key, value)
   gps = msg("gpsLocation")
   if sun := opts.get("sun"):
     gps.hasFix = True
