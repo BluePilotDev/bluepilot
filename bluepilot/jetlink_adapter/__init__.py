@@ -122,6 +122,17 @@ def with_blendful(get_action_from_model, lat_smooth_seconds: float, min_lat_cont
   return action_from_model
 
 
+def clear_turn_desire(*models) -> None:
+  """modeld_v2's end-of-turn clear (sunnypilot #2205) on each model that has one. JetLink's large model has none
+  (its desire history lives on the host), and the joined model forwards the name to whichever drives, so upstream's
+  call raised on the frame loop with the large model driving (#741). None, or a model without it, is skipped; an
+  error inside a model's own clear still raises."""
+  for model in models:
+    clear = getattr(model, 'clear_turn_desire', None)
+    if clear is not None:
+      clear()
+
+
 @functools.cache
 def _adapter_class():
   from jetlink.openpilot.interface import Keys

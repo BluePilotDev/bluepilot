@@ -563,8 +563,9 @@ def main(demo=False):
       turn_clear_pending = (turn_clear_pending or turn_active) and DH.turn_frames == 0
       if turn_clear_pending and desire_state[log.Desire.turnLeft] + desire_state[log.Desire.turnRight] < 0.1:
         turn_clear_pending = False
-        for turn_model in filter(None, (model, small_model)):
-          turn_model.clear_turn_desire()
+        # BluePilot: only on the models that have one; JetLink's big model has none (#741)
+        jetlink_adapter.clear_turn_desire(model, small_model)
+        # End BluePilot
       modelv2_send.modelV2.meta.laneChangeState = DH.lane_change_state
       modelv2_send.modelV2.meta.laneChangeDirection = DH.lane_change_direction
       mdv2sp_send.valid = modelv2_send.valid
