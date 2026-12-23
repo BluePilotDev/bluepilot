@@ -463,8 +463,22 @@ class TestWhichDatabase(OpenpilotTestCase):
     refused = SimpleNamespace(source="built-in", commit="", date="", reason="the downloaded database can't be read: bad")
     with mock.patch.object(support.cloudlog, "warning") as warning:
       stored = self._start(refused)
-    self.assertEqual(support.database_row(stored)[0], "Built in")
+    value, text = support.database_row(stored)
+    self.assertEqual(value, "Built in")
+    self.assertIn("The downloaded database was not used: the downloaded database can't be read: bad.", text)
     self.assertTrue(any("can't be read: bad" in str(c) for c in warning.call_args_list), warning.call_args_list)
+
+  @unittest.skipIf(_database_module() is None, "this build's lateral library has no downloaded database (bluepilot-lateral#68)")
+  def test_a_kept_file_the_build_has_caught_up_with_is_not_a_fault(self):
+    """After a BluePilot update the build's own database can be as new as the file kept: the build's is used, as
+    designed, so nothing is warned and the heading says only Built in."""
+    caught_up = SimpleNamespace(source="built-in", commit="", date="", reason=_database_module().NOT_NEWER)
+    with mock.patch.object(support.cloudlog, "warning") as warning:
+      stored = self._start(caught_up)
+    warning.assert_not_called()
+    value, text = support.database_row(stored)
+    self.assertEqual(value, "Built in")
+    self.assertNotIn("was not used", text)
 
   def test_a_module_not_in_the_database_is_told_to_report_then_update(self):
     value, text = support.database_row(self._start(parts=UNKNOWN))

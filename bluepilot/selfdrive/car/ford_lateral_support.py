@@ -25,6 +25,11 @@ from opendbc.bluepilot_lateral.layer.health import NOT_CONFIGURED_REASON
 from opendbc.bluepilot_lateral.core.strategy import NO_ANSWER, PscmIdentity, UNKNOWN_DATA_FILE, UNKNOWN_STRATEGY
 from opendbc.bluepilot_lateral.host_types import LateralController, SupportLevel
 from opendbc.bluepilot_lateral.params.manifest import SETTINGS, STARTUP_KEYS
+try:
+  # a kept file the build has caught up with (after a BluePilot update): the build's own is used, as designed
+  from opendbc.bluepilot_lateral.core.database import NOT_NEWER
+except ImportError:  # a library that downloads nothing
+  NOT_NEWER = None
 
 SUPPORT_PARAM = "FordLateralSupport"
 FIRMWARE_SETTING = "FordPrefFirmwareLateral"
@@ -142,8 +147,8 @@ def record_start(CI, params: Params) -> None:
   if bp is None or not hasattr(bp, "status"):
     return
   record = start_record(CI.CP, bp.status(), bool(params.get_bool(FIRMWARE_SETTING)), getattr(getattr(bp, "match", None), "database", None))
-  if record["database"]["reason"]:
-    cloudlog.warning(f"BluePilot: the downloaded database was not used: {record['database']['reason']}")
+  if refused := _refused(record["database"]):
+    cloudlog.warning(f"BluePilot: the downloaded database was not used: {refused}")
   params.put_bool(FIRMWARE_ACTIVE_PARAM, record["controller"] == LateralController.firmware, block=True)
   last = params.get(SUPPORT_PARAM)
   stored, notice = compare_with_last(record, last)
@@ -198,6 +203,11 @@ def restart_notice(key: str, started: bool) -> tuple[str, str] | None:
   return "Applies at the next start", f"The change to {label} applies the next time you start the car."
 
 
+def _refused(database: dict) -> str:
+  """Why a downloaded database was refused: "" when none was, or when the build has caught up with the file kept."""
+  return "" if database["reason"] == NOT_NEWER else database["reason"]
+
+
 def database_row(record: dict | None) -> tuple[str, str]:
   """The Database Tuning heading: (which database the car ran at its last start, what to know about it). A steering
   module the database has no row for is told to report, then update."""
@@ -210,8 +220,8 @@ def database_row(record: dict | None) -> tuple[str, str]:
   else:
     value = "Built in"
     lines = ["The car runs the database built into this BluePilot version."]
-  if database["reason"]:
-    lines.append(f"The downloaded database was not used: {database['reason']}.")
+  if refused := _refused(database):
+    lines.append(f"The downloaded database was not used: {refused}.")
   if record.get("reason") in (UNKNOWN_STRATEGY, UNKNOWN_DATA_FILE):
     value = NOT_IN_DATABASE_VALUE
     lines.append(NOT_IN_DATABASE)
