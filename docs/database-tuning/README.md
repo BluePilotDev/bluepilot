@@ -58,7 +58,8 @@ In the lateral settings on both devices, one **Database Tuning** heading holds t
 1. **Database Tuning (Alpha)**: the setting above.
 2. **Update Database**: downloads the newest database for your BluePilot version ([Update Database](#update-database)).
 3. **Report Firmware Status**: sends your steering module's part numbers to the BluePilot developers
-   ([Report Firmware Status](#report-firmware-status-how-a-steering-module-gets-added)).
+   ([Report Firmware Status](#report-firmware-status-how-a-steering-module-gets-added)). It is the same button as the
+   one in the Vehicle settings, which stays there too.
 
 On the comma 3X the heading is a section inside Lateral Tuning: tap it to open it. On the comma four it is the
 **database tuning** row on the lat. tuning page, with the three controls right after it; tap it for the full text.
@@ -181,11 +182,12 @@ what is on the road.
 
 1. **Start the car.** The report uses the answers the modules gave at this start. Ignition on is enough.
 2. **Make sure the device is online** (Wi-Fi or its own connection).
-3. **Open the Database Tuning heading** in the lateral settings.
-   - comma 3X: Settings → BluePilot → Lateral Tuning → Database Tuning → **Report Firmware Status**, the last item.
-     Press **REPORT**, then **Send**.
-   - comma four: Settings → bluepilot → lat. tuning → **Report Firmware Status**, under the **database tuning**
-     heading. Press it, then slide to send. Hold the button to see what is sent.
+3. **Open Report Firmware Status.** It is in two places, and both send the same report:
+   - comma 3X: Settings → BluePilot → Vehicle → **Report Firmware Status**, the last item, or Settings → BluePilot →
+     Lateral Tuning → Database Tuning → **Report Firmware Status**. Press **REPORT**, then **Send**.
+   - comma four: Settings → bluepilot → vehicle → **Report Firmware Status**, the last item, or Settings → bluepilot →
+     lat. tuning → **Report Firmware Status**, under the **database tuning** heading. Press it, then slide to send.
+     Hold the button to see what is sent.
 4. **Read the result.**
 
    | Message | What to do |
