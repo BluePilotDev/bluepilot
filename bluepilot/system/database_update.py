@@ -5,7 +5,8 @@ on its `database` branch), only while the car is off, and keeps it at PATH, outs
 update does not remove it. The file is checked against its published SHA-256, then by the library itself
 (read_database), and replaces the one kept only when the library would use it: a failure leaves the database in place
 as it was. Car init reads PATH (sunnypilot/selfdrive/car/interfaces.py initialize_params, kept_path), so a new
-database applies at the next car start; the library uses whichever is newer, the build's own or the one kept.
+database applies at the next car start; the library uses whichever is newer, the build's own or the one kept, and a
+kept file car start refuses is removed (ford_lateral_support.record_start, remove_kept).
 
 Nothing downloads by itself: only the button calls update(), off the UI thread.
 """
@@ -15,14 +16,17 @@ import re
 import tempfile
 from datetime import datetime
 from pathlib import Path
+from time import monotonic
 
 from openpilot.common.hardware import PC
 from openpilot.common.hardware.hw import Paths
 
 URL = "https://raw.githubusercontent.com/BluePilotDev/bluepilot-lateral/database/"
 PATH = (Path(Paths.comma_home()) if PC else Path("/data/bluepilot")) / "database.json"
-TIMEOUT_S = 15.
-MAX_BYTES = 4 * 1024 * 1024  # the database is tens of kilobytes; anything this big isn't it
+TIMEOUT_S = 15.  # each connect and each read
+DEADLINE_S = 60.  # the whole update: a server that drips can't hold "Updating..." for ever
+MAX_BYTES = 4 * 1024 * 1024  # the database is tens of kilobytes; anything this big isn't it (the library's limit too)
+TEMP_PREFIX = ".database-"
 UPDATED, UP_TO_DATE, FAILED = "updated", "up to date", "failed"
 _SHA256 = re.compile(rb"([0-9a-f]{64})(\s|$)")
 
@@ -49,15 +53,66 @@ def kept_path() -> str:
   return str(PATH) if PATH.is_file() else ""
 
 
-def _download(get, url: str) -> bytes:
-  r = get(url, timeout=TIMEOUT_S, stream=True)
-  r.raise_for_status()
-  body = b""
-  for chunk in r.iter_content(64 * 1024):
-    body += chunk
-    if len(body) > MAX_BYTES:
-      raise ValueError("too big")
-  return body
+def remove_kept(path: Path | None = None) -> None:
+  """Remove the database kept (PATH unless given), if there is one. Never raises."""
+  try:
+    (PATH if path is None else path).unlink(missing_ok=True)
+  except Exception:
+    pass
+
+
+class _Failed(Exception):
+  """An update that can't finish, with what to tell the driver."""
+
+
+def _download(get, url: str, deadline: float) -> bytes:
+  with get(url, timeout=TIMEOUT_S, stream=True) as r:
+    if r.status_code == 404:
+      raise _Failed("Not updated: no database is published for this BluePilot version yet.")
+    if r.status_code >= 400:
+      raise _Failed(f"Not updated: the server answered {r.status_code}. Try again later.")
+    body = b""
+    for chunk in r.iter_content(64 * 1024):
+      body += chunk
+      if len(body) > MAX_BYTES:
+        raise _Failed("Not updated: the download is too big to be the database.")
+      if monotonic() > deadline:
+        raise _Failed("Not updated: the download took too long. Try again later.")
+    return body
+
+
+def _sha256(path: Path) -> str | None:
+  """The file kept's SHA-256, or None when there is none or it can't be read (then it is replaced)."""
+  try:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+  except OSError:
+    return None
+
+
+def _write(path: Path, body: bytes, database):
+  """Write body beside path, check it with the library, and put it in place only when the library would use it.
+  Returns the library's answer."""
+  fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=TEMP_PREFIX, suffix=".json")
+  try:
+    with os.fdopen(fd, "wb") as f:
+      f.write(body)
+      f.flush()
+      os.fsync(f.fileno())  # on disk before it replaces the file kept: a power cut leaves one or the other, whole
+    checked = database.read_database(tmp)
+    if checked.source == database.DOWNLOADED:
+      os.replace(tmp, path)
+      try:  # the rename itself on disk, best effort
+        dir_fd = os.open(path.parent, os.O_RDONLY)
+        try:
+          os.fsync(dir_fd)
+        finally:
+          os.close(dir_fd)
+      except OSError:
+        pass
+    return checked
+  finally:
+    if os.path.exists(tmp):
+      os.remove(tmp)
 
 
 def update(params=None, get=None, path: Path = PATH) -> tuple[str, str]:
@@ -87,34 +142,33 @@ def _update(params, get, path: Path) -> tuple[str, str]:
     import requests
     get = requests.get
 
+  path.parent.mkdir(parents=True, exist_ok=True)
+  for left in path.parent.glob(TEMP_PREFIX + "*.json"):  # an earlier update stopped part way (a power cut)
+    left.unlink(missing_ok=True)
+  deadline = monotonic() + DEADLINE_S
   url = URL + database.file_name()
   try:
-    published = _SHA256.match(_download(get, url + ".sha256"))
+    published = _SHA256.match(_download(get, url + ".sha256", deadline))
     if published is None:
       return FAILED, "Not updated: the published checksum can't be read. Try again later."
     expected = published.group(1).decode()
-    if path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest() == expected:
-      return UP_TO_DATE, "Already up to date: this is the database published for this BluePilot version."
-    body = _download(get, url)
-  except ValueError:
-    return FAILED, "Not updated: the download is too big to be the database."
-  except Exception as e:  # no route, DNS, timeout, an HTTP error: the file can't be had now
-    return FAILED, f"Not updated: no internet, or the database can't be downloaded now ({type(e).__name__}). Try again later."
-  if hashlib.sha256(body).hexdigest() != expected:
-    return FAILED, "Not updated: the download doesn't match its checksum. Try again later."
-
-  path.parent.mkdir(parents=True, exist_ok=True)
-  fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".database-", suffix=".json")
-  try:
-    with os.fdopen(fd, "wb") as f:
-      f.write(body)
-    checked = database.read_database(tmp)
-    if checked.source == database.DOWNLOADED:
-      os.replace(tmp, path)
-      return UPDATED, f"Updated: the database of {day(checked.date)} ({checked.commit[:7]}) is used from the next car start."
-  finally:
-    if os.path.exists(tmp):
-      os.remove(tmp)
+    if _sha256(path) == expected:  # the file kept is the one published: still the library's to judge
+      checked = database.read_database(path)
+      if checked.source != database.DOWNLOADED:
+        remove_kept(path)
+    else:
+      body = _download(get, url, deadline)
+      if hashlib.sha256(body).hexdigest() != expected:
+        return FAILED, "Not updated: the download doesn't match its checksum. Try again later."
+      checked = _write(path, body, database)
+      if checked.source == database.DOWNLOADED:
+        return UPDATED, f"Updated: the database of {day(checked.date)} ({checked.commit[:7]}) is used from the next car start."
+  except _Failed as e:
+    return FAILED, str(e)
+  except OSError as e:  # no route, DNS, a timeout (requests' errors are OSErrors)
+    return FAILED, f"Not updated: no internet, or the server can't be reached ({type(e).__name__}). Try again later."
+  if checked.source == database.DOWNLOADED:
+    return UP_TO_DATE, "Already up to date: this is the database published for this BluePilot version."
   if checked.reason == database.NOT_NEWER:
     return UP_TO_DATE, "Already up to date: this BluePilot version has the newest database."
   return FAILED, f"Not updated: {checked.reason}."

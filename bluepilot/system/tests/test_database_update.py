@@ -28,31 +28,43 @@ class FakeParams:
 
 
 class Response:
-  def __init__(self, body: bytes, status: int = 200):
-    self.body, self.status_code = body, status
+  """requests' streamed response, as the module uses it: closed when its with block ends."""
+  def __init__(self, body: bytes, status: int = 200, chunk: int | None = None):
+    self.body, self.status_code, self.chunk = body, status, chunk
+    self.closed = False
+
+  def __enter__(self):
+    return self
+
+  def __exit__(self, *exc):
+    self.closed = True
 
   def raise_for_status(self):
     if self.status_code >= 400:
-      raise OSError(f"HTTP {self.status_code}")
+      raise OSError(f"HTTP {self.status_code}")  # requests.HTTPError is an OSError
 
   def iter_content(self, chunk_size):
-    for i in range(0, len(self.body), chunk_size):
-      yield self.body[i:i + chunk_size]
+    step = self.chunk or chunk_size
+    for i in range(0, len(self.body), step):
+      yield self.body[i:i + step]
 
 
 class FakeServer:
-  """requests.get for the two published files: the database and its SHA-256."""
-  def __init__(self, body=BODY, sha=None, error=None):
+  """requests.get for the two published files: the database and its SHA-256. status: every answer's HTTP status."""
+  def __init__(self, body=BODY, sha=None, error=None, status=200, chunk=None):
     self.files = {du.URL + FILE: body, du.URL + FILE + ".sha256": sha_line(body) if sha is None else sha}
-    self.error = error
+    self.error, self.status, self.chunk = error, status, chunk
     self.asked: list[str] = []
+    self.responses: list[Response] = []
 
   def __call__(self, url, timeout, stream):
     self.asked.append(url)
     assert timeout > 0 and stream
     if self.error is not None:
       raise self.error
-    return Response(self.files[url]) if url in self.files else Response(b"", 404)
+    r = Response(self.files[url], self.status, self.chunk) if url in self.files else Response(b"", 404)
+    self.responses.append(r)
+    return r
 
 
 def fake_library(source="downloaded", reason="", date="2026-12-20T23:30:00-05:00", commit="0123456789abcdef0123456789abcdef01234567"):
@@ -72,7 +84,9 @@ class UpdateCase(unittest.TestCase):
 
   def update(self, server, library=None, offroad=True):
     with mock.patch.object(du, "_library", return_value=fake_library() if library is None else library):
-      return du.update(FakeParams(offroad), get=server, path=self.path)
+      result = du.update(FakeParams(offroad), get=server, path=self.path)
+    self.assertTrue(all(r.closed for r in server.responses), "a response was left open")
+    return result
 
   def keep(self, body: bytes):
     self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -101,6 +115,48 @@ class TestUpdate(UpdateCase):
     self.assertEqual(self.update(server)[0], du.UP_TO_DATE)
     self.assertEqual(server.asked, [du.URL + FILE + ".sha256"])  # only the checksum is downloaded
 
+  def test_the_file_kept_is_the_published_one_and_still_used(self):
+    """The checksum shortcut still asks the library: the file kept is used, so it is up to date."""
+    self.keep(BODY)
+    checked = []
+    library = fake_library()
+    read = library.read_database
+    library.read_database = lambda path: checked.append(path) or read(path)
+    self.assertEqual(self.update(FakeServer(), library)[0], du.UP_TO_DATE)
+    self.assertEqual(checked, [self.path])
+    self.assertTrue(self.path.exists())
+
+  def test_the_file_kept_is_the_published_one_but_refused(self):
+    self.keep(BODY)
+    status, message = self.update(FakeServer(), fake_library(source="built-in", reason="its rows are not the ones it was written with"))
+    self.assertEqual(status, du.FAILED)
+    self.assertIn("its rows are not the ones it was written with", message)
+    self.assertFalse(self.path.exists())
+
+  def test_the_file_kept_is_the_published_one_and_the_build_caught_up(self):
+    self.keep(BODY)
+    status, _ = self.update(FakeServer(), fake_library(source="built-in", reason=fake_library().NOT_NEWER))
+    self.assertEqual(status, du.UP_TO_DATE)
+    self.assertFalse(self.path.exists())  # the build's own is newer: nothing to keep
+
+  def test_an_unreadable_file_kept_is_replaced(self):
+    self.keep(b"old")
+    real = Path.read_bytes
+    with mock.patch.object(Path, "read_bytes", lambda p: (_ for _ in ()).throw(PermissionError()) if p == self.path else real(p)):
+      status, _ = self.update(FakeServer())
+    self.assertEqual(status, du.UPDATED)
+    self.assertEqual(self.path.read_bytes(), BODY)
+
+  def test_temporary_files_an_earlier_update_left_are_removed(self):
+    self.keep(b"old")
+    left = self.path.parent / ".database-abc123.json"
+    left.write_bytes(b"partial")
+    other = self.path.parent / "notes.txt"
+    other.write_bytes(b"not ours")
+    self.update(FakeServer(error=ConnectionError()))
+    self.assertFalse(left.exists())
+    self.assertTrue(other.exists() and self.path.exists())
+
   def test_the_build_already_has_it(self):
     status, _ = self.update(FakeServer(), fake_library(source="built-in", reason=fake_library().NOT_NEWER))
     self.assertEqual(status, du.UP_TO_DATE)
@@ -127,7 +183,21 @@ class TestAFailureKeepsTheDatabaseInPlace(UpdateCase):
   def test_not_published_for_this_build(self):
     server = FakeServer()
     server.files.clear()
-    self.assertFailed(self.update(server), "no internet")
+    self.assertFailed(self.update(server), "no database is published for this BluePilot version yet")
+
+  def test_a_server_error(self):
+    self.assertFailed(self.update(FakeServer(status=503)), "the server answered 503")
+
+  def test_any_other_error_is_named_not_called_too_big(self):
+    result = self.update(FakeServer(error=ValueError("Invalid URL")))
+    self.assertFailed(result, "ValueError")
+    self.assertNotIn("too big", result[1])
+
+  def test_a_slow_server_is_given_up_on(self):
+    clock = iter(range(0, 10_000, 7))  # seconds, 7 more each time the clock is read
+    server = FakeServer(sha=sha_line(BODY) + b" " * 4096, chunk=16)  # a long checksum file, dripped 16 bytes at a time
+    with mock.patch.object(du, "monotonic", lambda: next(clock)):
+      self.assertFailed(self.update(server), "took too long")
 
   def test_a_download_that_does_not_match_its_checksum(self):
     self.assertFailed(self.update(FakeServer(sha=sha_line(b"something else"))), "checksum")
