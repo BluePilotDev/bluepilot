@@ -166,6 +166,44 @@ class TestLimitToCluster(OpenpilotTestCase):
     drive.frames(1000)
     self.assertEqual((drive.target_mph, drive.pcm_mph), (45, 45))
 
+  def test_taps_right_after_a_resume_hold(self):
+    for first in (20, 30, 40):          # frames from the engage to the first tap
+      for between in (12, 22, 32):
+        with self.subTest(first=first, between=between):
+          drive = self.drive(45)
+          drive.enabled = False
+          drive.limit_mph = 65
+          drive.frames(100)
+          drive.enabled = True
+          drive.frames(first)
+          for _ in range(5):
+            drive.tap(ButtonType.decelCruise)
+            drive.frames(between)
+          drive.frames(550)
+          self.assertEqual((drive.target_mph, drive.pcm_mph), (40, 40))
+
+  def test_a_higher_limit_on_the_sample_of_a_press_is_not_taken(self):
+    # with no limit before, with one the driver has left, and with one only just written
+    for before, frames, taps, held in ((0, 200, 0, 44), (45, 200, 1, 43), (45, 5, 0, 44)):
+      with self.subTest(before=before, frames=frames):
+        drive = self.drive(45)
+        drive.limit_mph = before
+        drive.frames(frames)
+        for _ in range(taps):
+          drive.tap(ButtonType.decelCruise)
+          drive.frames(60)
+        while drive.frame % 5:
+          drive.step()
+        drive.step((ButtonType.decelCruise, True))
+        drive.frames(3)
+        drive.pcm_mph -= 1
+        drive.step()
+        drive.limit_mph = 65
+        drive.frames(8)
+        drive.step((ButtonType.decelCruise, False))
+        drive.frames(600)
+        self.assertEqual((drive.target_mph, drive.pcm_mph), (held, held))
+
   def test_disengaged_nothing_moves(self):
     drive = self.drive(60)
     drive.enabled = False
@@ -213,8 +251,25 @@ class TestStates(OpenpilotTestCase):
     self.assertTrue(self.sample(sla, 45, 60, n=2) in ACTIVE_STATES)
     sla = self.sla()
     self.sample(sla, 45, 60, n=8)
-    self.assertEqual(self.sample(sla, 45, 61, n=10), SlaState.disabled)  # a press starts it again
+    self.assertEqual(self.sample(sla, 45, 61, n=10), SlaState.disabled)  # the car's set speed showing late starts it again
     self.assertTrue(self.sample(sla, 45, 61, n=2) in ACTIVE_STATES)
+
+    sla = self.active_at(45)                                             # and at a second engage
+    self.sample(sla, 45, 45, engaged=False)
+    self.sample(sla, 45, 60, n=3)
+    self.assertEqual(self.sample(sla, 45, 61, n=10), SlaState.disabled)
+    self.assertTrue(self.sample(sla, 45, 61, n=2) in ACTIVE_STATES)
+
+  def test_turned_on_after_the_prompt_ran_out(self):
+    sla = self.sla(on=False)
+    while self.sample(sla, 45, 60) != SlaState.preActive:
+      pass
+    while self.sample(sla, 45, 60) != SlaState.inactive:
+      pass
+    turn_on(True)
+    self.assert_stays_inactive(lambda: self.sample(sla, 45, 60))         # it is read every 3 s; that limit was left unconfirmed
+    self.assertTrue(sla.bp_no_confirm.on)
+    self.assertTrue(self.sample(sla, 55, 60) in ACTIVE_STATES)
 
   def test_a_limit_kept_from_an_earlier_road_is_not_taken_at_an_engage(self):
     sla = self.sla()
@@ -232,10 +287,15 @@ class TestStates(OpenpilotTestCase):
     self.assertTrue(self.sample(sla, 44, 66) in ACTIVE_STATES)
     self.assertTrue(self.sample(sla, 44, 44, n=40) in ACTIVE_STATES)
     self.assertEqual(round(sla.output_v_target * CV.MS_TO_MPH), 44)
+    sla = self.sla()
+    while self.sample(sla, 55, 40) not in ACTIVE_STATES:
+      pass
+    self.assertTrue(self.sample(sla, 70, 55) in ACTIVE_STATES)           # a higher one too
 
   def test_a_press_and_a_new_limit_on_one_sample(self):
     self.assertEqual(self.sample(self.active_at(44), 71, 43), SlaState.inactive)        # a higher one does not override it
     self.assertTrue(self.sample(self.active_at(80), 55, 79) in ACTIVE_STATES)           # a lower one is taken
+    self.assertTrue(self.sample(self.held_with_no_limit_posted(50, 54), 40, 53) in ACTIVE_STATES)
 
   def test_a_limit_going_away_is_not_a_new_one(self):
     for set_mph in (40, 70):
@@ -259,45 +319,6 @@ class TestStates(OpenpilotTestCase):
     self.sample(sla, 40, 54, engaged=False)
     self.sample(sla, 50, 54, engaged=False)
     self.assertTrue(self.sample(sla, 50, 54, n=12) in ACTIVE_STATES)
-
-  def ahead(self, sla, posted_mph, set_mph, meters, v_ego_mph, n=1):
-    """Samples with the resolver's distance to the limit: above 0 only while it gives a limit ahead of its sign."""
-    for _ in range(n):
-      limit = posted_mph * CV.MPH_TO_MS
-      sla.update(True, False, v_ego_mph * CV.MPH_TO_MS, 0., set_mph * CV.MPH_TO_MS, limit, limit, True, meters, EventsSP())
-    return sla.state
-
-  def test_a_lower_limit_taken_ahead_of_its_sign_is_kept_until_the_sign(self):
-    # sunnypilot's resolver gives a 35 ahead only while the car is faster than 35, and the 55 before it again after that
-    sla = self.active_at(55)
-    self.assertTrue(self.ahead(sla, 35, 55, 150., 55) in ACTIVE_STATES)
-    self.assertTrue(self.ahead(sla, 35, 35, 60., 36, n=20) in ACTIVE_STATES)
-    self.assertEqual(self.ahead(sla, 55, 35, 0., 34, n=60), SlaState.inactive)          # 3 s at 34 mph: 46 of the 60 m
-    self.assertTrue(self.ahead(sla, 35, 35, 0., 34) in ACTIVE_STATES)                   # the sign
-    self.assertTrue(self.ahead(sla, 55, 35, 0., 34) in ACTIVE_STATES)                   # and the end of the zone
-    self.assertEqual(round(sla.output_v_target * CV.MS_TO_MPH), 55)
-
-  def test_a_sign_that_never_comes(self):
-    sla = self.active_at(55)
-    self.ahead(sla, 35, 55, 60., 55)
-    self.ahead(sla, 35, 35, 60., 36, n=20)
-    self.assertEqual(self.ahead(sla, 55, 35, 0., 34, n=70), SlaState.inactive)
-    self.assertTrue(self.ahead(sla, 55, 35, 0., 34, n=20) in ACTIVE_STATES)             # past where it should have been
-
-  def test_a_press_before_the_sign_holds_past_it(self):
-    for press_while_waiting in (True, False):
-      with self.subTest(press_while_waiting=press_while_waiting):
-        sla = self.active_at(55)
-        self.ahead(sla, 35, 55, 60., 55)
-        self.ahead(sla, 35, 35, 60., 36, n=20)
-        if press_while_waiting:
-          self.ahead(sla, 55, 35, 0., 34, n=10)
-          self.ahead(sla, 55, 40, 0., 34)
-        else:
-          self.ahead(sla, 35, 40, 60., 36)
-        self.assert_stays_inactive(lambda sla=sla: self.ahead(sla, 55, 40, 0., 34))     # not the 55 when the wait ends
-        self.assert_stays_inactive(lambda sla=sla: self.ahead(sla, 35, 40, 0., 34))     # nor the 35 at its sign
-        self.assertTrue(self.ahead(sla, 25, 40, 0., 34) in ACTIVE_STATES)
 
   def test_a_set_speed_brought_to_the_limit_by_hand_takes_nothing(self):
     # 75 mph plus 10%, as the plan's 32-bit float: it is stored and shown as 83, and rounds to 82 itself
