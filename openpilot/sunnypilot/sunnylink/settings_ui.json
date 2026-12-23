@@ -905,6 +905,42 @@
                   ]
                 },
                 {
+                  "key": "BPSpeedLimitNoConfirm",
+                  "widget": "toggle",
+                  "title": "Apply Speed Limits Without Confirming",
+                  "description": "With Speed Limit Assist: a new speed limit becomes the set speed without a +/- press, also when it is higher, so a wrong map or sign reading can speed the car up. A +/- press holds your own speed until the next limit.",
+                  "visibility": [
+                    {
+                      "type": "capability",
+                      "field": "brand",
+                      "equals": "ford"
+                    },
+                    {
+                      "type": "capability",
+                      "field": "has_longitudinal_control",
+                      "equals": true
+                    },
+                    {
+                      "type": "capability",
+                      "field": "pcm_cruise",
+                      "equals": true
+                    },
+                    {
+                      "type": "capability",
+                      "field": "has_icbm",
+                      "equals": true
+                    }
+                  ],
+                  "enablement": [
+                    {
+                      "type": "param_compare",
+                      "key": "SpeedLimitMode",
+                      "op": ">",
+                      "value": 2
+                    }
+                  ]
+                },
+                {
                   "key": "SpeedLimitPolicy",
                   "widget": "multiple_button",
                   "title": "Speed Limit Source",
