@@ -17,7 +17,7 @@ import unittest
 CHILD = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ui_frames_child.py")
 NO_WINDOW = 77
 JETSON_STATS_STATES = 9  # the states ui_frames_child.jetson_stats_states() draws, on each device
-UPDATER_STATES = 11
+UPDATER_STATES = 12
 SOFTWARE_HISTORY = 3  # the 3X Software panel's Refresh, and its full history full and empty (draw_tici_software_history)
 COMMA_UTILITY_STATES = 4
 UTILITIES_KEY_STATES = 5  # the utilities page with the GitHub key in each state, on each device (draw_*_software_panel)
@@ -34,6 +34,7 @@ MICI_REMOTE_SUPPORT_STATES = 8 + 2
 COMPANION_BLUETOOTH_STATES = {
   "off": ("Off", False, True),
   "starting": ("Starting Bluetooth", True, True),
+  "service paused": ("Waiting for Companion", True, True),
   "on": ("Bluetooth is on", True, True),
   "no AGNOS radio": ("Bluetooth needs sunnypilot AGNOS", False, False),
   "radio did not come up": ("Bluetooth radio did not come up", True, True),
@@ -41,13 +42,16 @@ COMPANION_BLUETOOTH_STATES = {
   "car on, no phone": ("Off while the car is on. Pair a phone with the car off.", True, True),
   "car on, live view off": ("Bluetooth is on", True, True),
 }
-# the Companion page with this many phones paired, on each device (ui_frames_child.draw_companion_phones)
-COMPANION_PHONE_COUNTS = (1, 2, 3)
+# the Companion page with this many phones paired, on each device (ui_frames_companion_pairing.draw_companion_phones)
+COMPANION_PHONE_COUNTS = (0, 1, 2, 3)
 # the prompt for a phone's Wi-Fi change, on each device (ui_frames_child.draw_companion_wifi_approval): case, change, network,
 # whether the comma knows the phone's name
 COMPANION_WIFI_PROMPTS = (
   ("connect", "connect", "Home network 5G", True),
   ("connect, longest name", "connect", "W" * 32, True),
+  ("long phone", "connect", "W" * 31 + "A", True),
+  ("forget, different suffix", "forget", "W" * 31 + "B", True),
+  ("repeated spaces", "connect", "Test  network", False),
   ("forget", "forget", "Coffee shop", True),
   ("order", "order", "", True),
   ("unnamed phone", "connect", "Home network 5G", False),
@@ -99,9 +103,10 @@ class TestUiFrames(unittest.TestCase):
 
   # theme pack cases: one per folder in openpilot/selfdrive/assets/bp_themes (11), plus any user packs in /data/bp_themes
   def test_tici_onroad(self):
-    # onroad_cases: 42 3X-only + 10 Move Over for Trucks + 28 shared (with the path-angle badge, on and steering, and the
-    # wheel hand's 5) + 11 theme packs; vision overlay motion, main layout, controls debug panel
-    self._check("tici", "onroad/", 42 + 10 + 28 + 11 + 3)
+    # onroad_cases: 42 3X-only + 10 Move Over for Trucks + 30 shared (including radar tracks on and off) + 11 theme packs; vision overlay
+    # motion, main layout, controls debug panel; the eGPU icon style's 10 cases beside the badge's (#697); and BP view's
+    # screen, with and without its settings
+    self._check("tici", "onroad/", 42 + 10 + 30 + 11 + 3 + 10 + 2)
 
   def test_tici_settings(self):
     # One per settings panel, radar overlay size, Lanefull locked, Big Model states, the Jetson stats states, the Software
@@ -118,9 +123,10 @@ class TestUiFrames(unittest.TestCase):
     self._check("tici", "settings/big model log, ", 2)
 
   def test_mici_onroad(self):
-    # onroad_cases: 29 comma four-only (8 of them the Dashboard theme) + 28 shared (with the path-angle badge, on and
-    # steering, and the wheel hand's 5) + 11 theme packs; main layout
-    self._check("mici", "onroad/", 29 + 28 + 11 + 1)
+    # onroad_cases: 29 comma four-only (8 of them the Dashboard theme) + 30 shared (including radar tracks on and off)
+    # + 11 theme packs; main layout; and the eGPU icon style's 10 cases beside the
+    # badge's, and 6 more on the Dashboard theme (#697); and BP view's screen, with and without its settings
+    self._check("mici", "onroad/", 29 + 30 + 11 + 1 + 10 + 6 + 2)
 
   def test_mici_settings(self):
     # the Lateral page's three sunnypilot lane change rows add a press each; the Ford lateral adds four: presses on
@@ -134,21 +140,33 @@ class TestUiFrames(unittest.TestCase):
     # the Companion entry adds 7 (its press, the page and presses on its five rows) and replaces the BP Portal's 3 (the
     # web routes server toggle, the QR code button and its dialog): 4 more
     # the Companion page's connection and remote access rows add 5: presses on Connected now, Remote access, Sign in
-    # (hidden until there is a link), Settings from afar and Sign out (nothing to sign out of: no confirmation)
+    # (hidden until there is a link), Remote Settings Changes and Sign out (nothing to sign out of: no confirmation)
     # the Software panel adds its utilities page in each key state and install now's key backup before AGNOS, and its
     # repairs, reset page and submodules page in each state
     # the Remote Support entry adds 7 (its press, the page, presses on its four buttons and the start slider), and its
     # page in each state
     # the DC Charge Screen toggle and Match Dash Brightness on the Vehicle page add their presses: 2
-    # the Show Hand While You Steer toggle on Visuals adds a press
-    # Ford Radar Leads on the Vehicle page adds its press: 1
-    self._check("mici", "settings/", 102 + 1 + 3 + 4 + JETSON_STATS_STATES + 1 + 7 + 2 + 5 + 4 + UPDATER_STATES +
+    # the Show Hand While You Steer toggle on Visuals adds a press, External GPU Badge Style another (#697), and Show
+    # Steering at Limit on Lateral another (#680)
+    # the Companion page's BP view toggles add their presses: Screen off, Hide status, Warnings only and Metered Wi-Fi
+    # in BP view
+    # Drive place names adds its switch, the disclosure page and presses on the title, text and Allow lookups.
+    # Ford Radar Leads and Show Radar Tracks each add a press.
+    self._check("mici", "settings/", 2 + 102 + 1 + 1 + 3 + 4 + JETSON_STATS_STATES + 1 + 7 + 2 + 5 + 4 + UPDATER_STATES +
                 COMMA_UTILITY_STATES + UTILITIES_KEY_STATES + 1 + MICI_REPAIR_STATES + MICI_RESET_PHASES +
-                MICI_SUBMODULE_STATES + 7 + MICI_REMOTE_SUPPORT_STATES + 2 + 5 + 1)
+                MICI_SUBMODULE_STATES + 7 + MICI_REMOTE_SUPPORT_STATES + 2 + 5 + 1 + 4 + 5)
 
   def test_dc_charge_screen_drawn_in_each_state(self):
     for family in ("tici", "mici"):
       self._check(family, "charge/", DC_CHARGE_STATES)
+
+  def test_fan_slider_drawn_at_auto_and_a_least_speed(self):
+    from openpilot.selfdrive.ui.bp.tests.ui_frames_fan import FAN_CASES
+    for family, cases in FAN_CASES.items():
+      self._check(family, "fan/", cases)
+
+  def test_update_chip_and_sheet_drawn_in_each_updater_state(self):
+    self._check("mici", "update/", UPDATER_STATES)  # the comma four's home chip and sheet (ui_frames_update_sheet.py)
 
   def test_comma_utility_drawn_in_each_download_state(self):
     for family in ("tici", "mici"):
@@ -174,9 +192,16 @@ class TestUiFrames(unittest.TestCase):
     for family in ("tici", "mici"):
       self._check(family, "companion/bluetooth, ", len(COMPANION_BLUETOOTH_STATES))
 
+  def test_companion_pairing_shows_name_then_code_and_lockout(self):
+    for family in ("tici", "mici"):
+      self._check(family, "companion/pairing, ", 3)
+
   def test_companion_lists_each_paired_phone(self):
     for family in ("tici", "mici"):
       self._check(family, "companion/phones, ", len(COMPANION_PHONE_COUNTS))
+
+  def test_mici_pairing_code_is_visible(self):
+    self._check("mici", "companion/qr, ", 1)
 
   def test_companion_wifi_prompt_drawn_for_each_change(self):
     for family in ("tici", "mici"):

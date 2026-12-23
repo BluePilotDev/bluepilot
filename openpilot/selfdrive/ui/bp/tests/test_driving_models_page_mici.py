@@ -182,9 +182,9 @@ class TestDrivingModelsPageMici(OpenpilotTestCase):
     self.assertEqual(page.rect.x, 0)
     self.status.return_value = None
     self.frame(1.0)
-    with mock.patch.object(rl, "get_frame_time", return_value=1 / 60):  # the smooth scroll runs on frame time
-      for _ in range(60):
-        scroller._layout()
+    for _ in range(120):  # the smooth scroll advances in the scroller's per-frame state update
+      scroller._update_state()
+      scroller._layout()
     self.assertEqual((home.rect.x, preview.rect.x), (0, 536))   # home, not a one-page move to the preview
 
   def test_no_big_model_skips_jetlink_and_the_view(self):

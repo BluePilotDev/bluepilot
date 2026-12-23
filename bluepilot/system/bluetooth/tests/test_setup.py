@@ -10,6 +10,14 @@ from bluepilot.system.bluetooth import setup
 
 
 class TestBluetoothSetup(unittest.TestCase):
+  def test_operational_status_never_grants_live_or_camera_permission(self):
+    for state, label in [("Off", "Bluetooth off"), ("Starting Bluetooth", "Starting"),
+                         ("Waiting for Companion", "Unavailable"), ("No radio", "Unavailable")]:
+      self.assertEqual(setup.preview_status(state, True, True), (label, label))
+    self.assertEqual(setup.preview_status("Bluetooth is on", True, False), ("Allowed", "Off"))
+    self.assertEqual(setup.preview_status("Bluetooth is on", False, True), ("Off", "Needs live view"))
+
+
   def test_radio_can_cross_ignition_only_with_an_enabled_saved_pairing(self):
     with (tempfile.TemporaryDirectory() as directory,
           patch.object(setup, "enabled", return_value=True) as enabled,
@@ -36,7 +44,11 @@ class TestBluetoothSetup(unittest.TestCase):
       self.assertFalse(setup.network_held())
       setup.hold_network()
       self.assertTrue(setup.network_held())
-      with patch.object(setup.time, "monotonic", return_value=float(setup.NETWORK_HOLD.read_text()) + setup.NETWORK_HOLD_SECONDS):
+      # time.monotonic is patched for the whole process: a thread another test left running that calls hold_network
+      # would read the expired time, write it as a fresh hold and keep the network held. Only this thread jumps ahead.
+      main_thread, real_monotonic = threading.get_ident(), time.monotonic
+      expired = float(setup.NETWORK_HOLD.read_text()) + setup.NETWORK_HOLD_SECONDS
+      with patch.object(setup.time, "monotonic", side_effect=lambda: expired if threading.get_ident() == main_thread else real_monotonic()):
         self.assertFalse(setup.network_held())
 
   def test_live_view_switches_change_only_while_parked_and_off_clears_the_camera(self):
@@ -111,7 +123,12 @@ class TestBluetoothSetup(unittest.TestCase):
         setup.ENABLED.touch()
         self.assertEqual(setup.status(), "Starting Bluetooth")
         setup.ADAPTER.touch()
-        self.assertEqual(setup.status(), "Bluetooth is on")
+        with patch.object(setup, "RADIO_BEAT", setup.ADAPTER.with_name("beat")):
+          self.assertEqual(setup.status(), "Waiting for Companion")
+          setup.radio_beat()
+          self.assertEqual(setup.status(), "Bluetooth is on")
+          setup.RADIO_BEAT.write_text(str(time.monotonic() - 11))
+          self.assertEqual(setup.status(), "Waiting for Companion")
         setup.ERROR.write_text("Bluetooth radio stopped")
         self.assertEqual(setup.status(), "Bluetooth radio stopped")
 

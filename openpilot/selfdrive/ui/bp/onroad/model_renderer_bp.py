@@ -14,6 +14,7 @@ from openpilot.bluepilot.ui.lib.bp_shaders import draw_rainbow_polygon
 from openpilot.selfdrive.ui.bp.lib.ui_debug_logger import bp_ui_log
 # BluePilot: seasonal theme packs (colors.json overrides for road colors)
 from openpilot.selfdrive.ui.bp.lib import theme_pack
+from openpilot.selfdrive.ui.bp.onroad.radar_tracks_bp import draw_tracks
 from openpilot.selfdrive.ui.bp.lib.model_path_color_bp import (
   PARAM_KEY as MODEL_PATH_COLOR_PARAM,
   model_path_color_rgb,
@@ -95,6 +96,7 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
 
     # BluePilot: Cache params to avoid per-frame disk I/O (refreshed in existing 60-frame block)
     self.ford_overlay_enabled = self._bp_params.get_bool("FordPrefShowRadarLeadOverlay")
+    self._show_radar_tracks = self._bp_params.get_bool("BPShowRadarTracks")
     self._overlay_tag = self._read_overlay_tag()
     self._disable_lane_line_status_color = self._bp_params.get_bool("BPDisableLaneLineStatusColor")
     self._hide_camera_view = self._bp_params.get_bool("BPHideCameraView")
@@ -157,6 +159,7 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
     self._rad_racer = rad_racer
 
     self.ford_overlay_enabled = self._bp_params.get_bool("FordPrefShowRadarLeadOverlay")
+    self._show_radar_tracks = self._bp_params.get_bool("BPShowRadarTracks")
     self._overlay_tag = self._read_overlay_tag()
     self._disable_lane_line_status_color = self._bp_params.get_bool("BPDisableLaneLineStatusColor")
     self._rainbow_lane_lines = self._bp_params.get_bool("BPRainbowLines")
@@ -310,6 +313,10 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
       if lane_shift is not None:
         self._draw_lane_shift(lane_shift, lead_one)
       self.blendful.draw(self._rect)  # sunnypilot's lane-center line, as upstream's _render draws it
+
+    if self._show_radar_tracks and not self._rad_racer:
+      draw_tracks(self, ui_state, world=self._rendered_world if rendered_world else None,
+                  hide_close_second=not rendered_world and self.ford_overlay_enabled and not self.overlay_tag_active)
 
     # BluePilot: In Rad Racer theme, leads are drawn as sprites by RadRacerTheme
     if render_lead_indicator and radar_state and not self._rad_racer:

@@ -92,7 +92,9 @@ class SettingsLayoutSP(OP.SettingsLayout):
       bluepilot_btn = BigButtonBP("bluepilot", "", gui_app.texture(BP_ICON, ICON_SIZE, ICON_SIZE))
       bluepilot_btn.set_click_callback(lambda: gui_app.push_widget(bp_panel))
       items.insert(3, bluepilot_btn)
+      self.bluepilot_panel = bp_panel  # the home row's BluePilot and Big Model shortcuts open this panel and its JetLink one
       software_panel = SoftwareLayoutMiciBP()
+      self.software_panel = software_panel  # the home's update sheet opens it
       for item in items:
         if getattr(item, "text", None) == "software":
           item.set_click_callback(lambda: gui_app.push_widget(software_panel))

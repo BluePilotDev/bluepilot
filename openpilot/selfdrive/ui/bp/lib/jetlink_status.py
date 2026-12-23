@@ -80,6 +80,18 @@ def shown(status) -> bool:
   return status is not None and (bool(status.shown) or status.reason is not None)
 
 
+def big_model_in_play(chestnut_state) -> bool:
+  """Is there a big model to show, for the comma 3X sidebar's and the comma four home's Big Model shortcut: a chestnut on
+  the port (ui_state.chestnut_state, anything but disconnected), or JetLink on, a host on its port or JetLink unable to
+  run (shown)? JetLink's status is a few file reads, so callers look once a second, not per frame."""
+  if getattr(chestnut_state, 'value', 'disconnected') != 'disconnected':
+    return True
+  try:
+    return shown(jetlink_adapter.status())
+  except Exception:
+    return False
+
+
 def phase_label(status) -> str:
   if status is None:
     return NO_JETLINK

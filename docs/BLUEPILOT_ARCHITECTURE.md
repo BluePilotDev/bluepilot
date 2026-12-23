@@ -28,15 +28,17 @@ if is_bluepilot():
 # End BluePilot
 ```
 
-## Four repos
+## Five repos
 
 Not all of BluePilot is in this repo. Ford steering is a library, and Ford car code lives in a fork of opendbc; both
-arrive here as git submodules under `opendbc_repo/`.
+arrive here as git submodules under `opendbc_repo/`. The panda firmware is a fork of sunnypilot's panda, the `panda/`
+submodule.
 
 | What | Where |
 |---|---|
 | Ford steering (lateral control and its safety code) | [BluePilotDev/bluepilot-lateral](https://github.com/BluePilotDev/bluepilot-lateral) |
 | Ford car code (CAN messages, speed control, cluster, hybrid data) | [ford-op/opendbc](https://github.com/ford-op/opendbc), branch `bp-full` |
+| Panda firmware outside the safety code (the board code, such as how the panda decides ignition) | [BluePilotDev/bluepilot-panda](https://github.com/BluePilotDev/bluepilot-panda), branch `bp-panda` |
 | sunnypilot plus Ford steering only, no BluePilot UI | [ford-op/bp-sunnypilot](https://github.com/ford-op/bp-sunnypilot) |
 | Everything else: UI, the Companion's device side, settings, sounds, crash reporting | this repo, branch `bp-dev` |
 
@@ -63,6 +65,16 @@ Everything outside these folders is upstream's.
 
 The comma 3X and the comma four run different UI code. Upstream's names for them are **tici** (3X) and **mici**
 (four), and you will see both in paths and class names.
+
+**Visuals → Show Radar Tracks** (`BPShowRadarTracks`, off by default) marks additional radar returns with
+small rings on the 3X camera and rendered roads and the comma four's camera view. Dashboard and Rad Racer
+omit the rings. The switch controls the display only. It does not enable a radar reader or change the two
+leads that `radard` selects. A ring can represent a roadside object.
+
+`bluepilot/ui/radar_tracks.py` selects up to 24 nearby returns from a valid `radarTracks` scan. Both displays
+reject scans more than 250 ms from the model. The optional BP view field `frame.radarTracks` carries pairs
+of metres forward and right for live and recorded frames. It stays separate from `leads` so older displays
+keep their existing lead markers, path length and warnings.
 
 Each piece of the screen is a class. sunnypilot extends openpilot's class, and BluePilot extends sunnypilot's (or
 openpilot's, where sunnypilot has none). BluePilot's classes end in `BP`, sunnypilot's in `SP`:
@@ -124,9 +136,17 @@ parked; the ones that touch the staging area stop the updater and hold its overl
 3X's Repair & Utilities page (`openpilot/selfdrive/ui/bp/layouts/settings/utilities_dialog.py`) and its Reset to
 Origin page (`reset_dialog.py`) start them, as do the comma four's repair & tools page and its reset and submodules
 pages (`openpilot/selfdrive/ui/bp/mici/layouts/settings/repair_mici.py`), which confirm with a slider instead of a
-hold. The Companion app's **Device → Software → Repair** starts them over Bluetooth through
+hold. The Companion app's **Device → Software → Repair & Utilities** starts them over Bluetooth through
 `bluepilot/system/bluetooth/repairs.py`, which arms each one and runs it on the phone's confirmation, as the
 Diagnostics device actions do.
+
+**Paired software controls.** `bluepilot/system/bluetooth/software_tools.py` exposes the parked Software panel to
+local paired sessions. The third capability byte reserves mask 32 for commands 126 (read), 127 (review) and 128
+(confirm). Branch choices use 256 plus the index in the device’s list. The phone supplies no shell text, file
+paths, branch strings or key material. A single-use confirmation expires after 30 seconds. The comma rechecks
+the session, offroad state, updater activity, staged build and selected branch. A required GitHub SSH key backup
+must succeed before requesting a reboot. Key operations and Comma Utility downloads run as the checkout owner.
+The download never runs the script. Commands 19 and 20 still supply updater status and check/download.
 
 ## The Companion
 
@@ -140,7 +160,11 @@ by scanning a one-time code, and then connects over Bluetooth.
   requires **Live view while driving** for telemetry, screen mirroring, driving settings and phone hotspot requests.
   BP view and live cameras also require **Cameras in live view**. Both switches are changed only while parked.
   While parked, paired phones can request a scan and read recent WPA personal network names (operation 107).
-  Scanning leaves saved profiles and the current association alone. During an authenticated session the
+  Scanning leaves saved profiles and the current association alone. A paired phone can also have the comma try its
+  saved hotspot parked (operation 107, arguments 4 and 5). With Live view while driving on, the comma tries the
+  saved hotspot in a drive's first 5 minutes only when Wi-Fi is idle. It leaves an active or connecting router
+  alone. The phone can explicitly request a switch to the saved hotspot with live operation 11.
+  During an authenticated session the
   preferred Wi-Fi manager defers automatic switches until the network hold expires.
   Video and other large files go over a separate
   listener for the paired session: on shared Wi-Fi at a random port, or on the comma's hotspot at `172.29.165.1:8089`.
@@ -148,9 +172,13 @@ by scanning a one-time code, and then connects over Bluetooth.
   `setup.py` starts its `btattach` and `bluetooth` units while the service runs. dbus-next is vendored in
   `bluepilot/vendor/`.
 - **Wi-Fi power** is managed by the hardware state thread in `hardwared`. It requests power save off throughout
-  a drive while Companion Bluetooth is on and a phone is paired, and while a parked camera grant is active; a drive
+  a drive while Companion Bluetooth is on and a phone is paired, and during parked camera or route activity. A drive
   without a paired phone leaves power save as NetworkManager set it. It repeats the request every two seconds to
-  cover network changes. The parked CPU power control is separate.
+  cover network changes.
+- **Parked route activity** also keeps the CPU out of power save. The paired service refreshes a timestamp in RAM
+  while reading drives, playing video, encoding exports or transferring recordings. The request expires after
+  12 seconds without activity, including after a disconnect or worker crash. It never sets or clears the manual
+  full-power switch. Keepalives, export status and pinned file list polls do not extend it.
 - **Backend:** `bluepilot/backend/`, the drive, clip, export and settings code the service calls. Its
   [README](../bluepilot/backend/README.md) lists the modules.
 - **Drive place names:** `bp_route_places` runs while parked once a phone is paired, and names where each drive
@@ -175,3 +203,4 @@ by scanning a one-time code, and then connects over Bluetooth.
 | What the updater does or shows | `bluepilot/system/updated/`, then `openpilot/selfdrive/ui/bp/lib/updater_view.py` |
 | How the Ford steers | not here: [bluepilot-lateral](https://github.com/BluePilotDev/bluepilot-lateral) |
 | Ford speed control, cruise buttons, cluster | not here: [ford-op/opendbc](https://github.com/ford-op/opendbc) `bp-full` |
+| Panda board code (not safety) | not here: [bluepilot-panda](https://github.com/BluePilotDev/bluepilot-panda) `bp-panda` |

@@ -71,12 +71,15 @@ class MainLayout(Widget):
 
     gui_app.push_widget(self)
 
-    # BluePilot: receive parked Companion terminal and Wi-Fi approval requests anywhere in the UI.
+    # BluePilot: receive parked Companion terminal and Wi-Fi approval requests anywhere in the UI, and BP view's bookmark
+    # button, which presses this screen's own bookmark (only the UI may publish bookmarks).
     if is_bluepilot():
       from openpilot.selfdrive.ui.bp.widgets.companion_terminal import register_terminal_prompt
       from openpilot.selfdrive.ui.bp.widgets.companion_wifi import register_wifi_prompt
+      from openpilot.selfdrive.ui.bp.widgets.companion_bookmark import register_phone_bookmarks
       register_terminal_prompt()
       register_wifi_prompt()
+      register_phone_bookmarks(self._on_bookmark_clicked)
     # End BluePilot
     # BluePilot: the F-150 Lightning DC charge screen covers the UI while a DC charge session runs
     if is_bluepilot():

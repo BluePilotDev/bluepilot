@@ -24,6 +24,7 @@ from openpilot.selfdrive.ui.bp.mici.layouts.settings.visuals_mici import Visuals
 from openpilot.selfdrive.ui.bp.mici.layouts.settings.longitudinal_mici import LongitudinalLayoutMici
 from openpilot.selfdrive.ui.bp.mici.layouts.settings.lateral_mici import LateralLayoutMici
 from openpilot.selfdrive.ui.bp.lib.bp_icon import bp_icon
+from openpilot.selfdrive.ui.bp.lib.setting_icons import ROW_ICON_SIZE
 from openpilot.selfdrive.ui.bp.mici.layouts.settings.jetlink_mici import JetlinkLayoutMici
 from openpilot.selfdrive.ui.bp.mici.layouts.settings.remote_support_mici import RemoteSupportMici, entry_value
 from openpilot.selfdrive.ui.bp.widgets.companion_setup import open_companion_setup
@@ -52,26 +53,26 @@ class BluePilotLayoutMici(NavScroller):
 
     # System inline items
     self.preferred_network_btn = BigButtonBP(
-      tr("pref. wifi net"), "", bp_icon("preferred_wifi"), icon_size=80,
+      tr("pref. wifi net"), "", bp_icon("preferred_wifi"), icon_size=ROW_ICON_SIZE,
     )
     self.preferred_network_btn.set_click_callback(self._select_preferred_network)
-    companion = BigButtonBP(tr("companion"), "", bp_icon("companion"), icon_size=80)
+    companion = BigButtonBP(tr("companion"), "", bp_icon("companion"), icon_size=ROW_ICON_SIZE)
     companion.set_click_callback(open_companion_setup)
     # a developer logs in to help, for a while (bluepilot/system/remote_support); its value is the session in a few words
-    self.remote_support_btn = BigButtonBP(tr("remote support"), "", bp_icon("connect_backend"), icon_size=80)
+    self.remote_support_btn = BigButtonBP(tr("remote support"), "", bp_icon("connect_backend"), icon_size=ROW_ICON_SIZE)
     remote_support_panel = RemoteSupportMici()
     self.remote_support_btn.set_click_callback(lambda: gui_app.push_widget(remote_support_panel))
     self.clear_model_cache = BigButtonBP(
-      "clear crashed model", "", bp_icon("clear_model"), icon_size=80,
+      "clear crashed model", "", bp_icon("clear_model"), icon_size=ROW_ICON_SIZE,
     )
     self.clear_model_cache.set_click_callback(self._clear_model_cache)
     self.ui_debug_log = BigParamControlBP("ui debug logging", "BPUIDebugLog")
     self.connect_backend_btn = BigButtonBP(
-      tr("connect backend"), "", bp_icon("connect_backend"), icon_size=80,
+      tr("connect backend"), "", bp_icon("connect_backend"), icon_size=ROW_ICON_SIZE,
     )
     self.connect_backend_btn.set_click_callback(self._select_connect_backend)
     self.restore_dongle_btn = BigButtonBP(
-      tr("restore dongle id"), "", bp_icon("restore_id"), icon_size=80,
+      tr("restore dongle id"), "", bp_icon("restore_id"), icon_size=ROW_ICON_SIZE,
     )
     self.restore_dongle_btn.set_click_callback(self._restore_dongle_id)
     self.restore_dongle_btn.set_enabled(self._has_recoverable_dongle_id)
@@ -86,43 +87,43 @@ class BluePilotLayoutMici(NavScroller):
     # Sub-panels
     vehicle_panel = VehicleLayoutMici()
     vehicle_btn = BluePilotBigButton(
-      tr("vehicle"), "", bp_icon("cluster"), icon_size=80,
+      tr("vehicle"), "", bp_icon("cluster"), icon_size=ROW_ICON_SIZE,
     )
     vehicle_btn.set_click_callback(lambda: gui_app.push_widget(vehicle_panel))
 
     bluecruise_panel = BlueCruiseLayoutMici()
     bluecruise_btn = BluePilotBigButton(
-      tr("bluecruise"), "", bp_icon("lane_change"), icon_size=80,
+      tr("bluecruise"), "", bp_icon("lane_change"), icon_size=ROW_ICON_SIZE,
     )
     bluecruise_btn.set_click_callback(lambda: gui_app.push_widget(bluecruise_panel))
 
     audio_panel = AudioLayoutMici()
     audio_btn = BluePilotBigButton(
-      tr("audio"), "", bp_icon("speaker"), icon_size=80,
+      tr("audio"), "", bp_icon("speaker"), icon_size=ROW_ICON_SIZE,
     )
     audio_btn.set_click_callback(lambda: gui_app.push_widget(audio_panel))
 
     visuals_panel = VisualsLayoutMici()
     visuals_btn = BluePilotBigButton(
-      tr("visuals"), "", bp_icon("scenery"), icon_size=80,
+      tr("visuals"), "", bp_icon("scenery"), icon_size=ROW_ICON_SIZE,
     )
     visuals_btn.set_click_callback(lambda: gui_app.push_widget(visuals_panel))
 
     long_panel = LongitudinalLayoutMici()
     long_btn = BluePilotBigButton(
-      tr("long. tuning"), "", bp_icon("gauge"), icon_size=80,
+      tr("long. tuning"), "", bp_icon("gauge"), icon_size=ROW_ICON_SIZE,
     )
     long_btn.set_click_callback(lambda: gui_app.push_widget(long_panel))
 
     lat_panel = LateralLayoutMici()
     lat_btn = BluePilotBigButton(
-      tr("lat. tuning"), "", bp_icon("curvature"), icon_size=80,
+      tr("lat. tuning"), "", bp_icon("curvature"), icon_size=ROW_ICON_SIZE,
     )
     lat_btn.set_click_callback(lambda: gui_app.push_widget(lat_panel))
 
-    jetlink_panel = JetlinkLayoutMici()
+    jetlink_panel = self.jetlink_panel = JetlinkLayoutMici()  # also the home row's Big Model shortcut (bp/mici/layouts/home.py)
     jetlink_btn = BluePilotBigButton(
-      tr("jetlink"), "", bp_icon("big_model"), icon_size=80,
+      tr("jetlink"), "", bp_icon("big_model"), icon_size=ROW_ICON_SIZE,
     )
     jetlink_btn.set_click_callback(lambda: gui_app.push_widget(jetlink_panel))
 

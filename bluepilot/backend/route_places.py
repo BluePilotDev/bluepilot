@@ -1,22 +1,25 @@
 """Name where each drive started and ended, for the Companion's drive list.
 
-Runs while parked once a phone is paired. Each route's first and last GPS fix comes from its qlogs; OpenStreetMap
+Runs when enabled, while parked with a paired phone. Each route's first and last GPS fix comes from its qlogs. OpenStreetMap
 Nominatim names them ("Springfield, IL"). Coordinates are rounded to 0.01 degrees (about 1 km) before they leave the
 comma, and names are cached by that rounded key, so a place is looked up once. The result goes in the route's
 metrics_cache file, which companion.cached_route_summary reads; older caches with other fields are kept and merged.
 """
+import fcntl
 import json
 import logging
 import math
 import os
+import tempfile
 import time
 import urllib.error
 import urllib.request
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
 from bluepilot.backend.companion import QLOG_NAMES, external_recording_root, recording_index, route_clips
 from bluepilot.backend.config import METRICS_CACHE, ROUTES_DIR
+from bluepilot.system.bluetooth import setup
 
 PROCESS = "bp_route_places"
 GEOCODE_CACHE = Path(METRICS_CACHE) / "geocoding_cache.json"
@@ -52,6 +55,10 @@ class Geocoder:
             return self.cache[key]
         if (wait := REQUEST_SPACING - (self.clock() - self.last_request)) > 0:
             self.sleep(wait)
+        # Manager can still be stopping this process. Check again after the rate-limit
+        # wait, including between the two endpoints of the same drive.
+        if not setup.can_name_drives():
+            raise PermissionError("Drive place lookup is off")
         request = urllib.request.Request(NOMINATIM.format(lat=f"{lat:.2f}", lon=f"{lon:.2f}"), headers={"User-Agent": USER_AGENT})
         try:
             with self.opener(request, timeout=5) as response:
@@ -142,7 +149,7 @@ def run_pass(geocoder, retry_after, now=time.time, monotonic=time.monotonic):  #
     external = external_recording_root()
     looked_up = 0
     for route in recording_index(ROUTES_DIR, external=external):
-        if looked_up >= ROUTES_PER_PASS:
+        if looked_up >= ROUTES_PER_PASS or not setup.can_name_drives():
             break
         name = route["baseName"]
         if retry_after.get(name, 0) > monotonic():
@@ -153,11 +160,63 @@ def run_pass(geocoder, retry_after, now=time.time, monotonic=time.monotonic):  #
         looked_up += result in ("named", "failed")
 
 
+@contextmanager
+def _exclusive_cache():
+    # Never wait on a network request in the Bluetooth action. Retry after the active pass finishes.
+    root = Path(METRICS_CACHE)
+    root.mkdir(parents=True, exist_ok=True)
+    with (root / ".places.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield root
+
+
+def clear_labels():
+    """Remove only lookup data. Preserve legacy metrics and their freshness relative to recordings."""
+    with _exclusive_cache() as root:
+        if setup.drive_places_enabled():
+            raise PermissionError("Turn off Drive place names on the comma first.")
+        (root / GEOCODE_CACHE.name).unlink(missing_ok=True)
+        cleared = 0
+        unreadable = False
+        for path in root.glob("*.json"):
+            if path.is_symlink() or not path.is_file():
+                continue
+            try:
+                stat = path.stat()
+                data = json.loads(path.read_text())
+            except (OSError, ValueError):
+                # Preserve unreadable metrics but finish the other routes before reporting a partial result.
+                unreadable = True
+                continue
+            if not isinstance(data, dict) or not {"start_location", "end_location"}.intersection(data):
+                continue
+            data.pop("start_location", None)
+            data.pop("end_location", None)
+            with tempfile.NamedTemporaryFile(dir=root, mode="w", delete=False) as output:
+                temporary = Path(output.name)
+                try:
+                    json.dump(data, output)
+                    output.flush()
+                    os.fchmod(output.fileno(), stat.st_mode & 0o777)
+                    os.utime(temporary, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+                    os.replace(temporary, path)
+                finally:
+                    temporary.unlink(missing_ok=True)
+            cleared += 1
+        if unreadable:
+            raise ValueError("Could not read all route caches")
+        return cleared
+
+
 def main():
-    geocoder, retry_after = Geocoder(), {}
+    retry_after = {}
     while True:
         try:
-            run_pass(geocoder, retry_after)
+            with _exclusive_cache():
+                # Reload after a clear, including when consent was quickly re-enabled.
+                run_pass(Geocoder(), retry_after)
+        except BlockingIOError:
+            pass
         except Exception:
             log.exception("Route place pass failed")
         time.sleep(PASS_SECONDS)

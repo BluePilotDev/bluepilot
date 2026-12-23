@@ -350,6 +350,9 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"BPCompanionFullPower", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, BOOL}},
     // BluePilot: the Companion page has been shown once at boot (openpilot/selfdrive/ui/bp/widgets/companion_intro.py)
     {"BPCompanionIntroShown", {PERSISTENT, BOOL, "0"}},
+    // BluePilot: the least fan speed in percent, 0 for automatic, set with the slider under the fan icon; hardwared
+    // never runs the fan slower than its own controller asks (bluepilot/system/hardware/fan_speed.py)
+    {"BPFanMinSpeed", {PERSISTENT, INT, "0"}},
     // BluePilot: the F-150 Lightning DC charge screen (bluepilot/selfdrive/dc_charge): 0 off (default), 1 bus 0 only,
     // 2 bus 0 and the OBD-II port (optional comma power)
     {"BPDcChargeMode", {PERSISTENT | BACKUP, INT, "0"}},
@@ -379,6 +382,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"vbatt_pause_charging", {PERSISTENT | BACKUP, FLOAT, "11.8"}},
     {"show_lead_speed", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"FordPrefShowRadarLeadOverlay", {PERSISTENT | BACKUP, BOOL, "1"}},
+    {"BPShowRadarTracks", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"FordPrefRadarOverlaySize", {PERSISTENT | BACKUP, INT, "1"}},
     {"FordPrefRadarOverlayStyle", {PERSISTENT | BACKUP, INT, "0"}},  // comma 3X camera and plain views: 0=boxes under a chevron, 1=a tag beside the chevron (the rendered world's form)
     {"FordPrefHybridBatteryStatus", {PERSISTENT | BACKUP, BOOL, "0"}},
@@ -393,6 +397,10 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"mici_hide_onroad_fade", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"mici_hide_onroad_border", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"BPHideOnroadBorder", {PERSISTENT | BACKUP, BOOL, "0"}},
+    {"BPViewScreenOff", {PERSISTENT | BACKUP, BOOL, "0"}},  // comma screen dark while BP view shows the drive on the phone; alerts it shows light it
+    {"BPViewHideStatus", {PERSISTENT | BACKUP, BOOL, "0"}},  // comma 3X BP view screen: no driver monitor icon or status border
+    {"BPViewWarningsOnly", {PERSISTENT | BACKUP, BOOL, "0"}},  // comma 3X BP view screen: warnings and critical alerts, and driver monitoring's
+    {"BPViewMeteredWifi", {PERSISTENT | BACKUP, BOOL, "1"}},  // while a drive has BP view streaming, the comma's Wi-Fi is metered; put back after
     {"BPDrivingScene", {PERSISTENT | BACKUP, INT, "0"}},  // comma 3X Minimal Driving View scene: 0=plain, 1=rendered world (2, the old scenic road, reads as 1 with BPSceneScenery)
     {"BPSceneRoadMotion", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"BPSceneDashedLines", {PERSISTENT | BACKUP, BOOL, "0"}},
@@ -418,6 +426,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"BPUseCustomSounds", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"BPCustSoundsSelection", {PERSISTENT | BACKUP, INT, "0"}},  // 0=Comma 4, 1=Comma 3x, 2=Tesla
     {"BpShowLateralControl", {PERSISTENT | BACKUP, BOOL, "0"}},
+    {"BPShowSteerAtLimit", {PERSISTENT | BACKUP, BOOL, "0"}},  // the quiet "Steering at Limit" note: a Ford's steering module at its limit in a turn the car still makes (#658)
     {"BPLaneChangeBlinkerHold", {PERSISTENT | BACKUP, BOOL, "0"}},  // BluePilot: TRON holds the blinker through openpilot's lane change; off by default
     {"BPLaneNudge", {PERSISTENT | BACKUP, BOOL, "0"}},  // BluePilot: move over for trucks (read when radard starts; needs Blendful)
     {"BPShowLaneShift", {PERSISTENT | BACKUP, BOOL, "1"}},  // BluePilot: show Move Over for Trucks' shift onroad (laneNudgeBP)
@@ -426,6 +435,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"BPUIDebugLog", {PERSISTENT, BOOL, "0"}},
     {"BPEgpuBadge", {PERSISTENT | BACKUP, INT, "1"}},  // onroad external GPU badge (chestnut, JetLink): 0=off, 1=always, 2=warnings only
     {"BPEgpuBadgeBar", {PERSISTENT | BACKUP, BOOL, "0"}},  // the badge's heat bar: the chestnut GPU's headroom to its limit
+    {"BPEgpuBadgeStyle", {PERSISTENT | BACKUP, INT, "0"}},  // the badge's look: 0=badge, 1=icon (the eGPU logo with power, load and temperature)
     // BluePilot: register the legacy model-path color setting with core Params validation
     {"CustomModelPathColor", {PERSISTENT | BACKUP, STRING, "Stock"}},
     // End BluePilot

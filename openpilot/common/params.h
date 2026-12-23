@@ -2,6 +2,7 @@
 
 #include <future>
 #include <map>
+#include <mutex>  // BluePilot: writer_lock (#743)
 #include <optional>
 #include <string>
 #include <tuple>
@@ -88,4 +89,8 @@ private:
   // for nonblocking write
   std::future<void> future;
   SafeQueue<std::pair<std::string, std::string>> queue;
+  // BluePilot: a write queued while the writer thread was exiting was lost and ~Params() aborted (#743)
+  std::mutex writer_lock;
+  bool writer_running = false;
+  // End BluePilot
 };

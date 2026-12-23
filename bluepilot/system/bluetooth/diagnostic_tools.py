@@ -153,11 +153,16 @@ class DiagnosticTools:
     return {"address": origin, "proofKey": proof_key.hex(), "token": self.token.hex(), "key": self.key.hex()}
 
   def wifi_read(self, operation, argument):
-    if not self.authorized() or operation not in READ_COMMANDS or self.key is None:
+    # close() runs on the session's thread and can clear the key while a read is still going: an ended grant
+    # answers 403, as before the read, instead of failing the request
+    key = self.key
+    if not self.authorized() or operation not in READ_COMMANDS or key is None:
       raise PermissionError("Diagnostics over Wi-Fi ended")
     body = json.dumps(self._read(operation, argument, "wifi"), separators=(",", ":"), allow_nan=False).encode()
+    if self.key is not key:
+      raise PermissionError("Diagnostics over Wi-Fi ended")
     nonce = secrets.token_bytes(12)
-    return {"nonce": nonce.hex(), "data": b64encode(AESGCM(self.key).encrypt(nonce, body, LOG_AAD)).decode("ascii")}
+    return {"nonce": nonce.hex(), "data": b64encode(AESGCM(key).encrypt(nonce, body, LOG_AAD)).decode("ascii")}
 
   def close(self):
     with _GRANTS_LOCK:

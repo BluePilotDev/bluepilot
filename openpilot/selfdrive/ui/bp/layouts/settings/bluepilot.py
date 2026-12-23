@@ -6,7 +6,7 @@ from openpilot.common.params import Params
 from openpilot.common.params import UnknownKeyName
 from openpilot.common.swaglog import cloudlog
 from openpilot.system.ui.widgets import Widget, DialogResult
-from openpilot.system.ui.widgets.confirm_dialog import ConfirmDialog, alert_dialog
+from openpilot.selfdrive.ui.bp.widgets.confirm_dialog_bp import ConfirmDialogBP, alert_dialog_bp
 from openpilot.system.ui.widgets.list_view import toggle_item, multiple_button_item, button_item, text_item, ButtonAction, ListItem
 from openpilot.system.ui.widgets.option_dialog import MultiOptionDialog
 from openpilot.system.ui.lib.application import gui_app
@@ -36,9 +36,8 @@ from openpilot.bluepilot.selfdrive.car.ford_lateral_support import OFFROAD_ONLY_
 from openpilot.selfdrive.ui.bp.lib.model_path_color_bp import PARAM_KEY as MODEL_PATH_COLOR_PARAM, model_path_color_label
 from openpilot.selfdrive.ui.bp.widgets.model_path_color_dialog_bp import ModelPathColorDialogBP
 from openpilot.selfdrive.ui.bp.lib.blendful import blendful_running
-from openpilot.selfdrive.ui.bp.lib.vehicle_support import (battery_supported, blinker_hold_supported, cabin_brightness_supported,
-                                                            canfd_radar_supported, cluster_display_supported, dc_charge_supported,
-                                                            power_flow_supported)
+from openpilot.selfdrive.ui.bp.lib.vehicle_support import (battery_supported, blinker_hold_supported, cabin_brightness_supported, canfd_radar_supported,
+                                                            cluster_display_supported, dc_charge_supported, power_flow_supported)
 from openpilot.selfdrive.ui.bp.onroad.augmented_road_view_bp import GaugeStyle
 from openpilot.selfdrive.ui.bp.onroad.rendered_world import DRIVING_SCENE_RENDERED, DRIVING_SCENES_DRAWN, migrate_scenic_scene
 from openpilot.bluepilot.system.car_gps_bp import car_gps_supported
@@ -121,8 +120,8 @@ class BluePilotLayout(Widget):
       ("BPShowLaneShift", self._show_lane_shift),
       ("FordPrefSteerAngleCurvature", self._steer_angle_curvature),
       ("BPCarGps", self._car_gps),
-      ("FordPrefCanFdRadarLeads", self._canfd_radar_leads),
       ("BPCabinBrightness", self._cabin_brightness),
+      ("FordPrefCanFdRadarLeads", self._canfd_radar_leads),
       ("BPDisableLaneLineStatusColor", self._disable_lane_line_status_color),
       ("BPHideCameraView", self._hide_camera_view),
       ("BPParkSensors", self._park_sensors),
@@ -143,6 +142,7 @@ class BluePilotLayout(Widget):
       ("BPAnimateSteeringWheel", self._animate_steering_wheel),
       ("BPShowWheelHand", self._show_wheel_hand),
       ("BPUseCustomSounds", self._use_custom_sounds),
+      ("BPShowRadarTracks", self._show_radar_tracks),
       ("FordPrefShowRadarLeadOverlay", self._show_ford_radar_overlay),
       ("FordPrefHybridBatteryStatus", self._show_hybrid_battery_status),
       ("FordPrefHybridPowerFlow", self._show_hybrid_power_flow),
@@ -158,6 +158,7 @@ class BluePilotLayout(Widget):
       ("disable_BP_long_UI", self._disable_BP_long),
       ("disable_downhill_comp_UI", self._disable_dowhill_comp),
       ("BpShowLateralControl", self._show_lateral_control),
+      ("BPShowSteerAtLimit", self._show_steer_at_limit),
       ("BPUIDebugLog", self._ui_debug_log),
     )
 
@@ -259,21 +260,6 @@ class BluePilotLayout(Widget):
       enabled=lambda: car_gps_supported(ui_state.CP),
     )
 
-    # Ford Radar Leads: the CAN FD front radar's own detections as lead tracks (opendbc radar_canfd.py). Read at car
-    # start, so changed offroad only
-    self._canfd_radar_leads = toggle_item(
-      lambda: tr("Ford Radar Leads"),
-      self._vehicle_note("canfd_radar", lambda: tr(
-        "Use the front radar's own detections as lead tracks instead of the camera's single object. openpilot still " +
-        "matches them to the driving model's lead, as on every radar car. CAN FD Fords. Where the radar's mounting " +
-        "isn't on record, the camera's object is used until a turn early in each drive confirms the radar's left and " +
-        "right. Off by default and still being road-tested. Applies the next time the car starts.")),
-      initial_state=self._safe_get_bool(self._params, "FordPrefCanFdRadarLeads"),
-      callback=lambda state: self._toggle_callback(state, "FordPrefCanFdRadarLeads"),
-      icon=bp_list_icon("radar"),
-      enabled=lambda: "canfd_radar" not in self._unsupported and ui_state.is_offroad(),
-    )
-
     # At night the screen follows the dash dimmer (bp/lib/cabin_brightness.py)
     self._cabin_brightness = toggle_item(
       lambda: tr("Match Dash Brightness"),
@@ -300,6 +286,21 @@ class BluePilotLayout(Widget):
       icon=bp_list_icon("ev_battery"),
     )
     self._dc_charge_screen.action_item.set_enabled(lambda: "dc_charge" not in self._unsupported)
+
+    # Ford Radar Leads: the CAN FD front radar's own detections as lead tracks (opendbc radar_canfd.py). Read at car
+    # start, so changed offroad only
+    self._canfd_radar_leads = toggle_item(
+      lambda: tr("Ford Radar Leads"),
+      self._vehicle_note("canfd_radar", lambda: tr(
+        "Use the front radar's own detections as lead tracks instead of the camera's single object. openpilot still " +
+        "matches them to the driving model's lead, as on every radar car. CAN FD Fords. Where the radar's mounting " +
+        "isn't on record, the camera's object is used until a turn early in each drive confirms the radar's left and " +
+        "right. Off by default and still being road-tested. Applies the next time the car starts.")),
+      initial_state=self._safe_get_bool(self._params, "FordPrefCanFdRadarLeads"),
+      callback=lambda state: self._toggle_callback(state, "FordPrefCanFdRadarLeads"),
+      icon=bp_list_icon("radar"),
+      enabled=lambda: "canfd_radar" not in self._unsupported and ui_state.is_offroad(),
+    )
 
     # Lane line status color toggle (issue #109: option to keep lane lines grey instead of green when engaged)
     self._disable_lane_line_status_color = toggle_item(
@@ -559,6 +560,14 @@ class BluePilotLayout(Widget):
       callback=self._set_custom_sound_selection,
       selected_index=custom_sound_idx,
       icon=bp_list_icon("sound")
+    )
+
+    self._show_radar_tracks = toggle_item(
+      lambda: tr("Show Radar Tracks"),
+      lambda: tr("Mark additional radar returns with small rings. These may include roadside objects. Requires a source with multiple tracks."),
+      initial_state=self._safe_get_bool(self._params, "BPShowRadarTracks"),
+      callback=lambda state: self._toggle_callback(state, "BPShowRadarTracks"),
+      icon=bp_list_icon("radar"),
     )
 
     # Ford radar lead overlay toggle
@@ -962,6 +971,17 @@ class BluePilotLayout(Widget):
       icon=bp_list_icon("wheel_mode")
     )
 
+    # the quiet note at the steering module's limit (#658)
+    self._show_steer_at_limit = toggle_item(
+      lambda: tr("Show Steering at Limit"),
+      lambda: tr("Show a small, silent \"Steering at Limit\" note when the steering module is at its torque limit in a " +
+                 "curve but the car is still making the turn. Some modules reach the limit in most curves. Turn Exceeds " +
+                 "Steering Limit still sounds when the car runs wide."),
+      initial_state=self._safe_get_bool(self._params, "BPShowSteerAtLimit"),
+      callback=lambda state: self._toggle_callback(state, "BPShowSteerAtLimit"),
+      icon=bp_list_icon("steering_support")
+    )
+
     # Preferred WiFi Network selector
     self._preferred_network_action = ButtonAction(lambda: tr("SELECT"))
     self._preferred_network_action.set_value(lambda: self._get_preferred_network_display())
@@ -1060,6 +1080,7 @@ class BluePilotLayout(Widget):
       self._disable_lane_change_under_speed,
       self._blinker_min_speed,
       self._show_lateral_control,
+      self._show_steer_at_limit,
     ]
     lateral_header = CollapsibleSectionHeader(tr("Lateral Tuning"), subtitle=tr("Steering support, Database Tuning, lane changes"),
                                               icon=sp_icons + "icon_lateral.png")
@@ -1071,13 +1092,13 @@ class BluePilotLayout(Widget):
 
     lateral_section = [lateral_header] + lateral_items + [angle_header] + angle_items + [curv_header] + curv_items
 
-    vehicle_section = _section(tr("Vehicle"), tr("Pinion yaw sensor, car GPS, radar leads, dash brightness, DC charge screen, 12V battery"),
+    vehicle_section = _section(tr("Vehicle"), tr("Pinion yaw sensor, car GPS, dash brightness, DC charge screen, radar leads, 12V battery"),
                                sp_icons + "icon_vehicle.png", [
       self._steer_angle_curvature,
       self._car_gps,
-      self._canfd_radar_leads,
       self._cabin_brightness,
       self._dc_charge_screen,
+      self._canfd_radar_leads,
       self._vbatt_pause_charging,
       self._fw_report_btn,
     ])
@@ -1137,6 +1158,7 @@ class BluePilotLayout(Widget):
         self._show_ford_radar_overlay,
         self._radar_overlay_size_btn,
         self._radar_overlay_style_btn,
+        self._show_radar_tracks,
         self._show_hybrid_battery_status,
         self._show_hybrid_power_flow,
         self._hybrid_gauge_size_btn,
@@ -1183,7 +1205,7 @@ class BluePilotLayout(Widget):
     # BluePilot: a setting read only at car start (who steers, the pinion source) applies at the next start: say so
     notice = restart_notice(param, ui_state.started)
     if notice is not None:
-      gui_app.push_widget(ConfirmDialog(f"<h1>{tr(notice[0])}</h1><br><p>{tr(notice[1])}</p>", tr("OK"), cancel_text="",
+      gui_app.push_widget(ConfirmDialogBP(f"<h1>{tr(notice[0])}</h1><br><p>{tr(notice[1])}</p>", tr("OK"), cancel_text="",
                                         rich=True))
     # End BluePilot
 
@@ -1217,7 +1239,7 @@ class BluePilotLayout(Widget):
           except UnknownKeyName:
             pass
           self._connect_backend_action.set_value(self._get_connect_backend_display())
-          dialog = ConfirmDialog(tr("Server change requires a reboot to take effect. Reboot now?"),
+          dialog = ConfirmDialogBP(tr("Server change requires a reboot to take effect. Reboot now?"),
                                  tr("Reboot"), callback=self._handle_connect_backend_reboot)
           gui_app.push_widget(dialog)
         else:
@@ -1265,12 +1287,12 @@ class BluePilotLayout(Widget):
         except Exception:
           cloudlog.exception("bp_dongle_id_recovery_ui failed")
           return
-        dialog = ConfirmDialog(tr("Dongle ID restored. Reboot now to apply?"),
+        dialog = ConfirmDialogBP(tr("Dongle ID restored. Reboot now to apply?"),
                                tr("Reboot"), callback=self._handle_connect_backend_reboot)
         gui_app.push_widget(dialog)
 
     preview = self._get_recoverable_dongle_id_preview()
-    dialog = ConfirmDialog(tr("Restore cached dongle ID {preview}? This overwrites the current (unregistered) device ID.").format(preview=preview),
+    dialog = ConfirmDialogBP(tr("Restore cached dongle ID {preview}? This overwrites the current (unregistered) device ID.").format(preview=preview),
                            tr("Restore"), callback=handle_confirm)
     gui_app.push_widget(dialog)
 
@@ -1289,8 +1311,8 @@ class BluePilotLayout(Widget):
                                                       ("power_flow", power_flow_supported(ui_state.CP)),
                                                       ("cluster", cluster_display_supported(ui_state.CP)),
                                                       ("blinker_hold", blinker_hold_supported(ui_state.CP)),
-                                                      ("canfd_radar", canfd_radar_supported(ui_state.CP)),
                                                       ("cabin_brightness", cabin_brightness_supported(ui_state.CP)),
+                                                      ("canfd_radar", canfd_radar_supported(ui_state.CP)),
                                                       ("dc_charge", dc_charge_supported(ui_state.CP))) if not supported}
 
     # Refresh toggles from params to mirror external changes (use fresh for params we just wrote)
@@ -1553,7 +1575,7 @@ class BluePilotLayout(Widget):
         self._params.put_bool("DoReboot", True, block=False)
         cloudlog.info("BluePilot: Cleared model cache (ModelRunnerTypeCache, ModelManager_ActiveBundle), triggered reboot")
 
-    dialog = ConfirmDialog(
+    dialog = ConfirmDialogBP(
       tr("Clear crashed model runner cache and reboot? This fixes 'Communication Issue' when modeld fails to start."),
       tr("Clear & Reboot"),
       callback=handle_confirm
@@ -1673,7 +1695,7 @@ class BluePilotLayout(Widget):
     self._custom_sound_selection_btn.action_item.set_enabled(state)
 
   def _prompt_sound_reboot(self) -> None:
-    dialog = ConfirmDialog(
+    dialog = ConfirmDialogBP(
       tr("For these sound changes to take effect, you will need to reboot your device.\n\nTHIS REBOOT WILL DISENGAGE OPENPILOT."),
       tr("Reboot now"),
       cancel_text=tr("Reboot later"),
@@ -1717,7 +1739,7 @@ class BluePilotLayout(Widget):
         self._fw_report_thread = threading.Thread(target=run, name="bp_fw_status_report", daemon=True)
         self._fw_report_thread.start()
 
-    dialog = ConfirmDialog(
+    dialog = ConfirmDialogBP(
       tr("Send this car's firmware status to the BluePilot developers? It holds the steering module's part numbers, " +
          "the other modules' software numbers, the fingerprint, the first 12 characters of the VIN (not the serial " +
          "number) and this device's dongle ID."),
@@ -1735,7 +1757,7 @@ class BluePilotLayout(Widget):
     self._fw_report_thread = None
     _, message = self._fw_report_result or (False, "Not sent. Press Report again later.")
     self._fw_report_result = None
-    gui_app.push_widget(alert_dialog(tr(message)))
+    gui_app.push_widget(alert_dialog_bp(tr(message)))
 
   def _render(self, rect):
     self._check_fw_report_done()

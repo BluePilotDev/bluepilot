@@ -43,8 +43,7 @@ def read_segment(folder: Path, seed: bytes):
   if seed:
     trip.distance, trip.engaged, trip.seconds = TOTALS.unpack_from(seed)
     for event in log.Event.read_multiple_bytes(seed[TOTALS.size:]):
-      name = event.which()
-      latest[name] = getattr(event, name)
+      held.remember(latest, event)
     previous = latest.get("modelV2")
     if previous is not None and (data := message(latest, trip, held=held)) is not None:
       overlays[previous.timestampEof, previous.frameId] = json.dumps(data, allow_nan=False, separators=(",", ":")).encode()
@@ -66,7 +65,8 @@ def read_segment(folder: Path, seed: bytes):
     if name not in SERVICES:
       continue
     tail[name] = event
-    value = latest[name] = getattr(event, name)
+    held.remember(latest, event)
+    value = latest[name]
     if name == "carState":
       trip.update(event.logMonoTime, value.vEgo, getattr(latest.get("selfdriveState"), "enabled", False))
       held.car(event.logMonoTime, value.standstill)

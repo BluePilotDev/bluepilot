@@ -85,7 +85,8 @@ class TestOnroadFrame(unittest.TestCase):
     frame = build_frame(drive())
     self.assertEqual(set(frame), {"frameId", "path", "pathAccel", "lanes", "edges", "leads", "car", "assist", "driver", "hybrid",
                                   "speedLimitMps", "alert", "laneChange", "roadName", "laneChangeState", "speedLimit",
-                                  "smartCruise", "e2eAlert", "standstill", "reverse", "parkAid", "laneShift", "dev", "settings"})
+                                  "smartCruise", "e2eAlert", "standstill", "reverse", "parkAid", "laneShift", "dev", "settings",
+                                  "longitudinal", "batteryThermal", "navigation", "egpu", "egpuStyle", "egpuIcon"})
     self.assertEqual(frame["frameId"], 1234)
     self.assertEqual(frame["path"]["x"], [0., 10.5, 20.123])
     # Lines stay camera-relative (z down from the camera); the phone lowers them by the calibration height.
@@ -103,6 +104,12 @@ class TestOnroadFrame(unittest.TestCase):
     self.assertEqual(frame["hybrid"], {"socPct": 62.5, "demandPct": 31., "evThresholdPct": None, "mode": "EV"})
     self.assertEqual(frame["speedLimitMps"], 29.058)
     self.assertEqual((frame["alert"], frame["laneChange"], frame["roadName"]), (None, None, "Main Street"))
+
+  def test_all_five_personalities_reach_the_phone(self):
+    # BluePilot's YOLO and Texas (personality_bp.py) were sent as Standard
+    for name in ("relaxed", "standard", "aggressive", "yolo", "texas"):
+      msgs = with_change(drive(), "selfdriveState", lambda s, name=name: setattr(s, "personality", name))
+      self.assertEqual(build_frame(msgs)["assist"]["personality"], name)
 
   def test_frame_waits_for_the_model_the_car_and_openpilot(self):
     msgs = drive()
@@ -126,7 +133,8 @@ class TestOnroadFrame(unittest.TestCase):
     self.assertIsNone(alert(alertSize="mid", alertText1="", alertText2="")["alert"])
     self.assertIsNone(alert(alertSize="none", alertText1="Hidden")["alert"])
     frame = alert(alertSize="full", alertText1="TAKE CONTROL IMMEDIATELY", alertText2="Stock AEB", alertStatus="critical")
-    self.assertEqual(frame["alert"], {"title": "TAKE CONTROL IMMEDIATELY", "detail": "Stock AEB", "status": "critical", "size": "full"})
+    self.assertEqual(frame["alert"], {"title": "TAKE CONTROL IMMEDIATELY", "detail": "Stock AEB", "status": "critical", "size": "full",
+                                      "event": None, "steerRequired": False})
     self.assertEqual(frame["assist"]["status"], "critical")
     frame = alert(alertSize="small", alertText1="Pay Attention", alertStatus="userPrompt")
     self.assertEqual((frame["alert"]["status"], frame["assist"]["status"]), ("prompt", "warning"))
@@ -316,14 +324,15 @@ class TestOnroadFrame(unittest.TestCase):
       def get_bool(self, key):
         return self.get(key)
 
+    unread = {"longitudinal": False, "batteryTemp": False, "navigation": False}  # keys this fake lacks keep their defaults
     self.assertEqual(read_settings(Params({"SpeedLimitMode": 2, "StandstillTimer": True, "BPParkSensors": True, "DevUIInfo": 3,
                                            "BPShowWheelHand": True, "BPLaneNudge": True, "BPShowLaneShift": False})),
                      {"speedLimitMode": "warning", "standstillTimer": True, "parkSensors": True, "devUi": "both", "wheelHand": True,
-                      "moveOver": True, "laneShift": False})
+                      "moveOver": True, "laneShift": False, **unread})
     broken = read_settings(Params({"SpeedLimitMode": 9, "StandstillTimer": KeyError("x"), "BPParkSensors": False, "DevUIInfo": None,
                                    "BPShowWheelHand": KeyError("x"), "BPLaneNudge": KeyError("x"), "BPShowLaneShift": KeyError("x")}))
     self.assertEqual(broken, {"speedLimitMode": "information", "standstillTimer": False, "parkSensors": False, "devUi": "off",
-                              "wheelHand": False, "moveOver": False, "laneShift": True})
+                              "wheelHand": False, "moveOver": False, "laneShift": True, **unread})
     settings = {**onroad_frame.DEFAULT_SETTINGS, "speedLimitMode": "off"}
     self.assertEqual(build_frame(drive(), settings)["settings"]["speedLimitMode"], "off")
     self.assertEqual(message(drive(), Trip(), settings=settings)["frame"]["settings"], settings)
@@ -343,6 +352,40 @@ class TestOnroadFrame(unittest.TestCase):
     bare = message({k: v for k, v in drive().items() if k != "extrinsicsCalibration"}, trip)
     self.assertEqual(bare["calibration"], {"rpy": [0., 0., 0.], "heightM": 1.22})
 
+  def test_message_names_its_video_frames_camera_and_carries_the_wide_one(self):
+    msgs = with_change(drive(), "extrinsicsCalibration", lambda calib: setattr(calib, "wideFromDeviceEuler", [.001, -.0125, .02]))
+    msg = message(msgs, Trip(), rtp=9, video="wide")
+    self.assertEqual(set(msg), {"v", "rtp", "camera", "calibration", "trip", "frame", "video", "wideCamera"})
+    self.assertEqual((msg["rtp"], msg["video"]), (9, "wide"))
+    # "camera" and "rpy" stay the road camera's, as older apps read them; the wide camera rotates from it.
+    self.assertEqual(msg["camera"], {"fx": 1.37344, "fy": 2.19205})
+    # with how much closer the comma's own view frames it than the road camera: the 3X's here, the comma four's below
+    self.assertEqual(msg["wideCamera"], {"fx": .29409, "fy": .46937, "zoom": round(1928 / 1080, 4)})
+    self.assertEqual(msg["calibration"], {"rpy": [0., .02, -.01], "heightM": 1.25, "wideFromDevice": [.001, -.013, .02]})
+    self.assertEqual(onroad_frame.road_camera("mici", "os04c10", wide=True), {"fx": .31641, "fy": .55954})
+    self.assertEqual(message(drive(), Trip(), video="road")["calibration"]["wideFromDevice"], [0., 0., 0.])
+    four = with_change(drive(), "deviceState", lambda state: setattr(state, "deviceType", "mici"))
+    self.assertEqual(message(four, Trip(), video="wide")["wideCamera"]["zoom"], round(1.05 / 0.8, 4))
+
+  def test_wide_road_camera_by_the_comma_views_speed_rule(self):
+    wide_road = onroad_frame.wide_road
+    for speed in (0., 4.99, 5., 7.5, 10., 10.01, 30.):
+      self.assertFalse(wide_road(True, speed, False))  # only with openpilot's longitudinal
+    self.assertTrue(wide_road(False, 4.99, True))
+    self.assertFalse(wide_road(True, 10.01, True))
+    for speed in (5., 7.5, 10.):  # between the two, whichever it is
+      self.assertTrue(wide_road(True, speed, True))
+      self.assertFalse(wide_road(False, speed, True))
+    source = onroad_frame.OnroadSource()
+    self.assertFalse(source.wide_road(True))  # no car yet
+    source.latest = drive()
+    source.settings = {**onroad_frame.DEFAULT_SETTINGS, "longitudinal": True}
+    self.assertFalse(source.wide_road(True))  # 29 m/s
+    source.latest = with_change(source.latest, "carState", lambda car: setattr(car, "vEgo", 3.))
+    self.assertTrue(source.wide_road(False))
+    source.settings = dict(onroad_frame.DEFAULT_SETTINGS)
+    self.assertFalse(source.wide_road(True))
+
   def test_trip_integrates_speed_and_skips_gaps(self):
     trip = Trip()
     trip.update(0, 20., True)
@@ -358,6 +401,10 @@ class FakeChannel:
     self.open = True
     self.accept = accept
     self.sent = []
+    self.incoming = []
+
+  def receive(self):
+    return self.incoming.pop(0) if self.incoming else None
 
   def is_open(self):
     return self.open
@@ -370,33 +417,83 @@ class FakeChannel:
 class FakeSource:
   def __init__(self):
     self.camera_time = None
+    self.wide = False
 
   def poll(self):
     return self.camera_time
 
-  def message(self, rtp):
-    return {"v": 1, "rtp": rtp}
+  def message(self, rtp, video=None):
+    return {"v": 1, "rtp": rtp} if video is None else {"v": 1, "rtp": rtp, "video": video}
+
+  def wide_road(self, wide):
+    return self.wide
+
+
+def video(first=None, start=0, cameras=False):
+  """The video's clock as the stream has it: its first frame's camera time (None before it), and its RTP start."""
+  frames = camera.VideoFrames(start, 90_000, cameras)
+  frames.first = first
+  return frames
 
 
 class TestOnroadSender(unittest.TestCase):
-  def test_only_recent_unqueued_data_can_keep_the_local_view_dimmed(self):
+  def test_stream_health_is_independent_of_phone_presentation(self):
     channel, source = FakeChannel(), FakeSource()
     sender = camera.OnroadSender(channel, source)
     with patch.object(camera.time, "monotonic", return_value=42.):
-      sender.tick(None, 0, 90_000)
+      sender.tick(video())
       self.assertFalse(sender.fresh(42.))
       source.camera_time = 1
-      sender.tick(None, 0, 90_000)
+      sender.tick(video())
       self.assertTrue(sender.fresh(42.99))
+      self.assertFalse(sender.presenting(42.99))  # an older app, or a hidden one
       self.assertFalse(sender.fresh(43.))
       channel.accept = False
-      sender.tick(None, 0, 90_000)
+      sender.tick(video())
       self.assertFalse(sender.fresh(42.))
       channel.accept = True
-      sender.tick(None, 0, 90_000)
+      sender.tick(video())
       channel.open = False
-      sender.tick(None, 0, 90_000)
+      sender.tick(video())
       self.assertFalse(sender.fresh(42.))
+
+  def test_only_recent_displayed_frames_renew_presentation_and_hiding_invalidates_in_flight_replies(self):
+    channel, source = FakeChannel(), FakeSource()
+    sender = camera.OnroadSender(channel, source)
+    source.camera_time = 1
+    with patch.object(camera.time, "monotonic", return_value=42.) as now:
+      def send():
+        sender.tick(video(0))
+        return f"shown:{channel.sent[-1]['displaySeq']}"
+
+      first, second = send(), send()
+      channel.incoming.extend([b"shown:1", "shown:999", "shown:01", "other"])
+      self.assertFalse(sender.presenting(42.))
+      channel.incoming.append(first)
+      self.assertTrue(sender.presenting(42.1))
+      channel.incoming.extend(["hidden", second])
+      self.assertFalse(sender.presenting(42.2))
+      self.assertTrue(sender.fresh(42.2))
+      now.return_value = 43.
+      shown = send()
+      channel.incoming.append(shown)
+      self.assertTrue(sender.presenting(43.1))
+      now.return_value = 44.6
+      send()  # new outgoing frames but no new display acknowledgement
+      channel.incoming.append(shown)
+      self.assertFalse(sender.presenting(44.6))
+      self.assertTrue(sender.fresh(44.6))
+
+  def test_failed_presentation_poll_does_not_stop_the_camera_or_overlay(self):
+    channel, source = FakeChannel(), FakeSource()
+    sender = camera.OnroadSender(channel, source)
+    source.camera_time = 1
+    sender.tick(video(0))
+    channel.receive = Mock(side_effect=RuntimeError("closing"))
+    self.assertFalse(sender.presenting(camera.time.monotonic()))
+    sender.tick(video(0))
+    self.assertEqual(len(channel.sent), 2)
+    self.assertFalse(sender.stopped)
 
   def test_sidebar_status_only_reports_states_and_expires_pings(self):
     now = 100_000_000_000
@@ -440,30 +537,73 @@ class TestOnroadSender(unittest.TestCase):
   def test_sends_each_new_model_frame_with_its_video_frames_rtp_time(self):
     channel, source = FakeChannel(), FakeSource()
     sender = camera.OnroadSender(channel, source)
-    sender.tick(None, 7, 90_000)
+    sender.tick(video(start=7))
     self.assertEqual(channel.sent, [])
     source.camera_time = 2_000_000_000
-    sender.tick(None, 7, 90_000)
-    sender.tick(1_000_000_000, 0xFFFFFFFF, 90_000)
-    self.assertEqual(channel.sent, [{"v": 1, "rtp": None}, {"v": 1, "rtp": 89_999}])
+    sender.tick(video(start=7))
+    sender.tick(video(1_000_000_000, 0xFFFFFFFF))
+    self.assertEqual(channel.sent, [{"v": 1, "rtp": None, "displaySeq": 1}, {"v": 1, "rtp": 89_999, "displaySeq": 2}])
     channel.open = False
-    sender.tick(1_000_000_000, 7, 90_000)
+    sender.tick(video(1_000_000_000, 7))
     self.assertEqual(len(channel.sent), 2)
+
+  def test_with_cameras_a_message_waits_for_its_video_frame_and_names_its_camera(self):
+    channel, source = FakeChannel(), FakeSource()
+    sender = camera.OnroadSender(channel, source)
+    frames = video(cameras=True)
+    second = 1_000_000_000
+    with patch.object(camera.time, "monotonic", return_value=50.) as now:
+      source.camera_time = 2 * second
+      sender.tick(frames)
+      self.assertEqual(channel.sent, [])  # the model is ahead of the video
+      wide = frames.send(2 * second + 300_000, "wide")  # the wide camera's frame of that moment
+      sender.tick(frames)
+      self.assertEqual(channel.sent, [{"v": 1, "rtp": wide, "video": "wide", "displaySeq": 1}])
+      self.assertEqual(wide & 1, 1)
+      # A model frame whose video frame never goes out waits HOLD_SECONDS at most, then goes on the video's clock.
+      source.camera_time = 2 * second + 50_000_000
+      sender.tick(frames)
+      now.return_value = 50. + camera.HOLD_SECONDS
+      sender.tick(frames)
+      self.assertEqual(channel.sent[-1], {"v": 1, "rtp": frames.rtp(source.camera_time, "wide"), "video": "wide", "displaySeq": 2})
+      # The video gone on past a moment without a frame of it: no waiting.
+      road = frames.send(2 * second + 150_000_000, "road")
+      source.camera_time = 2 * second + 100_000_000
+      sender.tick(frames)
+      self.assertEqual(channel.sent[-1], {"v": 1, "rtp": frames.rtp(source.camera_time, "road"), "video": "road", "displaySeq": 3})
+      source.camera_time = 2 * second + 150_000_000
+      sender.tick(frames)
+      self.assertEqual(channel.sent[-1], {"v": 1, "rtp": road, "video": "road", "displaySeq": 4})
+      self.assertEqual(len(channel.sent), 4)
+
+  def test_the_wide_camera_is_chosen_from_the_data_and_never_without_it(self):
+    channel, source = FakeChannel(), FakeSource()
+    sender = camera.OnroadSender(channel)
+    self.assertFalse(sender.wide_road(True))  # no data yet
+    sender.source = source
+    source.wide = True
+    self.assertTrue(sender.wide_road(False))
+    source.wide_road = Mock(side_effect=AttributeError("carState"))
+    with patch("sys.stderr"):
+      self.assertFalse(sender.wide_road(True))
+    self.assertTrue(sender.stopped)
+    source.wide_road = lambda wide: True
+    self.assertFalse(sender.wide_road(True))  # stopped: the phone could no longer tell the cameras apart
 
   def test_backs_off_while_the_phone_is_not_keeping_up(self):
     channel, source = FakeChannel(accept=False), FakeSource()
     source.camera_time = 1
     sender = camera.OnroadSender(channel, source)
     for _ in range(10):
-      sender.tick(0, 0, 90_000)
+      sender.tick(video(0))
     self.assertEqual(len(channel.sent), camera.MAX_OVERLAY_QUEUED)
     with patch.object(source, "poll", side_effect=AssertionError("backoff")) as poll:
-      sender.tick(0, 0, 90_000)
+      sender.tick(video(0))
       poll.assert_not_called()
     channel.accept = True
     with patch.object(camera.time, "monotonic", return_value=camera.time.monotonic() + camera.OVERLAY_RETRY_SECONDS):
-      sender.tick(0, 0, 90_000)
-      sender.tick(0, 0, 90_000)
+      sender.tick(video(0))
+      sender.tick(video(0))
     self.assertEqual((len(channel.sent), sender.queued), (camera.MAX_OVERLAY_QUEUED + 2, 0))
 
   def test_a_data_fault_stops_the_data_and_never_raises(self):
@@ -472,10 +612,10 @@ class TestOnroadSender(unittest.TestCase):
     channel.send = Mock(side_effect=RuntimeError("DataChannel is closed"))
     sender = camera.OnroadSender(channel, source)
     with patch("sys.stderr"):
-      sender.tick(0, 0, 90_000)
+      sender.tick(video(0))
     self.assertTrue(sender.stopped)
     source.poll = lambda: self.fail("polled after stopping")
-    sender.tick(0, 0, 90_000)
+    sender.tick(video(0))
 
   def test_source_subscribes_only_to_queues_that_exist_and_reads_new_model_frames(self):
     msgs = drive()
@@ -523,10 +663,141 @@ class TestOnroadSender(unittest.TestCase):
       source._next_poll = 0.
       source.poll()  # settings are read again only after SETTINGS_SECONDS
     self.assertEqual(Params.reads, reads)
+    # this fake's CarParamsPersistent (0) is not a CarParams, so openpilot longitudinal reads as off
     self.assertEqual(source.settings, {"metric": True, "speedLimitMode": "off", "standstillTimer": True, "parkSensors": True, "devUi": "off",
-                                       "wheelHand": True, "moveOver": True, "laneShift": False})
+                                       "longitudinal": False, "batteryTemp": True, "navigation": True, "wheelHand": True,
+                                       "moveOver": True, "laneShift": False})
     self.assertEqual(source.held.e2e_alert, "leadDepart")
     self.assertEqual(source.held.standstill_seconds, 0.)
+
+
+def long_on(msgs, **settings):
+  return build_frame(msgs, {**onroad_frame.DEFAULT_SETTINGS, "longitudinal": True, **settings})
+
+
+class TestCommaFourParts(unittest.TestCase):
+  """What BP view needs for the comma four's looks: the following-distance column, the stop bar, lead bars, alert
+  events, the wheel's critical state, the battery's temperature, the route and the external GPU badge."""
+
+  def test_alert_event_and_steer_required(self):
+    msgs = with_change(drive(), "selfdriveState", lambda s: (setattr(s, "alertSize", "small"), setattr(s, "alertText1", "Steer"),
+                                                             setattr(s, "alertType", "preLaneChangeLeft/warning"),
+                                                             setattr(s, "alertHudVisual", "steerRequired")))
+    alert = build_frame(msgs)["alert"]
+    self.assertEqual((alert["event"], alert["steerRequired"]), ("preLaneChangeLeft", True))
+
+  def test_longitudinal_parts_only_with_openpilot_longitudinal(self):
+    msgs = drive()
+    self.assertIsNone(build_frame(msgs)["longitudinal"])
+    self.assertIsNone(build_frame(msgs, onroad_frame.DEFAULT_SETTINGS)["longitudinal"])
+    parts = long_on(msgs)["longitudinal"]
+    self.assertEqual((parts["hasLead"], parts["gasOverride"], parts["accelTargetMps2"], parts["stopM"]), (False, False, None, None))
+    self.assertEqual(parts["modelLeads"], [])  # the drive's plan is e2e; the model saw no lead
+
+  def test_lead_gas_override_and_acceleration_target(self):
+    msgs = with_change(drive(), "longitudinalPlan", lambda p: setattr(p, "hasLead", True))
+    events = messaging.new_message("onroadEvents", 1)
+    events.onroadEvents[0].name = "gasPressedOverride"
+    control = messaging.new_message("carControl")
+    control.carControl.longActive = True
+    control.carControl.actuators.accel = -1.234
+    msgs = {**msgs, "onroadEvents": events.as_reader().onroadEvents, "carControl": control.as_reader().carControl}
+    parts = long_on(msgs)["longitudinal"]
+    self.assertEqual((parts["hasLead"], parts["gasOverride"], parts["accelTargetMps2"]), (True, True, -1.23))
+
+  def test_stop_bar_where_the_plan_slows_below_one_meter_a_second(self):
+    def plan(velocities):
+      def change(m):
+        m.position.x = [0., 10., 20., 30.]
+        m.velocity.x = velocities
+      return long_on(with_change(drive(), "modelV2", change))["longitudinal"]["stopM"]
+
+    self.assertIsNone(plan([10., 8., 5., 3.]))
+    # 1 m/s is 4/5 of the way from 5 to 0; sent to a tenth of a meter
+    self.assertEqual(plan([10., 5., 0., 0.]), round(18. + onroad_frame.RADAR_TO_CAMERA, 1))
+    self.assertEqual(plan([0., 0., 0., 0.]), round(onroad_frame.RADAR_TO_CAMERA, 1))
+    self.assertIsNone(plan([10., 5.]))  # a plan whose lengths differ is not read
+
+  def test_model_leads_on_an_end_to_end_plan_only(self):
+    def change(m):
+      leads = m.init("leadsV3", 2)
+      leads[0].prob, leads[0].x, leads[0].y = .9, [31.52], [-.4]
+      leads[1].prob, leads[1].x, leads[1].y = .3, [60.], [0.]
+    msgs = with_change(drive(), "modelV2", change)
+    self.assertEqual(long_on(msgs)["longitudinal"]["modelLeads"], [{"distanceM": 30., "offsetM": -.4}])
+    radar = with_change(msgs, "longitudinalPlan", lambda p: setattr(p, "longitudinalPlanSource", "lead0"))
+    self.assertIsNone(long_on(radar)["longitudinal"]["modelLeads"])
+
+  def test_battery_temperature_where_the_car_reports_it(self):
+    msgs = drive()
+    self.assertIsNone(build_frame(msgs)["batteryThermal"])
+    warm = with_change(msgs, "carStateBP", lambda c: (setattr(c.hybridBattery, "thermalDataAvailable", True),
+                                                      setattr(c.hybridBattery, "packTempC", 21.04),
+                                                      setattr(c.hybridBattery, "coolantTempC", 27.5)))
+    self.assertEqual(build_frame(warm)["batteryThermal"], {"packC": 21., "coolantC": 27.5})
+
+  def test_route_and_gpu_badge_come_from_what_the_source_holds(self):
+    instruction = messaging.new_message("navInstruction")
+    nav = instruction.navInstruction
+    nav.maneuverModifier, nav.maneuverType, nav.maneuverDistance = "slight left", "turn", 412.6
+    nav.timeRemaining, nav.distanceRemaining = 754., -3.
+    held = Held()
+    self.assertIsNone(build_frame(drive(), held=held)["navigation"])
+    held.navigation = instruction.as_reader().navInstruction
+    held.egpu = {"level": "good", "text": "61W", "label": "", "fill": .4, "outline": False}
+    frame = build_frame(drive(), held=held)
+    self.assertEqual(frame["navigation"], {"modifier": "slight left", "type": "turn", "distanceM": 413., "secondsLeft": 754.,
+                                           "metersLeft": 0.})
+    self.assertEqual(frame["egpu"], held.egpu)
+    self.assertEqual((frame["egpuStyle"], frame["egpuIcon"]), ("badge", None))
+    held.egpu_style, held.egpu_icon = "icon", {"mode": "loading", "caption": "LOADING"}
+    frame = build_frame(drive(), held=held)
+    self.assertEqual((frame["egpuStyle"], frame["egpuIcon"]), ("icon", held.egpu_icon))
+
+  def test_openpilot_longitudinal_as_the_comma_ui_decides_it(self):
+    from opendbc.car.structs import car
+
+    class Params:
+      def __init__(self, cp, alpha=False):
+        self.cp, self.alpha = cp, alpha
+
+      def get(self, key):
+        return self.cp
+
+      def get_bool(self, key):
+        return self.alpha
+
+    def cp(**fields):
+      msg = car.CarParams.new_message(**fields)
+      return msg.to_bytes()
+
+    self.assertFalse(onroad_frame.openpilot_longitudinal(Params(None)))
+    self.assertTrue(onroad_frame.openpilot_longitudinal(Params(cp(openpilotLongitudinalControl=True))))
+    self.assertFalse(onroad_frame.openpilot_longitudinal(Params(cp(openpilotLongitudinalControl=False))))
+    self.assertTrue(onroad_frame.openpilot_longitudinal(Params(cp(alphaLongitudinalAvailable=True), alpha=True)))
+    self.assertFalse(onroad_frame.openpilot_longitudinal(Params(cp(alphaLongitudinalAvailable=True, openpilotLongitudinalControl=True))))
+
+  def test_source_shows_the_route_only_while_it_keeps_coming_and_reads_the_badge(self):
+    instruction = messaging.new_message("navInstruction")
+    replies = {"navInstruction": [instruction.as_reader(), None]}
+    with (patch.object(messaging, "sub_sock", side_effect=lambda service, conflate: service),
+          patch.object(messaging, "recv_one_or_none", side_effect=lambda sock: replies.get(sock, [None]).pop(0) if replies.get(sock) else None),
+          patch.object(onroad_frame.os.path, "exists", side_effect=lambda path: path == camera.queue_path("navInstruction")),
+          patch.object(onroad_frame.egpu_share, "read", return_value={"level": "warn"}) as badge,
+          patch.object(onroad_frame.egpu_share, "read_style", return_value="icon"),
+          patch.object(onroad_frame.egpu_share, "read_icon", return_value={"mode": "failed"}),
+          patch.object(onroad_frame.time, "monotonic", side_effect=[100., 100.5, 104.])):
+      source = onroad_frame.OnroadSource()
+      source._settings_at = 1e9  # settings already read
+      source.settings = {**onroad_frame.DEFAULT_SETTINGS, "navigation": True}
+      source.poll()
+      self.assertIsNotNone(source.held.navigation)
+      self.assertEqual(source.held.egpu, {"level": "warn"})
+      self.assertEqual((source.held.egpu_style, source.held.egpu_icon), ("icon", {"mode": "failed"}))
+      source.poll()  # the next poll comes too soon
+      source.poll()  # four seconds without a navInstruction: no route
+      self.assertIsNone(source.held.navigation)
+    self.assertEqual(badge.call_count, 2)  # once a second
 
 
 if __name__ == "__main__":

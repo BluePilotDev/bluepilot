@@ -22,6 +22,7 @@ STATE = Path("/data/bluepilot-bluetooth")
 ENABLED = STATE / "enabled"
 LIVE_PREVIEW = STATE / "live-preview"
 CAMERA_PREVIEW = STATE / "camera-preview"
+DRIVE_PLACES = STATE / "drive-places"
 BOOT_ID = Path("/proc/sys/kernel/random/boot_id")
 ERROR = STATE / "error"
 # Left by the boot image installer BluePilot used before AGNOS had Bluetooth; removed when the radio starts
@@ -79,8 +80,55 @@ def camera_preview_enabled() -> bool:
   return live_preview_enabled() and read(CAMERA_PREVIEW) == "1"
 
 
+def drive_places_enabled() -> bool:
+  """Device-local permission, independent of pairing and the live view switches."""
+  try:
+    return DRIVE_PLACES.read_bytes() == b"1"
+  except OSError:
+    return False
+
+
+def set_drive_places(allow: bool, parked: bool) -> None:
+  if not parked:
+    return
+  if allow:
+    put(DRIVE_PLACES, "1")
+  else:
+    DRIVE_PLACES.unlink(missing_ok=True)
+
+
+def can_name_drives() -> bool:
+  from bluepilot.system.bluetooth import bond, pairing
+  return drive_places_enabled() and pairing.parked() and bond.paired()
+
+
 def pairing_available() -> bool:
   return enabled() and ADAPTER.exists()
+
+
+# Registration survives while the GATT loop is alive. hci0 alone can outlive the service.
+RADIO_BEAT = Path('/dev/shm/bp_companion_radio')
+
+
+def radio_beat() -> None:
+  try:
+    RADIO_BEAT.write_text(str(time.monotonic()))
+  except OSError:
+    pass
+
+
+def radio_ready() -> bool:
+  try:
+    return 0 <= time.monotonic() - float(read(RADIO_BEAT)) < 10
+  except ValueError:
+    return False
+
+
+def preview_status(radio: str, live: bool, cameras: bool) -> tuple[str, str]:
+  if radio != "Bluetooth is on":
+    inactive = "Bluetooth off" if radio == "Off" or radio.startswith("Off while") else "Starting" if radio.startswith("Starting") else "Unavailable"
+    return inactive, inactive
+  return ("Allowed" if live else "Off", ("Over Wi-Fi" if cameras else "Off") if live else "Needs live view")
 
 
 def status() -> str:
@@ -89,7 +137,7 @@ def status() -> str:
   if not available():
     return "Bluetooth needs sunnypilot AGNOS"
   if enabled() and ADAPTER.exists():
-    return "Bluetooth is on"
+    return "Bluetooth is on" if radio_ready() else "Waiting for Companion"
   if enabled():
     from bluepilot.system.bluetooth import bond, pairing
 

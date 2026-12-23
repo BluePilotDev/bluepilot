@@ -2,7 +2,7 @@
 
 Top: a status card with three chips, for Bluetooth, the phones connected now and remote access. Left: three sections,
 Phones (Bluetooth, pairing and each paired phone), While driving (live view and its cameras) and Remote access (the
-comma's own Tailscale node, its sign-in, settings from afar and sign out). Right: one card, the code being shown (a
+comma's own Tailscale node, its sign-in, remote settings permission and sign out). Right: one card, the code being shown (a
 pairing code, the Tailscale sign-in, or the App Store until a phone is paired), else who is connected now and how.
 The same panel fills the first-boot intro page (companion_setup_tici), with Phones open."""
 import time
@@ -10,12 +10,14 @@ import time
 import raylib_nb as rl
 
 from bluepilot.ui.lib.colors import BPColors
-from openpilot.bluepilot.system.bluetooth import bond, pairing, setup
+from openpilot.bluepilot.system.bluetooth import bond, pair_code, pairing, setup
 from openpilot.selfdrive.ui.bp.lib import companion_status as status
+from openpilot.bluepilot.system.bluetooth.bpview_metered import PARAM as METERED_WIFI
+from openpilot.selfdrive.ui.bp.lib.bpview_screen import HIDE_STATUS, SCREEN_OFF, WARNINGS_ONLY
 from openpilot.selfdrive.ui.bp.lib.bp_icon import bp_icon
 from openpilot.selfdrive.ui.bp.widgets.companion_setup import (
   QRCode, can_forget_phone, can_pair_phone, can_toggle_bluetooth, confirm_action, forget_phone, phone_label, request_bluetooth,
-  start_pairing,
+  live_permissions, place_details, request_drive_places, request_live, start_pairing,
 )
 from openpilot.selfdrive.ui.bp.widgets.section_header import CollapsibleSectionHeader, SectionScroller
 from openpilot.selfdrive.ui.ui_state import ui_state
@@ -86,9 +88,11 @@ class CompanionPanel(Widget):
     self._status = ""
     self._headline, self._color = "", BPColors.DISABLED
     self._grant: pairing.Grant | None = None
+    self._code: str | None = None
     self._phones: list[bond.Phone] = []
     self._links: dict[str, list[str]] = {}
     self._remote_state = status.remote(ui_state.params, record={}, has_login=False)
+    self._remote_blocked: tuple[str, str] | None = None  # why remote access can't be turned on now (status.remote_blocked)
     self._pair_qr: QRCode | None = None
     self._sign_in_qr: QRCode | None = None
     self._sign_in_url = ""
@@ -103,13 +107,14 @@ class CompanionPanel(Widget):
                                     lambda place=place: self._phone_description(place),
                                     callback=lambda place=place: self._forget(place)) for place in range(bond.MAX_PHONES)]
     self._phones_header = CollapsibleSectionHeader(tr("Phones"), initially_expanded=True, icon=bp_icon("qr"))
-    self._phones_header.set_items([self._bluetooth, self._pair_phone, *self._phone_rows])
+    self._places = toggle_item(tr("Drive place names"), place_details(), initial_state=setup.drive_places_enabled(),
+                               callback=lambda on: request_drive_places(on, self._refresh))
+    self._phones_header.set_items([self._bluetooth, self._pair_phone, *self._phone_rows, self._places])
     for row in self._phone_rows:
       self._phones_header.set_item_visible(row, False)
 
     # While driving
-    self._live = toggle_item(tr("Live view while driving"),
-                             tr("Allows driving data, screen mirroring and onroad settings on a paired phone. Change with the car off."),
+    self._live = toggle_item(tr("Live view while driving"), live_permissions(),
                              initial_state=setup.live_preview_enabled(), callback=self._toggle_live)
     self._camera = toggle_item(tr("Cameras in live view"),
                                tr("Adds the cameras to the phone's live view while driving, over Wi-Fi."),
@@ -117,14 +122,36 @@ class CompanionPanel(Widget):
     self._driving_header = CollapsibleSectionHeader(tr("While driving"), icon=bp_icon("gauge"))
     self._driving_header.set_items([self._live, self._camera])
 
+    # BP view: this screen while the phone shows the drive (bpview_screen.py)
+    self._bpview_off = toggle_item(tr("Screen off"),
+                                   tr("This screen goes dark while the app shows the drive. Alerts light it. The normal view returns " +
+                                      "when the app is hidden, including during picture in picture."),
+                                   callback=lambda on: self._set_bpview(SCREEN_OFF, on))
+    self._bpview_status = toggle_item(tr("Hide driver monitor and border"),
+                                      tr("Leaves out the driver monitor icon and the status border. Driver monitoring " +
+                                         "still runs, and its alerts still show."),
+                                      callback=lambda on: self._set_bpview(HIDE_STATUS, on))
+    self._bpview_warnings = toggle_item(tr("Warnings and critical alerts only"),
+                                        tr("Leaves out info alerts, which the phone still shows. Driver monitoring " +
+                                           "alerts always show here."),
+                                        callback=lambda on: self._set_bpview(WARNINGS_ONLY, on))
+    self._bpview_metered = toggle_item(tr("Metered Wi-Fi during BP view"),
+                                       tr("While a drive has BP view streaming, the Wi-Fi this comma is on is metered: " +
+                                          "video uploads and updates wait. It is put back after the drive."),
+                                       callback=lambda on: self._set_bpview(METERED_WIFI, on))
+    self._bpview_rows = ((self._bpview_off, SCREEN_OFF), (self._bpview_status, HIDE_STATUS),
+                         (self._bpview_warnings, WARNINGS_ONLY), (self._bpview_metered, METERED_WIFI))
+    self._bpview_header = CollapsibleSectionHeader(tr("BP view"), icon=bp_icon("brightness"))
+    self._bpview_header.set_items([row for row, _key in self._bpview_rows])
+
     # Remote access
-    self._remote = toggle_item(tr("Remote access"), lambda: self._remote_state.detail,
+    self._remote = toggle_item(tr("Remote access"), lambda: self._remote_blocked[1] if self._remote_blocked else self._remote_state.detail,
                                callback=self._toggle_remote)
     self._remote_sign_in = button_item(tr("Sign in to Tailscale"), lambda: tr("Hide code") if self._sign_in_qr else tr("Show code"),
                                        tr("Scan it with a phone signed in to the tailnet the comma should join."),
                                        callback=self._show_sign_in)
-    afar = tr("A paired phone on your tailnet may change settings too. SSH, updates and repairs still need the phone at the car.")
-    self._remote_settings = toggle_item(tr("Change settings from afar"), afar, callback=self._toggle_remote_settings)
+    permission = tr("A paired phone on your tailnet can change settings while parked. SSH, updates and repairs still require a nearby phone.")
+    self._remote_settings = toggle_item(tr("Remote Settings Changes"), permission, callback=self._toggle_remote_settings)
     self._remote_sign_out = button_item(tr("Sign out of Tailscale"), tr("Sign out"),
                                         tr("Removes the comma from your tailnet. Signing in again gives it a new address."),
                                         callback=self._sign_out)
@@ -133,8 +160,9 @@ class CompanionPanel(Widget):
     self._remote_header.set_item_visible(self._remote_sign_in, False)
 
     self._scroller = self._child(SectionScroller([
-      self._phones_header, self._bluetooth, self._pair_phone, *self._phone_rows,
+      self._phones_header, self._bluetooth, self._pair_phone, *self._phone_rows, self._places,
       self._driving_header, self._live, self._camera,
+      self._bpview_header, self._bpview_off, self._bpview_status, self._bpview_warnings, self._bpview_metered,
       self._remote_header, self._remote, self._remote_sign_in, self._remote_settings, self._remote_sign_out,
     ]))
     self._store_qr = QRCode(url, size=QR_MAX) if (url := setup.app_url()) else None
@@ -143,7 +171,8 @@ class CompanionPanel(Widget):
     self._last_poll = time.monotonic()
     params = ui_state.params
     parked = ui_state.is_offroad()
-    self._status = tr(setup.status())
+    radio = setup.status()
+    self._status = tr(radio)
     self._headline, self._color = _state()
     self._phones = bond.listing()
     self._links = status.connected(self._phones)
@@ -151,6 +180,8 @@ class CompanionPanel(Widget):
 
     # Phones
     self._bluetooth.action_item.set_state(bluetooth)
+    self._places.action_item.set_state(setup.drive_places_enabled())
+    self._places.action_item.set_enabled(parked)
     self._bluetooth.action_item.set_enabled(can_toggle_bluetooth())
     self._pair_phone.action_item.set_enabled(can_pair_phone())
     can_forget = can_forget_phone()
@@ -168,10 +199,19 @@ class CompanionPanel(Widget):
     self._camera.action_item.set_enabled(parked and setup.live_preview_enabled())
     live = tr("Live view on") if setup.live_preview_enabled() else tr("Live view off")
     cameras = tr("cameras on") if setup.camera_preview_enabled() else tr("cameras off")
-    self._driving_header.set_subtitle(f"{live}, {cameras}" if setup.live_preview_enabled() else live)
+    effective, _ = setup.preview_status(radio, setup.live_preview_enabled(), setup.camera_preview_enabled())
+    self._driving_header.set_subtitle((f"{live}, {cameras}" if setup.live_preview_enabled() else live)
+                                      if radio == "Bluetooth is on" else tr("Inactive · {}").format(tr(effective)))
+
+    # BP view
+    for row, key in self._bpview_rows:
+      row.action_item.set_state(params.get_bool(key))
+    self._bpview_header.set_subtitle(tr("Screen off") if params.get_bool(SCREEN_OFF) else tr("Screen on"))
 
     # Remote access
     remote = self._remote_state = status.remote(params)
+    # Off and grayed: the line under the switch says why, such as "Pair a phone first."
+    self._remote_blocked = None if remote.enabled else status.remote_blocked(parked, bluetooth)
     self._remote.action_item.set_state(remote.enabled)
     self._remote.action_item.set_enabled(status.can_change_remote(parked, bluetooth) or (parked and remote.enabled))
     self._remote_header.set_item_visible(self._remote_sign_in, bool(remote.sign_in_url))
@@ -183,13 +223,16 @@ class CompanionPanel(Widget):
     if self._sign_in_qr is not None and (remote.sign_in_url != self._sign_in_url or not parked):
       self._close_sign_in()
 
-    if self._grant is not None and pairing.active_grant() != self._grant:
-      self._close_pairing()
+    if self._grant is not None:
+      if pairing.active_grant() != self._grant:
+        self._close_pairing()
+      else:
+        self._code = pair_code.display(self._grant)
 
   def _pair_description(self) -> str:
     if len(self._phones) >= bond.MAX_PHONES:
       return tr("{} phones are paired. Forget one to pair another.").format(bond.MAX_PHONES)
-    return tr("Shows a one-time code to scan in the app. Up to {} phones can be paired.").format(bond.MAX_PHONES)
+    return tr("Choose this comma in the app or scan the QR. Up to {} phones can be paired.").format(bond.MAX_PHONES)
 
   def _phone_title(self, place: int) -> str:
     if place >= len(self._phones):
@@ -243,8 +286,14 @@ class CompanionPanel(Widget):
       cx += _chip(cx, rect.y + 170, text, color, room) + CHIP_GAP
 
   def _qr_card(self) -> tuple[str, str, QRCode] | None:
-    if self._pair_qr is not None:
-      return tr("Pair your phone"), tr("Scan in the Companion app"), self._pair_qr
+    if self._pair_qr is not None and self._grant is not None:
+      if not pair_code.sodium():
+        return tr("Pair your phone"), tr("Scan in the Companion app"), self._pair_qr
+      if self._code == "locked":
+        return tr("Choose New code"), tr("Or scan the QR"), self._pair_qr
+      if self._code:
+        return self._code, tr("Enter in app or scan QR"), self._pair_qr
+      return f"BP-{self._grant.tag()}", tr("Select in app or scan QR"), self._pair_qr
     if self._sign_in_qr is not None:
       return tr("Sign in to Tailscale"), tr("Scan with your phone"), self._sign_in_qr
     if self._store_qr is not None and not self._phones:
@@ -269,8 +318,8 @@ class CompanionPanel(Widget):
     gui_label(rl.Rectangle(x, rect.y + 30, width, 64), tr("Connected now"), font_size=52, font_weight=FontWeight.BOLD)
     y = rect.y + 120
     if not self._phones:
-      gui_label(rl.Rectangle(x, y, width, 100), tr("No phone is paired. Open Phones and pair one."), font_size=40,
-                color=BPColors.TEXT_SECONDARY)
+      gui_label(rl.Rectangle(x, y, width, 52), tr("No phones paired."), font_size=40, color=BPColors.TEXT_SECONDARY)
+      gui_label(rl.Rectangle(x, y + 56, width, 52), tr("Choose Pair phone."), font_size=40, color=BPColors.TEXT_SECONDARY)
     for place, phone in enumerate(self._phones):
       vias = self._links.get(phone.id)
       rl.draw_circle(int(x + 12), int(y + 32), 11, BPColors.GOOD if vias else BPColors.DISABLED)
@@ -293,11 +342,14 @@ class CompanionPanel(Widget):
     request_bluetooth(enabled, self._refresh)
 
   def _toggle_live(self, enabled: bool) -> None:
-    setup.set_live_preview(enabled, ui_state.is_offroad())
-    self._refresh()
+    request_live(enabled, self._refresh)
 
   def _toggle_camera(self, enabled: bool) -> None:
     setup.set_camera_preview(enabled, ui_state.is_offroad())
+    self._refresh()
+
+  def _set_bpview(self, key: str, on: bool) -> None:
+    ui_state.params.put_bool(key, on)
     self._refresh()
 
   def _toggle_remote(self, enabled: bool) -> None:
@@ -350,6 +402,7 @@ class CompanionPanel(Widget):
     if self._grant is not None:
       pairing.close_window(self._grant)
       self._grant = None
+      self._code = None
     if self._pair_qr is not None:
       self._pair_qr.hide_event()
       self._pair_qr = None
