@@ -63,6 +63,7 @@ class TestWifiAwake(unittest.TestCase):
     self.assertEqual(self.sent, ["SET ps 0", "SET ps 0", "SET ps 1", "SET ps 1"])
 
   def test_hardware_poll_uses_manager_phase_with_a_paired_phone(self):
+    self.enterContext(patch.object(wifi_awake.route_power, "active", return_value=False))
     with tempfile.TemporaryDirectory() as directory, patch.object(wifi_awake, "OFFROAD", Path(directory) / "IsOffroad"), \
          patch.object(wifi_awake, "CAMERA_HOLD", directory + "/hold"):
       phase = wifi_awake.OFFROAD

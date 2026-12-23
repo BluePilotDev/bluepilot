@@ -28,15 +28,17 @@ if is_bluepilot():
 # End BluePilot
 ```
 
-## Four repos
+## Five repos
 
 Not all of BluePilot is in this repo. Ford steering is a library, and Ford car code lives in a fork of opendbc; both
-arrive here as git submodules under `opendbc_repo/`.
+arrive here as git submodules under `opendbc_repo/`. The panda firmware is a fork of sunnypilot's panda, the `panda/`
+submodule.
 
 | What | Where |
 |---|---|
 | Ford steering (lateral control and its safety code) | [BluePilotDev/bluepilot-lateral](https://github.com/BluePilotDev/bluepilot-lateral) |
 | Ford car code (CAN messages, speed control, cluster, hybrid data) | [ford-op/opendbc](https://github.com/ford-op/opendbc), branch `bp-full` |
+| Panda firmware outside the safety code (the board code, such as how the panda decides ignition) | [BluePilotDev/bluepilot-panda](https://github.com/BluePilotDev/bluepilot-panda), branch `bp-panda` |
 | sunnypilot plus Ford steering only, no BluePilot UI | [ford-op/bp-sunnypilot](https://github.com/ford-op/bp-sunnypilot) |
 | Everything else: UI, the Companion's device side, settings, sounds, crash reporting | this repo, branch `bp-dev` |
 
@@ -63,6 +65,16 @@ Everything outside these folders is upstream's.
 
 The comma 3X and the comma four run different UI code. Upstream's names for them are **tici** (3X) and **mici**
 (four), and you will see both in paths and class names.
+
+**Visuals → Show Radar Tracks** (`BPShowRadarTracks`, off by default) marks additional radar returns with
+small rings on the 3X camera and rendered roads and the comma four's camera view. Dashboard and Rad Racer
+omit the rings. The switch controls the display only. It does not enable a radar reader or change the two
+leads that `radard` selects. A ring can represent a roadside object.
+
+`bluepilot/ui/radar_tracks.py` selects up to 24 nearby returns from a valid `radarTracks` scan. Both displays
+reject scans more than 250 ms from the model. The optional BP view field `frame.radarTracks` carries pairs
+of metres forward and right for live and recorded frames. It stays separate from `leads` so older displays
+keep their existing lead markers, path length and warnings.
 
 Each piece of the screen is a class. sunnypilot extends openpilot's class, and BluePilot extends sunnypilot's (or
 openpilot's, where sunnypilot has none). BluePilot's classes end in `BP`, sunnypilot's in `SP`:
@@ -160,9 +172,13 @@ by scanning a one-time code, and then connects over Bluetooth.
   `setup.py` starts its `btattach` and `bluetooth` units while the service runs. dbus-next is vendored in
   `bluepilot/vendor/`.
 - **Wi-Fi power** is managed by the hardware state thread in `hardwared`. It requests power save off throughout
-  a drive while Companion Bluetooth is on and a phone is paired, and while a parked camera grant is active; a drive
+  a drive while Companion Bluetooth is on and a phone is paired, and during parked camera or route activity. A drive
   without a paired phone leaves power save as NetworkManager set it. It repeats the request every two seconds to
-  cover network changes. The parked CPU power control is separate.
+  cover network changes.
+- **Parked route activity** also keeps the CPU out of power save. The paired service refreshes a timestamp in RAM
+  while reading drives, playing video, encoding exports or transferring recordings. The request expires after
+  12 seconds without activity, including after a disconnect or worker crash. It never sets or clears the manual
+  full-power switch. Keepalives, export status and pinned file list polls do not extend it.
 - **Backend:** `bluepilot/backend/`, the drive, clip, export and settings code the service calls. Its
   [README](../bluepilot/backend/README.md) lists the modules.
 - **Drive place names:** `bp_route_places` runs while parked once a phone is paired, and names where each drive
@@ -187,3 +203,4 @@ by scanning a one-time code, and then connects over Bluetooth.
 | What the updater does or shows | `bluepilot/system/updated/`, then `openpilot/selfdrive/ui/bp/lib/updater_view.py` |
 | How the Ford steers | not here: [bluepilot-lateral](https://github.com/BluePilotDev/bluepilot-lateral) |
 | Ford speed control, cruise buttons, cluster | not here: [ford-op/opendbc](https://github.com/ford-op/opendbc) `bp-full` |
+| Panda board code (not safety) | not here: [bluepilot-panda](https://github.com/BluePilotDev/bluepilot-panda) `bp-panda` |

@@ -9,7 +9,7 @@ import struct
 import sys
 import time
 
-from bluepilot.system.bluetooth import link_log
+from bluepilot.system.bluetooth import link_log, route_power
 
 FPS = 20
 MINUTE = 60 * FPS
@@ -171,6 +171,8 @@ class RouteReplay:
         if now >= check:
           if not authorized():
             break
+          if not self.paused and not self.ended:
+            route_power.note()
           check = now + .1
         if self._controls():
           seek = True

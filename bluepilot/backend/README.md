@@ -54,6 +54,21 @@ can export a ZIP without a connection. Saving a route requires no MP4 export or 
 Companion runs the screens included in the installed phone app. Command 106 and bit 32 of the second
 capability byte are reserved for compatibility with older phones.
 
+## Driving models
+
+The parked model list (22) adds optional build, generation, runner, file count and 20 Hz metadata.
+Model status (24) can include a current per-file transfer from `modelManagerSP` or JetLink's fetch
+record. It reports speed in bytes per second and ETA in seconds. A busy model manager alone can
+also mean cache maintenance. JetLink preparation remains a separate reading in command 52.
+
+Bit 64 in the third capability byte advertises command 131. A nearby, paired phone can request
+sizes for the small (0) or big (1) catalog it has opened while parked. Replies use the same session
+handles as command 22. The comma checks the local JetLink index or reads directory metadata from
+the existing sunnypilot model dataset on Hugging Face and matches each file by its catalog hash.
+It sends no vehicle identifiers or chosen model to the index. A pending reply can be read again.
+Offline, sizes may be unknown. Files on disk are still verified by the model manager. Partial
+downloads have no missing-byte estimate because the downloader preallocates the target.
+
 ## Pinned recordings
 
 Companion calls a recording kept longer (`bluepilot/system/recording_retention.py`) pinned. With the owner's iCloud
@@ -119,6 +134,62 @@ connected and over what: Bluetooth, Wi-Fi or Tailscale.
 The node is apart from [remote support](../../docs/how-to/remote-support.md)'s: no interface, routing table, ip rule,
 socket, state, systemd unit or param in common, so the two run at once. It runs remote support's downloaded binaries
 when they are complete and otherwise downloads its own copy into its own folder.
+
+## Guided CAN discovery
+
+The authenticated live Bluetooth ping advertises `canDiscovery: 1` with **Live view while driving** enabled.
+Ignition keeps the live profile active. [The worker](../system/bluetooth/can_discovery.py) separately requires
+fresh, valid `carState`, `selfdriveState`, `selfdriveStateSP` and `carControl` messages, Park, standstill, valid CAN,
+and disengaged assistance and cruise. Losing those conditions, the credential or the live permission ends the run.
+
+| Live operation | Argument | Action |
+| --- | --- | --- |
+| 13 | Nonzero 23-bit run ID | Check vehicle readiness. No CAN subscription. |
+| 14 | Run ID | Renew the lease and read the current cue, result or refusal. |
+| 15 | Run ID | Stop only the matching run on this live connection. |
+| 16 | Run ID shifted left one bit, low bit set for a toggle | Begin after readiness. A clear low bit selects press and hold. |
+| 17 | Run ID and a four-byte page offset | Read installed DBC definitions for completed candidates with `canDefinitions: 1`. |
+
+One worker owns the subscriptions. Its lease expires after 1.5 seconds without a request. The phone has 60 seconds
+to begin and the session lasts at most two minutes. The [matcher](../system/bluetooth/can_signals.py) uses the
+comma's monotonic timestamps. It ignores returned and rejected traffic, aborts on invalid batches or gaps over
+100 ms, and excludes individual streams with gaps over 250 ms. Limits are 1,024 bus/ID/length combinations
+and 65,536 bits. No DBC, raw payload transfer, additional recording or CAN transmission is involved.
+
+The JSON reply fits the 496-byte live limit. It carries `v`, `id` and a phase or error. Four rounds require eight
+changes within two seconds of their cues and no extra changes during quiet intervals. For toggles, tap pulses
+return within 600 ms. Results count every match and include up to five state rows and three pulse rows.
+Each row holds bus, arbitration ID, payload length, zero-based bit index (LSB first within each byte) and
+initial bit value. A match alone cannot identify the originating control.
+
+### Offline road tiles
+
+On a local parked Wi-Fi connection, bit 1 of the fourth capability byte advertises read-only command 133.
+It requires an existing paired phone and offroad state throughout. Argument zero returns a JSON manifest
+with revision 1, country and state codes, downloadedAt, mapd version, tile count (`tiles`) and total `bytes`.
+Consecutive arguments starting at one return a single tile block in each encrypted reply. Three big-endian
+32-bit integers give the quarter-degree grid index (south + 90, west + 180, scaled by four, 1440 columns),
+tile byte count and byte offset, followed by up to 256 KiB of packed mapd data. Tiles arrive in grid order.
+One last request returns byte 1 after the server rechecks the download and inventory. An empty reply means
+discard the incomplete copy. The phone supplies no paths. Bluetooth, remote and live sessions cannot copy tiles.
+
+### Manufacturer DBC lookup
+
+The paired live profile advertises `canDefinitions: 1` only with Live view enabled. Operation 17 uses the
+existing completed run, its live vehicle checks and its current CarParams brand. The phone cannot supply live
+addresses. Parked command 132 (third capability byte, bit 128) takes a page offset and a fragment containing
+a four-byte address, one-byte payload length and the recorded manufacturer's ASCII brand. It requires a local
+paired session and offroad state. Remote sessions cannot use it.
+
+The lookup worker reads only matching manufacturer DBCs in the installed openDBC directory. It filters by
+address and payload length and returns signal layout, comments, value labels and source names. An unknown
+manufacturer never opens a wider search. Treat the files as possible definitions because models and buses
+can share IDs. The read-only scan is independent of CAN capture and never sends frames.
+
+Each reply starts with three unsigned big-endian words (run ID or parked address, offset, compressed size)
+and up to 484 bytes of zlib-compressed JSON. Size zero means preparing, and 0xffffffff means unavailable.
+Revision 1 carries brand, file and skip counts, a truncation flag and pairs of source name and DBC excerpt.
+The limits are 128 KiB compressed and 512 KiB expanded. One session retains one result in memory.
 
 ## Tests
 
