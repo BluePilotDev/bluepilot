@@ -32,12 +32,12 @@ from openpilot.selfdrive.ui.bp.lib.dm_icon_style import (
 from openpilot.selfdrive.ui.bp.lib.custom_sound import get_custom_sound_selection
 from opendbc.bluepilot_lateral.classic.lateral_curv_ext import PrimaryLateralControl
 from openpilot.bluepilot.selfdrive.car.ford_lateral_support import OFFROAD_ONLY_REASON, SUPPORT_PARAM, database_row, \
-  restart_notice, setting_description, support_row, tuning_grayed
+  restart_notice, setting_description, setting_label, support_row, tuning_grayed
 from openpilot.selfdrive.ui.bp.lib.model_path_color_bp import PARAM_KEY as MODEL_PATH_COLOR_PARAM, model_path_color_label
 from openpilot.selfdrive.ui.bp.widgets.model_path_color_dialog_bp import ModelPathColorDialogBP
 from openpilot.selfdrive.ui.bp.lib.blendful import blendful_running
 from openpilot.selfdrive.ui.bp.lib.vehicle_support import (battery_supported, blinker_hold_supported, cabin_brightness_supported, canfd_radar_supported,
-                                                            cluster_display_supported, dc_charge_supported, power_flow_supported)
+                                                            cluster_display_supported, dc_charge_supported, power_flow_supported, regen_supported)
 from openpilot.selfdrive.ui.bp.onroad.augmented_road_view_bp import GaugeStyle
 from openpilot.selfdrive.ui.bp.onroad.rendered_world import DRIVING_SCENE_RENDERED, DRIVING_SCENES_DRAWN, migrate_scenic_scene
 from openpilot.bluepilot.system.car_gps_bp import car_gps_supported
@@ -156,6 +156,7 @@ class BluePilotLayout(Widget):
       ("disable_BP_lat_UI", self._disable_BP_lat),
       ("disable_BP_long_UI", self._disable_BP_long),
       ("disable_downhill_comp_UI", self._disable_dowhill_comp),
+      ("BPLongRegenBlend", self._regen_blend),
       ("BpShowLateralControl", self._show_lateral_control),
       ("BPShowSteerAtLimit", self._show_steer_at_limit),
       ("BPUIDebugLog", self._ui_debug_log),
@@ -898,11 +899,11 @@ class BluePilotLayout(Widget):
     )
     self._lateral_support_item.set_icon(bp_list_icon("steering_support"))
 
-    # BluePilot: Database Tuning, firmware control in the code (bluepilot_lateral params/manifest.py FordPrefFirmwareLateral),
-    # off by default. Read at car start; with it on and the module in the database, BluePilot's lateral tuning below is not
-    # used (grayed out). Alpha: the name is the library's
+    # BluePilot: Database Tuning, firmware control in the code (bluepilot_lateral params/manifest.py FordPrefFirmwareLateral);
+    # its name and default are the library's. Read at car start; with it on and the module in the database, BluePilot's
+    # lateral tuning below is not used (grayed out)
     self._firmware_lateral = toggle_item(
-      lambda: tr("Database Tuning (Alpha)"),
+      lambda: tr(setting_label("FordPrefFirmwareLateral")),
       lambda: self._firmware_lateral_description(),
       initial_state=self._safe_get_bool(self._params, "FordPrefFirmwareLateral"),
       callback=lambda state: self._toggle_callback(state, "FordPrefFirmwareLateral"),
@@ -936,6 +937,16 @@ class BluePilotLayout(Widget):
       initial_state=self._safe_get_bool(self._params, "disable_downhill_comp_UI"),
       callback=lambda state: self._toggle_callback(state, "disable_downhill_comp_UI"),
       icon=bp_list_icon("downhill_off")
+    )
+
+    # Regen coasting: gentle decel through regen like stock Ford ACC; read at car init
+    self._regen_blend = toggle_item(
+      lambda: tr("Regen Coasting (Stock-Like Decel Experimental)"),
+      self._vehicle_note("regen", lambda: tr("Slow with regen like stock Ford ACC; friction brakes only for firmer braking. Applies after a restart.")),
+      initial_state=self._safe_get_bool(self._params, "BPLongRegenBlend"),
+      callback=lambda state: self._toggle_callback(state, "BPLongRegenBlend"),
+      icon=bp_list_icon("power_flow"),
+      enabled=lambda: "regen" not in self._unsupported,
     )
 
     # Show lateral control mode overlay toggle
@@ -1179,6 +1190,7 @@ class BluePilotLayout(Widget):
       _section(tr("Longitudinal Tuning"), tr("BP long control, downhill"), "icons/speed_limit.png", [
         self._disable_BP_long,
         self._disable_dowhill_comp,
+        self._regen_blend,
       ]) +
       lateral_section
     )
@@ -1321,6 +1333,7 @@ class BluePilotLayout(Widget):
     self._database_header.set_item_visible(self._fw_report_db_btn, ui_state.CP is not None and str(ui_state.CP.brand) == "ford")
 
     self._unsupported = {kind for kind, supported in (("battery", battery_supported(ui_state.CP)),
+                                                      ("regen", regen_supported(ui_state.CP)),
                                                       ("power_flow", power_flow_supported(ui_state.CP)),
                                                       ("cluster", cluster_display_supported(ui_state.CP)),
                                                       ("blinker_hold", blinker_hold_supported(ui_state.CP)),

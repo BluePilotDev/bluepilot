@@ -18,7 +18,7 @@ from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.widgets.scroller import NavScroller
 from opendbc.bluepilot_lateral.classic.lateral_curv_ext import PrimaryLateralControl
 from openpilot.bluepilot.selfdrive.car.ford_lateral_support import OFFROAD_ONLY_KEYS, SUPPORT_PARAM, database_row, \
-  restart_notice, support_row, tuning_grayed
+  restart_notice, setting_label, support_row, tuning_grayed
 from openpilot.bluepilot.system import database_update
 from openpilot.selfdrive.ui.bp.lib.bp_icon import bp_icon
 from openpilot.selfdrive.ui.bp.lib.setting_icons import ROW_ICON_SIZE
@@ -70,9 +70,9 @@ class LateralLayoutMici(NavScroller):
     self._database = database_row(None)
     self.database = BigButtonBP("database tuning", self._database[0], bp_icon("database"), icon_size=ROW_ICON_SIZE)
     self.database.set_click_callback(lambda: gui_app.push_widget(BigDialog(self._database[0], self._database[1])))
-    # Database Tuning, firmware control in the code (bluepilot_lateral FordPrefFirmwareLateral), off by default; applies
-    # at the next start. Alpha: the name is the library's
-    self.firmware_lateral = BigParamControlBP("Database Tuning (Alpha)", "FordPrefFirmwareLateral",
+    # Database Tuning, firmware control in the code (bluepilot_lateral FordPrefFirmwareLateral): its name and default are
+    # the library's; applies at the next start
+    self.firmware_lateral = BigParamControlBP(setting_label("FordPrefFirmwareLateral"), "FordPrefFirmwareLateral",
                                               toggle_callback=lambda _: show_restart_notice("FordPrefFirmwareLateral"))
     # Update Database: the database published for this build (bluepilot/system/database_update.py), only while the car is
     # off; after a slide to confirm it runs on its own thread and its outcome opens a dialog

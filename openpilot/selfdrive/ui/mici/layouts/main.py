@@ -112,12 +112,13 @@ class MiciMainLayout(Scroller):
     # End BluePilot
 
     # Start onboarding if terms or training not completed, make sure to push after self
-    # BluePilot: the Companion page once, after the walkthrough's exit animation or now if it already finished
-    from openpilot.selfdrive.ui.bp.widgets.companion_intro import push_companion_intro_mici
+    # BluePilot: offer first-boot pairing, then open the legacy intro after onboarding if still needed
+    from openpilot.selfdrive.ui.bp.widgets.companion_intro import push_companion_intro_mici, push_first_boot
     companion_intro = push_companion_intro_mici if is_bluepilot() else None
     self._onboarding_window = OnboardingWindow(lambda: gui_app.pop_widgets_to(self, companion_intro))
     if not self._onboarding_window.completed:
-      gui_app.push_widget(self._onboarding_window)
+      if not is_bluepilot() or not push_first_boot(self._onboarding_window):
+        gui_app.push_widget(self._onboarding_window)
     elif companion_intro is not None:
       companion_intro()
     # End BluePilot

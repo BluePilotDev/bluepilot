@@ -44,9 +44,6 @@ LEVEL_NAMES = {SupportLevel.fallback: "Fallback", SupportLevel.curvature: "Curva
 MATCHED_BY = {"can": "CAN messages", "fw": "module software", "fixed": "your selection"}
 FALLBACK_NOTICE_STARTS = 3  # starts on which one fallback notice is shown
 READ_AGAIN_HINT = "The steering module is read again at the next start"
-# the row with "Database Tuning" off, for a module the database has
-DATABASE_HAS_MODULE = ("BluePilot's database has this steering module: Database Tuning (Alpha) can be turned on in the " +
-                       "lateral settings, offroad, and applies at the next start.")
 
 # the database car start read (the library's match.database, bluepilot_lateral core/database.py): "built-in" or
 # "downloaded", a downloaded one's library commit and date, and why a downloaded file was refused
@@ -193,12 +190,22 @@ def setting_description(key: str) -> str:
   return next(s.description for s in SETTINGS if s.key == key)
 
 
+def setting_label(key: str) -> str:
+  """A setting's name as the lateral library words it (params/manifest.py), for the settings pages."""
+  return next(s.label for s in SETTINGS if s.key == key)
+
+
+# the row with "Database Tuning" off, for a module the database has
+DATABASE_HAS_MODULE = (f"BluePilot's database has this steering module: {setting_label(FIRMWARE_SETTING)} can be turned on " +
+                       "in the lateral settings, offroad, and applies at the next start.")
+
+
 def restart_notice(key: str, started: bool) -> tuple[str, str] | None:
   """The popup a settings page shows when a setting read only at car start (the panda is told then) changes:
   (title, text), or None for any other setting. started: the car is on, so it keeps steering the way it started."""
   if key not in STARTUP_KEYS:
     return None
-  label = next(s.label for s in SETTINGS if s.key == key)
+  label = setting_label(key)
   if started:
     return ("Restart the car to finish",
             f"The change to {label} applies the next time the car starts. Until then the car keeps steering the way it " +
@@ -245,7 +252,7 @@ def support_row(record: dict | None) -> tuple[str, str]:
     value = "Off"
     lines = ["BluePilot lateral control is disabled: openpilot's stock Ford command steers."]
   elif record.get("controller") == LateralController.classic and not record.get("firmwareSetting"):
-    # firmware control off (its default): BluePilot's own lateral steers every car; the row is read and shown
+    # firmware control off: BluePilot's own lateral steers every car; the row is read and shown
     value = "BluePilot lateral"
     level = LEVEL_NAMES.get(record["level"], "Fallback")
     lines = ["Database Tuning is off: BluePilot's own lateral steers, with its tuning.",

@@ -62,6 +62,14 @@ class TestLogDiscovery(unittest.TestCase):
     self.assertEqual([source["id"] for source in sources], ["kernel"])
     self.assertIsInstance(sources[0]["open"](), log_sources.SnapshotReader)
 
+  def test_panda_log_source_can_open_startup_lines_from_a_rotated_file(self):
+    self.swaglog.mkdir()
+    (self.swaglog / "swaglog.0000000001").write_text(swag("pandad", "connected") + "\n")
+    (self.swaglog / "swaglog.0000000002").write_text(swag("ui", "ready") + "\n")
+    panda_logs = [source for source in log_sources.discover() if source["id"] == "swaglog:pandad"]
+    self.assertEqual(len(panda_logs), 1)
+    self.assertEqual(panda_logs[0]["open"]().tail(150, 12_000), [[1765000000.5, "I", "connected"]])
+
   def test_unit_listing_keeps_relevant_services_and_skips_terminals(self):
     listing = "".join(f"{unit} loaded active running description\n" for unit in (
       "comma.service", "bluepilot-terminal-abc.service", "bluepilot-bluetooth.service", "cron.service", "NetworkManager.service"))

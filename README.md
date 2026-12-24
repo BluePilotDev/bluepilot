@@ -147,7 +147,7 @@ Compatibility varies by year, model, and trim — even between similar vehicles.
 
 Known limits:
 
-* **2025–26 Maverick, Bronco Sport and Mustang Mach-E, 2024–26 Mustang:** when openpilot cancels (for example on a driver monitoring timeout), steering stops but the car's adaptive cruise stays engaged. Cancel it with the brake or the cruise button ([ford-op/opendbc#105](https://github.com/ford-op/opendbc/issues/105)).
+* **2025–26 Maverick, Bronco Sport and Mustang Mach-E, 2024–26 Mustang:** when openpilot cancels (for example on a driver monitoring timeout), steering stops but the car's adaptive cruise stays engaged. Cancel it with the brake or the cruise button ([BluePilotDev/opendbc#105](https://github.com/BluePilotDev/opendbc/issues/105)).
 
 | Vehicle | No TRON | TRON, steered from BluePilot 8.0 | TRON, not supported |
 |---|---|---|---|
@@ -400,7 +400,7 @@ Top-level items (always available):
 | Setting | Type | Description |
 |---|---|---|
 | Steering Support | read-only | What BluePilot found in the steering module at the last start, and who steers. Tap for the part numbers. |
-| Database Tuning (Alpha) | toggle | At each start, read the steering module's software and, when it is in BluePilot's database, steer with the tuning the database holds for it. Off by default. Offroad only; applies at the next start. See [docs/database-tuning](docs/database-tuning/README.md). |
+| Database Tuning | toggle | At each start, read the steering module's software and, when it is in BluePilot's database, steer with the tuning the database holds for it. On by default. Offroad only; applies at the next start. See [docs/database-tuning](docs/database-tuning/README.md). |
 | Primary Control Variable | selector: Angle / Curvature | Angle drives path_angle directly, sidestepping the PSCM's internal filter; Curvature is the proven 4-signal strategy and the current default. Switchable at any time; each scheme keeps its own tuning. The unselected scheme's controls grey out on the comma 3X and are hidden on the comma 4 (where this selector sits on the BluePilot menu's top level). |
 | Disable Lane Change Under Speed | toggle | Pause lateral control when the blinker is on below the minimum speed (prevents lane-changing into the median when signaling a turn). |
 | Minimum Speed to Pause Lane Change | value: 5–50 | The speed threshold for the above. |
