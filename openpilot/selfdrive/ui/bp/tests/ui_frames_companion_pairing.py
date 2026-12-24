@@ -1,9 +1,71 @@
 """Companion phone rows and pairing checks for the two device layouts."""
 from contextlib import contextmanager
+import time
 from unittest import mock
 from uuid import UUID
 
 from openpilot.selfdrive.ui.bp.tests.test_ui_frames import COMPANION_PHONE_COUNTS
+
+
+def draw_first_boot_pairing(layout, draw, attempt) -> None:
+  from bluepilot.system.bluetooth import bond, first_boot, pair_code, pairing, setup
+  from openpilot.selfdrive.ui.bp.widgets.companion_first_boot import CompanionFirstBootBP, Page
+  from openpilot.system.ui.lib.application import gui_app
+
+  def run():
+    grant = pairing.Grant(UUID(int=1), bytes(32), time.monotonic() + 120, True)
+    finished = mock.Mock()
+    page = CompanionFirstBootBP(finished)
+    with (mock.patch.object(first_boot, "download_url", return_value="https://example.org/companion"),
+          mock.patch.object(first_boot, "refresh_parked"), mock.patch.object(first_boot, "clear_parked"),
+          mock.patch.object(first_boot, "limit_until_trained"), mock.patch.object(page, "_vehicle_parked", return_value=True) as parked,
+          mock.patch.object(setup, "request"), mock.patch.object(setup, "enabled", return_value=True),
+          mock.patch.object(setup, "pairing_available", return_value=True), mock.patch.object(pairing, "open_window", return_value=grant) as window,
+          mock.patch.object(pairing, "close_window") as close, mock.patch.object(bond, "listing", return_value=[]) as listing,
+          mock.patch.object(pair_code, "display", return_value=None) as code, mock.patch.object(pair_code, "sodium", return_value=True)):
+      gui_app.push_widget(page)
+      try:
+        draw(page, 1)
+        window.assert_not_called()
+        page._show_download()
+        draw(page, 1)
+        page._select_platform("android")
+        draw(page, 1)
+        window.assert_not_called()
+        page._start_pair()
+        draw(page, 1)
+        window.assert_called_once_with(during_first_boot=True)
+        code.return_value = "001234"
+        page._poll_at = 0
+        draw(page, 1)
+        if page._pair_code != "001234":
+          raise AssertionError("Pairing digits were not shown")
+        parked.return_value = False
+        page._poll_at = 0
+        draw(page, 1)
+        close.assert_called_once_with(grant)
+        if not page._pair_error:
+          raise AssertionError("An ignition change did not stop pairing")
+        parked.return_value = True
+        page._start_pair()
+        draw(page, 1)
+        listing.return_value = [bond.Phone("a" * 16, "", 1.0)]
+        page._poll_at = 0
+        draw(page, 1)
+        if page._page != Page.PAIRED:
+          raise AssertionError("The device did not acknowledge the new phone")
+        page._finish()
+        finished.assert_called_once_with(True)
+
+        fallback = CompanionFirstBootBP(finished)
+        gui_app.push_widget(fallback)
+        draw(fallback, 1)
+        fallback._finish()
+        finished.assert_called_with(False)
+      finally:
+        gui_app.pop_widgets_to(layout, instant=True)
+
+  attempt("companion/first boot", run)
 
 
 def draw_companion_pairing(family, layout, draw, attempt, snap) -> None:

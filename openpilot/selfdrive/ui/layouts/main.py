@@ -87,14 +87,16 @@ class MainLayout(Widget):
       register_dc_charge_screen()
     # End BluePilot
 
-    # BluePilot: the Companion page once, under the onboarding so it shows when the walkthrough finishes
+    # Start onboarding if terms or training not completed, make sure to push after self
+    self._onboarding_window = OnboardingWindow()
+    # BluePilot: offer first-boot pairing; otherwise stage the Companion page under onboarding as before
     if is_bluepilot():
-      from openpilot.selfdrive.ui.bp.widgets.companion_intro import push_companion_intro_tici
+      from openpilot.selfdrive.ui.bp.widgets.companion_intro import push_companion_intro_tici, push_first_boot
+      if not self._onboarding_window.completed and push_first_boot(self._onboarding_window, push_companion_intro_tici):
+        return
       push_companion_intro_tici()
     # End BluePilot
 
-    # Start onboarding if terms or training not completed, make sure to push after self
-    self._onboarding_window = OnboardingWindow()
     if not self._onboarding_window.completed:
       gui_app.push_widget(self._onboarding_window)
 
