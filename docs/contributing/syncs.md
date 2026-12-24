@@ -25,6 +25,8 @@ the job never merges that resolve. After it merges a panda sync, it starts `bpx 
 `bp-panda` commit without waiting for the next publish. bp-sunnypilot itself keeps sunnypilot's own panda: only `bp-dev`
 and its version branches pin `bp-panda`.
 
+BluePilotDev/jetlink (`jetlink_repo`) has no sync job yet: it is planned in #312.
+
 The two ford-op `upstream sync` jobs run nightly; the panda one runs on a schedule and by hand. `bpx sync` runs when
 public-sync publishes `bp-sunnypilot`, after it merges step 1 itself, after the panda sync merges, and by hand (Actions →
 bpx sync → Run workflow). After a maintainer merges `sync/resolve-bp-panda`, the panda fork's job starts `bpx sync` on its
