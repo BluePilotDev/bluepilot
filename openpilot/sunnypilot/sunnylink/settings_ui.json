@@ -662,7 +662,7 @@
           "sub_panels": [
             {
               "id": "acbm_settings",
-              "label": "Adaptive Cruise Button Management (ACBM)",
+              "label": "[BluePilot] Adaptive Cruise Button Management (ACBM) (Beta)",
               "trigger_key": "IntelligentCruiseButtonManagement",
               "trigger_condition": {
                 "type": "param",
@@ -673,8 +673,9 @@
                 {
                   "key": "AcbmEnabled",
                   "widget": "toggle",
-                  "title": "Enable ACBM",
-                  "description": "Master switch for Adaptive Cruise Button Management. Disabling pauses all automated cruise and follow-gap button presses while stock ACC stays in control.",
+                  "title": "[BluePilot] Enable ACBM (Beta)",
+                  "description": "BETA WARNING: Only tested on a 2025 Ford Maverick. Master switch for BluePilot Adaptive Cruise Button Management\u2014disabling pauses all automated cruise and follow-gap button presses while stock ACC stays in control.",
+                  "details": "BluePilot Beta Feature: Adaptive Cruise Button Management (ACBM) has only been tested on a 2025 Ford Maverick with an HS2 CAN slcan adapter. Use at your own risk on any other vehicle. Stock ACC and AEB stay 100% in control, and any physical steering-wheel button press immediately yields control.",
                   "enablement": [
                     {
                       "type": "not_engaged"
