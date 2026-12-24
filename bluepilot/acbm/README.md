@@ -64,8 +64,12 @@ Also set these once after a fresh install:
 ### Adaptive Cruise Button Management (ACBM) settings in sunnylink
 
 When `IntelligentCruiseButtonManagement` is enabled, sunnylink's **Cruise** page reveals a collapsed
-**Adaptive Cruise Button Management (ACBM)** sub-panel (hidden for non-ICBM users) backed by `PERSISTENT | BACKUP`
-params in `openpilot/common/params_keys.h`:
+**`[BluePilot] Adaptive Cruise Button Management (ACBM) (Beta)`** sub-panel (hidden for non-ICBM users) backed by
+`PERSISTENT | BACKUP` params in `openpilot/common/params_keys.h`:
+
+| sunnylink Cruise | ACBM Sub-Panel |
+|---|---|
+| <img src="docs/sunnylink_cruise.jpg" alt="sunnylink Cruise page showing ACBM sub-panel" width="280" /> | <img src="docs/sunnylink_acbm_panel.jpg" alt="sunnylink ACBM Beta settings sub-panel" width="280" /> |
 
 | param | default | controls |
 |---|---|---|
