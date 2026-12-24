@@ -1362,7 +1362,7 @@ class TestReviewPrompt(unittest.TestCase):
     self.assertRegex(text, r"the resolve against BluePilot[^\n]*\n(.*\n)*-bluepilot edit")
 
   def test_step_one_says_so(self):
-    self.assertRegex(bpx.review_prompt(self.r.git, "P", self.inputs(repo=bpx.ODBC, files=["a.py"]))[0], "Step 1, in ford-op/opendbc")
+    self.assertRegex(bpx.review_prompt(self.r.git, "P", self.inputs(repo=bpx.ODBC, files=["a.py"]))[0], f"Step 1, in {re.escape(bpx.ODBC)}:")
 
   def test_an_oversized_diff_is_truncated_with_a_notice(self):
     text, partial = bpx.review_prompt(self.r.git, "P", self.inputs(files=["big.py"]), max_lines=20)
@@ -1568,6 +1568,15 @@ class TestWorkflowWiring(unittest.TestCase):
     self.assertIn(review + " && format('review-{0}-{1}', github.event.client_payload.comment, github.event.client_payload.pr) ||", group)
     self.assertLess(group.index("review-"), group.index("'sync'"))
 
+  def test_the_opendbc_token_follows_one_repository_variable(self):
+    # #816: switching opendbc's owner is one settings change; unset, it stays ford-op
+    self.assertEqual(self.wf["env"]["OPENDBC_OWNER"], "${{ vars.OPENDBC_OWNER || 'ford-op' }}")
+    tokens = [s for job in self.jobs.values() for s in job["steps"] if s.get("id") == "odbc"]
+    self.assertEqual(len(tokens), 2)
+    for s in tokens:
+      self.assertEqual((s["with"]["owner"], s["with"]["repositories"]), ("${{ env.OPENDBC_OWNER }}", "opendbc"))
+    self.assertNotIn("owner: ford-op", (GITHUB_DIR / "workflows" / "bpx-sync.yml").read_text())
+
   def test_comment_and_opened_events_never_check_out_the_pr(self):
     on = self.wf[True]  # yaml reads the bare key `on` as True
     self.assertEqual((on["issue_comment"], on["pull_request_target"]), ({"types": ["created"]}, {"types": ["opened"]}))
@@ -1576,6 +1585,35 @@ class TestWorkflowWiring(unittest.TestCase):
         if "checkout" in s.get("uses", ""):
           self.assertNotIn("ref", s.get("with", {}))
           self.assertFalse(s["with"]["persist-credentials"])
+
+
+class TestOpendbcOwner(unittest.TestCase):
+  """opendbc moves from ford-op to BluePilotDev (#816): the job follows OPENDBC_OWNER, ford-op until it is set. Redirects
+  don't cover the App token (minted per owner) or the full_name the API reports for a PR's head repo."""
+  def load(self, owner):
+    with mock.patch.dict(os.environ, {"OPENDBC_OWNER": owner} if owner is not None else {}):
+      if owner is None:
+        os.environ.pop("OPENDBC_OWNER", None)
+      return load_script()
+
+  def test_each_owner(self):
+    for owner, odbc in ((None, "ford-op/opendbc"), ("", "ford-op/opendbc"), ("BluePilotDev", "BluePilotDev/opendbc")):
+      with self.subTest(owner=owner):
+        m = self.load(owner)
+        st = m.step_one()
+        self.assertEqual(st.repo, odbc)
+        with mock.patch.dict(os.environ, {"ODBC_TOKEN": "odbc", "BP_TOKEN": "bp"}):
+          self.assertEqual(m.token_for(odbc), "odbc")
+        pr = {"head": {"ref": st.resolve, "repo": {"full_name": odbc}}, "base": {"ref": st.integration}, "user": {"login": "a-maintainer"}}
+        self.assertTrue(m.opened_allowed(pr, st))
+        other = "ford-op/opendbc" if owner else "BluePilotDev/opendbc"
+        body = m.bp_full_body(t=PIN_UP, p=PIN_UP, real=[], both=[])
+        self.assertIn(f"the {odbc} commit", body)
+        self.assertNotIn(other, body)
+        text = m.pr_body(m.Summary(target="main", t=PIN_UP, p=PIN_UP, q=Q, commits=[], total=0, conflicts=[], real=[], overlap=[],
+                                   firmware=[], lib_old="", lib_new=""))
+        self.assertIn(f"| ✅ | opendbc | {odbc} `bp-full`", text)
+        self.assertNotIn(other, text)
 
 
 class TestRemoteBranch(unittest.TestCase):
