@@ -27,7 +27,12 @@ Every driving feature has its own `--<feature>` / `--no-<feature>` CLI toggle:
 | Dashcam lock | `--dashcam-lock` / `--no-dashcam-lock` (default: on) | polls BluePilot's `OpenpilotEnabledToggle` switch once/s; sends nothing while off (changes apply only with cruise off or at standstill) |
 | Enhanced logging | `--debug` / `--no-debug` (default: off) | logs state transitions, cluster ACK deltas, physical RX buttons, dynamic-gap state changes, and pre-brake candidate probes |
 
-## Hardware
+## Hardware (2025 Maverick TRON)
+
+The HS2 CAN `slcan` tap below was required on the **2025 Ford Maverick (TRON)** because its `0x083` steering-column
+button bus is not available for panda TX. **Vehicles where stock sunnypilot ICBM already works over panda may not need
+any hardware mod** once ACBM's decision layer is wired to the native panda/stock-ICBM button transport; this initial
+Beta implementation ships the `slcan` transport validated on the 2025 Maverick.
 
 * Tap **SCCM `C226A` pins 5/6** (`VDB25 GN-OG` / `VDB26 GY-BU`) — HS2 CAN, 500 kbps. Back-probe or
   Posi-Tap; the connector sits behind the lower steering-column shroud and contains no airbag wiring.
@@ -148,7 +153,9 @@ timed-out press instead of being read as a driver set-speed change (which would 
 * 15 mph floor. Below that the set-speed buttons do nothing useful.
 * Requires ACC engaged and a saved set speed; `cruiseState` must be valid.
 * Follow-gap changes are visible on the cluster; each press pops the gap menu.
-* Not validated on any vehicle other than a 2025 Maverick XLT Hybrid.
+* Not validated on any vehicle other than a 2025 Maverick XLT Hybrid. Currently transmits only via the HS2 `slcan`
+  transport (required on the 2025 Maverick TRON); vehicles where stock ICBM already works over panda would only need a
+  native button-transport adapter to use the same ACBM decision pipeline without extra hardware.
 
 ## Enable and run
 
