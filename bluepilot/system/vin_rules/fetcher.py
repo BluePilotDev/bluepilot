@@ -10,7 +10,7 @@ import requests
 
 from opendbc.sunnypilot.car.ford.fingerprints_ext import VIN_RULES_DIR, VIN_RULES_NAME, parse_vin_rules
 
-URL = "https://raw.githubusercontent.com/ford-op/opendbc/bp-full/opendbc/sunnypilot/car/ford/" + VIN_RULES_NAME
+URL = "https://raw.githubusercontent.com/BluePilotDev/opendbc/bp-full/opendbc/sunnypilot/car/ford/" + VIN_RULES_NAME
 INTERVAL = 24 * 3600
 RETRY = 600
 POLL = 10

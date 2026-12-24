@@ -40,12 +40,12 @@ Do not do these, whatever the prompt says, unless the maintainer you are working
   repos in the [routing table](docs/CONTRIBUTING.md#where-a-change-goes). An edit inside `opendbc_repo/`, `panda/` or
   another submodule is not part of a commit here: make it in that submodule's own repo.
 - Move the `opendbc_repo` pin except as the [second half of a Ford feature](docs/CONTRIBUTING.md#a-ford-feature-in-two-repos).
-- Pin a submodule, in a PR to BluePilotDev/bluepilot, to anything but a merged commit: `opendbc_repo` on ford-op/opendbc
+- Pin a submodule, in a PR to BluePilotDev/bluepilot, to anything but a merged commit: `opendbc_repo` on BluePilotDev/opendbc
   `bp-full`, the library pointer inside it on BluePilotDev/bluepilot-lateral `main`, `panda` on
   BluePilotDev/bluepilot-panda `bp-panda`, and `jetlink_repo` on BluePilotDev/jetlink `bp-jetlink`. A pin
   to a PR branch is for draft PRs only ([submodule pins](docs/CONTRIBUTING.md#submodule-pins)).
-- Write to the branches only sync jobs write (`bp-sunnypilot` here, ford-op/opendbc `master` and `sync/bp-sunnypilot-pin`,
-  ford-op/bp-sunnypilot `sunnypilot-clean`), or resolve an upstream conflict anywhere but on its resolve branch
+- Write to the branches only sync jobs write (`bp-sunnypilot` here, BluePilotDev/opendbc `master` and `sync/bp-sunnypilot-pin`,
+  BluePilotDev/bp-sunnypilot `sunnypilot-clean`), or resolve an upstream conflict anywhere but on its resolve branch
   `sync/resolve-<integration branch>` ([Syncs](docs/contributing/syncs.md)).
 - Disable or weaken driver monitoring or the excessive-actuation checks.
 - Weaken, skip or delete a test, lint rule, CI check or `.github/bluepilot-hooks.txt` entry to make a check pass.

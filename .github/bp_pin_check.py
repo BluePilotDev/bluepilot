@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""BluePilot: fail a PR whose opendbc_repo pin isn't on ford-op/opendbc bp-full, whose pinned opendbc commit points
+"""BluePilot: fail a PR whose opendbc_repo pin isn't on BluePilotDev/opendbc bp-full, whose pinned opendbc commit points
 the nested library at a commit that isn't on BluePilotDev/bluepilot-lateral main (#520), whose panda pin isn't on
 BluePilotDev/bluepilot-panda bp-panda, or whose jetlink_repo pin isn't on BluePilotDev/jetlink bp-jetlink (#801).
 
@@ -13,7 +13,7 @@ import subprocess
 import sys
 import urllib.request
 
-ODBC, ODBC_BRANCH = "ford-op/opendbc", "bp-full"
+ODBC, ODBC_BRANCH = "BluePilotDev/opendbc", "bp-full"
 LIBRARY, LIBRARY_BRANCH, LIBRARY_PATH = "BluePilotDev/bluepilot-lateral", "main", "opendbc/bluepilot_lateral"
 PANDA, PANDA_BRANCH = "BluePilotDev/bluepilot-panda", "bp-panda"
 JETLINK, JETLINK_BRANCH = "BluePilotDev/jetlink", "bp-jetlink"
