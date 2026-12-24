@@ -2797,5 +2797,446 @@ class LeadAccelPrebrakeReleaseTests(unittest.TestCase):
         self.assertEqual(cmd.reason, "recover_lead_accel")
 
 
+class TestAcbmParamsAndTuning(unittest.TestCase):
+    """Phase 1 ACBM contract: openpilot Params two-way sync, /data/acbm_tuning.json, and sunnylink parity."""
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = pathlib.Path(self.tmp.name)
+        self.params_dir = self.root / "params" / "d"
+        self.params_dir.mkdir(parents=True)
+        self.ctrl_path = self.root / "ctrl.json"
+        self.tuning_path = self.root / "acbm_tuning.json"
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def _put(self, key: str, value: str) -> None:
+        (self.params_dir / key).write_text(value, encoding="utf-8")
+
+    def _get(self, key: str) -> str | None:
+        p = self.params_dir / key
+        return p.read_text(encoding="utf-8") if p.exists() else None
+
+    def test_load_initial_overrides_only_present_params(self) -> None:
+        self._put("AcbmEnabled", "0")
+        self._put("AcbmLeadPrebrake", "0")
+        self._put("AcbmAutospeed", "1")
+        self._put("AcbmAutospeedOffset", "9")
+        self._put("AcbmDebug", "1")
+        # Absent params (e.g. AcbmVisionCurve, AcbmAntiSurge) keep CLI/config defaults.
+        cfg = d.DaemonConfig(enable_vtsc=True, enable_lead_prebrake=True, enable_antisurge=True, enable_autospeed=False)
+        ps = d.AcbmParamsSync(cfg, params_dir=str(self.params_dir), initial_debug=False)
+        applied = ps.load_initial()
+        self.assertFalse(ps.enabled)
+        self.assertTrue(ps.debug)
+        self.assertTrue(cfg.enable_vtsc)
+        self.assertTrue(cfg.enable_antisurge)
+        self.assertFalse(cfg.enable_lead_prebrake)
+        self.assertTrue(cfg.enable_autospeed)
+        self.assertEqual(cfg.autospeed_limit_offset_mph, 9)
+        self.assertIn("offset=+9", applied)
+
+        # Out-of-range offset is safely ignored
+        self._put("AcbmAutospeedOffset", "99")
+        cfg2 = d.DaemonConfig(autospeed_limit_offset_mph=5)
+        d.AcbmParamsSync(cfg2, params_dir=str(self.params_dir)).load_initial()
+        self.assertEqual(cfg2.autospeed_limit_offset_mph, 5)
+
+    def test_live_param_poll_safety_gates_and_pending_apply(self) -> None:
+        cfg = d.DaemonConfig(
+            enable_vtsc=True, enable_lead_prebrake=True, enable_antisurge=True,
+            enable_dynamic_gap=False, enable_autospeed=False,
+        )
+        ps = d.AcbmParamsSync(cfg, params_dir=str(self.params_dir), initial_debug=False)
+        ps.load_initial()
+        tp = d.BoundedButtonTransport(cfg)
+        gc = d.DynamicGapController(cfg)
+        rc = d.RuntimeControl(cfg, tp, gap_ctrl=gc, path=str(self.ctrl_path), params_sync=ps, can_subscribed=True)
+
+        # Mid-drive: turning leadPrebrake OFF applies immediately; turning dynamicGap ON pends; autospeed ON applies immediately
+        self._put("AcbmLeadPrebrake", "0")
+        self._put("AcbmDynamicGap", "1")
+        self._put("AcbmAutospeed", "1")
+        self._put("AcbmAutospeedOffset", "7")
+        self._put("AcbmDebug", "1")
+        evs = rc.poll(make_snap(now=1.0, v_mph=65, cluster_mph=65, cruise_enabled=True))
+        self.assertFalse(cfg.enable_lead_prebrake)
+        self.assertFalse(cfg.enable_dynamic_gap)  # held pending until cruise off / standstill
+        self.assertIn("dynamicGap", ps.pending_features)
+        self.assertTrue(cfg.enable_autospeed)
+        self.assertEqual(cfg.autospeed_limit_offset_mph, 7)
+        self.assertTrue(ps.debug)
+        self.assertTrue(any(e.get("event") == "acbm_params" for e in evs))
+
+        # At standstill: pending dynamicGap activates automatically
+        rc.poll(make_snap(now=2.5, v_mph=0.0, cluster_mph=65, cruise_enabled=True, standstill=True))
+        self.assertTrue(cfg.enable_dynamic_gap)
+        self.assertEqual(ps.pending_features, {})
+
+        # AcbmEnabled=0 quiets immediately even while engaged; AcbmEnabled=1 waits until cruise off / standstill
+        self._put("AcbmEnabled", "0")
+        evs = rc.poll(make_snap(now=4.0, v_mph=65, cluster_mph=65, cruise_enabled=True))
+        self.assertTrue(rc.quiet)
+        self.assertTrue(any(e.get("event") == "acbm_enabled" and e["on"] is False for e in evs))
+        cmd = rc.step(make_snap(now=4.1, v_mph=65, cluster_mph=65, cruise_enabled=True))
+        self.assertIsNone(cmd.button)
+        self.assertEqual(cmd.reason, "acbm_disabled")
+
+        self._put("AcbmEnabled", "1")
+        rc.poll(make_snap(now=5.5, v_mph=65, cluster_mph=65, cruise_enabled=True))
+        self.assertTrue(rc.quiet)
+        self.assertTrue(ps.waiting_enable)
+
+        evs = rc.poll(make_snap(now=7.0, v_mph=65, cluster_mph=0, cruise_enabled=False))
+        self.assertFalse(rc.quiet)
+        self.assertFalse(ps.waiting_enable)
+        self.assertTrue(any(e.get("event") == "acbm_enabled" and e["on"] is True for e in evs))
+
+    def test_companion_control_persists_features_and_offset_not_pause_or_cruise(self) -> None:
+        cfg = d.DaemonConfig(enable_lead_prebrake=True, enable_autospeed=False, autospeed_limit_offset_mph=5)
+        ps = d.AcbmParamsSync(cfg, params_dir=str(self.params_dir))
+        ps.load_initial()
+        tp = d.BoundedButtonTransport(cfg)
+        gc = d.DynamicGapController(cfg)
+        rc = d.RuntimeControl(cfg, tp, gap_ctrl=gc, path=str(self.ctrl_path), params_sync=ps, can_subscribed=True)
+
+        # Companion toggles feature OFF, autospeed ON, changes offset, sets cruise_mph, and pauses
+        rc.apply(
+            {
+                "seq": 1,
+                "features": {"leadPrebrake": False, "autospeed": True},
+                "autospeed_offset_mph": 8,
+                "cruise_mph": 72,
+                "paused": True,
+            },
+            make_snap(now=1.0, v_mph=65, cluster_mph=65, cruise_enabled=True),
+        )
+        # Note: pause runs first in apply(), so cruise/offset would be rejected if sent in same req; verify separate reqs
+        self.assertEqual(self._get("AcbmLeadPrebrake"), "0")
+        self.assertEqual(self._get("AcbmAutospeed"), "1")
+        self.assertTrue(rc.paused)
+        # Pause and cruise are NEVER written to params_dir
+        self.assertIsNone(self._get("AcbmEnabled"))
+        self.assertFalse(any(p.name.startswith(".") for p in self.params_dir.iterdir()))
+
+        # Resume while cruise off, then send offset + cruise_mph -> offset persists, cruise does not
+        rc.apply({"seq": 2, "paused": False}, make_snap(now=2.0, v_mph=0, cluster_mph=0, cruise_enabled=False))
+        rc.apply(
+            {"seq": 3, "autospeed_offset_mph": 8, "cruise_mph": 72},
+            make_snap(now=3.0, v_mph=65, cluster_mph=65, cruise_enabled=True),
+        )
+        self.assertEqual(self._get("AcbmAutospeedOffset"), "8")
+        self.assertEqual(sorted(p.name for p in self.params_dir.iterdir()),
+                         ["AcbmAutospeed", "AcbmAutospeedOffset", "AcbmLeadPrebrake"])
+
+        # Subsequent param poll produces zero echo events because _last_raw was updated on write-back
+        evs = ps.poll(make_snap(now=5.0, v_mph=65, cluster_mph=65, cruise_enabled=True), rc)
+        self.assertEqual(evs, [])
+
+    def test_acbm_tuning_json_validates_types_ranges_and_bands(self) -> None:
+        self.tuning_path.write_text(json.dumps({
+            "lead_prebrake_max_ttc_s": 24.5,
+            "antisurge_ramp_max_mph_s": 3.5,
+            "floor_mph": 20,
+            "gap_band_edges_mph": [30, 50],
+            "gap_band_bars": [1, 2, 3],
+            "gap_rain_hold_s": 60.0,
+            "gap_cutin_min_v_mph": 55.0,
+            "gap_cutin_hold_s": 10.0,
+            "gap_cutin_inhibit_in_rain": False,
+            # Invalid entries that must be rejected cleanly without raising
+            "curve_max_drop_frac": 0.99,
+            "lead_follow_cap_margin_mph": True,
+            "gap_cutin_inhibit_in_rain_bad": "yes",
+            "gap_band_edges_mph_bad": [50, 30],
+            "recovery_dwell_s": "fast",
+            "unknown_knob": 42,
+        }), encoding="utf-8")
+        cfg = d.DaemonConfig()
+        applied, warnings = d.load_acbm_tuning(cfg, str(self.tuning_path))
+        self.assertEqual(cfg.lead_prebrake_max_ttc_s, 24.5)
+        self.assertEqual(cfg.antisurge_ramp_max_mph_s, 3.5)
+        self.assertEqual(cfg.floor_mph, 20)
+        self.assertEqual(cfg.gap_band_edges_mph, (30.0, 50.0))
+        self.assertEqual(cfg.gap_band_bars, (1, 2, 3))
+        self.assertEqual(cfg.gap_rain_hold_s, 60.0)
+        self.assertEqual(cfg.gap_cutin_min_v_mph, 55.0)
+        self.assertEqual(cfg.gap_cutin_hold_s, 10.0)
+        self.assertFalse(cfg.gap_cutin_inhibit_in_rain)
+        self.assertEqual(cfg.curve_max_drop_frac, 0.30)  # unchanged
+        self.assertEqual(cfg.lead_follow_cap_margin_mph, 3)  # unchanged
+        self.assertEqual(len(applied), 9)
+        self.assertEqual(len(warnings), 6)
+
+        # Cross-field invariants & hysteresis-safe gap_band_edges validation (H1)
+        inv_path = self.root / "invert.json"
+        inv_path.write_text(json.dumps({
+            "lead_prebrake_max_ttc_s": 28.0,
+            "recovery_hold_lead_ttc_s": 25.0,
+            "antisurge_ramp_base_mph_s": 4.2,
+            "antisurge_ramp_max_mph_s": 3.0,
+            "gap_cutin_inhibit_in_rain": "not_a_bool",
+            "gap_band_edges_mph": [35, 40],  # span 5 < 2*hyst (10) -> must warn & keep prior, never crash
+        }), encoding="utf-8")
+        cfg_inv = d.DaemonConfig()
+        _, w_inv = d.load_acbm_tuning(cfg_inv, str(inv_path))
+        self.assertEqual(cfg_inv.lead_prebrake_max_ttc_s, 28.0)
+        self.assertEqual(cfg_inv.recovery_hold_lead_ttc_s, 32.0)  # auto-raised to >= prebrake + 4 s
+        self.assertEqual(cfg_inv.antisurge_ramp_base_mph_s, 4.2)
+        self.assertEqual(cfg_inv.antisurge_ramp_max_mph_s, 4.2)  # auto-raised to >= base
+        self.assertTrue(cfg_inv.gap_cutin_inhibit_in_rain)  # invalid non-bool ignored
+        self.assertEqual(cfg_inv.gap_band_edges_mph, (35.0, 55.0))
+        self.assertEqual(len(w_inv), 4)
+        # DynamicGapController must succeed without raising ValueError / SystemExit
+        self.assertIsNotNone(d.DynamicGapController(cfg_inv))
+
+        # Low band edge < gap_hysteresis_mph (5 mph) is also rejected so band 2 can return to band 1
+        low_path = self.root / "low_edge.json"
+        low_path.write_text(json.dumps({"gap_band_edges_mph": [3, 20]}), encoding="utf-8")
+        _, w_low = d.load_acbm_tuning(cfg_inv, str(low_path))
+        self.assertEqual(cfg_inv.gap_band_edges_mph, (35.0, 55.0))
+        self.assertEqual(len(w_low), 1)
+
+        # Missing or malformed JSON never raises
+        a_miss, w_miss = d.load_acbm_tuning(cfg, str(self.root / "missing.json"))
+        self.assertEqual((a_miss, w_miss), ([], []))
+        bad = self.root / "bad.json"
+        bad.write_text("{not json", encoding="utf-8")
+        a_bad, w_bad = d.load_acbm_tuning(cfg, str(bad))
+        self.assertEqual(a_bad, [])
+        self.assertEqual(len(w_bad), 1)
+
+    def test_acbm_schema_parity_with_params_keys_and_sunnylink(self) -> None:
+        repo = pathlib.Path(__file__).resolve().parents[2]
+        hdr = (repo / "openpilot" / "common" / "params_keys.h").read_text(encoding="utf-8")
+        ui = json.loads((repo / "openpilot" / "sunnypilot" / "sunnylink" / "settings_ui.json").read_text(encoding="utf-8"))
+        cruise = next(p for p in ui["panels"] if p["id"] == "cruise")
+        sp = next(s for s in cruise["sections"][0]["sub_panels"] if s["id"] == "acbm_settings")
+        self.assertEqual(sp["trigger_key"], "IntelligentCruiseButtonManagement")
+        ui_keys = {it["key"] for it in sp["items"]}
+        expected = {
+            d.ACBM_ENABLED_PARAM,
+            d.ACBM_OFFSET_PARAM,
+            d.ACBM_DEBUG_PARAM,
+            d.ACBM_GAP_PROFILE_PARAM,
+            d.ACBM_PREBRAKE_FEEL_PARAM,
+            d.ACBM_ANTISURGE_PACE_PARAM,
+            *d.ACBM_FEATURE_PARAMS.values(),
+        }
+        self.assertEqual(ui_keys, expected)
+        int_keys = {
+            d.ACBM_OFFSET_PARAM,
+            d.ACBM_GAP_PROFILE_PARAM,
+            d.ACBM_PREBRAKE_FEEL_PARAM,
+            d.ACBM_ANTISURGE_PACE_PARAM,
+        }
+        for k in expected:
+            want_type = "INT" if k in int_keys else "BOOL"
+            self.assertIn(f'{{"{k}", {{PERSISTENT | BACKUP, {want_type},', hdr)
+        by_key = {it["key"]: it for it in sp["items"]}
+        self.assertEqual(by_key[d.ACBM_OFFSET_PARAM]["min"], d.AUTOSPEED_OFFSET_MIN)
+        self.assertEqual(by_key[d.ACBM_OFFSET_PARAM]["max"], d.AUTOSPEED_OFFSET_MAX)
+        self.assertEqual([o["value"] for o in by_key[d.ACBM_GAP_PROFILE_PARAM]["options"]], sorted(d.ACBM_GAP_PROFILES))
+        self.assertEqual([o["value"] for o in by_key[d.ACBM_PREBRAKE_FEEL_PARAM]["options"]], sorted(d.ACBM_PREBRAKE_FEELS))
+        self.assertEqual([o["value"] for o in by_key[d.ACBM_ANTISURGE_PACE_PARAM]["options"]], sorted(d.ACBM_ANTISURGE_PACES))
+
+    def test_audit_hardening_strict_bool_oserror_cancel_pending_symlink_and_debug_floor(self) -> None:
+        from unittest import mock
+
+        # H2: Empty/corrupt BOOL files never fail-open into True (especially AcbmAutospeed mid-drive)
+        self._put("AcbmAutospeed", "")
+        self._put("AcbmMapCurve", "false")
+        self._put("AcbmEnabled", "0")
+        cfg = d.DaemonConfig(enable_autospeed=False, enable_mtsc=False, enable_dynamic_gap=False, enable_lead_prebrake=True)
+        ps = d.AcbmParamsSync(cfg, params_dir=str(self.params_dir), initial_debug=True)
+        self._put("AcbmDebug", "0")  # M5: CLI --debug remains a floor even if AcbmDebug="0" on disk
+        ps.load_initial()
+        self.assertFalse(cfg.enable_autospeed)
+        self.assertFalse(cfg.enable_mtsc)
+        self.assertFalse(ps.enabled)
+        self.assertTrue(ps.debug)
+
+        tp = d.BoundedButtonTransport(cfg)
+        gc = d.DynamicGapController(cfg)
+        rc = d.RuntimeControl(cfg, tp, gap_ctrl=gc, path=str(self.ctrl_path), params_sync=ps, can_subscribed=True)
+
+        # While AcbmEnabled=0, cruise_mph and autospeed_offset_mph are rejected cleanly
+        rc.apply({"seq": 1, "cruise_mph": 70, "autospeed_offset_mph": 7},
+                 make_snap(now=1.0, v_mph=65, cluster_mph=65, cruise_enabled=True))
+        rej = {r["name"]: r["why"] for r in rc.last["rejected"]}
+        self.assertEqual(rej.get("cruise"), "ACBM is disabled")
+        self.assertEqual(rej.get("autospeed_offset"), "ACBM is disabled")
+
+        # H3: Transient OSError while AcbmEnabled=0 preserves disabled state (does NOT fail open)
+        with mock.patch("builtins.open", side_effect=PermissionError("transient EACCES")):
+            rc.poll(make_snap(now=2.5, v_mph=0.0, cluster_mph=0, cruise_enabled=False))
+        self.assertFalse(ps.enabled)
+        self.assertGreater(ps.errors, 0)
+
+        # Re-enable cleanly with real b"1" while cruise off
+        self._put("AcbmEnabled", "1")
+        rc.poll(make_snap(now=4.0, v_mph=0.0, cluster_mph=0, cruise_enabled=False))
+        self.assertTrue(ps.enabled)
+
+        # Corrupt AcbmAutospeed written mid-drive does NOT enable autospeed
+        self._put("AcbmAutospeed", "corrupt")
+        rc.poll(make_snap(now=5.5, v_mph=65, cluster_mph=65, cruise_enabled=True))
+        self.assertFalse(cfg.enable_autospeed)
+
+        # M1: Companion OFF cancels a pending sunnylink dynamicGap=1 so it stays OFF at the next stop
+        self._put("AcbmDynamicGap", "1")
+        rc.poll(make_snap(now=7.0, v_mph=65, cluster_mph=65, cruise_enabled=True))
+        self.assertFalse(cfg.enable_dynamic_gap)
+        self.assertIn("dynamicGap", ps.pending_features)
+        rc.apply({"seq": 2, "features": {"dynamicGap": False}},
+                 make_snap(now=7.5, v_mph=65, cluster_mph=65, cruise_enabled=True))
+        self.assertIn("dynamicGap:off", rc.last["accepted"])
+        self.assertEqual(ps.pending_features, {})
+        self.assertEqual(self._get("AcbmDynamicGap"), "0")
+        rc.poll(make_snap(now=9.0, v_mph=0.0, cluster_mph=65, cruise_enabled=True, standstill=True))
+        self.assertFalse(cfg.enable_dynamic_gap)
+
+        # L3: Live AcbmGapProfile change resets _presses_in_transition so it won't trip 30 s cooldown
+        gc._presses_in_transition = 4
+        gc._active_target_bar = 2
+        self._put("AcbmGapProfile", "2")
+        rc.poll(make_snap(now=10.5, v_mph=65, cluster_mph=65, cruise_enabled=True))
+        self.assertEqual(cfg.gap_band_bars, (2, 3, 4))
+        self.assertEqual(gc._presses_in_transition, 0)
+        self.assertIsNone(gc._active_target_bar)
+
+        # Mid-slowdown feature OFF via sunnylink latches saved speed to landing speed (no surge)
+        tp.v_cruise_saved_mph = 70
+        tp.hold_target_mph = 58
+        tp.hold_source = "leadPrebrake"
+        self._put("AcbmLeadPrebrake", "0")
+        rc.poll(make_snap(now=12.0, v_mph=58, cluster_mph=58, cruise_enabled=True))
+        self.assertFalse(cfg.enable_lead_prebrake)
+        self.assertEqual(tp.v_cruise_saved_mph, 58)
+        self.assertEqual(tp._saved_src, "feature_off")
+
+        # M2: Symlinked params_dir (matching comma /data/params/d -> /data/params/d_real) writes cleanly & locks .lock
+        sym_root = self.root / "sym_params"
+        real_d = sym_root / "d_2026"
+        real_d.mkdir(parents=True)
+        link_d = sym_root / "d"
+        link_d.symlink_to(real_d)
+        self.assertTrue(d._write_param_atomic(str(link_d), "AcbmAutospeedOffset", b"9"))
+        self.assertEqual((real_d / "AcbmAutospeedOffset").read_bytes(), b"9")
+        self.assertTrue((sym_root / ".lock").exists())
+        self.assertEqual([p.name for p in real_d.iterdir()], ["AcbmAutospeedOffset"])
+
+    def test_tier1_presets_boot_live_poll_and_tuning_precedence(self) -> None:
+        self._put("AcbmGapProfile", "2")      # Relaxed (2/3/4)
+        self._put("AcbmPrebrakeFeel", "2")    # Early (26/34 s)
+        self._put("AcbmAntiSurgePace", "0")   # Gentle (2.0..3.0 mph/s)
+        cfg = d.DaemonConfig(enable_dynamic_gap=True, enable_lead_prebrake=True, enable_antisurge=True)
+        ps = d.AcbmParamsSync(cfg, params_dir=str(self.params_dir))
+        applied = ps.load_initial()
+        self.assertEqual(cfg.gap_band_bars, (2, 3, 4))
+        self.assertEqual(cfg.lead_prebrake_max_ttc_s, 26.0)
+        self.assertEqual(cfg.recovery_hold_lead_ttc_s, 34.0)
+        self.assertEqual(cfg.lead_prebrake_comfort_decel, 0.80)
+        self.assertEqual(cfg.antisurge_ramp_base_mph_s, 2.0)
+        self.assertEqual(cfg.antisurge_ramp_max_mph_s, 3.0)
+        self.assertIn("gapProfile=2(2/3/4)", applied)
+        self.assertIn("prebrakeFeel=2", applied)
+        self.assertIn("antiSurgePace=0", applied)
+
+        # Explicit tuning JSON overrides a preset field while leaving other preset fields intact
+        self.tuning_path.write_text(json.dumps({"gap_band_bars": [1, 3, 3]}), encoding="utf-8")
+        d.load_acbm_tuning(cfg, str(self.tuning_path))
+        self.assertEqual(cfg.gap_band_bars, (1, 3, 3))
+        self.assertEqual(cfg.lead_prebrake_max_ttc_s, 26.0)
+
+        # Live sunnylink preset changes update cfg safely; invalid index is ignored
+        tp = d.BoundedButtonTransport(cfg)
+        gc = d.DynamicGapController(cfg)
+        rc = d.RuntimeControl(cfg, tp, gap_ctrl=gc, path=str(self.ctrl_path), params_sync=ps, can_subscribed=True)
+        self._put("AcbmGapProfile", "1")      # Balanced (1/2/3)
+        self._put("AcbmPrebrakeFeel", "0")    # Gentle (18/26 s)
+        self._put("AcbmAntiSurgePace", "2")   # Brisk (3.5..4.5 mph/s)
+        evs = rc.poll(make_snap(now=1.0, v_mph=65, cluster_mph=65, cruise_enabled=True))
+        self.assertEqual(cfg.gap_band_bars, (1, 2, 3))
+        self.assertEqual(cfg.lead_prebrake_max_ttc_s, 18.0)
+        self.assertEqual(cfg.recovery_hold_lead_ttc_s, 26.0)
+        self.assertEqual(cfg.antisurge_ramp_base_mph_s, 3.5)
+        self.assertEqual(cfg.antisurge_ramp_max_mph_s, 4.5)
+        self.assertTrue(any(e.get("event") == "acbm_params" for e in evs))
+
+        self._put("AcbmGapProfile", "99")
+        rc.poll(make_snap(now=3.0, v_mph=65, cluster_mph=65, cruise_enabled=True))
+        self.assertEqual(cfg.gap_band_bars, (1, 2, 3))  # unchanged on invalid index
+
+    def test_run_daemon_loads_params_and_tuning_and_enables_dynamic_gap_live(self) -> None:
+        import io
+        import pty
+        import types
+        from contextlib import redirect_stdout
+        from unittest import mock
+
+        self._put("AcbmAutospeed", "1")
+        self._put("AcbmAutospeedOffset", "11")
+        self._put("AcbmDynamicGap", "0")
+        self.tuning_path.write_text(json.dumps({"floor_mph": 18}), encoding="utf-8")
+
+        subscribed: list[str] = []
+        curve = SimpleNamespace(enabled=False, active=False, vTarget=255.0)
+        data = {
+            "carState": SimpleNamespace(cruiseState=SimpleNamespace(speedCluster=0.0, enabled=False), aEgo=0.0),
+            "carControl": SimpleNamespace(),
+            "longitudinalPlanSP": SimpleNamespace(smartCruiseControl=SimpleNamespace(map=curve, vision=curve)),
+            "radarState": SimpleNamespace(leadOne=SimpleNamespace(present=False)),
+            "can": [],
+            "modelV2": SimpleNamespace(velocity=SimpleNamespace(t=[], x=[]), action=SimpleNamespace(desiredAcceleration=0.0)),
+        }
+
+        class FakeSubMaster:
+            def __init__(self, services: list[str]) -> None:
+                subscribed.extend(services)
+                self.updated = {svc: False for svc in services}
+
+            def update(self, _timeout: int) -> None:
+                pass
+
+            def __getitem__(self, svc: str):
+                return data[svc]
+
+        messaging = types.ModuleType("cereal.messaging")
+        messaging.SubMaster = FakeSubMaster
+        cereal = types.ModuleType("cereal")
+        cereal.messaging = messaging
+        master_fd, slave_fd = pty.openpty()
+        handlers = {sig: d.signal.getsignal(sig) for sig in (d.signal.SIGINT, d.signal.SIGTERM)}
+        path = list(sys.path)
+        try:
+            state_path = self.root / "state.json"
+            with redirect_stdout(io.StringIO()), \
+                    mock.patch.dict(sys.modules, {"cereal": cereal, "cereal.messaging": messaging}):
+                args = d.build_arg_parser().parse_args([
+                    "--port", os.ttyname(slave_fd), "--dry-run", "--no-dashcam-lock", "--seconds", "0.35",
+                    "--no-dynamic-gap",
+                    "--params-dir", str(self.params_dir),
+                    "--tuning-file", str(self.tuning_path),
+                    "--live-state", str(state_path), "--live-state-hz", "50",
+                ])
+                self.assertEqual(d.run_daemon(args), 0)
+            st = json.loads(state_path.read_text(encoding="utf-8"))
+            self.assertIn("can", subscribed)
+            self.assertTrue(st["features"]["autospeed"])
+            self.assertFalse(st["features"]["dynamicGap"])
+            # dynamicGap is still available to toggle live because `can` is subscribed
+            self.assertTrue(st["control"]["features"]["dynamicGap"]["available"])
+            self.assertEqual(st["auto_speed"]["offset_mph"], 11)
+            self.assertTrue(st["control"]["acbm_enabled"])
+        finally:
+            sys.path[:] = path
+            for sig, handler in handlers.items():
+                d.signal.signal(sig, handler)
+            os.close(master_fd)
+            os.close(slave_fd)
+
+
 if __name__ == "__main__":
     unittest.main()

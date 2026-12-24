@@ -32,6 +32,7 @@ import argparse
 import collections
 import dataclasses
 import errno
+import fcntl
 import glob
 import json
 import math
@@ -77,6 +78,16 @@ PHYSICAL_ABORT_MASK: dict[int, int] = {
 OP_ENABLED_PARAM = "OpenpilotEnabledToggle"
 DASHCAM_POLL_S = 1.0
 CONTROL_POLL_S = 1.0
+ACBM_PARAMS_POLL_S = 1.0
+ACBM_PARAMS_DIR = "/data/params/d"
+ACBM_TUNING_FILE = "/data/acbm_tuning.json"
+ACBM_ENABLED_PARAM = "AcbmEnabled"
+ACBM_OFFSET_PARAM = "AcbmAutospeedOffset"
+ACBM_DEBUG_PARAM = "AcbmDebug"
+ACBM_GAP_PROFILE_PARAM = "AcbmGapProfile"
+ACBM_PREBRAKE_FEEL_PARAM = "AcbmPrebrakeFeel"
+ACBM_ANTISURGE_PACE_PARAM = "AcbmAntiSurgePace"
+ACBM_HYSTERESIS_MIN_GAP_S = 4.0
 LIVE_STATE_RECENT = 8
 CRUISE_MPH_MIN = 20
 CRUISE_MPH_MAX = 85
@@ -2092,6 +2103,565 @@ RUNTIME_FEATURES: dict[str, tuple[str | None, str | None]] = {
     "dynamicGap": ("enable_dynamic_gap", None),
 }
 
+# Mapping from runtime feature name -> openpilot Params key (params_keys.h / sunnylink cruise.yaml).
+ACBM_FEATURE_PARAMS: dict[str, str] = {
+    "vtsc": "AcbmVisionCurve",
+    "mtsc": "AcbmMapCurve",
+    "leadPrebrake": "AcbmLeadPrebrake",
+    "antiSurge": "AcbmAntiSurge",
+    "dynamicGap": "AcbmDynamicGap",
+    "autoResume": "AcbmAutoResume",
+    "savedRestore": "AcbmSavedRestore",
+    "autospeed": "AcbmAutospeed",
+}
+
+# Tier-1 sunnylink presets (int enum -> dict of DaemonConfig overrides). Every preset preserves safety invariants.
+ACBM_GAP_PROFILES: dict[int, tuple[int, int, int]] = {
+    0: (1, 2, 2),  # Close (default)
+    1: (1, 2, 3),  # Balanced
+    2: (2, 3, 4),  # Relaxed
+}
+ACBM_PREBRAKE_FEELS: dict[int, dict[str, float]] = {
+    0: {  # Gentle
+        "lead_prebrake_max_ttc_s": 18.0,
+        "recovery_hold_lead_ttc_s": 26.0,
+        "lead_prebrake_comfort_decel": 1.15,
+        "lead_prebrake_a_req_thresh": 1.15,
+        "lead_prebrake_max_drop_mph_s": 2.0,
+    },
+    1: {  # Balanced (default)
+        "lead_prebrake_max_ttc_s": 22.0,
+        "recovery_hold_lead_ttc_s": 30.0,
+        "lead_prebrake_comfort_decel": 0.95,
+        "lead_prebrake_a_req_thresh": 0.95,
+        "lead_prebrake_max_drop_mph_s": 2.5,
+    },
+    2: {  # Early
+        "lead_prebrake_max_ttc_s": 26.0,
+        "recovery_hold_lead_ttc_s": 34.0,
+        "lead_prebrake_comfort_decel": 0.80,
+        "lead_prebrake_a_req_thresh": 0.80,
+        "lead_prebrake_max_drop_mph_s": 3.0,
+    },
+}
+ACBM_ANTISURGE_PACES: dict[int, dict[str, float]] = {
+    0: {"antisurge_ramp_base_mph_s": 2.0, "antisurge_ramp_max_mph_s": 3.0},  # Gentle
+    1: {"antisurge_ramp_base_mph_s": 3.0, "antisurge_ramp_max_mph_s": 4.0},  # Normal (default)
+    2: {"antisurge_ramp_base_mph_s": 3.5, "antisurge_ramp_max_mph_s": 4.5},  # Brisk
+}
+
+
+def apply_acbm_preset(cfg: DaemonConfig, param_key: str, raw: bytes) -> str | None:
+    """Apply a Tier-1 ACBM preset param to `cfg`. Returns a log label if valid, else None."""
+    try:
+        idx = int(raw.decode("ascii"))
+    except (ValueError, UnicodeDecodeError):
+        return None
+    if param_key == ACBM_GAP_PROFILE_PARAM:
+        bars = ACBM_GAP_PROFILES.get(idx)
+        if bars is None:
+            return None
+        cfg.gap_band_bars = bars
+        return f"gapProfile={idx}({bars[0]}/{bars[1]}/{bars[2]})"
+    if param_key == ACBM_PREBRAKE_FEEL_PARAM:
+        vals = ACBM_PREBRAKE_FEELS.get(idx)
+        if vals is None:
+            return None
+        for k, v in vals.items():
+            setattr(cfg, k, v)
+        return f"prebrakeFeel={idx}"
+    if param_key == ACBM_ANTISURGE_PACE_PARAM:
+        vals = ACBM_ANTISURGE_PACES.get(idx)
+        if vals is None:
+            return None
+        for k, v in vals.items():
+            setattr(cfg, k, v)
+        return f"antiSurgePace={idx}"
+    return None
+
+
+# Validated numeric bounds for optional /data/acbm_tuning.json overrides: key -> (type, min, max).
+ACBM_TUNING_SCALARS: dict[str, tuple[type, float, float]] = {
+    "floor_mph": (int, 15, 35),
+    "curve_max_drop_frac": (float, 0.10, 0.50),
+    "curve_min_drop_mph": (int, 1, 10),
+    "curve_entry_persist_s": (float, 0.05, 2.0),
+    "recovery_max_lat_accel_ms2": (float, 0.25, 2.0),
+    "recovery_hold_lead_ttc_s": (float, 10.0, 60.0),
+    "recovery_dwell_s": (float, 0.5, 10.0),
+    "lead_prebrake_max_d_m": (float, 50.0, 200.0),
+    "lead_prebrake_max_ttc_s": (float, 8.0, 35.0),
+    "lead_prebrake_min_v_rel_ms": (float, 1.0, 10.0),
+    "lead_prebrake_a_req_thresh": (float, 0.30, 2.50),
+    "lead_prebrake_comfort_decel": (float, 0.30, 2.50),
+    "lead_prebrake_max_drop_mph_s": (float, 0.5, 6.0),
+    "lead_follow_cap_margin_mph": (int, 0, 10),
+    "antisurge_min_gap_mph": (float, 1.0, 10.0),
+    "antisurge_signal_min_v_mph": (float, 15.0, 60.0),
+    "antisurge_ramp_base_mph_s": (float, 0.5, 5.0),
+    "antisurge_ramp_max_mph_s": (float, 1.0, 5.0),
+    "auto_resume_standstill_s": (float, 0.5, 10.0),
+    "saved_restore_expiry_s": (float, 30.0, 600.0),
+    "autospeed_lead_inhibit_d_m": (float, 40.0, 200.0),
+    "autospeed_tau_down_s": (float, 0.2, 5.0),
+    "autospeed_tau_up_s": (float, 0.2, 5.0),
+    "gap_rain_hold_s": (float, 10.0, 180.0),
+    "gap_cutin_min_v_mph": (float, 35.0, 75.0),
+    "gap_cutin_hold_s": (float, 2.0, 20.0),
+}
+
+ACBM_TUNING_BOOLS: tuple[str, ...] = (
+    "gap_cutin_inhibit_in_rain",
+)
+
+
+def load_acbm_tuning(cfg: DaemonConfig, path: str | None) -> tuple[list[str], list[str]]:
+    """Load optional deep-tuning JSON overrides into `cfg` with strict type/range & cross-field checks. Never raises."""
+    if not path:
+        return [], []
+    try:
+        with open(path, encoding="utf-8") as fp:
+            raw = json.load(fp)
+    except FileNotFoundError:
+        return [], []
+    except (OSError, ValueError) as exc:
+        return [], [f"unreadable tuning file ({exc})"]
+    if not isinstance(raw, dict):
+        return [], ["tuning file root must be a JSON object"]
+
+    applied: list[str] = []
+    warnings: list[str] = []
+    for k, v in raw.items():
+        if k in ACBM_TUNING_SCALARS:
+            typ, lo, hi = ACBM_TUNING_SCALARS[k]
+            if isinstance(v, bool):
+                warnings.append(f"{k}: bool not allowed")
+                continue
+            if typ is int:
+                if not isinstance(v, int):
+                    warnings.append(f"{k}: expected int")
+                    continue
+                val: Any = int(v)
+            else:
+                if not isinstance(v, (int, float)) or not math.isfinite(float(v)):
+                    warnings.append(f"{k}: expected finite number")
+                    continue
+                val = float(v)
+            if val < lo or val > hi:
+                warnings.append(f"{k}: {val} outside [{lo}, {hi}]")
+                continue
+            setattr(cfg, k, val)
+            applied.append(f"{k}={val}")
+        elif k in ACBM_TUNING_BOOLS:
+            if not isinstance(v, bool):
+                warnings.append(f"{k}: expected bool")
+                continue
+            setattr(cfg, k, v)
+            applied.append(f"{k}={v}")
+        elif k == "gap_band_edges_mph":
+            min_edge = cfg.gap_hysteresis_mph
+            min_span = 2.0 * cfg.gap_hysteresis_mph
+            if (
+                isinstance(v, list)
+                and len(v) == 2
+                and all(isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(float(x)) for x in v)
+                and float(v[0]) >= min_edge
+                and (float(v[1]) - float(v[0])) >= min_span
+                and float(v[1]) <= 100.0
+            ):
+                cfg.gap_band_edges_mph = (float(v[0]), float(v[1]))
+                applied.append(f"{k}={cfg.gap_band_edges_mph}")
+            else:
+                warnings.append(
+                    f"{k}: expected [lo, hi] with lo >= {min_edge:.0f}, hi - lo >= {min_span:.0f}, hi <= 100"
+                )
+        elif k == "gap_band_bars":
+            if (
+                isinstance(v, list)
+                and len(v) == 3
+                and all(isinstance(x, int) and not isinstance(x, bool) and 1 <= x <= 4 for x in v)
+            ):
+                cfg.gap_band_bars = (int(v[0]), int(v[1]), int(v[2]))
+                applied.append(f"{k}={cfg.gap_band_bars}")
+            else:
+                warnings.append(f"{k}: expected 3 ints each in 1..4")
+        else:
+            warnings.append(f"{k}: unknown tuning key")
+
+    # Cross-field safety/anti-chatter invariants
+    min_hold_ttc = cfg.lead_prebrake_max_ttc_s + ACBM_HYSTERESIS_MIN_GAP_S
+    if cfg.recovery_hold_lead_ttc_s < min_hold_ttc:
+        cfg.recovery_hold_lead_ttc_s = min_hold_ttc
+        warnings.append(
+            f"recovery_hold_lead_ttc_s raised to {min_hold_ttc:.1f}s "
+            f"(must exceed lead_prebrake_max_ttc_s by >= {ACBM_HYSTERESIS_MIN_GAP_S:.0f}s)"
+        )
+    if cfg.antisurge_ramp_max_mph_s < cfg.antisurge_ramp_base_mph_s:
+        cfg.antisurge_ramp_max_mph_s = cfg.antisurge_ramp_base_mph_s
+        warnings.append(
+            f"antisurge_ramp_max_mph_s raised to {cfg.antisurge_ramp_max_mph_s:.2f} "
+            "(must be >= antisurge_ramp_base_mph_s)"
+        )
+    return applied, warnings
+
+
+_PARAM_MISSING = object()
+_PARAM_ERROR = object()
+
+
+def _read_param_raw(params_dir: str, key: str) -> bytes | object:
+    """Read a param file from `params_dir`, distinguishing missing vs transient I/O errors."""
+    try:
+        with open(os.path.join(params_dir, key), "rb") as fp:
+            return fp.read().strip()
+    except FileNotFoundError:
+        return _PARAM_MISSING
+    except OSError:
+        return _PARAM_ERROR
+
+
+def _parse_param_bool(raw: bytes | object) -> bool | None:
+    """Strict openpilot BOOL parser: b'1' -> True, b'0' -> False, anything else (empty/corrupt) -> None."""
+    if raw == b"1":
+        return True
+    if raw == b"0":
+        return False
+    return None
+
+
+def _fsync_dir(path: str) -> None:
+    try:
+        dir_fd = os.open(path, os.O_RDONLY)
+        try:
+            os.fsync(dir_fd)
+        finally:
+            os.close(dir_fd)
+    except OSError:
+        pass
+
+
+def _write_param_atomic(params_dir: str, key: str, value: bytes) -> bool:
+    """Atomically write a param value matching openpilot Params::put (realpath, .lock, fsync_dir). Never raises."""
+    if not params_dir or not os.path.isdir(params_dir):
+        return False
+    real_dir = os.path.realpath(params_dir)
+    target = os.path.join(real_dir, key)
+    parent = os.path.dirname(real_dir)
+    # Match params.cc: temp file & .lock live in params_path (/data/params), one level above d/.
+    use_parent = bool(parent and os.path.isdir(parent) and os.access(parent, os.W_OK))
+    tmp_dir = parent if use_parent else real_dir
+    tmp_path = os.path.join(tmp_dir, f".acbm_tmp_{key}_{os.getpid()}")
+    lock_fd: int | None = None
+    try:
+        fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
+        try:
+            os.write(fd, value)
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        if use_parent:
+            try:
+                lock_fd = os.open(os.path.join(parent, ".lock"), os.O_CREAT | os.O_RDWR, 0o644)
+                fcntl.flock(lock_fd, fcntl.LOCK_EX)
+            except OSError:
+                if lock_fd is not None:
+                    os.close(lock_fd)
+                    lock_fd = None
+        os.replace(tmp_path, target)
+        _fsync_dir(real_dir)
+        return True
+    except OSError:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        return False
+    finally:
+        if lock_fd is not None:
+            try:
+                fcntl.flock(lock_fd, fcntl.LOCK_UN)
+            except OSError:
+                pass
+            try:
+                os.close(lock_fd)
+            except OSError:
+                pass
+
+
+class AcbmParamsSync:
+    """Two-way sync between ACBM runtime config and openpilot Params (/data/params/d/Acbm*).
+
+    - Reads Acbm* params at boot (when present on disk; missing files preserve CLI defaults) and polls at 1 Hz.
+    - Enforces the same safety gates as RuntimeControl / DashcamLock: turning OFF applies immediately;
+      turning ON applies only with cruise off or at standstill (except autospeed ON, which is allowed moving).
+    - Strict BOOL parsing (b'1'/b'0' only) and fail-closed OSError handling prevent corrupt/transient reads
+      from silently enabling features or overriding AcbmEnabled=0.
+    - Persists feature toggles and autospeed_offset_mph written via companion --control back to Params
+      so sunnylink and companion stay in sync. Ephemeral controls (paused, cruise_mph) are never persisted.
+    """
+
+    def __init__(self, cfg: DaemonConfig, params_dir: str | None = None, initial_debug: bool = False):
+        self.cfg = cfg
+        self.params_dir = params_dir or None
+        self.enabled: bool = True
+        self.waiting_enable: bool = False
+        self._cli_debug: bool = bool(initial_debug)
+        self._param_debug: bool = False
+        self.pending_features: dict[str, bool] = {}
+        self._last_raw: dict[str, bytes | object] = {}
+        self._next_poll_t = -1e9
+        self.errors = 0
+
+    @property
+    def debug(self) -> bool:
+        return self._cli_debug or self._param_debug
+
+    def _active_dir(self) -> str | None:
+        if self.params_dir and os.path.isdir(self.params_dir):
+            return self.params_dir
+        return None
+
+    def load_initial(self) -> list[str]:
+        """Load any existing Acbm* param files from params_dir into cfg/state. Returns applied summaries."""
+        pdir = self._active_dir()
+        if pdir is None:
+            return []
+        applied: list[str] = []
+
+        raw_en = _read_param_raw(pdir, ACBM_ENABLED_PARAM)
+        if raw_en is _PARAM_ERROR:
+            self.errors += 1
+        else:
+            self._last_raw[ACBM_ENABLED_PARAM] = raw_en
+            parsed_en = _parse_param_bool(raw_en)
+            if parsed_en is not None:
+                self.enabled = parsed_en
+                applied.append(f"enabled={self.enabled}")
+
+        for feat_name, pkey in ACBM_FEATURE_PARAMS.items():
+            raw = _read_param_raw(pdir, pkey)
+            if raw is _PARAM_ERROR:
+                self.errors += 1
+                continue
+            self._last_raw[pkey] = raw
+            val = _parse_param_bool(raw)
+            if val is not None:
+                attr = RUNTIME_FEATURES[feat_name][0]
+                if attr is not None:
+                    setattr(self.cfg, attr, val)
+                    applied.append(f"{feat_name}={val}")
+
+        raw_off = _read_param_raw(pdir, ACBM_OFFSET_PARAM)
+        if raw_off is _PARAM_ERROR:
+            self.errors += 1
+        else:
+            self._last_raw[ACBM_OFFSET_PARAM] = raw_off
+            if isinstance(raw_off, bytes):
+                try:
+                    off = int(raw_off.decode("ascii"))
+                    if AUTOSPEED_OFFSET_MIN <= off <= AUTOSPEED_OFFSET_MAX:
+                        self.cfg.autospeed_limit_offset_mph = off
+                        applied.append(f"offset={off:+d}")
+                except (ValueError, UnicodeDecodeError):
+                    pass
+
+        raw_dbg = _read_param_raw(pdir, ACBM_DEBUG_PARAM)
+        if raw_dbg is _PARAM_ERROR:
+            self.errors += 1
+        else:
+            self._last_raw[ACBM_DEBUG_PARAM] = raw_dbg
+            parsed_dbg = _parse_param_bool(raw_dbg)
+            if parsed_dbg is not None:
+                self._param_debug = parsed_dbg
+                applied.append(f"debug={self.debug}")
+
+        for pkey in (ACBM_GAP_PROFILE_PARAM, ACBM_PREBRAKE_FEEL_PARAM, ACBM_ANTISURGE_PACE_PARAM):
+            raw_p = _read_param_raw(pdir, pkey)
+            if raw_p is _PARAM_ERROR:
+                self.errors += 1
+                continue
+            self._last_raw[pkey] = raw_p
+            if isinstance(raw_p, bytes):
+                lbl = apply_acbm_preset(self.cfg, pkey, raw_p)
+                if lbl is not None:
+                    applied.append(lbl)
+
+        return applied
+
+    def persist_feature(self, name: str, on: bool) -> bool:
+        pkey = ACBM_FEATURE_PARAMS.get(name)
+        pdir = self._active_dir()
+        if not pkey or pdir is None:
+            return False
+        raw = b"1" if on else b"0"
+        if _write_param_atomic(pdir, pkey, raw):
+            self._last_raw[pkey] = raw
+            self.pending_features.pop(name, None)
+            return True
+        self.errors += 1
+        return False
+
+    def persist_offset(self, offset_mph: int) -> bool:
+        pdir = self._active_dir()
+        if pdir is None:
+            return False
+        raw = str(int(offset_mph)).encode("ascii")
+        if _write_param_atomic(pdir, ACBM_OFFSET_PARAM, raw):
+            self._last_raw[ACBM_OFFSET_PARAM] = raw
+            return True
+        self.errors += 1
+        return False
+
+    def poll(self, snap: VehicleSnapshot, rt_ctrl: RuntimeControl) -> list[dict[str, Any]]:
+        """Poll Acbm* param files at most once per ACBM_PARAMS_POLL_S. Never raises."""
+        if not self.params_dir or snap.now < self._next_poll_t:
+            return []
+        self._next_poll_t = snap.now + ACBM_PARAMS_POLL_S
+        pdir = self._active_dir()
+        if pdir is None:
+            return []
+        events: list[dict[str, Any]] = []
+        applied: list[str] = []
+        try:
+            # 1. Master AcbmEnabled toggle (transient OSError preserves prior state; only missing or b"1" enables)
+            raw_en = _read_param_raw(pdir, ACBM_ENABLED_PARAM)
+            if raw_en is _PARAM_ERROR:
+                self.errors += 1
+            elif raw_en != self._last_raw.get(ACBM_ENABLED_PARAM):
+                self._last_raw[ACBM_ENABLED_PARAM] = raw_en
+                want_en: bool | None = True if raw_en is _PARAM_MISSING else _parse_param_bool(raw_en)
+                if want_en is False:
+                    self.waiting_enable = False
+                    if self.enabled:
+                        self.enabled = False
+                        rt_ctrl.transport.reset()
+                        rt_ctrl.transport._clear_memory("acbm_disabled")
+                        if rt_ctrl.gap_ctrl is not None:
+                            rt_ctrl.gap_ctrl.reset()
+                        events.append({
+                            "event": "acbm_enabled", "on": False, "cruise": snap.cruise_enabled,
+                            "standstill": snap.standstill, "v_mph": round(snap.v_ego_ms * MS_TO_MPH, 1),
+                        })
+                elif want_en is True and not self.enabled:
+                    if rt_ctrl.can_enable(snap):
+                        self.enabled = True
+                        self.waiting_enable = False
+                        rt_ctrl.transport.reset()
+                        if rt_ctrl.gap_ctrl is not None:
+                            rt_ctrl.gap_ctrl.reset()
+                        events.append({
+                            "event": "acbm_enabled", "on": True, "cruise": snap.cruise_enabled,
+                            "standstill": snap.standstill, "v_mph": round(snap.v_ego_ms * MS_TO_MPH, 1),
+                        })
+                    else:
+                        self.waiting_enable = True
+            elif self.waiting_enable and not self.enabled and rt_ctrl.can_enable(snap):
+                self.enabled = True
+                self.waiting_enable = False
+                rt_ctrl.transport.reset()
+                if rt_ctrl.gap_ctrl is not None:
+                    rt_ctrl.gap_ctrl.reset()
+                events.append({
+                    "event": "acbm_enabled", "on": True, "cruise": snap.cruise_enabled,
+                    "standstill": snap.standstill, "v_mph": round(snap.v_ego_ms * MS_TO_MPH, 1),
+                })
+
+            # 2. Per-feature toggles (strict b"1"/b"0" parsing; empty/corrupt/error ignored)
+            for feat_name, pkey in ACBM_FEATURE_PARAMS.items():
+                raw = _read_param_raw(pdir, pkey)
+                if raw is _PARAM_ERROR:
+                    self.errors += 1
+                    continue
+                if raw != self._last_raw.get(pkey):
+                    self._last_raw[pkey] = raw
+                    want = _parse_param_bool(raw)
+                    if want is None:
+                        continue
+                    attr = RUNTIME_FEATURES[feat_name][0]
+                    if attr is None:
+                        continue
+                    if want == bool(getattr(self.cfg, attr)):
+                        self.pending_features.pop(feat_name, None)
+                        continue
+                    if not want:
+                        self.pending_features.pop(feat_name, None)
+                        rt_ctrl._disable(feat_name, snap)
+                        applied.append(f"{feat_name}:off")
+                    elif rt_ctrl.available.get(feat_name, False):
+                        if feat_name == "autospeed" or rt_ctrl.can_enable(snap):
+                            self.pending_features.pop(feat_name, None)
+                            rt_ctrl._clean_arbitrator(feat_name)
+                            setattr(self.cfg, attr, True)
+                            applied.append(f"{feat_name}:on")
+                        else:
+                            self.pending_features[feat_name] = True
+
+            # Retry any features waiting for cruise-off / standstill
+            if self.pending_features and rt_ctrl.can_enable(snap):
+                for feat_name in list(self.pending_features):
+                    self.pending_features.pop(feat_name, None)
+                    attr = RUNTIME_FEATURES[feat_name][0]
+                    if attr is not None and rt_ctrl.available.get(feat_name, False) and not bool(getattr(self.cfg, attr)):
+                        rt_ctrl._clean_arbitrator(feat_name)
+                        setattr(self.cfg, attr, True)
+                        applied.append(f"{feat_name}:on")
+
+            # 3. Autospeed speed-limit offset
+            raw_off = _read_param_raw(pdir, ACBM_OFFSET_PARAM)
+            if raw_off is _PARAM_ERROR:
+                self.errors += 1
+            elif raw_off != self._last_raw.get(ACBM_OFFSET_PARAM):
+                self._last_raw[ACBM_OFFSET_PARAM] = raw_off
+                if isinstance(raw_off, bytes):
+                    try:
+                        off = int(raw_off.decode("ascii"))
+                        if AUTOSPEED_OFFSET_MIN <= off <= AUTOSPEED_OFFSET_MAX and off != self.cfg.autospeed_limit_offset_mph:
+                            self.cfg.autospeed_limit_offset_mph = off
+                            rt_ctrl.transport._as_applied_sl_target = None
+                            rt_ctrl.transport._as_sl_candidate = None
+                            applied.append(f"offset:{off:+d}")
+                    except (ValueError, UnicodeDecodeError):
+                        pass
+
+            # 4. Enhanced debug logging toggle (CLI --debug remains a floor)
+            raw_dbg = _read_param_raw(pdir, ACBM_DEBUG_PARAM)
+            if raw_dbg is _PARAM_ERROR:
+                self.errors += 1
+            elif raw_dbg != self._last_raw.get(ACBM_DEBUG_PARAM):
+                self._last_raw[ACBM_DEBUG_PARAM] = raw_dbg
+                want_dbg = _parse_param_bool(raw_dbg)
+                if want_dbg is not None:
+                    prev_eff = self.debug
+                    self._param_debug = want_dbg
+                    if self.debug != prev_eff:
+                        applied.append(f"debug:{'on' if self.debug else 'off'}")
+
+            # 5. Tier-1 presets (gap profile, pre-brake feel, anti-surge recovery pace)
+            for pkey in (ACBM_GAP_PROFILE_PARAM, ACBM_PREBRAKE_FEEL_PARAM, ACBM_ANTISURGE_PACE_PARAM):
+                raw_p = _read_param_raw(pdir, pkey)
+                if raw_p is _PARAM_ERROR:
+                    self.errors += 1
+                    continue
+                if raw_p != self._last_raw.get(pkey):
+                    self._last_raw[pkey] = raw_p
+                    if isinstance(raw_p, bytes):
+                        lbl = apply_acbm_preset(self.cfg, pkey, raw_p)
+                        if lbl is not None:
+                            if pkey == ACBM_GAP_PROFILE_PARAM and rt_ctrl.gap_ctrl is not None:
+                                rt_ctrl.gap_ctrl._presses_in_transition = 0
+                                rt_ctrl.gap_ctrl._active_target_bar = None
+                            applied.append(lbl)
+
+            if applied:
+                events.append({
+                    "event": "acbm_params", "applied": applied,
+                    "pending": sorted(self.pending_features),
+                    "features": rt_ctrl.effective(),
+                })
+        except Exception:  # noqa: BLE001 -- param poll must never stop control
+            self.errors += 1
+        return events
+
 
 def _r(x: float | None, nd: int = 1) -> float | None:
     if x is None:
@@ -2229,14 +2799,15 @@ class LiveStateWriter:
 
 
 class RuntimeControl:
-    """Optional non-persistent runtime control via a local JSON request file (--control).
+    """Optional runtime control via a local JSON request file (--control) and ACBM Params sync.
 
     Safety rules:
       - Pause / feature OFF: accepted anytime.
-      - Resume / feature ON: accepted only with cruise off or at standstill (never queued).
-      - cruise_mph (Option A): accepted only while engaged, not paused/dashcam-locked, and within
+      - Resume / feature ON: accepted only with cruise off or at standstill (never queued; autospeed ON allowed moving).
+      - cruise_mph (Option A): accepted only while engaged, not paused/dashcam-locked/disabled, and within
         [floor_mph, CRUISE_MPH_MAX]; updates saved cruise speed so normal Set+/Set- transport walks to it.
-      - Nothing persisted: a daemon restart always returns to the CLI boot flags.
+      - Persistence: when `params_sync` is active, accepted feature toggles and `autospeed_offset_mph`
+        persist to openpilot Params (/data/params/d/Acbm*); `paused` and `cruise_mph` remain strictly ephemeral.
     """
 
     def __init__(
@@ -2246,19 +2817,22 @@ class RuntimeControl:
         gap_ctrl: DynamicGapController | None = None,
         path: str | None = None,
         dashcam_lock: DashcamLock | None = None,
+        params_sync: AcbmParamsSync | None = None,
+        can_subscribed: bool | None = None,
     ):
         self.cfg = cfg
         self.transport = transport
         self.gap_ctrl = gap_ctrl
         self.path = path
         self.dashcam_lock = dashcam_lock if dashcam_lock is not None else DashcamLock(transport, gap_ctrl, None)
+        self.params_sync = params_sync
         self.boot = {
             k: (bool(getattr(cfg, attr)) if attr is not None else False)
             for k, (attr, _) in RUNTIME_FEATURES.items()
         }
         self.available = {k: (attr is not None) for k, (attr, _) in RUNTIME_FEATURES.items()}
         # Dynamic gap requires the `can` subscription chosen at start-up.
-        self.available["dynamicGap"] = self.boot["dynamicGap"]
+        self.available["dynamicGap"] = self.boot["dynamicGap"] if can_subscribed is None else bool(can_subscribed)
         self.paused = False
         self.seq = 0
         self.last: dict[str, Any] | None = None
@@ -2284,8 +2858,12 @@ class RuntimeControl:
         return (not snap.cruise_enabled) or snap.standstill
 
     @property
+    def acbm_disabled(self) -> bool:
+        return self.params_sync is not None and not self.params_sync.enabled
+
+    @property
     def quiet(self) -> bool:
-        return self.paused or self.dashcam_lock.dashcam
+        return self.paused or self.dashcam_lock.dashcam or self.acbm_disabled
 
     def observe(self, dec: TargetDecision | None) -> None:
         if dec is not None and dec.reduction_active:
@@ -2296,9 +2874,13 @@ class RuntimeControl:
             self.transport.events = []
             self.transport.debug_events = []
             self.transport.last_decision = None
+            reason = (
+                "dashcam" if self.dashcam_lock.dashcam
+                else ("acbm_disabled" if self.acbm_disabled else "paused")
+            )
             return ActionCommand(
                 button=None,
-                reason="dashcam" if self.dashcam_lock.dashcam else "paused",
+                reason=reason,
                 target_mph=snap.cluster_mph,
                 saved_mph=self.transport.v_cruise_saved_mph or snap.cluster_mph,
             )
@@ -2313,6 +2895,8 @@ class RuntimeControl:
             "paused": self.paused,
             "dashcam": self.dashcam_lock.dashcam,
             "dashcam_waiting": self.dashcam_lock.waiting,
+            "acbm_enabled": not self.acbm_disabled,
+            "acbm_waiting": bool(self.params_sync.waiting_enable) if self.params_sync is not None else False,
             "seq": self.seq,
             "can_enable": self.can_enable(snap),
             "features": {k: {"on": eff[k], "boot": self.boot[k], "available": self.available[k]} for k in eff},
@@ -2330,12 +2914,17 @@ class RuntimeControl:
             return None
 
     def poll(self, snap: VehicleSnapshot) -> list[dict[str, Any]]:
-        """Poll dashcam lock, then (once per CONTROL_POLL_S) the control request file. Never raises."""
+        """Poll dashcam lock, ACBM params, then (once per CONTROL_POLL_S) the control request file. Never raises."""
         out: list[dict[str, Any]] = []
         try:
             out = self.dashcam_lock.poll(snap)
         except Exception:  # noqa: BLE001
             self.errors += 1
+        if self.params_sync is not None:
+            try:
+                out = out + self.params_sync.poll(snap, self)
+            except Exception:  # noqa: BLE001
+                self.errors += 1
         if not self.path or snap.now < self._next_poll_t:
             return out
         self._next_poll_t = snap.now + CONTROL_POLL_S
@@ -2379,9 +2968,14 @@ class RuntimeControl:
                     rejected.append({"name": name, "why": "not available on this daemon"})
                 continue
             if bool(want) == bool(getattr(self.cfg, attr)):
+                if not want and self.params_sync is not None and name in self.params_sync.pending_features:
+                    self.params_sync.persist_feature(name, False)
+                    accepted.append(f"{name}:off")
                 continue
             if not want:
                 self._disable(name, snap)
+                if self.params_sync is not None:
+                    self.params_sync.persist_feature(name, False)
                 accepted.append(f"{name}:off")
             elif not self.available[name]:
                 rejected.append({"name": name, "why": "needs a daemon restart with it on"})
@@ -2390,6 +2984,8 @@ class RuntimeControl:
             else:
                 self._clean_arbitrator(name)
                 setattr(self.cfg, attr, True)
+                if self.params_sync is not None:
+                    self.params_sync.persist_feature(name, True)
                 accepted.append(f"{name}:on")
 
         if "cruise_mph" in req:
@@ -2400,6 +2996,8 @@ class RuntimeControl:
                 rejected.append({"name": "cruise", "why": "ICBM is paused"})
             elif self.dashcam_lock.dashcam:
                 rejected.append({"name": "cruise", "why": "dashcam lock is active"})
+            elif self.acbm_disabled:
+                rejected.append({"name": "cruise", "why": "ACBM is disabled"})
             elif raw_mph < self.cfg.floor_mph:
                 rejected.append({"name": "cruise", "why": f"below {self.cfg.floor_mph} mph floor"})
             elif raw_mph > CRUISE_MPH_MAX:
@@ -2428,6 +3026,8 @@ class RuntimeControl:
                 rejected.append({"name": "autospeed_offset", "why": "ICBM is paused"})
             elif self.dashcam_lock.dashcam:
                 rejected.append({"name": "autospeed_offset", "why": "dashcam lock is active"})
+            elif self.acbm_disabled:
+                rejected.append({"name": "autospeed_offset", "why": "ACBM is disabled"})
             elif raw_off < AUTOSPEED_OFFSET_MIN or raw_off > AUTOSPEED_OFFSET_MAX:
                 rejected.append({
                     "name": "autospeed_offset",
@@ -2437,6 +3037,8 @@ class RuntimeControl:
                 self.cfg.autospeed_limit_offset_mph = raw_off
                 self.transport._as_applied_sl_target = None
                 self.transport._as_sl_candidate = None
+                if self.params_sync is not None:
+                    self.params_sync.persist_offset(raw_off)
                 accepted.append(f"offset:{raw_off:+d}")
 
         self.seq = seq
@@ -2720,7 +3322,6 @@ def run_daemon(args: argparse.Namespace) -> int:
     import cereal.messaging as messaging
 
     dry_run = resolve_tx_mode(args)
-    debug = bool(args.debug)
     port = args.port or autodetect_acm_port()
     cfg = DaemonConfig(
         floor_mph=args.floor_mph,
@@ -2735,6 +3336,11 @@ def run_daemon(args: argparse.Namespace) -> int:
         gap_band_edges_mph=args.gap_band_edges,
         gap_band_bars=args.gap_band_bars,
     )
+    # Precedence: CLI defaults -> sunnylink Params (incl. Tier-1 presets) -> /data/acbm_tuning.json overrides
+    params_sync = AcbmParamsSync(cfg, params_dir=args.params_dir, initial_debug=bool(args.debug))
+    params_applied = params_sync.load_initial()
+    tuning_applied, tuning_warnings = load_acbm_tuning(cfg, args.tuning_file)
+    debug = params_sync.debug
     transport = BoundedButtonTransport(cfg)
     try:
         gap_ctrl = DynamicGapController(cfg)
@@ -2751,9 +3357,22 @@ def run_daemon(args: argparse.Namespace) -> int:
     signal.signal(signal.SIGINT, _stop)
     signal.signal(signal.SIGTERM, _stop)
 
+    services = ["carState", "carControl", "longitudinalPlanSP", "radarState"]
+    can_wanted = cfg.enable_dynamic_gap or bool(args.live_state) or bool(params_sync._active_dir())
+    if can_wanted:
+        services.append("can")
+
     op_param_path = resolve_dashcam_param(args.dashcam_lock, args.op_enabled_param or "", dry_run)
     dashcam_lock = DashcamLock(transport, gap_ctrl, op_param_path)
-    rt_ctrl = RuntimeControl(cfg, transport, gap_ctrl=gap_ctrl, path=args.control, dashcam_lock=dashcam_lock)
+    rt_ctrl = RuntimeControl(
+        cfg,
+        transport,
+        gap_ctrl=gap_ctrl,
+        path=args.control,
+        dashcam_lock=dashcam_lock,
+        params_sync=params_sync,
+        can_subscribed=("can" in services),
+    )
     live_writer = LiveStateWriter(args.live_state, hz=args.live_state_hz)
     mode_tag = "dry-run" if dry_run else "live-tx"
 
@@ -2763,9 +3382,16 @@ def run_daemon(args: argparse.Namespace) -> int:
         f"[HS2-ICBM] Features: vtsc={cfg.enable_vtsc} mtsc={cfg.enable_mtsc} "
         f"leadPrebrake={cfg.enable_lead_prebrake} antiSurge={cfg.enable_antisurge} "
         f"autoResume={cfg.enable_auto_resume} savedRestore={cfg.enable_saved_restore} "
-        f"dynamicGap={cfg.enable_dynamic_gap} autospeed={cfg.enable_autospeed} dashcamLock={args.dashcam_lock}",
+        f"dynamicGap={cfg.enable_dynamic_gap} autospeed={cfg.enable_autospeed} "
+        f"offset={cfg.autospeed_limit_offset_mph:+d} acbmEnabled={params_sync.enabled} dashcamLock={args.dashcam_lock}",
         flush=True,
     )
+    if params_applied:
+        print(f"[HS2-ICBM] ACBM Params ({args.params_dir}): {', '.join(params_applied)}", flush=True)
+    if tuning_applied:
+        print(f"[HS2-ICBM] ACBM Tuning ({args.tuning_file}): {', '.join(tuning_applied)}", flush=True)
+    for w in tuning_warnings:
+        print(f"[HS2-ICBM] WARNING tuning ({args.tuning_file}): {w}", flush=True)
     if args.live_state or args.control:
         print(
             f"[HS2-ICBM] IPC: live_state={args.live_state or 'off'} ({args.live_state_hz} Hz) "
@@ -2773,15 +3399,14 @@ def run_daemon(args: argparse.Namespace) -> int:
             flush=True,
         )
 
-    services = ["carState", "carControl", "longitudinalPlanSP", "radarState"]
-    if cfg.enable_dynamic_gap or args.live_state:
-        services.append("can")
     sm = messaging.SubMaster(services)
     model_sm = messaging.SubMaster(["modelV2"]) if cfg.enable_autospeed else None
     freshness = CerealFreshness()
 
     if dashcam_lock.dashcam:
         print("[HS2-ICBM] DASHCAM lock ON -- sending nothing", flush=True)
+    if not params_sync.enabled:
+        print("[HS2-ICBM] ACBM disabled via AcbmEnabled=0 -- sending nothing", flush=True)
     if debug:
         print(
             f"[DBG] config: services={services} delay_ms={args.delay_ms} "
@@ -2897,10 +3522,18 @@ def run_daemon(args: argparse.Namespace) -> int:
                 last_dbg_phys = ()
 
             ctrl_events = rt_ctrl.poll(snap)
+            debug = params_sync.debug
             if ctrl_events:
                 for ev in ctrl_events:
                     if ev.get("event") == "dashcam":
                         print(f"[HS2-ICBM] DASHCAM lock {'ON -- sending nothing' if ev['on'] else 'off'}", flush=True)
+                    elif ev.get("event") == "acbm_enabled":
+                        print(f"[HS2-ICBM] ACBM {'ENABLED' if ev['on'] else 'DISABLED -- sending nothing'}", flush=True)
+                    elif ev.get("event") == "acbm_params":
+                        print(
+                            f"[HS2-ICBM] ACBM_PARAMS applied={ev['applied']} pending={ev['pending']}",
+                            flush=True,
+                        )
                     elif ev.get("event") == "control":
                         print(
                             f"[HS2-ICBM] CONTROL seq={ev['seq']} ok={ev['accepted']} "
@@ -3137,6 +3770,10 @@ def build_arg_parser() -> argparse.ArgumentParser:
                    help="Max write rate for --live-state in Hz (default: 4.0)")
     p.add_argument("--control", default=None,
                    help="Optional JSON request file polled once/s for runtime pause/features/cruise_mph (default: off)")
+    p.add_argument("--params-dir", default=ACBM_PARAMS_DIR,
+                   help=f"openpilot params directory for Acbm* two-way sync (default: {ACBM_PARAMS_DIR}; empty disables)")
+    p.add_argument("--tuning-file", default=ACBM_TUNING_FILE,
+                   help=f"Optional deep-tuning JSON file loaded at start (default: {ACBM_TUNING_FILE}; empty disables)")
     return p
 
 

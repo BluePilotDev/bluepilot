@@ -54,7 +54,37 @@ Also set these once after a fresh install:
 * **Dashcam lock:** **Settings → Toggles → enable sunnypilot** (`OpenpilotEnabledToggle`, on by default) must stay on;
   while it is off the daemon sends nothing.
 
-The daemon itself needs no other param and writes none.
+### Adaptive Cruise Button Management (ACBM) settings in sunnylink
+
+When `IntelligentCruiseButtonManagement` is enabled, sunnylink's **Cruise** page reveals a collapsed
+**Adaptive Cruise Button Management (ACBM)** sub-panel (hidden for non-ICBM users) backed by `PERSISTENT | BACKUP`
+params in `openpilot/common/params_keys.h`:
+
+| param | default | controls |
+|---|---|---|
+| `AcbmEnabled` | `1` | master ACBM enable (live quiet lock when `0`) |
+| `AcbmLeadPrebrake` | `1` | lead pre-braking (`--lead-prebrake`) |
+| `AcbmPrebrakeFeel` | `1` | pre-brake preset: `0` Gentle, `1` Balanced, `2` Early |
+| `AcbmAntiSurge` | `1` | anti-surge (`--antisurge`) |
+| `AcbmAntiSurgePace` | `1` | anti-surge recovery pace: `0` Gentle, `1` Normal, `2` Brisk |
+| `AcbmDynamicGap` | `1` | dynamic follow gap (`--dynamic-gap`) |
+| `AcbmGapProfile` | `0` | follow-gap bars preset: `0` Close (1/2/2), `1` Balanced (1/2/3), `2` Relaxed (2/3/4) |
+| `AcbmVisionCurve` | `1` | vision curve slow-down (`--vtsc`) |
+| `AcbmMapCurve` | `0` | map curve slow-down (`--mtsc`) |
+| `AcbmAutoResume` | `1` | standstill auto-resume (`--auto-resume`) |
+| `AcbmSavedRestore` | `1` | saved-speed restore after brake (`--saved-restore`) |
+| `AcbmAutospeed` | `0` | Auto Speed (`--autospeed`) |
+| `AcbmAutospeedOffset` | `5` | Auto Speed speed-limit offset (`-5`..`+15 mph`) |
+| `AcbmDebug` | `0` | enhanced debug logging (`--debug`) |
+
+The daemon reads `/data/params/d/Acbm*` (`--params-dir`) at startup and polls at 1 Hz using the same safety gates
+(turning OFF applies immediately; turning ON applies with cruise off or at standstill, except Auto Speed ON). Feature
+toggles and speed-limit offset changes sent via `--control` (companion side screen) persist back to these params so
+sunnylink and companion stay in sync; `paused` and `cruise_mph` remain strictly ephemeral. Optional deep-tuning numeric
+overrides can be placed in `/data/acbm_tuning.json` (`--tuning-file`), validated against safe bounds on startup. Note
+that `/data/params/d` persistence requires the branch's updated `params_keys.h` C++ build (`Params::clearAll` removes
+unregistered keys), and standalone manual CLI runs without `hs2_icbm_autostart.sh` start with optional features off
+unless passed on the CLI or persisted in params.
 
 ## `0x083` button bit map (2025 Maverick SCCM)
 
