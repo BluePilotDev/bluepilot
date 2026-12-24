@@ -16,8 +16,8 @@ class TestBpRefRepo(unittest.TestCase):
     self.addCleanup(tmp.cleanup)
     self.root = Path(tmp.name)
 
-  def test_bp_sunnypilot_tree_reads_ford_op(self):
-    self.assertEqual(bp_ref_repo({}, str(self.root)), "ford-op/bp-sunnypilot")
+  def test_bp_sunnypilot_tree_reads_its_own_repo(self):
+    self.assertEqual(bp_ref_repo({}, str(self.root)), "BluePilotDev/bp-sunnypilot")
 
   def test_full_bluepilot_tree_reads_its_own_repo(self):
     (self.root / "BPVERSION").write_text("7.1\n")
@@ -25,25 +25,24 @@ class TestBpRefRepo(unittest.TestCase):
 
   def test_ci_repo_does_not_decide(self):
     # a fork's CI (or the mirror's tree) has no refs of its own: the tree picks the source
-    self.assertEqual(bp_ref_repo({"GITHUB_REPOSITORY": "someone/bluepilot"}, str(self.root)), "ford-op/bp-sunnypilot")
+    self.assertEqual(bp_ref_repo({"GITHUB_REPOSITORY": "someone/bluepilot"}, str(self.root)), "BluePilotDev/bp-sunnypilot")
 
   def test_override_wins(self):
     (self.root / "BPVERSION").write_text("7.1\n")
     self.assertEqual(bp_ref_repo({"BP_REF_REPO": "someone/bluepilot"}, str(self.root)), "someone/bluepilot")
 
   def test_empty_override_is_ignored(self):
-    self.assertEqual(bp_ref_repo({"BP_REF_REPO": ""}, str(self.root)), "ford-op/bp-sunnypilot")
+    self.assertEqual(bp_ref_repo({"BP_REF_REPO": ""}, str(self.root)), "BluePilotDev/bp-sunnypilot")
 
 
 # A small history. sunnypilot-clean mirrors sunnypilot master S1-S2-S3; bp-sunnypilot merged S1 (B1) and moved on (B2);
 # the resolve PR merges S2 (R); the mirror has moved on to S3 since.
-FORD_OP = {"S1": [], "S2": ["S1"], "S3": ["S2"], "B0": [], "B1": ["B0", "S1"], "B2": ["B1"],
+BP_SUNNYPILOT = {"S1": [], "S2": ["S1"], "S3": ["S2"], "B0": [], "B1": ["B0", "S1"], "B2": ["B1"],
            "R": ["B1", "S2"], "R_FIX": ["R"], "R_BASE_IN": ["R", "B2"]}
-# BluePilotDev/bluepilot's bp-sunnypilot mirrors ford-op's T1-T2; bp-dev merged T1 (D1); bpx_sync.py merges T2 (X), or
+# BluePilotDev/bluepilot's bp-sunnypilot mirrors bp-sunnypilot's T1-T2; bp-dev merged T1 (D1); bpx_sync.py merges T2 (X), or
 # only moves the opendbc pin on top of D1 (PIN)
 BLUEPILOT = {"T1": [], "T2": ["T1"], "D0": [], "D1": ["D0", "T1"], "X": ["D1", "T2"], "PIN": ["D1"]}
-MIRRORS = {("ford-op/bp-sunnypilot", "sunnypilot-clean"): (FORD_OP, "S3"), ("BluePilotDev/bluepilot", "bp-sunnypilot"): (BLUEPILOT, "T2")}
-MIRRORS[("BluePilotDev/bp-sunnypilot", "sunnypilot-clean")] = MIRRORS[("ford-op/bp-sunnypilot", "sunnypilot-clean")]  # after the move
+MIRRORS = {("BluePilotDev/bp-sunnypilot", "sunnypilot-clean"): (BP_SUNNYPILOT, "S3"), ("BluePilotDev/bluepilot", "bp-sunnypilot"): (BLUEPILOT, "T2")}
 
 
 def ancestors(graph, sha):
@@ -81,64 +80,58 @@ class TestRefSources(unittest.TestCase):
     self.assertEqual((sources.bluepilot, sources.others), (Source(repo, None), Source(repo, None)))
 
   def test_local_run_uses_own_refs(self):
-    self.assert_own(ref_sources({}, str(self.root), fake_merge_base), "ford-op/bp-sunnypilot")
+    self.assert_own(ref_sources({}, str(self.root), fake_merge_base), "BluePilotDev/bp-sunnypilot")
 
-  def test_normal_pr_ford_op(self):
-    self.assert_own(self.sources("ford-op/bp-sunnypilot", "feat/x", "B2", "B1"), "ford-op/bp-sunnypilot")
+  def test_normal_pr_bp_sunnypilot(self):
+    self.assert_own(self.sources("BluePilotDev/bp-sunnypilot", "feat/x", "B2", "B1"), "BluePilotDev/bp-sunnypilot")
 
   def test_normal_pr_bluepilot(self):
     self.assert_own(self.sources("BluePilotDev/bluepilot", "feat/x", "PIN", "D1"), "BluePilotDev/bluepilot")
 
   def test_upstream_sync_pr_reads_sunnypilot_at_the_merged_commit(self):
-    s = self.sources("ford-op/bp-sunnypilot", "sunnypilot-clean", "S2", "B1")
-    self.assertEqual((s.bluepilot, s.others), (Source("ford-op/bp-sunnypilot", None), Source("sunnypilot/ci-artifacts", "S2")))
+    s = self.sources("BluePilotDev/bp-sunnypilot", "sunnypilot-clean", "S2", "B1")
+    self.assertEqual((s.bluepilot, s.others), (Source("BluePilotDev/bp-sunnypilot", None), Source("sunnypilot/ci-artifacts", "S2")))
 
   def test_resolve_pr_reads_sunnypilot_at_the_merged_commit_after_the_mirror_moved_on(self):
-    s = self.sources("ford-op/bp-sunnypilot", "sync/resolve-0badc0de", "R", "B1")
-    self.assertEqual((s.bluepilot, s.others), (Source("ford-op/bp-sunnypilot", None), Source("sunnypilot/ci-artifacts", "S2")))
-
-  def test_sync_pr_after_the_move_reads_sunnypilot_at_the_merged_commit(self):
-    # BluePilotDev/bluepilot#816: the same repo under its new owner; its own refs stay at the old name until the second
-    # PR (GitHub serves the moved repo's files there)
-    s = self.sources("BluePilotDev/bp-sunnypilot", "sync/resolve-bp-sunnypilot", "R", "B1")
-    self.assertEqual((s.bluepilot, s.others), (Source("ford-op/bp-sunnypilot", None), Source("sunnypilot/ci-artifacts", "S2")))
+    s = self.sources("BluePilotDev/bp-sunnypilot", "sync/resolve-0badc0de", "R", "B1")
+    self.assertEqual((s.bluepilot, s.others), (Source("BluePilotDev/bp-sunnypilot", None), Source("sunnypilot/ci-artifacts", "S2")))
 
   def test_resolve_pr_with_a_fix_commit_on_top(self):
-    self.assertEqual(self.sources("ford-op/bp-sunnypilot", "sync/resolve-0badc0de", "R_FIX", "B1").others,
+    self.assertEqual(self.sources("BluePilotDev/bp-sunnypilot", "sync/resolve-0badc0de", "R_FIX", "B1").others,
                      Source("sunnypilot/ci-artifacts", "S2"))
 
   def test_resolve_pr_with_the_base_merged_in(self):
-    self.assertEqual(self.sources("ford-op/bp-sunnypilot", "sync/resolve-0badc0de", "R_BASE_IN", "B2").others,
+    self.assertEqual(self.sources("BluePilotDev/bp-sunnypilot", "sync/resolve-0badc0de", "R_BASE_IN", "B2").others,
                      Source("sunnypilot/ci-artifacts", "S2"))
 
   def test_resolve_pr_on_the_jobs_branch_reads_sunnypilot_at_the_merged_commit(self):
-    s = self.sources("ford-op/bp-sunnypilot", "sync/resolve-bp-sunnypilot", "R", "B1")
-    self.assertEqual((s.bluepilot, s.others), (Source("ford-op/bp-sunnypilot", None), Source("sunnypilot/ci-artifacts", "S2")))
+    s = self.sources("BluePilotDev/bp-sunnypilot", "sync/resolve-bp-sunnypilot", "R", "B1")
+    self.assertEqual((s.bluepilot, s.others), (Source("BluePilotDev/bp-sunnypilot", None), Source("sunnypilot/ci-artifacts", "S2")))
 
-  def test_bluepilot_resolve_pr_reads_ford_op_at_the_merged_mirror_commit(self):
+  def test_bluepilot_resolve_pr_reads_bp_sunnypilot_at_the_merged_mirror_commit(self):
     s = self.sources("BluePilotDev/bluepilot", "sync/resolve-bp-dev", "X", "D1")
-    self.assertEqual((s.bluepilot, s.others), (Source("BluePilotDev/bluepilot", None), Source("ford-op/bp-sunnypilot", "T2")))
+    self.assertEqual((s.bluepilot, s.others), (Source("BluePilotDev/bluepilot", None), Source("BluePilotDev/bp-sunnypilot", "T2")))
 
-  def test_bpx_sync_pr_reads_ford_op_at_the_merged_mirror_commit(self):
+  def test_bpx_sync_pr_reads_bp_sunnypilot_at_the_merged_mirror_commit(self):
     s = self.sources("BluePilotDev/bluepilot", "bpx-sync/bp-dev", "X", "D1")
-    self.assertEqual((s.bluepilot, s.others), (Source("BluePilotDev/bluepilot", None), Source("ford-op/bp-sunnypilot", "T2")))
+    self.assertEqual((s.bluepilot, s.others), (Source("BluePilotDev/bluepilot", None), Source("BluePilotDev/bp-sunnypilot", "T2")))
 
-  def test_mirror_branch_pr_reads_ford_op_at_its_head(self):
-    self.assertEqual(self.sources("BluePilotDev/bluepilot", "bp-sunnypilot", "T2", "D1").others, Source("ford-op/bp-sunnypilot", "T2"))
+  def test_mirror_branch_pr_reads_bp_sunnypilot_at_its_head(self):
+    self.assertEqual(self.sources("BluePilotDev/bluepilot", "bp-sunnypilot", "T2", "D1").others, Source("BluePilotDev/bp-sunnypilot", "T2"))
 
   def test_bpx_sync_pr_that_only_moves_the_pin_is_a_normal_pr(self):
     # nothing new from the mirror: bp-dev already has T1
     self.assert_own(self.sources("BluePilotDev/bluepilot", "bpx-sync/bp-dev", "PIN", "D1"), "BluePilotDev/bluepilot")
 
   def test_sync_branch_name_from_a_fork_is_a_normal_pr(self):
-    s = self.sources("ford-op/bp-sunnypilot", "sunnypilot-clean", "S2", "B1", head_repo="someone/bp-sunnypilot")
-    self.assert_own(s, "ford-op/bp-sunnypilot")
+    s = self.sources("BluePilotDev/bp-sunnypilot", "sunnypilot-clean", "S2", "B1", head_repo="someone/bp-sunnypilot")
+    self.assert_own(s, "BluePilotDev/bp-sunnypilot")
 
-  def test_ford_op_sync_branch_name_in_bluepilot_is_a_normal_pr(self):
+  def test_bp_sunnypilot_sync_branch_name_in_bluepilot_is_a_normal_pr(self):
     self.assert_own(self.sources("BluePilotDev/bluepilot", "sunnypilot-clean", "X", "D1"), "BluePilotDev/bluepilot")
 
-  def test_bluepilot_sync_branch_name_in_ford_op_is_a_normal_pr(self):
-    self.assert_own(self.sources("ford-op/bp-sunnypilot", "bpx-sync/bp-sunnypilot", "R", "B1"), "ford-op/bp-sunnypilot")
+  def test_bluepilot_sync_branch_name_in_bp_sunnypilot_is_a_normal_pr(self):
+    self.assert_own(self.sources("BluePilotDev/bp-sunnypilot", "bpx-sync/bp-sunnypilot", "R", "B1"), "BluePilotDev/bp-sunnypilot")
 
 
 class TestGithubMergeBase(unittest.TestCase):
@@ -149,15 +142,15 @@ class TestGithubMergeBase(unittest.TestCase):
     def opener(req, timeout):
       asked.append((req.full_url, req.get_header("Authorization")))
       return io.BytesIO(b'{"merge_base_commit": {"sha": "6732fcc52a26ad6eda10f436595ca67c892c58cf"}}')
-    sha = github_merge_base("ford-op/bp-sunnypilot", "sunnypilot-clean", self.SHA, {"GH_TOKEN": "t0k"}, opener)
+    sha = github_merge_base("BluePilotDev/bp-sunnypilot", "sunnypilot-clean", self.SHA, {"GH_TOKEN": "t0k"}, opener)
     self.assertEqual(sha, "6732fcc52a26ad6eda10f436595ca67c892c58cf")
-    self.assertEqual(asked, [(f"https://api.github.com/repos/ford-op/bp-sunnypilot/compare/sunnypilot-clean...{self.SHA}?per_page=1",
+    self.assertEqual(asked, [(f"https://api.github.com/repos/BluePilotDev/bp-sunnypilot/compare/sunnypilot-clean...{self.SHA}?per_page=1",
                               "Bearer t0k")])
 
   def assert_fails_naming_what_it_asked(self, opener):
     with self.assertRaises(RuntimeError) as e:
-      github_merge_base("ford-op/bp-sunnypilot", "sunnypilot-clean", self.SHA, {}, opener)
-    for part in ("ford-op/bp-sunnypilot", "sunnypilot-clean", self.SHA):
+      github_merge_base("BluePilotDev/bp-sunnypilot", "sunnypilot-clean", self.SHA, {}, opener)
+    for part in ("BluePilotDev/bp-sunnypilot", "sunnypilot-clean", self.SHA):
       self.assertTrue(part in str(e.exception), part)
 
   def test_http_error_fails_loudly(self):
@@ -195,19 +188,19 @@ class TestRefBases(unittest.TestCase):
 
   def test_own_refs_read_the_live_ref_commit(self):
     refs = self.bases(live="c1")
-    own = Ref(RAW.format("ford-op/bp-sunnypilot"), "c1")
+    own = Ref(RAW.format("BluePilotDev/bp-sunnypilot"), "c1")
     self.assertEqual((refs.bluepilot, refs.others), (own, own))
-    self.assertEqual(set(self.read), {RAW.format("ford-op/bp-sunnypilot") + "ref_commit"})
+    self.assertEqual(set(self.read), {RAW.format("BluePilotDev/bp-sunnypilot") + "ref_commit"})
 
   def test_no_published_refs_fail_to_load(self):
     self.assertEqual(self.bases().others.commit, "none-published")
 
   def test_a_sync_reads_no_live_ref_commit_for_the_source(self):
-    env = {"GITHUB_REPOSITORY": "ford-op/bp-sunnypilot", "GITHUB_HEAD_REF": "sync/resolve-0badc0de", "BP_PR_HEAD_SHA": "R",
-           "BP_PR_BASE_SHA": "B1", "BP_PR_HEAD_REPO": "ford-op/bp-sunnypilot"}
+    env = {"GITHUB_REPOSITORY": "BluePilotDev/bp-sunnypilot", "GITHUB_HEAD_REF": "sync/resolve-0badc0de", "BP_PR_HEAD_SHA": "R",
+           "BP_PR_BASE_SHA": "B1", "BP_PR_HEAD_REPO": "BluePilotDev/bp-sunnypilot"}
     refs = self.bases(environ=env, live="c1")
     self.assertEqual(refs.others, Ref(RAW.format("sunnypilot/ci-artifacts"), "S2"))
-    self.assertEqual(self.read, [RAW.format("ford-op/bp-sunnypilot") + "ref_commit"])  # Ford's own only
+    self.assertEqual(self.read, [RAW.format("BluePilotDev/bp-sunnypilot") + "ref_commit"])  # Ford's own only
 
   def test_for_brand(self):
     refs = self.bases("c0ffee")
@@ -270,7 +263,7 @@ class TestVersionBranchRefs(unittest.TestCase):
            "BP_PR_HEAD_REPO": "BluePilotDev/bluepilot"}
     refs = self.bases(env)
     self.assertEqual(refs.bluepilot, Ref(f"{self.BP}process-replay-bp-7.1/", "c1"))
-    self.assertEqual(refs.others, Ref(RAW.format("ford-op/bp-sunnypilot"), "T2"))
+    self.assertEqual(refs.others, Ref(RAW.format("BluePilotDev/bp-sunnypilot"), "T2"))
 
   def test_says_which_branch(self):
     out = io.StringIO()

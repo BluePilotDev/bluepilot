@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""BluePilot: the nightly upstream sync (ford-op/bp-sunnypilot#6, #76, BluePilotDev/bluepilot#699).
+"""BluePilot: the nightly upstream sync (BluePilotDev/bp-sunnypilot#6, #76, BluePilotDev/bluepilot#699).
 The flow every BluePilot sync follows: https://github.com/BluePilotDev/bluepilot/blob/bp-dev/docs/contributing/syncs.md
 
 U = sunnypilot master (fast-forwarded onto `sunnypilot-clean`), I = the `bp-sunnypilot` branch. The sync PR is always
-`sunnypilot-clean` into `bp-sunnypilot`. When U moves its opendbc pin, `opendbc_repo` has to point at the ford-op/opendbc
+`sunnypilot-clean` into `bp-sunnypilot`. When U moves its opendbc pin, `opendbc_repo` has to point at the BluePilotDev/opendbc
 `bp-opendbc` commit that has it: when nothing else conflicts the job builds that merge on `sync/resolve-bp-sunnypilot`
 and opens a resolve PR. A real conflict waits for a maintainer, who pushes a resolve to the same branch; the job never
 rebuilds or merges a branch that carries someone's commits, and merges a resolve only when its content is exactly the merge the
@@ -22,11 +22,10 @@ import time
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-REPO = os.environ.get("GITHUB_REPOSITORY", "ford-op/bp-sunnypilot")
+REPO = os.environ.get("GITHUB_REPOSITORY", "BluePilotDev/bp-sunnypilot")
 UPSTREAM_URL = "https://github.com/sunnypilot/sunnypilot.git"
 MIRROR, INTEGRATION, RESOLVE = "sunnypilot-clean", "bp-sunnypilot", "sync/resolve-bp-sunnypilot"
-# opendbc lives under this repo's owner: ford-op or BluePilotDev, before and after both move (BluePilotDev/bluepilot#816)
-OPENDBC, OPENDBC_BRANCH, LIBRARY = f"{REPO.split('/')[0]}/opendbc", "bp-opendbc", "BluePilotDev/bluepilot-lateral"
+OPENDBC, OPENDBC_BRANCH, LIBRARY = "BluePilotDev/opendbc", "bp-opendbc", "BluePilotDev/bluepilot-lateral"
 # required checks, mirrored from branch protection (the App can't read protection; keep in sync if that list changes)
 REQUIRED = ("build release", "static analysis", "unit tests", "process replay", "install smoke")
 BOT_LOGIN = "bluepilot-sync[bot]"
@@ -115,7 +114,7 @@ def plan(git: Git, integration: str, up: str, target: str | None, branch: str | 
   parents = ["-p", integration, "-p", up] + (["-p", branch] if branch else [])
   commit = git(*BOT, "commit-tree", tree, *parents, "-m", f"Merge sunnypilot master {up[:8]}; opendbc_repo to {OPENDBC} {target[:8]}",
                "-m", f"sunnypilot moved its opendbc pin. opendbc_repo moves to the {OPENDBC} {OPENDBC_BRANCH} commit that has it. "
-               + "Built by the nightly sync job (ford-op/bp-sunnypilot#76).")
+               + "Built by the nightly sync job (BluePilotDev/bp-sunnypilot#76).")
   return Plan(conflicts, resolve=True, commit=commit)
 
 
@@ -270,7 +269,7 @@ def pr_body(s: Summary) -> str:
     f"❌ **Merge commit only: never squash or rebase, and don't delete `{MIRROR}`.** A squash or rebase leaves upstream's commits "
     + f"out of `{INTEGRATION}` (the sync merge check opens an issue if that happens).",
     "", *[line for t in top for line in (t, "")],
-    f"Automated nightly sync of sunnypilot `master` into `{INTEGRATION}` (ford-op/bp-sunnypilot#76). "
+    f"Automated nightly sync of sunnypilot `master` into `{INTEGRATION}` (BluePilotDev/bp-sunnypilot#76). "
     + f"Upstream `{s.base[:8]}..{s.up[:8]}`, {s.total} commits.",
     "", "| | Check | Result |", "|---|---|---|", *rows,
     *how,
@@ -356,7 +355,7 @@ def set_label(pr: str, label: str, on: bool, why: str = "") -> None:
   has = label in gh("pr", "view", pr, "-R", REPO, "--json", "labels", "-q", ".labels[].name").splitlines()
   if on and not has:
     gh("label", "create", label, "-R", REPO, "--force", "--color", "D93F0B",
-       "--description", "A sync PR that waits for a maintainer (ford-op/bp-sunnypilot#76)")
+       "--description", "A sync PR that waits for a maintainer (BluePilotDev/bp-sunnypilot#76)")
     who = [a.strip() for a in os.environ.get("SYNC_ASSIGNEES", "").split(",") if a.strip()]
     gh("pr", "edit", pr, "-R", REPO, "--add-label", label, *[a for w in who for a in ("--add-assignee", w)])
     if why:
@@ -425,9 +424,9 @@ def fast_forward_mirror(git: Git, up: str) -> bool:
 
 def opendbc_target(git: Git, p: str, ours: str) -> str:
   """The bp-opendbc commit with sunnypilot's pin P: this repo's current pin when it already has P (never move it back), else the
-  earliest bp-opendbc commit with P (the ford-op/opendbc sync merge, never bp-opendbc's head, so a sync carries no library
+  earliest bp-opendbc commit with P (the BluePilotDev/opendbc sync merge, never bp-opendbc's head, so a sync carries no library
   bump). "" when bp-opendbc doesn't have it."""
-  # ford-op/opendbc's history with trees but no file contents: enough for ancestry and the diffs below
+  # BluePilotDev/opendbc's history with trees but no file contents: enough for ancestry and the diffs below
   git("fetch", "-q", "--no-tags", "--filter=blob:none", f"https://github.com/{OPENDBC}.git", OPENDBC_BRANCH)
   if git.is_ancestor(p, ours):
     return ours
@@ -475,7 +474,7 @@ def sync(git: Git | None = None) -> int:
     return 0
 
   p, ours = git("rev-parse", f"{up}:opendbc_repo"), git("rev-parse", f"{integration}:opendbc_repo")
-  status, ok = gh_api(f"repos/{OPENDBC}/compare/{p}...{OPENDBC_BRANCH}", ".status")  # a 404: ford-op/opendbc lacks the commit
+  status, ok = gh_api(f"repos/{OPENDBC}/compare/{p}...{OPENDBC_BRANCH}", ".status")  # a 404: BluePilotDev/opendbc lacks the commit
   ready = "unknown" if not ok else "yes" if status in ("ahead", "identical") else "no"
   moved = pin_moved(git, integration, up)
   target = opendbc_target(git, p, ours) if moved and ready == "yes" else ""
@@ -717,7 +716,7 @@ def merge() -> int:
   set_label(pr, HOLD, False)
   # the job's own message: GitHub's default would add co-authors. Only the head the table describes.
   gh("pr", "merge", pr, "-R", REPO, "--merge", "--match-head-commit", head, "--subject", f"Merge sunnypilot master into {INTEGRATION} (#{pr})",
-     "--body", "Merged on green by the nightly sync job (ford-op/bp-sunnypilot#76).")
+     "--body", "Merged on green by the nightly sync job (BluePilotDev/bp-sunnypilot#76).")
   if view["headRefName"] == RESOLVE:  # the mirror is never deleted
     gh("api", "-X", "DELETE", f"repos/{REPO}/git/refs/heads/{RESOLVE}")
   print(f"merged #{pr} at {head}")

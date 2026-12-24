@@ -1,4 +1,4 @@
-# BluePilot: a sync PR (head sunnypilot-clean) or a resolve PR (head sync/resolve-bp-sunnypilot, ford-op/bp-sunnypilot#76; older
+# BluePilot: a sync PR (head sunnypilot-clean) or a resolve PR (head sync/resolve-bp-sunnypilot, BluePilotDev/bp-sunnypilot#76; older
 # resolves used sync/resolve-<sha>, and the prefix match still covers them) has to land as a merge commit; a squash or rebase
 # leaves upstream's commits out of the bp-sunnypilot branch. GitHub can't allow merge methods per PR,
 # so this catches it right after the merge and opens an issue.
@@ -16,7 +16,7 @@ permissions:
 
 jobs:
   check:
-    if: github.repository == 'ford-op/bp-sunnypilot' || github.repository == 'BluePilotDev/bp-sunnypilot'
+    if: github.repository == 'BluePilotDev/bp-sunnypilot'
     runs-on: ubuntu-24.04
     steps:
     - name: Check how sync PRs landed

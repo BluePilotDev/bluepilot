@@ -2,7 +2,7 @@
 
 Every car compares against this repo's own references (tests.yaml publishes them on each merge into the integration
 branch). The tree decides which repo that is, not the repo CI runs in: full BluePilot (BPVERSION at the repo root) reads
-the references BluePilotDev/bluepilot publishes, bp-sunnypilot reads ford-op/bp-sunnypilot's. That holds for a
+the references BluePilotDev/bluepilot publishes, bp-sunnypilot reads BluePilotDev/bp-sunnypilot's. That holds for a
 developer's local run and for CI in a fork too. BP_REF_REPO (owner/repo) overrides it.
 
 A sync PR compares the other cars against its source's references at the source commit it merges, which checks that the
@@ -50,19 +50,17 @@ class Sync(NamedTuple):
 
 
 SYNCS = {
-  # upstream-sync.yml's PR from the sunnypilot master mirror, or its resolve merge; this repo under either owner
-  # (BluePilotDev/bluepilot#816)
-  "ford-op/bp-sunnypilot": Sync("sunnypilot-clean", "sunnypilot/ci-artifacts", ("sunnypilot-clean", "sync/resolve-*")),
+  # upstream-sync.yml's PR from the sunnypilot master mirror, or its resolve merge
   "BluePilotDev/bp-sunnypilot": Sync("sunnypilot-clean", "sunnypilot/ci-artifacts", ("sunnypilot-clean", "sync/resolve-*")),
   # a PR from the bp-sunnypilot mirror, or bpx_sync.py's resolve of it
-  "BluePilotDev/bluepilot": Sync("bp-sunnypilot", "ford-op/bp-sunnypilot", ("bp-sunnypilot", "sync/resolve-*", "bpx-sync/*")),
+  "BluePilotDev/bluepilot": Sync("bp-sunnypilot", "BluePilotDev/bp-sunnypilot", ("bp-sunnypilot", "sync/resolve-*", "bpx-sync/*")),
 }
 
 
 def bp_ref_repo(environ=os.environ, root=BASEDIR) -> str:
   if repo := environ.get("BP_REF_REPO"):
     return repo
-  return "BluePilotDev/bluepilot" if os.path.isfile(os.path.join(root, "BPVERSION")) else "ford-op/bp-sunnypilot"
+  return "BluePilotDev/bluepilot" if os.path.isfile(os.path.join(root, "BPVERSION")) else "BluePilotDev/bp-sunnypilot"
 
 
 def results_branch(environ) -> str:

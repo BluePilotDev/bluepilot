@@ -16,7 +16,7 @@ on:
 jobs:
   tests:
     if: >-
-      ((github.repository == 'ford-op/bp-sunnypilot' || github.repository == 'BluePilotDev/bp-sunnypilot') && github.ref == 'refs/heads/bp-sunnypilot') ||
+      (github.repository == 'BluePilotDev/bp-sunnypilot' && github.ref == 'refs/heads/bp-sunnypilot') ||
       (github.repository == 'BluePilotDev/bluepilot' && github.ref != 'refs/heads/bp-sunnypilot')
     permissions:  # what tests.yaml's process replay job asks for; a caller has to grant at least that
       contents: write  # BluePilotDev/bluepilot's process-replay publish step pushes with this token
@@ -25,4 +25,4 @@ jobs:
     uses: ./.github/workflows/tests.yaml
     with:
       run_number: ${{ github.run_number }}
-    secrets: inherit  # ford-op: the process-replay publish step pushes with the bluepilot-sync App
+    secrets: inherit  # bp-sunnypilot: the process-replay publish step pushes with the bluepilot-sync App
