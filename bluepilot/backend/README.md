@@ -25,6 +25,13 @@ the Wi-Fi media session. This package has no server of its own.
 | `config.py` | Shared paths (`ROUTES_DIR`, the per-route caches under `/data/bluepilot/routes/`) and the FFmpeg tools. |
 | `network/utils.py` | `get_wifi_ip`: the comma's Wi-Fi address, for shared-Wi-Fi transfers and status. |
 
+## Panda status
+
+Device Health (operation 84) includes `pandaStatus.lastSeen`, the last valid Panda telemetry timestamp in Unix seconds,
+and `pandaStatus.firmwareMatchesBuild`, the result of pandad's existing comparison against the firmware bundled with
+the running build. A match requires fresh telemetry from the verified connection. Unavailable values are `null`.
+The Logs catalog supplies `swaglog:pandad` when the device has Panda logs.
+
 ## Drive place names
 
 `bp_route_places` runs only after someone enables **Drive place names** in Companion on the comma. This is off by
