@@ -28,6 +28,7 @@ import threading
 import time
 from collections import namedtuple
 from pathlib import Path
+from typing import Any
 
 # the version of jetlink.openpilot's API this adapter is written to; any other is treated as JetLink being absent,
 # with the reason as the offroad alert
@@ -167,6 +168,37 @@ def _adapter_class():
       # selfdrived's enabled or mads.enabled, as controlsd republishes them. MADS counts with its lateral paused
       # (a stop, a blinker, the brake): it steers again on its own
       return bool(sm['carControl'].enabled or sm['carControlSP'].mads.enabled)
+
+    def camera_clients(self) -> tuple[Any, Any] | None:
+      # JetLink's early warp (v0.10.3+, docs/porting.md "The early warp"): VisionIPC clients of JetLink's own for the
+      # two cameras the model reads, (main, extra) as both modelds pair them: the narrow road camera and the wide one,
+      # or the wide one twice on a device without a narrow stream. Connected and conflating, or None for every frame
+      # warped when modeld brings it, as before. Asked once on modeld's main thread before the frame loop, after
+      # modeld has connected the same streams, so the wait below is a backstop. JETLINK_AHEAD=0 in modeld's
+      # environment turns the early warp off without asking here.
+      #
+      # sunnypilot's CameraOffset eases toward its setting on every calibration message (camera_offset_helper.py),
+      # so with a nonzero offset the transforms modeld passes change four times a second for about the first 40-50 s
+      # of a drive (and of a change to the setting) before they settle bit for bit. JetLink uses an early frame only
+      # under the transforms it was warped under, bit for bit, and sends any other the old way: those seconds lose
+      # part of the early warp's gain, never its correctness. BluePilot leaves the easing as sunnypilot has it.
+      import time
+      from msgq.visionipc import VisionIpcClient
+      from openpilot.cereal.visionipc import VisionStreamType
+      available = VisionIpcClient.available_streams('camerad', False)
+      if not available:
+        return None
+      kinds = [VisionStreamType.VISION_STREAM_WIDE_ROAD]
+      if VisionStreamType.VISION_STREAM_NARROW_ROAD in available:
+        kinds.insert(0, VisionStreamType.VISION_STREAM_NARROW_ROAD)
+      clients = [VisionIpcClient('camerad', kind, True) for kind in kinds]
+      end = time.monotonic() + 5.0
+      for client in clients:
+        while not client.connect(False):
+          if time.monotonic() > end:
+            return None
+          time.sleep(0.05)
+      return clients[0], clients[-1]
 
   return Adapter
 
