@@ -1,0 +1,299 @@
+"""BluePilot ACBM panda button-TX bridge (zero-hardware-mod Ford transport — Alpha, untested on-road).
+
+Allows `bluepilot/acbm/acbm_daemon.py` to send short-TTL Ford `Steering_Data_FD1` (0x083)
+cruise and follow-gap button presses through openpilot's existing 100 Hz `card.py` -> `sendcan` ->
+`pandad` path on vehicles where stock ICBM works over panda (e.g. Ford F-150 TRON / non-TRON
+Fords), with zero opendbc or panda firmware changes.
+
+Safety properties:
+  - Completely inert unless ALL of: not REPLAY, CP.brand == "ford", not openpilotLongitudinalControl,
+    ICBM available, IntelligentCruiseButtonManagement == 1, and AcbmEnabled == 1.
+  - Panda TX is additionally gated behind BOTH AcbmTransport == 1 (Software Panda) AND
+    ShowAdvancedControls == 1 (zero 100 Hz stat() overhead in default Hardware USB CAN mode),
+    while stock IcbmExt suppression remains active whenever AcbmEnabled == 1 so stock ICBM never fights ACBM.
+  - Monotonic (session, seq) tracking + strict 250 ms TTL ceiling: a crashed daemon can never
+    stick a button pressed, and a restarted daemon resumes immediately on seq=1.
+  - Strict 0x083 single-button bit whitelist: across the full cruise/button bitmask, ONLY the
+    single requested bit (Set+, Set-, Res+, or Gap) may be set.
+  - Requires panda controlsAllowed + CC.enabled + cruise_engaged for Set+/Set-/Res+ (and
+    cruise_engaged for Gap), matching `opendbc/safety/modes/ford.h`, and aborts immediately on
+    driver brake/button intervention or request-file removal.
+  - Yields immediately if `CarController` already emitted a 0x083 frame on the same tick.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import os
+import time
+from typing import Any, NamedTuple
+
+try:
+    from opendbc.car.can_definitions import CanData
+except ImportError:  # host unit tests without opendbc on PYTHONPATH
+    class CanData(NamedTuple):  # type: ignore[no-redef]
+        address: int
+        dat: bytes
+        src: int
+
+PANDA_TX_PATH = "/dev/shm/acbm_panda_tx.json"
+FORD_STEERING_DATA_FD1_ADDR = 0x083
+ALLOWED_BUSES = (0, 2)
+MAX_TTL_S = 0.25
+DUAL_HOLD_SECOND_PULSE_S = 0.05
+
+# Allowed single-button (byte_index, bit_mask) pairs on 0x083 Steering_Data_FD1.
+ALLOWED_BUTTON_BITS: dict[str, tuple[int, int]] = {
+    "set_inc": (3, 0x08),     # CcAslButtnSetIncPress
+    "set_dec": (3, 0x10),     # CcAslButtnSetDecPress
+    "res": (3, 0x02),         # CcAsllButtnResPress
+    "gap_toggle": (4, 0x01),  # AccButtnGapTogglePress
+}
+# Full cruise/steering button bitmask on 0x083 (matches PHYSICAL_ABORT_MASK in acbm_daemon.py).
+# Every bit inside these masks MUST be 0 except the single requested ALLOWED_BUTTON_BITS bit.
+BUTTON_BIT_MASKS: tuple[tuple[int, int], ...] = (
+    (1, 0x1F),  # cancel + other steering cruise bits
+    (2, 0x3F),  # cruise/ASL button bits
+    (3, 0xFF),  # Set+, Set-, Res+, Set, etc.
+    (4, 0xE1),  # Gap toggle + main on/off/off bits
+    (5, 0x01),  # TJA button toggle
+)
+
+
+def write_panda_tx_request(
+    path: str,
+    seq: int,
+    button: str,
+    payload: bytes,
+    now_mono: float,
+    dual_hold: bool = False,
+    buses: tuple[int, ...] = ALLOWED_BUSES,
+    session: int = 0,
+) -> bool:
+    """Atomically write a short-TTL 0x083 TX request for `card.py` to consume. Never raises."""
+    if button not in ALLOWED_BUTTON_BITS or len(payload) != 8:
+        return False
+    clean_buses = [b for b in buses if b in ALLOWED_BUSES]
+    if not clean_buses:
+        return False
+    ttl = 0.14 if dual_hold else 0.08
+    req = {
+        "session": max(0, int(session)),
+        "seq": int(seq),
+        "mono_exp": round(now_mono + ttl, 4),
+        "button": button,
+        "payload_hex": payload.hex(),
+        "buses": clean_buses,
+        "dual_hold": bool(dual_hold),
+    }
+    tmp = f"{path}.tmp.{os.getpid()}"
+    try:
+        with open(tmp, "w", encoding="utf-8") as fp:
+            json.dump(req, fp, separators=(",", ":"))
+        os.replace(tmp, path)
+        return True
+    except OSError:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        return False
+
+
+def clear_panda_tx_request(path: str) -> None:
+    """Remove any leftover TX request file cleanly. Never raises."""
+    try:
+        os.unlink(path)
+    except OSError:
+        pass
+
+
+class AcbmPandaBridge:
+    """Consumes short-TTL ACBM 0x083 button requests inside `card.py` (`controls_update`)."""
+
+    def __init__(
+        self,
+        path: str = PANDA_TX_PATH,
+        ford_stock_icbm_eligible: bool = False,
+        bus_offset: int = 0,
+    ):
+        self.path = path
+        self.eligible = bool(ford_stock_icbm_eligible)
+        self.bus_offset = max(0, int(bus_offset))
+        self.suppress_icbm = False
+        self.panda_tx_active = False
+        self.acbm_active = False
+        self._last_stat_key: tuple[int, int] = (-1, -1)
+        self._last_session = 0
+        self._last_seq = 0
+        # Optional second pulse for dual_hold (e.g. standstill Res+): (due_mono, exp_mono, button, payload, buses)
+        self._second_pulse: tuple[float, float, str, bytes, tuple[int, ...]] | None = None
+
+    @staticmethod
+    def _read_transport_int(params: Any) -> int:
+        try:
+            raw = params.get("AcbmTransport")
+            if raw is None:
+                return 0
+            if isinstance(raw, bytes):
+                raw = raw.decode("ascii", errors="ignore")
+            return int(str(raw).strip())
+        except Exception:
+            return 0
+
+    def update_params(self, params: Any) -> None:
+        """Called from `card.py`'s background `params_thread` (~10 Hz). Never raises."""
+        if not self.eligible:
+            self.suppress_icbm = False
+            self.panda_tx_active = False
+            self.acbm_active = False
+            return
+        try:
+            active = bool(
+                params.get_bool("IntelligentCruiseButtonManagement")
+                and params.get_bool("AcbmEnabled")
+            )
+            transport = self._read_transport_int(params) if active else 0
+            advanced = bool(params.get_bool("ShowAdvancedControls")) if active else False
+            self.suppress_icbm = active
+            # AcbmTransport == 1 (Software Panda) requires ShowAdvancedControls == 1; default 0 (Hardware USB CAN) skips panda TX polling.
+            self.panda_tx_active = active and transport == 1 and advanced
+            self.acbm_active = active
+        except Exception:
+            self.suppress_icbm = False
+            self.panda_tx_active = False
+            self.acbm_active = False
+
+    def suppress_stock_icbm(self, cc_sp: Any) -> None:
+        """Suppress stock `IcbmExt` Set+/Set- presses while ACBM owns button TX so they never fight."""
+        if not self.suppress_icbm:
+            return
+        icbm = getattr(cc_sp, "intelligentCruiseButtonManagement", None)
+        if icbm is not None and hasattr(icbm, "sendButton"):
+            enum_cls = getattr(type(icbm), "SendButtonState", type(icbm.sendButton))
+            if hasattr(enum_cls, "none"):
+                icbm.sendButton = enum_cls.none
+            elif isinstance(icbm.sendButton, str):
+                icbm.sendButton = "none"
+
+    @staticmethod
+    def _validate_request(req: Any, now_mono: float) -> tuple[int, int, float, str, bytes, tuple[int, ...], bool] | None:
+        if not isinstance(req, dict):
+            return None
+        session = req.get("session", 0)
+        if not isinstance(session, int) or isinstance(session, bool) or session < 0:
+            return None
+        seq = req.get("seq")
+        if not isinstance(seq, int) or isinstance(seq, bool) or seq <= 0:
+            return None
+        mono_exp = req.get("mono_exp")
+        if not isinstance(mono_exp, (int, float)) or isinstance(mono_exp, bool) or not math.isfinite(float(mono_exp)):
+            return None
+        exp = float(mono_exp)
+        if exp < now_mono or (exp - now_mono) > MAX_TTL_S:
+            return None
+        button = req.get("button")
+        if not isinstance(button, str) or button not in ALLOWED_BUTTON_BITS:
+            return None
+        payload_hex = req.get("payload_hex")
+        if not isinstance(payload_hex, str) or len(payload_hex) != 16:
+            return None
+        try:
+            payload = bytes.fromhex(payload_hex)
+        except ValueError:
+            return None
+        if len(payload) != 8:
+            return None
+        bi, mask = ALLOWED_BUTTON_BITS[button]
+        for mask_byte, mask_bits in BUTTON_BIT_MASKS:
+            expected = mask if mask_byte == bi else 0
+            if (payload[mask_byte] & mask_bits) != expected:
+                return None
+        raw_buses = req.get("buses")
+        if not isinstance(raw_buses, list) or not raw_buses:
+            return None
+        buses = tuple(b for b in raw_buses if isinstance(b, int) and not isinstance(b, bool) and b in ALLOWED_BUSES)
+        if not buses:
+            return None
+        dual_hold = bool(req.get("dual_hold", False))
+        return session, seq, exp, button, payload, buses, dual_hold
+
+    @staticmethod
+    def _allowed_for_state(button: str, controls_allowed: bool, cruise_engaged: bool) -> bool:
+        if button == "gap_toggle":
+            return bool(cruise_engaged)
+        return bool(controls_allowed and cruise_engaged)
+
+    def _emit_frames(self, can_sends: list[CanData], payload: bytes, buses: tuple[int, ...]) -> None:
+        for bus in buses:
+            can_sends.append(CanData(FORD_STEERING_DATA_FD1_ADDR, payload, bus + self.bus_offset))
+
+    def extend_can_sends(
+        self,
+        can_sends: list[CanData],
+        controls_allowed: bool,
+        cruise_engaged: bool,
+        now_mono: float | None = None,
+        driver_intervened: bool = False,
+    ) -> list[CanData]:
+        """Append any fresh, validated ACBM 0x083 frame(s) to `can_sends`. Never raises."""
+        try:
+            if not self.panda_tx_active:
+                self._second_pulse = None
+                return can_sends
+
+            if driver_intervened:
+                self._second_pulse = None
+                return can_sends
+
+            now = time.monotonic() if now_mono is None else now_mono
+            has_existing_083 = any(m[0] == FORD_STEERING_DATA_FD1_ADDR for m in can_sends)
+
+            # 1. Serve scheduled second pulse of a dual_hold (e.g. standstill Res+)
+            if self._second_pulse is not None:
+                due, exp, button, payload, buses = self._second_pulse
+                if (
+                    now > exp
+                    or not self._allowed_for_state(button, controls_allowed, cruise_engaged)
+                    or not os.path.exists(self.path)
+                ):
+                    self._second_pulse = None
+                elif now >= due:
+                    self._second_pulse = None
+                    if not has_existing_083:
+                        self._emit_frames(can_sends, payload, buses)
+                        return can_sends
+
+            # 2. Check for a newly written request file (stat-gated for near-zero 100 Hz overhead)
+            try:
+                st = os.stat(self.path)
+                stat_key = (st.st_ino, st.st_mtime_ns)
+                if stat_key == self._last_stat_key:
+                    return can_sends
+                self._last_stat_key = stat_key
+                with open(self.path, encoding="utf-8") as fp:
+                    raw = json.load(fp)
+            except (OSError, ValueError):
+                return can_sends
+
+            parsed = self._validate_request(raw, now)
+            if parsed is None:
+                return can_sends
+            session, seq, exp, button, payload, buses, dual_hold = parsed
+            if session < self._last_session:
+                return can_sends
+            if session == self._last_session and seq <= self._last_seq:
+                return can_sends
+            self._last_session = session
+            self._last_seq = seq
+
+            if has_existing_083 or not self._allowed_for_state(button, controls_allowed, cruise_engaged):
+                return can_sends
+
+            self._emit_frames(can_sends, payload, buses)
+            if dual_hold and (now + DUAL_HOLD_SECOND_PULSE_S) <= exp:
+                self._second_pulse = (now + DUAL_HOLD_SECOND_PULSE_S, exp, button, payload, buses)
+            return can_sends
+        except Exception:
+            return can_sends

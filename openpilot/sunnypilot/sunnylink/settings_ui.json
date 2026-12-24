@@ -662,7 +662,7 @@
           "sub_panels": [
             {
               "id": "acbm_settings",
-              "label": "[BluePilot] Adaptive Cruise Button Management (ACBM) (Beta)",
+              "label": "[BluePilot] Adaptive Cruise Button Management (ACBM) (Alpha)",
               "trigger_key": "IntelligentCruiseButtonManagement",
               "trigger_condition": {
                 "type": "param",
@@ -673,12 +673,46 @@
                 {
                   "key": "AcbmEnabled",
                   "widget": "toggle",
-                  "title": "[BluePilot] Enable ACBM (Beta)",
-                  "description": "BETA WARNING: Only tested on a 2025 Ford Maverick. Opt-in master switch for BluePilot Adaptive Cruise Button Management\u2014reboot after enabling for the first time; disabling pauses all automated cruise and follow-gap button presses immediately while stock ACC stays in control.",
-                  "details": "BluePilot Beta Feature: Adaptive Cruise Button Management (ACBM) has only been tested on a 2025 Ford Maverick with an HS2 CAN slcan adapter. Use at your own risk on any other vehicle. Stock ACC and AEB stay 100% in control, and any physical steering-wheel button press immediately yields control.",
+                  "title": "[BluePilot] Enable ACBM (Alpha)",
+                  "description": "ALPHA WARNING \u2014 Use at your own risk. Only road-tested on a 2025 Ford Maverick (Hardware USB CAN). The Software (Panda) path is untested on-road and locked behind Developer \u2192 Show Advanced Controls. Opt-in master switch for BluePilot ACBM\u2014reboot after enabling for the first time; disabling pauses all automated cruise and follow-gap button presses immediately while stock ACC stays in control.",
+                  "details": "BluePilot Alpha Feature \u2014 Use at your own risk: Adaptive Cruise Button Management (ACBM) has only been road-tested on a 2025 Ford Maverick with an HS2 CAN slcan adapter. The zero-hardware-mod Software (Panda) transport is currently untested on-road and requires Developer \u2192 Show Advanced Controls to unlock and test. Stock ACC and AEB stay 100% in control, and any physical steering-wheel button press immediately yields control.",
                   "enablement": [
                     {
                       "type": "not_engaged"
+                    }
+                  ]
+                },
+                {
+                  "key": "AcbmTransport",
+                  "widget": "multiple_button",
+                  "title": "Button Transport",
+                  "description": "How ACBM sends cruise button presses. Hardware (USB CAN) is road-tested on 2025 Maverick. Software (Panda) is untested on-road (use at your own risk)\u2014enable Developer \u2192 Show Advanced Controls to unlock and test it.",
+                  "details": "Hardware (USB CAN) uses the road-tested HS2 CAN slcan adapter required on 2025 Maverick TRON. Software (Panda) sends 0x083 button presses through panda with no hardware mod on Fords where stock ICBM works, but has not yet been road-tested\u2014you must enable Developer \u2192 Show Advanced Controls to unlock and test Software (Panda), and use it at your own risk.",
+                  "options": [
+                    {
+                      "value": 0,
+                      "label": "Hardware (USB CAN)"
+                    },
+                    {
+                      "value": 1,
+                      "label": "Software (Panda)",
+                      "enablement": [
+                        {
+                          "type": "param",
+                          "key": "ShowAdvancedControls",
+                          "equals": true
+                        }
+                      ]
+                    }
+                  ],
+                  "enablement": [
+                    {
+                      "type": "offroad_only"
+                    },
+                    {
+                      "type": "param",
+                      "key": "AcbmEnabled",
+                      "equals": true
                     }
                   ]
                 },

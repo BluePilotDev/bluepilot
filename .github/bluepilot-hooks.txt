@@ -15,7 +15,7 @@ openpilot/cereal/log.capnp                                                      
 openpilot/cereal/services.py                                                           # controllerStateBP, carStateBP services
 openpilot/common/hardware/comma/hardware.py                                            # no core frequency cap (thermal framework throttles)
 openpilot/common/params_keys.h                                                         # BluePilot params
-openpilot/selfdrive/car/card.py                                                        # publishes controllerStateBP / carStateBP; crash reporting
+openpilot/selfdrive/car/card.py                                                        # publishes controllerStateBP / carStateBP; crash reporting; ACBM panda bridge
 openpilot/selfdrive/car/cruise.py                                                      # ICBM target follows the Ford cluster set speed (#232)
 openpilot/selfdrive/controls/lib/desire_helper.py                                      # blinker lane change pause
 openpilot/selfdrive/selfdrived/selfdrived.py                                           # commIssue debounce

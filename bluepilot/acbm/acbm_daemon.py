@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""BluePilot Adaptive Cruise Button Management (ACBM) daemon (HS2 CAN /dev/ttyACM0, 2025 Maverick Beta).
+"""BluePilot Adaptive Cruise Button Management (ACBM) daemon (Ford stock ACC Alpha — USB CAN slcan & Panda).
 
 Runs on BluePilot bp-7.1-tron (comma four):
   - Subscribes to Cereal (carState, carControl, longitudinalPlanSP, radarState; + can if --dynamic-gap, --live-state, or --params-dir)
@@ -44,6 +44,11 @@ import termios
 import time
 from typing import Any, Callable
 
+try:
+    from bluepilot.acbm.panda_bridge import PANDA_TX_PATH, clear_panda_tx_request, write_panda_tx_request
+except ImportError:
+    from panda_bridge import PANDA_TX_PATH, clear_panda_tx_request, write_panda_tx_request  # type: ignore[no-redef]
+
 ADDR_083 = 0x083
 ADDR_18A = 0x18A
 ADDR_3B3 = 0x3B3
@@ -82,6 +87,8 @@ ACBM_PARAMS_POLL_S = 1.0
 ACBM_PARAMS_DIR = "/data/params/d"
 ACBM_TUNING_FILE = "/data/acbm_tuning.json"
 ACBM_ENABLED_PARAM = "AcbmEnabled"
+ACBM_TRANSPORT_PARAM = "AcbmTransport"
+ACBM_ADVANCED_PARAM = "ShowAdvancedControls"
 ACBM_OFFSET_PARAM = "AcbmAutospeedOffset"
 ACBM_DEBUG_PARAM = "AcbmDebug"
 ACBM_GAP_PROFILE_PARAM = "AcbmGapProfile"
@@ -335,6 +342,73 @@ class SlcanHs2Link:
         self.tx_count += 1
         suffix = f":dual_aborted_rx:{','.join(dual_abort_hits)}" if dual_abort_hits else ""
         return True, f"tx:{tx_payload.hex()}@{tx_offset_ms:.1f}ms{suffix}", dual_abort_hits
+
+
+class PandaFordLink:
+    """Zero-hardware-mod Ford panda button transport via openpilot `can` RX + `card.py` TX bridge.
+
+    Reads live main-bus `0x083` (`Steering_Data_FD1`) frames from a non-conflated openpilot `can`
+    socket (strictly `src in (0, 4)` for internal / external red panda, never TX echo `>= 128`) for
+    idle-frame mirroring, wiper status, and instant physical-button abort detection. Sends button
+    pulses as short-TTL atomic requests consumed by `AcbmPandaBridge` inside `openpilot/selfdrive/car/card.py`.
+    """
+
+    def __init__(self, tx_path: str = PANDA_TX_PATH, dry_run: bool = True):
+        self.tx_path = tx_path
+        self.dry_run = dry_run
+        self.last_083: bytes | None = None
+        self.last_083_time: float = 0.0
+        self.rx_083_count: int = 0
+        self.tx_count: int = 0
+        self.last_wiper_stat: int = 0
+        self._session: int = max(1, time.monotonic_ns())
+        self._seq: int = 0
+
+    def open(self) -> None:
+        clear_panda_tx_request(self.tx_path)
+
+    def close(self) -> None:
+        clear_panda_tx_request(self.tx_path)
+
+    def poll(self, timeout_s: float = 0.02) -> list[str]:
+        if timeout_s > 0:
+            time.sleep(timeout_s)
+        return []
+
+    def ingest_083_frame(self, dat: bytes, now: float) -> list[str]:
+        """Ingest a bus-0 RX 0x083 frame; return any physical driver buttons detected."""
+        if len(dat) != 8:
+            return []
+        self.rx_083_count += 1
+        self.last_wiper_stat = dat[0] & 0x0F
+        hits = detect_physical_buttons(dat)
+        if hits:
+            return hits
+        self.last_083 = dat
+        self.last_083_time = now
+        return []
+
+    def send_button(self, button: str, now: float, dual_hold: bool = False) -> tuple[bool, str, list[str]]:
+        if self.last_083 is None or (now - self.last_083_time) > 0.5:
+            return False, "no_recent_083_rx", []
+        tx_payload = build_083_tx_payload(self.last_083, button)
+        if self.dry_run:
+            self.tx_count += 1
+            return True, f"dry_run_panda:{tx_payload.hex()}", []
+        self._seq += 1
+        ok = write_panda_tx_request(
+            self.tx_path,
+            seq=self._seq,
+            button=button,
+            payload=tx_payload,
+            now_mono=time.monotonic(),
+            dual_hold=dual_hold,
+            session=self._session,
+        )
+        if not ok:
+            return False, "panda_tx_write_failed", []
+        self.tx_count += 1
+        return True, f"panda_tx:{tx_payload.hex()}:seq={self._seq}", []
 
 
 @dataclasses.dataclass
@@ -2115,6 +2189,11 @@ ACBM_FEATURE_PARAMS: dict[str, str] = {
     "autospeed": "AcbmAutospeed",
 }
 
+ACBM_TRANSPORTS: dict[int, str] = {
+    0: "slcan",  # Hardware (USB CAN) — default, road-tested on 2025 Maverick
+    1: "panda",  # Software (Panda) — untested on-road, requires ShowAdvancedControls=1
+}
+
 # Tier-1 sunnylink presets (int enum -> dict of DaemonConfig overrides). Every preset preserves safety invariants.
 ACBM_GAP_PROFILES: dict[int, tuple[int, int, int]] = {
     0: (1, 2, 2),  # Close (default)
@@ -2408,6 +2487,9 @@ class AcbmParamsSync:
         self._cli_debug: bool = bool(initial_debug)
         self._param_debug: bool = False
         self.pending_features: dict[str, bool] = {}
+        self.transport_restart_requested: bool = False
+        self._pending_transport_restart: bool = False
+        self._startup_transport_eff: str | None = None
         self._last_raw: dict[str, bytes | object] = {}
         self._next_poll_t = -1e9
         self.errors = 0
@@ -2490,6 +2572,15 @@ class AcbmParamsSync:
                 lbl = apply_acbm_preset(self.cfg, pkey, raw_p)
                 if lbl is not None:
                     applied.append(lbl)
+
+        raw_tr = _read_param_raw(pdir, ACBM_TRANSPORT_PARAM)
+        raw_adv = _read_param_raw(pdir, ACBM_ADVANCED_PARAM)
+        if raw_tr is _PARAM_ERROR or raw_adv is _PARAM_ERROR:
+            self.errors += 1
+        else:
+            self._last_raw[ACBM_TRANSPORT_PARAM] = raw_tr
+            self._last_raw[ACBM_ADVANCED_PARAM] = raw_adv
+            self._startup_transport_eff = read_transport_param(pdir)
 
         return applied
 
@@ -2656,6 +2747,23 @@ class AcbmParamsSync:
                                 rt_ctrl.gap_ctrl._presses_in_transition = 0
                                 rt_ctrl.gap_ctrl._active_target_bar = None
                             applied.append(lbl)
+
+            # 6. Transport mode / ShowAdvancedControls gate change -> defer while driving/engaged, restart cleanly once safe
+            raw_tr = _read_param_raw(pdir, ACBM_TRANSPORT_PARAM)
+            raw_adv = _read_param_raw(pdir, ACBM_ADVANCED_PARAM)
+            if raw_tr is _PARAM_ERROR or raw_adv is _PARAM_ERROR:
+                self.errors += 1
+            elif (
+                raw_tr != self._last_raw.get(ACBM_TRANSPORT_PARAM)
+                or raw_adv != self._last_raw.get(ACBM_ADVANCED_PARAM)
+            ):
+                self._last_raw[ACBM_TRANSPORT_PARAM] = raw_tr
+                self._last_raw[ACBM_ADVANCED_PARAM] = raw_adv
+                self._pending_transport_restart = (read_transport_param(pdir) != self._startup_transport_eff)
+            if self._pending_transport_restart and rt_ctrl.can_enable(snap):
+                self._pending_transport_restart = False
+                self.transport_restart_requested = True
+                applied.append("transport:restart")
 
             if applied:
                 events.append({
@@ -3315,11 +3423,68 @@ def _fmt_v_target(enabled: bool, v_ms: float) -> str:
     return f"{int(enabled)}/{v_ms * MS_TO_MPH:.0f}" if v_ms < V_UNSET_MS else f"{int(enabled)}/-"
 
 
+def find_acm_ports() -> list[str]:
+    return sorted(glob.glob("/dev/ttyACM*")) + sorted(glob.glob("/dev/cu.usbmodem*"))
+
+
 def autodetect_acm_port() -> str:
-    candidates = sorted(glob.glob("/dev/ttyACM*")) + sorted(glob.glob("/dev/cu.usbmodem*"))
+    candidates = find_acm_ports()
     if not candidates:
         raise SystemExit("No /dev/ttyACM* or /dev/cu.usbmodem* adapter found. Check RH02 PRO USB-C connection.")
     return candidates[0]
+
+
+def read_transport_param(params_dir: str | None) -> str | None:
+    """Read effective AcbmTransport ('slcan' or 'panda') from params_dir, or None if params_dir unavailable.
+
+    Defaults to 'slcan' (Hardware USB CAN, matching params_keys.h default '0'). 'panda' (Software Panda,
+    value '1') is locked behind ShowAdvancedControls == 1 so the untested software path cannot activate
+    unless the user explicitly opts in via Developer -> Show Advanced Controls.
+    """
+    if not params_dir or not os.path.isdir(params_dir):
+        return None
+    raw = _read_param_raw(params_dir, ACBM_TRANSPORT_PARAM)
+    if raw is _PARAM_MISSING:
+        return "slcan"
+    if not isinstance(raw, bytes):
+        return "slcan"
+    try:
+        choice = ACBM_TRANSPORTS.get(int(raw.decode("ascii")), "slcan")
+    except (ValueError, UnicodeDecodeError):
+        return "slcan"
+    if choice == "panda":
+        raw_adv = _read_param_raw(params_dir, ACBM_ADVANCED_PARAM)
+        if _parse_param_bool(raw_adv) is not True:
+            return "slcan"
+    return choice
+
+
+def resolve_transport_policy(args: argparse.Namespace) -> str:
+    """Resolve effective transport policy: 'auto', 'panda', or 'slcan'."""
+    if args.port:
+        return "slcan"
+    choice = getattr(args, "transport", None)
+    if choice in ("panda", "slcan"):
+        return choice
+    param_choice = read_transport_param(getattr(args, "params_dir", None))
+    if param_choice in ("panda", "slcan"):
+        return param_choice
+    return "auto"
+
+
+def resolve_transport(args: argparse.Namespace) -> tuple[str, str | None]:
+    """Resolve active button transport: ('slcan', port) or ('panda', None)."""
+    if args.port:
+        return "slcan", args.port
+    policy = resolve_transport_policy(args)
+    if policy == "slcan":
+        return "slcan", autodetect_acm_port()
+    if policy == "panda":
+        return "panda", None
+    ports = find_acm_ports()
+    if ports:
+        return "slcan", ports[0]
+    return "panda", None
 
 
 def run_daemon(args: argparse.Namespace) -> int:
@@ -3327,7 +3492,9 @@ def run_daemon(args: argparse.Namespace) -> int:
     import cereal.messaging as messaging
 
     dry_run = resolve_tx_mode(args)
-    port = args.port or autodetect_acm_port()
+    transport_policy = resolve_transport_policy(args)
+    transport_mode, port = resolve_transport(args)
+    auto_hotplug = (transport_policy == "auto")
     cfg = DaemonConfig(
         floor_mph=args.floor_mph,
         enable_vtsc=args.vtsc,
@@ -3351,7 +3518,12 @@ def run_daemon(args: argparse.Namespace) -> int:
         gap_ctrl = DynamicGapController(cfg)
     except ValueError as exc:
         raise SystemExit(f"Refusing to start: {exc}")
-    link = SlcanHs2Link(port=port, dry_run=dry_run, delay_ms=args.delay_ms)
+    link: SlcanHs2Link | PandaFordLink
+    if transport_mode == "slcan":
+        assert port is not None
+        link = SlcanHs2Link(port=port, dry_run=dry_run, delay_ms=args.delay_ms)
+    else:
+        link = PandaFordLink(tx_path=args.panda_tx_path, dry_run=dry_run)
 
     running = True
 
@@ -3363,8 +3535,16 @@ def run_daemon(args: argparse.Namespace) -> int:
     signal.signal(signal.SIGTERM, _stop)
 
     services = ["carState", "carControl", "longitudinalPlanSP", "radarState"]
-    can_wanted = cfg.enable_dynamic_gap or bool(args.live_state) or bool(params_sync._active_dir())
-    if can_wanted:
+    # Panda mode MUST drain a non-conflated `can` socket so 100 Hz packets (and brief physical 0x083 button presses)
+    # are never dropped between ~45 Hz daemon iterations.
+    use_raw_can_sock = (transport_mode == "panda")
+    can_wanted = (
+        use_raw_can_sock
+        or cfg.enable_dynamic_gap
+        or bool(args.live_state)
+        or bool(params_sync._active_dir())
+    )
+    if can_wanted and not use_raw_can_sock:
         services.append("can")
 
     op_param_path = resolve_dashcam_param(args.dashcam_lock, args.op_enabled_param or "", dry_run)
@@ -3376,13 +3556,18 @@ def run_daemon(args: argparse.Namespace) -> int:
         path=args.control,
         dashcam_lock=dashcam_lock,
         params_sync=params_sync,
-        can_subscribed=("can" in services),
+        can_subscribed=can_wanted,
     )
     live_writer = LiveStateWriter(args.live_state, hz=args.live_state_hz)
     mode_tag = "dry-run" if dry_run else "live-tx"
 
-    mode_str = "DRY-RUN (M1+O listen-only, ZERO TX)" if dry_run else "LIVE-TX (M0+O active HS2 injection)"
-    print(f"[ACBM] Starting on {port} | {mode_str} | floor={cfg.floor_mph} mph | debug={debug}", flush=True)
+    if transport_mode == "slcan":
+        mode_str = "DRY-RUN (M1+O listen-only, ZERO TX)" if dry_run else "LIVE-TX (M0+O active HS2 injection)"
+        target_str = f"slcan:{port}"
+    else:
+        mode_str = "DRY-RUN (panda bridge inactive, ZERO TX)" if dry_run else "LIVE-TX (Ford panda bridge via card.py)"
+        target_str = f"panda:{args.panda_tx_path}"
+    print(f"[ACBM] Starting on {target_str} | {mode_str} | floor={cfg.floor_mph} mph | debug={debug}", flush=True)
     print(
         f"[ACBM] Features: vtsc={cfg.enable_vtsc} mtsc={cfg.enable_mtsc} "
         f"leadPrebrake={cfg.enable_lead_prebrake} antiSurge={cfg.enable_antisurge} "
@@ -3405,6 +3590,7 @@ def run_daemon(args: argparse.Namespace) -> int:
         )
 
     sm = messaging.SubMaster(services)
+    can_sock = messaging.sub_sock("can", conflate=False) if use_raw_can_sock else None
     model_sm = messaging.SubMaster(["modelV2"]) if cfg.enable_autospeed else None
     freshness = CerealFreshness()
 
@@ -3424,6 +3610,7 @@ def run_daemon(args: argparse.Namespace) -> int:
     exit_code = 0
     t_start = time.monotonic()
     last_status_t = t_start
+    last_usb_check_t = t_start
     last_reason = ""
     last_dbg_reason = ""
     last_dbg_phys: tuple[str, ...] = ()
@@ -3452,6 +3639,12 @@ def run_daemon(args: argparse.Namespace) -> int:
             elapsed = now - t_start
             if args.seconds > 0 and elapsed >= args.seconds:
                 break
+            if auto_hotplug and transport_mode == "panda" and (now - last_usb_check_t) >= 5.0:
+                last_usb_check_t = now
+                if find_acm_ports():
+                    print("[ACBM] USB slcan adapter detected; exiting to switch from panda to slcan.", flush=True)
+                    exit_code = 3
+                    break
 
             phys_hits = link.poll(timeout_s=0.02)
             sm.update(0)
@@ -3469,19 +3662,33 @@ def run_daemon(args: argparse.Namespace) -> int:
                     freshness.mark_updated("modelV2", now)
                 mv = model_sm["modelV2"]
 
-            if "can" in services and sm.updated["can"]:
-                for frame in sm["can"]:
+            can_batches: list[Any] = []
+            if can_sock is not None:
+                drained = messaging.drain_sock(can_sock)
+                if drained:
+                    freshness.mark_updated("can", now)
+                    for msg in drained:
+                        can_batches.append(msg.can)
+            elif "can" in services and sm.updated["can"]:
+                can_batches.append(sm["can"])
+
+            for batch in can_batches:
+                for frame in batch:
                     addr = frame.address  # one capnp field per frame: a second one doubles the cost of this loop
                     if addr == ADDR_18A:
-                        if cfg.enable_dynamic_gap and frame.src == 2 and len(frame.dat) >= 5:
+                        if cfg.enable_dynamic_gap and frame.src in (2, 6) and len(frame.dat) >= 5:
                             live_gap_popup, live_gap_bars = decode_18a_gap(bytes(frame.dat))
                             freshness.mark_updated("gap_18a", now)
                             if dry_run and sim_gap_bars == 0 and live_gap_bars > 0:
                                 sim_gap_bars = live_gap_bars
                                 sim_gap_popup = live_gap_popup
-                    elif addr == ADDR_3B3 and frame.src == 0:
+                    elif addr == ADDR_3B3 and frame.src in (0, 4):
                         live_light = decode_3b3_light(bytes(frame.dat))
                         freshness.mark_updated("light_3b3", now)
+                    elif addr == ADDR_083 and isinstance(link, PandaFordLink) and frame.src in (0, 4) and len(frame.dat) == 8:
+                        hits = link.ingest_083_frame(bytes(frame.dat), now)
+                        if hits:
+                            phys_hits.extend(hits)
 
             cs = sm["carState"]
             cc = sm["carControl"]
@@ -3528,6 +3735,10 @@ def run_daemon(args: argparse.Namespace) -> int:
 
             ctrl_events = rt_ctrl.poll(snap)
             debug = params_sync.debug
+            if params_sync.transport_restart_requested:
+                print("[ACBM] AcbmTransport changed in Params; exiting for supervisor restart.", flush=True)
+                exit_code = 3
+                break
             if ctrl_events:
                 for ev in ctrl_events:
                     if ev.get("event") == "dashcam":
@@ -3728,8 +3939,12 @@ def run_daemon(args: argparse.Namespace) -> int:
 
 
 def build_arg_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(description="BluePilot Adaptive Cruise Button Management (ACBM) daemon (Beta)")
-    p.add_argument("--port", default=None, help="Serial device path (default: auto-detect /dev/ttyACM*)")
+    p = argparse.ArgumentParser(description="BluePilot Adaptive Cruise Button Management (ACBM) daemon (Alpha)")
+    p.add_argument("--transport", choices=("auto", "slcan", "panda"), default="auto",
+                   help="Button transport: auto (slcan if USB adapter present, else Ford panda), slcan, or panda")
+    p.add_argument("--port", default=None, help="Serial device path for slcan (forces --transport slcan)")
+    p.add_argument("--panda-tx-path", default=PANDA_TX_PATH,
+                   help=f"Short-TTL IPC path for Ford panda bridge in card.py (default: {PANDA_TX_PATH})")
     p.add_argument("--dry-run", action="store_true", help="Listen-only M1+O (default when --live-tx not set)")
     p.add_argument("--live-tx", action="store_true", help="Enable active HS2 CAN TX (requires --confirm-tx)")
     p.add_argument("--confirm-tx", action="store_true", help="Required safety confirmation with --live-tx")

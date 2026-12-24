@@ -1,15 +1,16 @@
-# BluePilot Adaptive Cruise Button Management (ACBM) (Beta) — 2025 Ford Maverick
+# BluePilot Adaptive Cruise Button Management (ACBM) (Alpha) — Ford Stock ACC
 
-Adaptive Cruise Button Management (ACBM) for BluePilot `bp-7.1-tron` (**Beta — only tested on a 2025 Ford Maverick**).
-The truck ships ACC with no curve slow-down and no automated follow-distance change. This daemon adds both plus lead
+Adaptive Cruise Button Management (ACBM) for BluePilot `bp-7.1-tron` (**Alpha — use at your own risk; only road-tested on a 2025 Ford Maverick with USB CAN**).
+Stock Ford ACC ships with no curve slow-down and no automated follow-distance change. This daemon adds both plus lead
 pre-braking, anti-surge, standstill auto-resume, saved-speed restore, and Auto Speed without touching Ford longitudinal
-CAN or panda firmware: it presses the steering column's own cruise buttons on the HS2 CAN bus, so stock Ford ACC and AEB
-stay 100% in control of the throttle and brakes.
+CAN or panda firmware: it presses the steering column's own cruise buttons, so stock Ford ACC and AEB stay 100% in
+control of the throttle and brakes.
 
-**Beta safety notice:** ACBM is strictly **opt-in** (`AcbmEnabled` defaults to `0`) and has only been tested on a
-2025 Ford Maverick XLT Hybrid with an HS2 CAN slcan adapter. It transmits frames on a safety-relevant bus—read this
-whole page before enabling it live. Stock Ford ACC and AEB stay 100% in control of throttle and brakes, and any
-physical steering-wheel button press wins immediately.
+**Alpha safety notice — use at your own risk:** ACBM is strictly **opt-in** (`AcbmEnabled` defaults to `0`). Only the
+**Hardware (USB CAN / `slcan`)** path has been road-tested (on a 2025 Ford Maverick XLT Hybrid); the **Software (Panda)**
+path is currently **untested on-road** (unit-tested only). It transmits frames on a safety-relevant bus—read this whole
+page before enabling it live. Stock Ford ACC and AEB stay 100% in control of throttle and brakes, and any physical
+steering-wheel button press wins immediately.
 
 ## What it does
 
@@ -27,20 +28,22 @@ Every driving feature has its own `--<feature>` / `--no-<feature>` CLI toggle:
 | Dashcam lock | `--dashcam-lock` / `--no-dashcam-lock` (default: on) | polls BluePilot's `OpenpilotEnabledToggle` switch once/s; sends nothing while off (changes apply only with cruise off or at standstill) |
 | Enhanced logging | `--debug` / `--no-debug` (default: off) | logs state transitions, cluster ACK deltas, physical RX buttons, dynamic-gap state changes, and pre-brake candidate probes |
 
-## Hardware (2025 Maverick TRON)
+## Transports & Hardware
 
-The HS2 CAN `slcan` tap below was required on the **2025 Ford Maverick (TRON)** because its `0x083` steering-column
-button bus is not available for panda TX. **Vehicles where stock sunnypilot ICBM already works over panda may not need
-any hardware mod** once ACBM's decision layer is wired to the native panda/stock-ICBM button transport; this initial
-Beta implementation ships the `slcan` transport validated on the 2025 Maverick.
+ACBM supports two interchangeable button transports, selectable in sunnylink under **Button Transport** (`AcbmTransport`):
 
-* Tap **SCCM `C226A` pins 5/6** (`VDB25 GN-OG` / `VDB26 GY-BU`) — HS2 CAN, 500 kbps. Back-probe or
-  Posi-Tap; the connector sits behind the lower steering-column shroud and contains no airbag wiring.
-* Any **isolated `slcan` USB-CAN adapter** (CANable 2.0 class) with the 120 Ω terminator switch OFF.
-* On AGNOS 19.9 the adapter enumerates as `/dev/ttyACM0` via `cdc_acm`; the `comma` user is in
-  `dialout`, so no `sudo` is needed.
-* `0x083` `Steering_Data_FD1` is received at a stable 10.0 Hz — the daemon phase-locks its
-  transmissions to that cadence.
+1. **Hardware (USB CAN / `slcan`, default — road-tested on 2025 Maverick TRON):**
+   - Default transport (`AcbmTransport = 0`); required on the **2025 Ford Maverick (TRON)** because its `0x083` steering-column button bus is not available for panda TX.
+   - Tap **SCCM `C226A` pins 5/6** (`VDB25 GN-OG` / `VDB26 GY-BU`) — HS2 CAN, 500 kbps. Back-probe or Posi-Tap; the connector sits behind the lower steering-column shroud and contains no airbag wiring.
+   - Any **isolated `slcan` USB-CAN adapter** (CANable 2.0 class) with the 120 Ω terminator switch OFF.
+   - On AGNOS 19.9 the adapter enumerates as `/dev/ttyACM0` via `cdc_acm`; the `comma` user is in `dialout`, so no `sudo` is needed.
+   - `0x083` `Steering_Data_FD1` is received at a stable 10.0 Hz — the daemon phase-locks its transmissions to that cadence.
+
+2. **Software (Panda) Transport (`AcbmTransport = 1`, zero hardware mod — UNTESTED ON-ROAD, requires `ShowAdvancedControls`):**
+   - **Locked/grayed out in sunnylink** until **Developer → Show Advanced Controls** (`ShowAdvancedControls = 1`) is enabled, and enforced at runtime in `acbm_autostart.sh`, `acbm_daemon.py`, and `card.py`.
+   - Intended for Ford stock-ACC vehicles where stock sunnypilot ICBM already works over panda (e.g. Ford F-150 TRON / non-TRON Fords).
+   - Drains non-conflated `can` `0x083` (`Steering_Data_FD1`) RX frames (`src in (0, 4)`, never panda TX echo `>= 128`) and sends short-TTL (`<= 140 ms`) button pulses through `bluepilot/acbm/panda_bridge.py` hooked into `openpilot/selfdrive/car/card.py` on main + camera buses (supporting both internal panda and comma 3 + external red panda; using existing `ford.h` panda safety rules; suppressing stock `IcbmExt` while `AcbmEnabled=1`).
+   - *Validation status:* **Untested on-road — use at your own risk.** Unit-tested only; awaiting TRON F-150 / stock-ICBM Ford road verification.
 
 ## Params required
 
@@ -56,7 +59,7 @@ The planners only publish a target speed when these are enabled. On a comma four
 
 Also set these once after a fresh install:
 
-* **Vehicle:** **Settings → BluePilot → vehicle → select vehicle → Ford → Ford Maverick 2025-26** (writes `CarPlatformBundle`).
+* **Vehicle:** **Settings → BluePilot → vehicle → select vehicle → Ford** (e.g. **Ford Maverick 2025-26**; writes `CarPlatformBundle`).
 * **Auto updates:** **Settings → BluePilot → disable auto updates** (`DisableUpdates = true`) keeps the branch pinned.
 * **Dashcam lock:** **Settings → Toggles → enable sunnypilot** (`OpenpilotEnabledToggle`, on by default) must stay on;
   while it is off the daemon sends nothing.
@@ -64,16 +67,17 @@ Also set these once after a fresh install:
 ### Adaptive Cruise Button Management (ACBM) settings in sunnylink
 
 When `IntelligentCruiseButtonManagement` is enabled, sunnylink's **Cruise** page reveals a collapsed
-**`[BluePilot] Adaptive Cruise Button Management (ACBM) (Beta)`** sub-panel (hidden for non-ICBM users) backed by
+**`[BluePilot] Adaptive Cruise Button Management (ACBM) (Alpha)`** sub-panel (hidden for non-ICBM users) backed by
 `PERSISTENT | BACKUP` params in `openpilot/common/params_keys.h`:
 
 | sunnylink Cruise | ACBM Sub-Panel |
 |---|---|
-| <img src="docs/sunnylink_cruise.jpg" alt="sunnylink Cruise page showing ACBM sub-panel" width="280" /> | <img src="docs/sunnylink_acbm_panel.jpg" alt="sunnylink ACBM Beta settings sub-panel" width="280" /> |
+| <img src="docs/sunnylink_cruise.jpg" alt="sunnylink Cruise page showing ACBM sub-panel" width="280" /> | <img src="docs/sunnylink_acbm_panel.jpg" alt="sunnylink ACBM Alpha settings sub-panel" width="280" /> |
 
 | param | default | controls |
 |---|---|---|
 | `AcbmEnabled` | `0` | opt-in master ACBM enable (live quiet lock when `0`; reboot after first enable) |
+| `AcbmTransport` | `0` | button transport: `0` Hardware (USB CAN), `1` Software (Panda — untested on-road, requires `ShowAdvancedControls`) |
 | `AcbmLeadPrebrake` | `1` | lead pre-braking (`--lead-prebrake`) |
 | `AcbmPrebrakeFeel` | `1` | pre-brake preset: `0` Gentle, `1` Balanced, `2` Early |
 | `AcbmAntiSurge` | `1` | anti-surge (`--antisurge`) |
@@ -157,27 +161,32 @@ timed-out press instead of being read as a driver set-speed change (which would 
 * 15 mph floor. Below that the set-speed buttons do nothing useful.
 * Requires ACC engaged and a saved set speed; `cruiseState` must be valid.
 * Follow-gap changes are visible on the cluster; each press pops the gap menu.
-* Not validated on any vehicle other than a 2025 Maverick XLT Hybrid. Currently transmits only via the HS2 `slcan`
-  transport (required on the 2025 Maverick TRON); vehicles where stock ICBM already works over panda would only need a
-  native button-transport adapter to use the same ACBM decision pipeline without extra hardware.
+* Only road-validated on a 2025 Maverick XLT Hybrid via the **Hardware (USB CAN / `slcan`)** transport. The
+  zero-hardware-mod **Software (Panda)** transport is **untested on-road** (unit-tested only)—use at your own risk.
 
 ## Enable and run
 
-ACBM is shipped as an **opt-in beta feature** on `bp-7.1-tron` (completely inert—no tmux session, no log files, and no
-`/dev/ttyACM0` access—unless both `IntelligentCruiseButtonManagement=1` and `AcbmEnabled=1`).
+ACBM is shipped as an **opt-in alpha feature** on `bp-7.1-tron` — **use at your own risk** (completely inert—no tmux
+session, no log files, and no `/dev/ttyACM0` access—unless both `IntelligentCruiseButtonManagement=1` and
+`AcbmEnabled=1`).
 
-1. Wire the isolated `slcan` adapter (see **Hardware**) and plug it in.
+1. If your vehicle requires the HS2 hardware mod (e.g. 2025 Maverick TRON), wire the isolated `slcan` adapter (see
+   **Transports & Hardware**) and plug it in. On vehicles where stock ICBM works over panda, no hardware mod is needed
+   (note: Software / Panda path is untested on-road).
 2. Pick the vehicle and enable `IntelligentCruiseButtonManagement` (and `SmartCruiseControlVision` for VTSC) in
    **sunnylink → Cruise** (see **Params required** above).
-3. Open **sunnylink → Cruise → `[BluePilot] Adaptive Cruise Button Management (ACBM) (Beta)`** and turn on
-   **`[BluePilot] Enable ACBM (Beta)`**, then reboot once.
+3. Open **sunnylink → Cruise → `[BluePilot] Adaptive Cruise Button Management (ACBM) (Alpha)`**, turn on
+   **`[BluePilot] Enable ACBM (Alpha)`**, choose **Button Transport** (**Hardware (USB CAN)** by default; to unlock
+   and test **Software (Panda)** without a hardware mod, first enable **Developer → Show Advanced Controls**), and
+   reboot once.
 4. At boot `launch_openpilot.sh` calls `bluepilot/acbm/acbm_autostart.sh`, which starts the supervisor in tmux session
    `acbm` and runs:
    ```
    --live-tx --confirm-tx --vtsc --no-mtsc --lead-prebrake --antisurge --auto-resume --saved-restore --dynamic-gap --dashcam-lock --status-interval-s 5
    ```
-   It waits for `/dev/ttyACM0` and restarts the daemon if it exits. To run only the listen-only smoke test first, leave
-   `AcbmEnabled` off (or `touch /data/acbm_autostart.disabled`).
+   In default **Hardware (USB CAN)** mode it waits cleanly for `/dev/ttyACM*`; in **Software (Panda)** mode (only when
+   `ShowAdvancedControls=1`) it launches directly over the panda bridge; and it restarts the daemon if it exits. To run
+   only the listen-only smoke test first, leave `AcbmEnabled` off (or `touch /data/acbm_autostart.disabled`).
 
 ```bash
 # off switch (checked at boot and before every restart)

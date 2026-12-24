@@ -23,6 +23,7 @@ set -u
 DAEMON=${ACBM_DAEMON:-/data/openpilot/bluepilot/acbm/acbm_daemon.py}
 [ -e "$DAEMON" ] || [ "${ACBM_DAEMON:-}" ] || DAEMON=/data/acbm_daemon.py
 PY=${ACBM_PY:-/usr/local/venv/bin/python}
+TRANSPORT=${ACBM_TRANSPORT:-auto}
 PORT=${ACBM_PORT:-/dev/ttyACM0}
 SESSION=${ACBM_SESSION:-acbm}
 PARAMS_DIR=${ACBM_PARAMS_DIR:-/data/params/d}
@@ -45,6 +46,43 @@ is_opted_in() {
   icbm=$(tr -d '[:space:]' < "$PARAMS_DIR/IntelligentCruiseButtonManagement" 2>/dev/null || true)
   acbm=$(tr -d '[:space:]' < "$PARAMS_DIR/AcbmEnabled" 2>/dev/null || true)
   [ "$icbm" = "1" ] && [ "$acbm" = "1" ]
+}
+
+resolve_transport_setting() {
+  if [ "$TRANSPORT" != "auto" ]; then
+    echo "$TRANSPORT"
+    return 0
+  fi
+  if [ -n "$PARAMS_DIR" ] && [ -r "$PARAMS_DIR/AcbmTransport" ]; then
+    local val adv="0"
+    val=$(tr -d '[:space:]' < "$PARAMS_DIR/AcbmTransport" 2>/dev/null || true)
+    if [ "$val" = "1" ] && [ -r "$PARAMS_DIR/ShowAdvancedControls" ]; then
+      adv=$(tr -d '[:space:]' < "$PARAMS_DIR/ShowAdvancedControls" 2>/dev/null || true)
+    fi
+    if [ "$val" = "1" ] && [ "$adv" = "1" ]; then
+      echo "panda"
+      return 0
+    fi
+  fi
+  # Default (0 / unset / ShowAdvancedControls off): Hardware (USB CAN) — never silently falls back to untested panda.
+  echo "slcan"
+}
+
+find_slcan_port() {
+  if [ -e "$PORT" ]; then
+    echo "$PORT"
+    return 0
+  fi
+  if [ "$PORT" = "/dev/ttyACM0" ]; then
+    local p
+    for p in /dev/ttyACM*; do
+      if [ -e "$p" ]; then
+        echo "$p"
+        return 0
+      fi
+    done
+  fi
+  return 1
 }
 
 archive_logs() {
@@ -88,6 +126,7 @@ supervise() {
   local backoff=5
   local port_wait_logged=0
   local optin_wait_logged=0
+  local usb_grace_done=0
   while true; do
     if [ -e "$DISABLE" ]; then say "disabled by $DISABLE; supervisor exits"; exit 0; fi
     if ! is_opted_in; then
@@ -96,24 +135,55 @@ supervise() {
     fi
     optin_wait_logged=0
     if [ ! -e "$DAEMON" ]; then say "no $DAEMON; retry in 30 s"; sleep 30; continue; fi
-    if [ ! -e "$PORT" ]; then
-      if [ "$port_wait_logged" = 0 ]; then say "no $PORT yet; waiting for the slcan adapter"; port_wait_logged=1; fi
-      sleep 5; continue
+    local eff_transport active_port=""
+    eff_transport=$(resolve_transport_setting)
+    local transport_args=()
+    if [ "$eff_transport" = "slcan" ]; then
+      active_port=$(find_slcan_port || true)
+      if [ -z "$active_port" ]; then
+        if [ "$port_wait_logged" = 0 ]; then say "no $PORT (/dev/ttyACM*) yet; waiting for the slcan adapter"; port_wait_logged=1; fi
+        sleep 5; continue
+      fi
+      port_wait_logged=0
+      transport_args=(--transport slcan --port "$active_port")
+    elif [ "$eff_transport" = "panda" ]; then
+      port_wait_logged=0
+      transport_args=(--transport panda)
+    else
+      port_wait_logged=0
+      # auto: give USB slcan 5 s once after boot to enumerate, then fall back cleanly to Ford panda transport.
+      active_port=$(find_slcan_port || true)
+      if [ -z "$active_port" ] && [ "$usb_grace_done" = 0 ]; then
+        sleep 5
+        usb_grace_done=1
+        active_port=$(find_slcan_port || true)
+      fi
+      if [ -n "$active_port" ]; then
+        transport_args=(--transport slcan --port "$active_port")
+      else
+        transport_args=(--transport auto)
+      fi
     fi
-    port_wait_logged=0
     local flags="$FLAGS"
     [ -e "$DEBUG_FILE" ] && flags="$flags --debug"
     local extra
     extra=$(read_extra_flags)
     [ -n "$extra" ] && flags="$flags $extra"
     local started=$SECONDS
-    say "daemon start: $(md5sum "$DAEMON" | cut -c1-8) --port $PORT $flags"
+    say "daemon start: $(md5sum "$DAEMON" | cut -c1-8) ${transport_args[*]} $flags"
     local flag_arr=()
     read -r -a flag_arr <<< "$flags"
-    "$PY" -u "$DAEMON" --port "$PORT" "${flag_arr[@]}" --log-jsonl "$JSONL" 2>&1 | tee -a "$LOG"
+    "$PY" -u "$DAEMON" "${transport_args[@]}" "${flag_arr[@]}" --log-jsonl "$JSONL" 2>&1 | tee -a "$LOG"
     local rc=${PIPESTATUS[0]}
     say "daemon exit rc=$rc after $(( SECONDS - started )) s"
-    if (( SECONDS - started > 60 )); then backoff=5; else backoff=$(( backoff * 2 > 60 ? 60 : backoff * 2 )); fi
+    if [ "$rc" = "3" ]; then
+      # Transport switch requested (USB slcan hot-plug or AcbmTransport param change); restart immediately.
+      backoff=1
+    elif (( SECONDS - started > 60 )); then
+      backoff=5
+    else
+      backoff=$(( backoff * 2 > 60 ? 60 : backoff * 2 ))
+    fi
     sleep "$backoff"
   done
 }
@@ -129,7 +199,7 @@ tmux has-session -t "=$SESSION" 2>/dev/null && exit 0
 SELF=$(readlink -f "$0")
 # tmux is already running openpilot's session, so pass every resolved path explicitly.
 ENVS=""
-for k in DAEMON PY PORT SESSION PARAMS_DIR DISABLE DEBUG_FILE EXTRA_FLAGS_FILE LOG JSONL ARCHIVE SUPLOG KEEP FLAGS; do
+for k in DAEMON PY TRANSPORT PORT SESSION PARAMS_DIR DISABLE DEBUG_FILE EXTRA_FLAGS_FILE LOG JSONL ARCHIVE SUPLOG KEEP FLAGS; do
   ENVS+="ACBM_$k=$(printf %q "${!k}") "
 done
 tmux new-session -d -s "$SESSION" "env $ENVS /bin/bash $(printf %q "$SELF") --supervise"

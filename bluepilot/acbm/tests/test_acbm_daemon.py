@@ -2334,6 +2334,7 @@ class TestTruckLight(unittest.TestCase):
                 state = pathlib.Path(tmp) / "state.json"
                 args = d.build_arg_parser().parse_args(
                     ["--port", os.ttyname(slave_fd), "--dry-run", "--no-dashcam-lock", "--seconds", "0.4",
+                     "--params-dir", "", "--tuning-file", "",
                      "--live-state", str(state), "--live-state-hz", "50", *flags])
                 self.assertEqual(d.run_daemon(args), 0)
                 return json.loads(state.read_text(encoding="utf-8")), subscribed
@@ -3021,6 +3022,7 @@ class TestAcbmParamsAndTuning(unittest.TestCase):
         ui_keys = {it["key"] for it in sp["items"]}
         expected = {
             d.ACBM_ENABLED_PARAM,
+            d.ACBM_TRANSPORT_PARAM,
             d.ACBM_OFFSET_PARAM,
             d.ACBM_DEBUG_PARAM,
             d.ACBM_GAP_PROFILE_PARAM,
@@ -3030,6 +3032,7 @@ class TestAcbmParamsAndTuning(unittest.TestCase):
         }
         self.assertEqual(ui_keys, expected)
         int_keys = {
+            d.ACBM_TRANSPORT_PARAM,
             d.ACBM_OFFSET_PARAM,
             d.ACBM_GAP_PROFILE_PARAM,
             d.ACBM_PREBRAKE_FEEL_PARAM,
@@ -3041,6 +3044,13 @@ class TestAcbmParamsAndTuning(unittest.TestCase):
         by_key = {it["key"]: it for it in sp["items"]}
         self.assertEqual(by_key[d.ACBM_OFFSET_PARAM]["min"], d.AUTOSPEED_OFFSET_MIN)
         self.assertEqual(by_key[d.ACBM_OFFSET_PARAM]["max"], d.AUTOSPEED_OFFSET_MAX)
+        self.assertEqual([o["value"] for o in by_key[d.ACBM_TRANSPORT_PARAM]["options"]], sorted(d.ACBM_TRANSPORTS))
+        # Software (Panda) option must be locked behind ShowAdvancedControls in sunnylink UI
+        panda_opt = next(o for o in by_key[d.ACBM_TRANSPORT_PARAM]["options"] if o["value"] == 1)
+        self.assertEqual(
+            panda_opt.get("enablement"),
+            [{"type": "param", "key": "ShowAdvancedControls", "equals": True}],
+        )
         self.assertEqual([o["value"] for o in by_key[d.ACBM_GAP_PROFILE_PARAM]["options"]], sorted(d.ACBM_GAP_PROFILES))
         self.assertEqual([o["value"] for o in by_key[d.ACBM_PREBRAKE_FEEL_PARAM]["options"]], sorted(d.ACBM_PREBRAKE_FEELS))
         self.assertEqual([o["value"] for o in by_key[d.ACBM_ANTISURGE_PACE_PARAM]["options"]], sorted(d.ACBM_ANTISURGE_PACES))
@@ -3282,6 +3292,299 @@ class TestAcbmParamsAndTuning(unittest.TestCase):
         res2 = subprocess.run(["bash", str(repo / "bluepilot" / "acbm" / "acbm_autostart.sh")], env=env, check=False)
         self.assertEqual(res2.returncode, 0)
         self.assertFalse(suplog.exists())
+
+
+class TestPandaFordTransport(unittest.TestCase):
+    """Zero-hardware-mod Ford panda button transport: PandaFordLink + AcbmPandaBridge safety & loop."""
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = pathlib.Path(self.tmp.name)
+        self.tx_path = self.root / "acbm_panda_tx.json"
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def test_bridge_ineligible_or_disabled_is_inert_and_suppresses_stock_icbm_when_active(self) -> None:
+        from bluepilot.acbm import panda_bridge as pb
+
+        class FakeParams:
+            def __init__(self, vals: dict[str, Any]) -> None:
+                self.vals = vals
+
+            def get_bool(self, k: str) -> bool:
+                return bool(self.vals.get(k, False))
+
+            def get(self, k: str) -> Any:
+                return self.vals.get(k)
+
+        # Non-Ford / ineligible never activates even if params are true
+        b_non_ford = pb.AcbmPandaBridge(path=str(self.tx_path), ford_stock_icbm_eligible=False)
+        b_non_ford.update_params(FakeParams({"IntelligentCruiseButtonManagement": True, "AcbmEnabled": True}))
+        self.assertFalse(b_non_ford.acbm_active)
+        self.assertFalse(b_non_ford.suppress_icbm)
+        self.assertFalse(b_non_ford.panda_tx_active)
+
+        # Eligible Ford stays inactive when AcbmEnabled=False
+        b = pb.AcbmPandaBridge(path=str(self.tx_path), ford_stock_icbm_eligible=True)
+        b.update_params(FakeParams({"IntelligentCruiseButtonManagement": True, "AcbmEnabled": False}))
+        self.assertFalse(b.acbm_active)
+        # Real convert_carControlSP() produces plain Python str ("increase"/"decrease"/"none")
+        cc_sp_str = SimpleNamespace(intelligentCruiseButtonManagement=SimpleNamespace(sendButton="decrease"))
+        b.suppress_stock_icbm(cc_sp_str)
+        self.assertEqual(cc_sp_str.intelligentCruiseButtonManagement.sendButton, "decrease")
+
+        # Once both params are True, default AcbmTransport=0 (Hardware USB CAN) suppresses stock ICBM while keeping panda TX off
+        b.update_params(FakeParams({"IntelligentCruiseButtonManagement": True, "AcbmEnabled": True, "AcbmTransport": b"0"}))
+        self.assertTrue(b.acbm_active)
+        self.assertTrue(b.suppress_icbm)
+        self.assertFalse(b.panda_tx_active)
+        b.suppress_stock_icbm(cc_sp_str)
+        self.assertEqual(cc_sp_str.intelligentCruiseButtonManagement.sendButton, "none")
+
+        class EnumVal:
+            none = "none"
+        e_inst = EnumVal()
+        cc_sp_enum = SimpleNamespace(intelligentCruiseButtonManagement=SimpleNamespace(sendButton=e_inst))
+        b.suppress_stock_icbm(cc_sp_enum)
+        self.assertEqual(cc_sp_enum.intelligentCruiseButtonManagement.sendButton, "none")
+
+        # AcbmTransport=1 (Software Panda) stays locked out unless ShowAdvancedControls=True
+        b.update_params(FakeParams({
+            "IntelligentCruiseButtonManagement": True, "AcbmEnabled": True,
+            "AcbmTransport": b"1", "ShowAdvancedControls": False,
+        }))
+        self.assertTrue(b.suppress_icbm)
+        self.assertFalse(b.panda_tx_active)
+        b.update_params(FakeParams({
+            "IntelligentCruiseButtonManagement": True, "AcbmEnabled": True,
+            "AcbmTransport": b"1", "ShowAdvancedControls": True,
+        }))
+        self.assertTrue(b.suppress_icbm)
+        self.assertTrue(b.panda_tx_active)
+
+    def test_bridge_validates_ttl_seq_bits_controls_allowed_collision_and_dual_hold(self) -> None:
+        from bluepilot.acbm import panda_bridge as pb
+
+        b = pb.AcbmPandaBridge(path=str(self.tx_path), ford_stock_icbm_eligible=True)
+        b.suppress_icbm = True
+        b.panda_tx_active = True
+        b.acbm_active = True
+        idle = bytes.fromhex("00e0000002980000")
+
+        # 1. Valid set_dec emits on bus 0 & 2 when controls_allowed=True & cruise_engaged=True, once per seq
+        p_dec = d.build_083_tx_payload(idle, "set_dec")
+        self.assertTrue(pb.write_panda_tx_request(str(self.tx_path), 1, "set_dec", p_dec, now_mono=100.0))
+        sends = b.extend_can_sends([], controls_allowed=True, cruise_engaged=True, now_mono=100.01)
+        self.assertEqual([(m.address, m.src, m.dat) for m in sends], [(0x083, 0, p_dec), (0x083, 2, p_dec)])
+        # Same seq is never replayed
+        self.assertEqual(b.extend_can_sends([], controls_allowed=True, cruise_engaged=True, now_mono=100.02), [])
+
+        # 2. Expired or absurdly-future TTL rejected
+        self.assertTrue(pb.write_panda_tx_request(str(self.tx_path), 2, "set_dec", p_dec, now_mono=100.0))
+        self.assertEqual(b.extend_can_sends([], controls_allowed=True, cruise_engaged=True, now_mono=100.50), [])
+        self.tx_path.write_text(json.dumps({
+            "seq": 3, "mono_exp": 999.0, "button": "set_dec", "payload_hex": p_dec.hex(), "buses": [0, 2],
+        }), encoding="utf-8")
+        self.assertEqual(b.extend_can_sends([], controls_allowed=True, cruise_engaged=True, now_mono=101.0), [])
+
+        # 3. Forbidden cancel bit AND mixed multi-button payloads (gap_toggle + set_inc) rejected by strict whitelist
+        bad_payload = bytearray(p_dec)
+        bad_payload[1] |= 0x01  # cancel bit
+        self.tx_path.write_text(json.dumps({
+            "seq": 4, "mono_exp": 102.05, "button": "set_dec", "payload_hex": bytes(bad_payload).hex(), "buses": [0, 2],
+        }), encoding="utf-8")
+        self.assertEqual(b.extend_can_sends([], controls_allowed=True, cruise_engaged=True, now_mono=102.0), [])
+        mixed_payload = bytearray(d.build_083_tx_payload(idle, "gap_toggle"))
+        mixed_payload[3] |= 0x08  # sneaky set_inc bit inside gap_toggle request
+        self.tx_path.write_text(json.dumps({
+            "seq": 5, "mono_exp": 102.55, "button": "gap_toggle", "payload_hex": bytes(mixed_payload).hex(), "buses": [0, 2],
+        }), encoding="utf-8")
+        self.assertEqual(b.extend_can_sends([], controls_allowed=False, cruise_engaged=True, now_mono=102.50), [])
+
+        # 4. controls_allowed=False OR cruise_engaged=False blocks Set+/Set-/Res+, while gap_toggle uses cruise_engaged
+        self.assertTrue(pb.write_panda_tx_request(str(self.tx_path), 6, "set_inc", d.build_083_tx_payload(idle, "set_inc"), now_mono=103.0))
+        self.assertEqual(b.extend_can_sends([], controls_allowed=False, cruise_engaged=True, now_mono=103.01), [])
+        self.assertTrue(pb.write_panda_tx_request(str(self.tx_path), 7, "set_inc", d.build_083_tx_payload(idle, "set_inc"), now_mono=103.5))
+        self.assertEqual(b.extend_can_sends([], controls_allowed=True, cruise_engaged=False, now_mono=103.51), [])
+        p_gap = d.build_083_tx_payload(idle, "gap_toggle")
+        self.assertTrue(pb.write_panda_tx_request(str(self.tx_path), 8, "gap_toggle", p_gap, now_mono=104.0))
+        sends_gap = b.extend_can_sends([], controls_allowed=False, cruise_engaged=True, now_mono=104.01)
+        self.assertEqual(len(sends_gap), 2)
+
+        # 5. Yields when CarController already emitted 0x083 (both CanData and plain 3-tuple)
+        existing = [pb.CanData(0x083, idle, 0)]
+        self.assertTrue(pb.write_panda_tx_request(str(self.tx_path), 9, "set_dec", p_dec, now_mono=105.0))
+        out = b.extend_can_sends(list(existing), controls_allowed=True, cruise_engaged=True, now_mono=105.01)
+        self.assertEqual(out, existing)
+        existing_tuple: list[Any] = [(0x083, idle, 0)]
+        self.assertTrue(pb.write_panda_tx_request(str(self.tx_path), 10, "set_dec", p_dec, now_mono=105.2))
+        self.assertEqual(b.extend_can_sends(list(existing_tuple), controls_allowed=True, cruise_engaged=True, now_mono=105.21), existing_tuple)
+
+        # 6. dual_hold emits initial frame + second pulse 50 ms later within TTL, and aborts on driver intervention or file clear
+        p_res = d.build_083_tx_payload(idle, "res")
+        self.assertTrue(pb.write_panda_tx_request(str(self.tx_path), 11, "res", p_res, now_mono=106.0, dual_hold=True))
+        s1 = b.extend_can_sends([], controls_allowed=True, cruise_engaged=True, now_mono=106.01)
+        self.assertEqual(len(s1), 2)
+        self.assertEqual(b.extend_can_sends([], controls_allowed=True, cruise_engaged=True, now_mono=106.03), [])
+        s2 = b.extend_can_sends([], controls_allowed=True, cruise_engaged=True, now_mono=106.07)
+        self.assertEqual(len(s2), 2)
+        self.assertEqual(b.extend_can_sends([], controls_allowed=True, cruise_engaged=True, now_mono=106.10), [])
+
+        # Driver intervention clears scheduled second pulse immediately
+        self.assertTrue(pb.write_panda_tx_request(str(self.tx_path), 12, "res", p_res, now_mono=106.2, dual_hold=True))
+        self.assertEqual(len(b.extend_can_sends([], controls_allowed=True, cruise_engaged=True, now_mono=106.21)), 2)
+        self.assertEqual(b.extend_can_sends([], controls_allowed=True, cruise_engaged=True, now_mono=106.23, driver_intervened=True), [])
+        self.assertEqual(b.extend_can_sends([], controls_allowed=True, cruise_engaged=True, now_mono=106.27), [])
+
+        # Removing the TX file also aborts a scheduled second pulse
+        self.assertTrue(pb.write_panda_tx_request(str(self.tx_path), 13, "res", p_res, now_mono=106.4, dual_hold=True))
+        self.assertEqual(len(b.extend_can_sends([], controls_allowed=True, cruise_engaged=True, now_mono=106.41)), 2)
+        pb.clear_panda_tx_request(str(self.tx_path))
+        self.assertEqual(b.extend_can_sends([], controls_allowed=True, cruise_engaged=True, now_mono=106.47), [])
+
+        # 7. Daemon restart bumps session so seq=1 is accepted immediately; older session is rejected
+        self.assertTrue(pb.write_panda_tx_request(str(self.tx_path), 1, "set_dec", p_dec, now_mono=107.0, session=2000))
+        self.assertEqual(len(b.extend_can_sends([], controls_allowed=True, cruise_engaged=True, now_mono=107.01)), 2)
+        self.assertTrue(pb.write_panda_tx_request(str(self.tx_path), 99, "set_dec", p_dec, now_mono=107.5, session=1000))
+        self.assertEqual(b.extend_can_sends([], controls_allowed=True, cruise_engaged=True, now_mono=107.51), [])
+
+        # 8. comma 3 + external red panda bus_offset=4 translates logical buses (0, 2) -> (4, 6)
+        b_red = pb.AcbmPandaBridge(path=str(self.tx_path), ford_stock_icbm_eligible=True, bus_offset=4)
+        b_red.panda_tx_active = True
+        self.assertTrue(pb.write_panda_tx_request(str(self.tx_path), 1, "set_dec", p_dec, now_mono=108.0, session=3000))
+        sends_red = b_red.extend_can_sends([], controls_allowed=True, cruise_engaged=True, now_mono=108.01)
+        self.assertEqual([(m.address, m.src, m.dat) for m in sends_red], [(0x083, 4, p_dec), (0x083, 6, p_dec)])
+
+    def test_panda_ford_link_and_run_daemon_panda_mode_end_to_end(self) -> None:
+        import types
+        from unittest import mock
+
+        # Transport resolution & ShowAdvancedControls gate: default/unset -> slcan (Hardware), 1 -> panda ONLY with ShowAdvancedControls=1
+        pdir = self.root / "p"
+        pdir.mkdir()
+        with mock.patch.object(d, "find_acm_ports", return_value=[]):
+            args_with_pdir = d.build_arg_parser().parse_args(["--params-dir", str(pdir)])
+            # Unset AcbmTransport defaults to Hardware (USB CAN) -> never silently falls back to untested panda
+            self.assertEqual(d.resolve_transport_policy(args_with_pdir), "slcan")
+            with self.assertRaises(SystemExit):
+                d.resolve_transport(args_with_pdir)
+            # AcbmTransport=1 without ShowAdvancedControls stays locked to Hardware (USB CAN)
+            (pdir / "AcbmTransport").write_text("1", encoding="utf-8")
+            self.assertEqual(d.resolve_transport_policy(args_with_pdir), "slcan")
+            # Enabling ShowAdvancedControls=1 unlocks Software (Panda)
+            (pdir / "ShowAdvancedControls").write_text("1", encoding="utf-8")
+            self.assertEqual(d.resolve_transport_policy(args_with_pdir), "panda")
+            self.assertEqual(d.resolve_transport(args_with_pdir), ("panda", None))
+            # CLI without params_dir still supports --transport auto fallback to panda
+            args_cli_auto = d.build_arg_parser().parse_args(["--params-dir", ""])
+            self.assertEqual(d.resolve_transport_policy(args_cli_auto), "auto")
+            self.assertEqual(d.resolve_transport(args_cli_auto), ("panda", None))
+        with mock.patch.object(d, "find_acm_ports", return_value=["/dev/ttyACM0"]):
+            args_with_pdir = d.build_arg_parser().parse_args(["--params-dir", str(pdir)])
+            # With AcbmTransport=1 + ShowAdvancedControls=1, forces panda even if ACM is attached
+            self.assertEqual(d.resolve_transport_policy(args_with_pdir), "panda")
+            self.assertEqual(d.resolve_transport(args_with_pdir), ("panda", None))
+            (pdir / "AcbmTransport").write_text("0", encoding="utf-8")  # Hardware (USB CAN)
+            self.assertEqual(d.resolve_transport_policy(args_with_pdir), "slcan")
+            self.assertEqual(d.resolve_transport(args_with_pdir), ("slcan", "/dev/ttyACM0"))
+            self.assertEqual(d.resolve_transport(d.build_arg_parser().parse_args(["--transport", "panda"])), ("panda", None))
+
+        # Changing AcbmTransport (or disabling ShowAdvancedControls while in panda mode) defers restart while driving,
+        # then triggers once cruise turns off
+        (pdir / "AcbmTransport").write_text("1", encoding="utf-8")
+        (pdir / "ShowAdvancedControls").write_text("1", encoding="utf-8")
+        cfg_tr = d.DaemonConfig()
+        ps_tr = d.AcbmParamsSync(cfg_tr, params_dir=str(pdir))
+        ps_tr.load_initial()
+        rc_tr = d.RuntimeControl(cfg_tr, d.BoundedButtonTransport(cfg_tr), params_sync=ps_tr)
+        (pdir / "ShowAdvancedControls").write_text("0", encoding="utf-8")
+        rc_tr.poll(make_snap(now=1.0, v_mph=65.0, cluster_mph=65, cruise_enabled=True))
+        self.assertFalse(ps_tr.transport_restart_requested)
+        rc_tr.poll(make_snap(now=2.5, v_mph=0.0, cluster_mph=0, cruise_enabled=False))
+        self.assertTrue(ps_tr.transport_restart_requested)
+
+        # PandaFordLink ingests bus-0 RX 0x083 (wiper + idle + physical abort) and sends live TX file
+        link = d.PandaFordLink(tx_path=str(self.tx_path), dry_run=False)
+        link.open()
+        self.assertFalse(link.send_button("set_dec", now=10.0)[0])  # stale/missing 0x083
+        idle_rain = bytes([0x04, 0xE0, 0x00, 0x00, 0x02, 0x98, 0x00, 0x00])
+        self.assertEqual(link.ingest_083_frame(idle_rain, now=10.0), [])
+        self.assertEqual(link.last_wiper_stat, 4)
+        phys_set_plus = d.build_083_tx_payload(idle_rain, "set_inc")
+        self.assertEqual(link.ingest_083_frame(phys_set_plus, now=10.1), ["set_inc"])
+        self.assertEqual(link.last_083, idle_rain)  # physical press never overwrites idle mirror
+        ok, info, _ = link.send_button("set_dec", now=10.2)
+        self.assertTrue(ok)
+        self.assertIn("panda_tx:", info)
+        req = json.loads(self.tx_path.read_text(encoding="utf-8"))
+        self.assertEqual(req["button"], "set_dec")
+        self.assertEqual(req["seq"], 1)
+        link.close()
+        self.assertFalse(self.tx_path.exists())
+
+        # Real run_daemon() in --transport panda mode drains non-conflated can_sock (both src=0 and red-panda src=4)
+        subscribed: list[str] = []
+        raw_sub_calls: list[tuple[str, bool]] = []
+        curve = SimpleNamespace(enabled=False, active=False, vTarget=255.0)
+        can_batches = [
+            SimpleNamespace(can=[
+                SimpleNamespace(src=4, address=d.ADDR_083, dat=idle_rain),
+                SimpleNamespace(src=128, address=d.ADDR_083, dat=phys_set_plus),  # TX echo must be ignored
+            ]),
+        ]
+        data = {
+            "carState": SimpleNamespace(cruiseState=SimpleNamespace(speedCluster=0.0, enabled=False), aEgo=0.0),
+            "carControl": SimpleNamespace(),
+            "longitudinalPlanSP": SimpleNamespace(smartCruiseControl=SimpleNamespace(map=curve, vision=curve)),
+            "radarState": SimpleNamespace(leadOne=SimpleNamespace(present=False)),
+        }
+
+        class FakeSubMaster:
+            def __init__(self, services: list[str]) -> None:
+                subscribed.extend(services)
+                self.updated = {svc: False for svc in services}
+
+            def update(self, _timeout: int) -> None:
+                pass
+
+            def __getitem__(self, svc: str):
+                return data[svc]
+
+        def fake_sub_sock(svc: str, conflate: bool = False):
+            raw_sub_calls.append((svc, conflate))
+            return "fake_can_sock"
+
+        def fake_drain_sock(_sock: Any):
+            return list(can_batches)
+
+        messaging = types.ModuleType("cereal.messaging")
+        messaging.SubMaster = FakeSubMaster
+        messaging.sub_sock = fake_sub_sock
+        messaging.drain_sock = fake_drain_sock
+        cereal = types.ModuleType("cereal")
+        cereal.messaging = messaging
+        handlers = {sig: d.signal.getsignal(sig) for sig in (d.signal.SIGINT, d.signal.SIGTERM)}
+        path = list(sys.path)
+        try:
+            state_path = self.root / "panda_state.json"
+            with redirect_stdout(io.StringIO()), \
+                    mock.patch.dict(sys.modules, {"cereal": cereal, "cereal.messaging": messaging}):
+                args = d.build_arg_parser().parse_args([
+                    "--transport", "panda", "--dry-run", "--no-dashcam-lock", "--seconds", "0.25",
+                    "--params-dir", "", "--tuning-file", "",
+                    "--panda-tx-path", str(self.tx_path),
+                    "--live-state", str(state_path), "--live-state-hz", "50",
+                ])
+                self.assertEqual(d.run_daemon(args), 0)
+            self.assertNotIn("can", subscribed)  # panda mode must NOT use conflated SubMaster("can")
+            self.assertEqual(raw_sub_calls, [("can", False)])
+            st = json.loads(state_path.read_text(encoding="utf-8"))
+            self.assertEqual(st["driver_buttons"], [])  # src=128 echo ignored
+        finally:
+            sys.path[:] = path
+            for sig, handler in handlers.items():
+                d.signal.signal(sig, handler)
 
 
 if __name__ == "__main__":
