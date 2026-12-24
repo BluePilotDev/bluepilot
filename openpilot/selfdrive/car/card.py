@@ -311,7 +311,8 @@ class Car:
       self.last_actuators_output, can_sends = self.CI.apply(CC, cc_sp, now_nanos)
       # BluePilot: inject validated short-TTL ACBM 0x083 button presses over panda
       if self.acbm_bridge is not None:
-        non_silent = [ps for ps in self.sm['pandaStates'] if ps.safetyModel != log.PandaState.SafetyModel.silent]
+        non_silent = [ps for ps in self.sm['pandaStates']
+                      if ps.safetyModel not in (structs.CarParams.SafetyModel.silent, structs.CarParams.SafetyModel.noOutput)]
         panda_controls_allowed = bool(non_silent) and all(ps.controlsAllowed for ps in non_silent)
         driver_intervened = bool(CS.brakePressed or CS.buttonEvents)
         can_sends = self.acbm_bridge.extend_can_sends(
