@@ -3,11 +3,11 @@
 BluePilot sync follows (#699, this part #706; described in docs/contributing/syncs.md).
 
 T = this repo's bp-sunnypilot branch (the mirror public-sync publishes), P = the opendbc commit T pins,
-Q = the ford-op/opendbc bp-full commit with P that the target's opendbc_repo points at.
+Q = the BluePilotDev/opendbc bp-full commit with P that the target's opendbc_repo points at.
 U = the sunnypilot panda commit T pins, R = the BluePilotDev/bluepilot-panda bp-panda commit with U that the target's panda
 points at (only on a target whose .gitmodules takes panda from bluepilot-panda; elsewhere panda merges like any file).
 
-Step 1, in ford-op/opendbc: the sync PR is the job's pointer branch POINTER (always at P) into bp-full.
+Step 1, in BluePilotDev/opendbc: the sync PR is the job's pointer branch POINTER (always at P) into bp-full.
 Step 2, here (after step 1): the sync PR is the bp-sunnypilot mirror into the target. When only the pins conflict (or the
 plain merge leaves them anywhere but Q and R), the job builds that merge on sync/resolve-<target> and opens a resolve PR.
 A real conflict waits for a maintainer, who pushes a resolve to sync/resolve-<target> (sync/resolve-bp-full for step 1).
@@ -15,7 +15,7 @@ The job never rebuilds or merges a branch that carries someone's commits, and me
 the merge it computes in that run. A PR the job may merge merges on green unless the review says "Do not merge" (or the
 review is missing and files overlap); a failed required check holds it too.
 usage: bpx_sync.py target | sync | request | review-prompt <prompt file> <incomplete.json> | post <review file> | merge   (env: see bpx-sync.yml)
-`request` serves both a review request comment and a resolve PR being opened (step 1's forwarded by ford-op/opendbc); `target` only checks the target."""
+`request` serves both a review request comment and a resolve PR being opened (step 1's forwarded by BluePilotDev/opendbc); `target` only checks the target."""
 import json
 import os
 import re
@@ -30,12 +30,12 @@ from pathlib import Path
 from bluepilot_hooks import listed_hooks
 
 REPO = os.environ.get("GITHUB_REPOSITORY", "BluePilotDev/bluepilot")
-ODBC = f"{os.environ.get('OPENDBC_OWNER') or 'ford-op'}/opendbc"  # the owner follows bpx-sync.yml's OPENDBC_OWNER (#816)
+ODBC = "BluePilotDev/opendbc"
 PANDA, PANDA_BRANCH, PANDA_UPSTREAM = "BluePilotDev/bluepilot-panda", "bp-panda", "sunnypilot/panda"
 PANDA_URL = f"https://github.com/{PANDA}.git"
 PANDA_POINTER, PANDA_RESOLVE = "sync/sunnypilot-pin", "sync/resolve-bp-panda"  # the fork's sync PR heads
 MIRROR = "bp-sunnypilot"  # step 2's sync PR head
-POINTER = "sync/bp-sunnypilot-pin"  # step 1's sync PR head in ford-op/opendbc: only this job moves it
+POINTER = "sync/bp-sunnypilot-pin"  # step 1's sync PR head in BluePilotDev/opendbc: only this job moves it
 BP_FULL = "bp-full"
 PINS = ("opendbc_repo", "panda")  # step 2's pins: the job's to set, never reviewed
 NOT_OVERLAP = ("uv.lock",)  # hook-listed, never reviewed as overlap (#621); a real conflict in it still stops the sync
@@ -345,7 +345,7 @@ def pr_body(s: Summary) -> str:
 
 def bp_full_body(*, t: str, p: str, real: list[str], both: list[str], resolve_pr: str = "", branch: bool = False, hand: bool = False,
                  behind: int = 0, merge: bool = False) -> str:
-  """Step 1's sync PR body (in ford-op/opendbc)."""
+  """Step 1's sync PR body (in BluePilotDev/opendbc)."""
   st = step_one()
   rows = [f"| ❌ | Conflicts | {count(len(real))}, listed below: resolve them by hand on `{st.resolve}` (how: below) |" if real
           else "| ✅ | Conflicts | none |",
@@ -604,7 +604,7 @@ def ensure(git: Git, sha: str) -> None:
 
 
 def opendbc() -> Git:
-  """ford-op/opendbc's history without file contents; merge-tree fetches the few blobs it needs."""
+  """BluePilotDev/opendbc's history without file contents; merge-tree fetches the few blobs it needs."""
   path = Path(os.environ.get("RUNNER_TEMP", tempfile.gettempdir())) / "bpx-opendbc"
   if not path.exists():
     subprocess.run(["git", "clone", "-q", "--filter=blob:none", "--no-checkout", f"https://github.com/{ODBC}.git", str(path)], check=True)
@@ -939,7 +939,7 @@ def request(target: str) -> int:
   """A fresh review of a sync or resolve PR as it stands now (its head merged with the current base), for `@bluepilot-sync review`
   on it from someone with write access, or for a hand resolve PR being opened. Never merges anything. A comment from anyone
   else, or on another PR, does nothing. Reads only the event and git: the PR's code is never checked out or run.
-  Step 2's PRs send their events here. Step 1's are in ford-op/opendbc, whose sync job forwards them as a repository_dispatch
+  Step 2's PRs send their events here. Step 1's are in BluePilotDev/opendbc, whose sync job forwards them as a repository_dispatch
   that names only the comment or the PR: everything is checked again here, on what GitHub says."""
   st = step_two(target)
   event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())

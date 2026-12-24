@@ -17,7 +17,7 @@ docs/CONTRIBUTING.md                                                            
 docs/SAFETY.md                                                                         # BluePilot driving change validation
 launch_chffrplus.sh                                                                    # boot logo
 launch_env.sh                                                                          # connect backend (comma / Konik / offline)
-opendbc_repo                                                                           # points at ford-op/opendbc bp-full (BluePilot's Ford car code), not bp-opendbc
+opendbc_repo                                                                           # points at BluePilotDev/opendbc bp-full (BluePilot's Ford car code), not bp-opendbc
 openpilot/cereal/custom.capnp                                                          # controllerStateBP, carStateBP, mapAheadBP and BluePilot's other structs; DcChargeBP (the DC charge screen)
 openpilot/cereal/log.capnp                                                             # controllerStateBP, carStateBP in customReserved13/14; YOLO and Texas personalities (#572); dcChargeBP in customReserved18
 openpilot/cereal/messaging/tests/test_messaging.py                                     # test forks its subprocess, so it runs on macOS
@@ -106,4 +106,4 @@ tools/release/build_release.sh                                                  
 tools/release/check-submodules.sh                                                      # JetLink's pin must be a tagged release
 tools/release/release_files.py                                                         # ships only JetLink's device code
 tools/test_runner.py                                                                   # also collects bluepilot/ (#238)
-uv.lock                                                                                # pandacan's opendbc source is ford-op/opendbc bp-full, as in BluePilot's panda (bp-panda); the sync job doesn't count it as overlap (a real conflict still stops the sync)
+uv.lock                                                                                # pandacan's opendbc source is BluePilotDev/opendbc bp-full, as in BluePilot's panda (bp-panda); the sync job doesn't count it as overlap (a real conflict still stops the sync)

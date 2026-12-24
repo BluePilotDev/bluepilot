@@ -1,6 +1,6 @@
 # BluePilot: the release job (spec: #227). A pushed release tag (v7.2.0, v7.2.1) creates the version's branch (bp-7.2) for a
 # new version and moves bp-current when it's the highest version released, then publishes the GitHub release for the tag.
-# The rules are in .github/bp_release.py; any failed rule writes nothing. Full BluePilot only: this file doesn't exist in ford-op/bp-sunnypilot.
+# The rules are in .github/bp_release.py; any failed rule writes nothing. Full BluePilot only: this file doesn't exist in BluePilotDev/bp-sunnypilot.
 #
 # The App token can push to bp-current (and publishes the release), so only the default branch's reviewed workflow file
 # may hold it. A tag push runs the

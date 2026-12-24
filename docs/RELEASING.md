@@ -82,7 +82,7 @@ merges the release preparation PR and tags the release. Patch versions use the p
 ## Releasing a new version (7.2.0)
 
 Before starting: if a large upstream sync is waiting that should not be in this version, disable the `upstream sync`
-workflow in ford-op/bp-sunnypilot, and turn it back on after the tag.
+workflow in BluePilotDev/bp-sunnypilot, and turn it back on after the tag.
 
 1. **Take over the changelog draft or open a release preparation PR into `bp-dev`** that:
    - sets `BPVERSION` to `7.2.0`. The device's home screen shows this file, so until it merges every build still
