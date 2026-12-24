@@ -83,7 +83,7 @@ class TestSyncPullRequests(unittest.TestCase):
     lines = pre.check_sync([], [77])
     self.assertEqual(lines[0][0], "ok")
     self.assertEqual(lines[1][0], "FAIL")
-    self.assertIn("ford-op/bp-sunnypilot #77", lines[1][2])
+    self.assertIn("BluePilotDev/bp-sunnypilot #77", lines[1][2])
 
   def test_which_prs_count(self):
     prs = [{"number": 1, "headRefName": "bp-sunnypilot", "labels": [], "isCrossRepository": False},  # the sync PR
