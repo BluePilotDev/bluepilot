@@ -8,6 +8,7 @@
 README.md                                                                              # BluePilot's README
 launch_chffrplus.sh                                                                    # boot logo
 launch_env.sh                                                                          # connect backend (comma / Konik / offline)
+launch_openpilot.sh                                                                    # opt-in ACBM autostart hook
 opendbc_repo                                                                           # points at ford-op/opendbc bp-full (BluePilot's Ford car code), not bp-opendbc
 openpilot/cereal/custom.capnp                                                          # controllerStateBP, carStateBP and BluePilot's other structs
 openpilot/cereal/log.capnp                                                             # controllerStateBP, carStateBP in customReserved13/14
@@ -37,6 +38,7 @@ openpilot/sunnypilot/sunnylink/capabilities.py                                  
 openpilot/sunnypilot/sunnylink/docs/README.md                                          # platform capability
 openpilot/sunnypilot/sunnylink/settings_ui.json                                        # compiled from the settings_ui_src changes below
 openpilot/sunnypilot/sunnylink/settings_ui_src/_macros.yaml                            # comma-four-only and Edge MK2 rules
+openpilot/sunnypilot/sunnylink/settings_ui_src/pages/cruise.yaml                       # BluePilot ACBM sub-panel under ICBM
 openpilot/sunnypilot/sunnylink/settings_ui_src/pages/vehicle.yaml                      # BluePilot's Ford settings
 openpilot/sunnypilot/sunnylink/tests/test_settings_changes.py                          # tests for BluePilot's Ford settings page
 openpilot/sunnypilot/system/params_migration.py                                        # BluePilot lateral param renames

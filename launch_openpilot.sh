@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 
-# BluePilot ACBM autostart: starts the tmux supervisor if an slcan adapter is attached, then returns.
-# Off switch: touch /data/acbm_autostart.disabled
-timeout 5 bash "$(dirname "$0")/tools/device/acbm_autostart.sh" >/dev/null 2>&1 || true
+# BluePilot: ACBM autostart (inert unless IntelligentCruiseButtonManagement=1 and AcbmEnabled=1)
+timeout 5 bash "$(dirname "$0")/bluepilot/acbm/acbm_autostart.sh" >/dev/null 2>&1 || true
+# End BluePilot
 
 exec ./launch_chffrplus.sh

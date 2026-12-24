@@ -50,6 +50,7 @@ sections:
         type: capability
         field: has_longitudinal_control
         equals: true
+  # BluePilot: Adaptive Cruise Button Management (ACBM) opt-in beta sub-panel
   sub_panels:
   - id: acbm_settings
     label: '[BluePilot] Adaptive Cruise Button Management (ACBM) (Beta)'
@@ -215,6 +216,7 @@ sections:
       widget: toggle
       title: Enhanced Debug Logging
       description: Logs state transitions, cluster ACK deltas, physical button presses, and pre-brake probes to the ACBM log.
+  # End BluePilot
 - id: custom_acc_increments
   title: Custom ACC Speed Intervals
   description: ''

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Host unit tests for tools/device/acbm_daemon.py.
+"""Host unit tests for bluepilot/acbm/acbm_daemon.py.
 
 Run:
-  python3 -m unittest tools/host/test_acbm_daemon.py -v
+  python3 -m unittest bluepilot/acbm/tests/test_acbm_daemon.py -v
 """
 
 from __future__ import annotations
@@ -17,10 +17,11 @@ import unittest
 from contextlib import redirect_stdout
 from types import SimpleNamespace
 
-REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(REPO_ROOT / "tools" / "device"))
+REPO_ROOT = pathlib.Path(__file__).resolve().parents[3]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
 
-import acbm_daemon as d  # noqa: E402
+from bluepilot.acbm import acbm_daemon as d  # noqa: E402
 
 
 def make_snap(
@@ -3011,7 +3012,7 @@ class TestAcbmParamsAndTuning(unittest.TestCase):
         self.assertEqual(len(w_bad), 1)
 
     def test_acbm_schema_parity_with_params_keys_and_sunnylink(self) -> None:
-        repo = pathlib.Path(__file__).resolve().parents[2]
+        repo = REPO_ROOT
         hdr = (repo / "openpilot" / "common" / "params_keys.h").read_text(encoding="utf-8")
         ui = json.loads((repo / "openpilot" / "sunnypilot" / "sunnylink" / "settings_ui.json").read_text(encoding="utf-8"))
         cruise = next(p for p in ui["panels"] if p["id"] == "cruise")
@@ -3265,7 +3266,7 @@ class TestAcbmParamsAndTuning(unittest.TestCase):
         self.assertFalse(ps.enabled)
 
         # 3. acbm_autostart.sh exits cleanly with zero log files when not opted in
-        repo = pathlib.Path(__file__).resolve().parents[2]
+        repo = REPO_ROOT
         suplog = self.root / "sup.log"
         env = {
             **os.environ,
@@ -3273,12 +3274,12 @@ class TestAcbmParamsAndTuning(unittest.TestCase):
             "ACBM_SUPLOG": str(suplog),
             "ACBM_SESSION": "acbm_test_should_not_start",
         }
-        res = subprocess.run(["bash", str(repo / "tools" / "device" / "acbm_autostart.sh")], env=env, check=False)
+        res = subprocess.run(["bash", str(repo / "bluepilot" / "acbm" / "acbm_autostart.sh")], env=env, check=False)
         self.assertEqual(res.returncode, 0)
         self.assertFalse(suplog.exists())
         # Still inert if only IntelligentCruiseButtonManagement=1 without AcbmEnabled=1
         self._put("IntelligentCruiseButtonManagement", "1")
-        res2 = subprocess.run(["bash", str(repo / "tools" / "device" / "acbm_autostart.sh")], env=env, check=False)
+        res2 = subprocess.run(["bash", str(repo / "bluepilot" / "acbm" / "acbm_autostart.sh")], env=env, check=False)
         self.assertEqual(res2.returncode, 0)
         self.assertFalse(suplog.exists())
 

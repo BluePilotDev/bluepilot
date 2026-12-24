@@ -5,9 +5,9 @@
 # are set in /data/params/d (zero tmux session, zero log files, zero /dev/ttyACM0 access
 # for users who have not opted in).
 #
-# Shipped in the fork tree at tools/device/acbm_autostart.sh and called from launch_openpilot.sh:
+# Shipped at bluepilot/acbm/acbm_autostart.sh and called from launch_openpilot.sh:
 #
-#   timeout 5 bash tools/device/acbm_autostart.sh >/dev/null 2>&1 || true
+#   timeout 5 bash bluepilot/acbm/acbm_autostart.sh >/dev/null 2>&1 || true
 #
 # Modes:
 #   acbm_autostart.sh              start the supervisor in tmux if opted in and not already running
@@ -20,7 +20,7 @@
 
 set -u
 
-DAEMON=${ACBM_DAEMON:-/data/openpilot/tools/device/acbm_daemon.py}
+DAEMON=${ACBM_DAEMON:-/data/openpilot/bluepilot/acbm/acbm_daemon.py}
 [ -e "$DAEMON" ] || [ "${ACBM_DAEMON:-}" ] || DAEMON=/data/acbm_daemon.py
 PY=${ACBM_PY:-/usr/local/venv/bin/python}
 PORT=${ACBM_PORT:-/dev/ttyACM0}
@@ -108,8 +108,9 @@ supervise() {
     [ -n "$extra" ] && flags="$flags $extra"
     local started=$SECONDS
     say "daemon start: $(md5sum "$DAEMON" | cut -c1-8) --port $PORT $flags"
-    # shellcheck disable=SC2086
-    "$PY" -u "$DAEMON" --port "$PORT" $flags --log-jsonl "$JSONL" 2>&1 | tee -a "$LOG"
+    local flag_arr=()
+    read -r -a flag_arr <<< "$flags"
+    "$PY" -u "$DAEMON" --port "$PORT" "${flag_arr[@]}" --log-jsonl "$JSONL" 2>&1 | tee -a "$LOG"
     local rc=${PIPESTATUS[0]}
     say "daemon exit rc=$rc after $(( SECONDS - started )) s"
     if (( SECONDS - started > 60 )); then backoff=5; else backoff=$(( backoff * 2 > 60 ? 60 : backoff * 2 )); fi

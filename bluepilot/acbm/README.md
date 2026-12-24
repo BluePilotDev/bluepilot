@@ -160,7 +160,7 @@ ACBM is shipped as an **opt-in beta feature** on `bp-7.1-tron` (completely inert
    **sunnylink → Cruise** (see **Params required** above).
 3. Open **sunnylink → Cruise → `[BluePilot] Adaptive Cruise Button Management (ACBM) (Beta)`** and turn on
    **`[BluePilot] Enable ACBM (Beta)`**, then reboot once.
-4. At boot `launch_openpilot.sh` calls `tools/device/acbm_autostart.sh`, which starts the supervisor in tmux session
+4. At boot `launch_openpilot.sh` calls `bluepilot/acbm/acbm_autostart.sh`, which starts the supervisor in tmux session
    `acbm` and runs:
    ```
    --live-tx --confirm-tx --vtsc --no-mtsc --lead-prebrake --antisurge --auto-resume --saved-restore --dynamic-gap --dashcam-lock --status-interval-s 5
@@ -177,7 +177,7 @@ touch /data/acbm.debug
 # /data/acbm.extra_flags
 # stop / restart supervisor (reboot re-arms if opted in and .disabled does not exist)
 tmux kill-session -t acbm
-bash /data/openpilot/tools/device/acbm_autostart.sh
+bash /data/openpilot/bluepilot/acbm/acbm_autostart.sh
 
 # logs
 #   /data/acbm_live.log  /data/acbm_live.jsonl  /data/acbm_supervisor.log
@@ -186,7 +186,7 @@ bash /data/openpilot/tools/device/acbm_autostart.sh
 # listen-only smoke test with enhanced logging, zero TX possible (stop supervisor first):
 touch /data/acbm_autostart.disabled
 tmux kill-session -t acbm
-/usr/local/venv/bin/python /data/openpilot/tools/device/acbm_daemon.py --dry-run --debug --seconds 30
+/usr/local/venv/bin/python /data/openpilot/bluepilot/acbm/acbm_daemon.py --dry-run --debug --seconds 30
 ```
 
 `--live-state PATH` writes what the daemon is doing as JSON, 4 times a second, for a side display. One field comes
@@ -197,7 +197,7 @@ start at night. Nothing in the daemon acts on it.
 Host unit tests (no device needed):
 
 ```bash
-python3 -m unittest tools/host/test_acbm_daemon.py -v
+python3 -m unittest bluepilot/acbm/tests/test_acbm_daemon.py -v
 ```
 
 ## License

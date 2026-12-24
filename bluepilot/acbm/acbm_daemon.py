@@ -19,10 +19,10 @@ Safety defaults:
 
 Usage:
   # Dry-run listen-only smoke test (zero TX possible):
-  /usr/local/venv/bin/python /data/openpilot/tools/device/acbm_daemon.py --dry-run --debug
+  /usr/local/venv/bin/python /data/openpilot/bluepilot/acbm/acbm_daemon.py --dry-run --debug
 
   # Live run with every feature toggled explicitly:
-  /usr/local/venv/bin/python /data/openpilot/tools/device/acbm_daemon.py --live-tx --confirm-tx \\
+  /usr/local/venv/bin/python /data/openpilot/bluepilot/acbm/acbm_daemon.py --live-tx --confirm-tx \\
       --vtsc --no-mtsc --lead-prebrake --antisurge --auto-resume --saved-restore --dynamic-gap
 """
 
