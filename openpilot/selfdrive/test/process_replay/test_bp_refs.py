@@ -43,6 +43,7 @@ FORD_OP = {"S1": [], "S2": ["S1"], "S3": ["S2"], "B0": [], "B1": ["B0", "S1"], "
 # only moves the opendbc pin on top of D1 (PIN)
 BLUEPILOT = {"T1": [], "T2": ["T1"], "D0": [], "D1": ["D0", "T1"], "X": ["D1", "T2"], "PIN": ["D1"]}
 MIRRORS = {("ford-op/bp-sunnypilot", "sunnypilot-clean"): (FORD_OP, "S3"), ("BluePilotDev/bluepilot", "bp-sunnypilot"): (BLUEPILOT, "T2")}
+MIRRORS[("BluePilotDev/bp-sunnypilot", "sunnypilot-clean")] = MIRRORS[("ford-op/bp-sunnypilot", "sunnypilot-clean")]  # after the move
 
 
 def ancestors(graph, sha):
@@ -94,6 +95,12 @@ class TestRefSources(unittest.TestCase):
 
   def test_resolve_pr_reads_sunnypilot_at_the_merged_commit_after_the_mirror_moved_on(self):
     s = self.sources("ford-op/bp-sunnypilot", "sync/resolve-0badc0de", "R", "B1")
+    self.assertEqual((s.bluepilot, s.others), (Source("ford-op/bp-sunnypilot", None), Source("sunnypilot/ci-artifacts", "S2")))
+
+  def test_sync_pr_after_the_move_reads_sunnypilot_at_the_merged_commit(self):
+    # BluePilotDev/bluepilot#816: the same repo under its new owner; its own refs stay at the old name until the second
+    # PR (GitHub serves the moved repo's files there)
+    s = self.sources("BluePilotDev/bp-sunnypilot", "sync/resolve-bp-sunnypilot", "R", "B1")
     self.assertEqual((s.bluepilot, s.others), (Source("ford-op/bp-sunnypilot", None), Source("sunnypilot/ci-artifacts", "S2")))
 
   def test_resolve_pr_with_a_fix_commit_on_top(self):

@@ -25,7 +25,8 @@ from pathlib import Path
 REPO = os.environ.get("GITHUB_REPOSITORY", "ford-op/bp-sunnypilot")
 UPSTREAM_URL = "https://github.com/sunnypilot/sunnypilot.git"
 MIRROR, INTEGRATION, RESOLVE = "sunnypilot-clean", "bp-sunnypilot", "sync/resolve-bp-sunnypilot"
-OPENDBC, OPENDBC_BRANCH, LIBRARY = "ford-op/opendbc", "bp-opendbc", "BluePilotDev/bluepilot-lateral"
+# opendbc lives under this repo's owner: ford-op or BluePilotDev, before and after both move (BluePilotDev/bluepilot#816)
+OPENDBC, OPENDBC_BRANCH, LIBRARY = f"{REPO.split('/')[0]}/opendbc", "bp-opendbc", "BluePilotDev/bluepilot-lateral"
 # required checks, mirrored from branch protection (the App can't read protection; keep in sync if that list changes)
 REQUIRED = ("build release", "static analysis", "unit tests", "process replay", "install smoke")
 BOT_LOGIN = "bluepilot-sync[bot]"

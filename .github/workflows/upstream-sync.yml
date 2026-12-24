@@ -48,7 +48,7 @@ jobs:
   sync:
     # a cheap first gate for comments and opened PRs; bp_sync.py checks the exact text, the commenter and the PR
     if: >-
-      github.repository == 'ford-op/bp-sunnypilot' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' ||
+      (github.repository == 'ford-op/bp-sunnypilot' || github.repository == 'BluePilotDev/bp-sunnypilot') && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'issue_comment' && github.event.issue.pull_request && contains(github.event.comment.body, '@bluepilot-sync review')) ||
       (github.event_name == 'pull_request_target' && github.event.pull_request.head.ref == 'sync/resolve-bp-sunnypilot'))
     runs-on: ubuntu-24.04
