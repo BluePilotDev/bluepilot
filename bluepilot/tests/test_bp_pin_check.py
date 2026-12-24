@@ -130,7 +130,7 @@ class TestMain(unittest.TestCase):
     for jetlink in ("ahead", "diverged", urllib.error.URLError("no route")):
       code, out = self.run_main([], answers(jetlink=jetlink))
       self.assertEqual(code, 1)
-      self.assertEqual(out[:3], ["ok: opendbc_repo pin 123456789 is on ford-op/opendbc bp-full",
+      self.assertEqual(out[:3], ["ok: opendbc_repo pin 123456789 is on BluePilotDev/opendbc bp-full",
                                  "ok: library pin abcdef123 is on BluePilotDev/bluepilot-lateral main",
                                  "ok: panda pin fedcba098 is on BluePilotDev/bluepilot-panda bp-panda"])
       self.assertRegex(out[3], r"^::error file=jetlink_repo::jetlink_repo pin 0fedcba98 is not on BluePilotDev/jetlink bp-jetlink " +
