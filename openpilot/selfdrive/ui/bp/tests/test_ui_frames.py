@@ -125,8 +125,9 @@ class TestUiFrames(unittest.TestCase):
   def test_mici_onroad(self):
     # onroad_cases: 29 comma four-only (8 of them the Dashboard theme) + 30 shared (including radar tracks on and off)
     # + 11 theme packs; main layout; and the eGPU icon style's 10 cases beside the
-    # badge's, and 6 more on the Dashboard theme (#697); and BP view's screen, with and without its settings
-    self._check("mici", "onroad/", 29 + 30 + 11 + 1 + 10 + 6 + 2)
+    # badge's, and 6 more on the Dashboard theme (#697); and BP view's screen, with and without its settings;
+    # Lower Right Only When Engaged: engaged, disengaged, and the option off
+    self._check("mici", "onroad/", 29 + 30 + 11 + 1 + 10 + 6 + 2 + 3)
 
   def test_mici_settings(self):
     # the Lateral page's three sunnypilot lane change rows add a press each; the Ford lateral adds four: presses on
@@ -153,9 +154,10 @@ class TestUiFrames(unittest.TestCase):
     # in BP view
     # Drive place names adds its switch, the disclosure page and presses on the title, text and Allow lookups.
     # Ford Radar Leads and Show Radar Tracks each add a press.
+    # Lower Right Only When Engaged on Visuals adds a press.
     self._check("mici", "settings/", 2 + 103 + 1 + 1 + 3 + 4 + JETSON_STATS_STATES + 1 + 7 + 2 + 4 + 4 + UPDATER_STATES +
                 COMMA_UTILITY_STATES + UTILITIES_KEY_STATES + 1 + MICI_REPAIR_STATES + MICI_RESET_PHASES +
-                MICI_SUBMODULE_STATES + 7 + MICI_REMOTE_SUPPORT_STATES + 2 + 5 + 1 + 4 + 5)
+                MICI_SUBMODULE_STATES + 7 + MICI_REMOTE_SUPPORT_STATES + 2 + 5 + 1 + 4 + 5 + 1)
 
   def test_dc_charge_screen_drawn_in_each_state(self):
     for family in ("tici", "mici"):
