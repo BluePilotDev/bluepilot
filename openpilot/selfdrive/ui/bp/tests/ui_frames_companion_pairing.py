@@ -16,7 +16,8 @@ def draw_first_boot_pairing(layout, draw, attempt) -> None:
     grant = pairing.Grant(UUID(int=1), bytes(32), time.monotonic() + 120, True)
     finished = mock.Mock()
     page = CompanionFirstBootBP(finished)
-    with (mock.patch.object(first_boot, "download_url", return_value="https://example.org/companion"),
+    downloads = {"ios": "https://example.org/companion", "android": ""}
+    with (mock.patch.object(first_boot, "download_url", side_effect=downloads.__getitem__),
           mock.patch.object(first_boot, "refresh_parked"), mock.patch.object(first_boot, "clear_parked"),
           mock.patch.object(first_boot, "limit_until_trained"), mock.patch.object(page, "_vehicle_parked", return_value=True) as parked,
           mock.patch.object(setup, "request"), mock.patch.object(setup, "enabled", return_value=True),
@@ -31,6 +32,13 @@ def draw_first_boot_pairing(layout, draw, attempt) -> None:
         draw(page, 1)
         page._select_platform("android")
         draw(page, 1)
+        if page._download_qr is not None:
+          raise AssertionError("An unavailable Android APK should have no QR")
+        downloads["android"] = "https://example.org/companion.apk"
+        page._select_platform("android")
+        draw(page, 1)
+        if page._download_qr is None:
+          raise AssertionError("The configured Android APK should have a QR")
         window.assert_not_called()
         page._start_pair()
         draw(page, 1)
