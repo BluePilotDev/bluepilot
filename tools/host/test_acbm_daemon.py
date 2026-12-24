@@ -2845,6 +2845,7 @@ class TestAcbmParamsAndTuning(unittest.TestCase):
         self.assertEqual(cfg2.autospeed_limit_offset_mph, 5)
 
     def test_live_param_poll_safety_gates_and_pending_apply(self) -> None:
+        self._put("AcbmEnabled", "1")
         cfg = d.DaemonConfig(
             enable_vtsc=True, enable_lead_prebrake=True, enable_antisurge=True,
             enable_dynamic_gap=False, enable_autospeed=False,
@@ -2895,6 +2896,7 @@ class TestAcbmParamsAndTuning(unittest.TestCase):
         self.assertTrue(any(e.get("event") == "acbm_enabled" and e["on"] is True for e in evs))
 
     def test_companion_control_persists_features_and_offset_not_pause_or_cruise(self) -> None:
+        self._put("AcbmEnabled", "1")
         cfg = d.DaemonConfig(enable_lead_prebrake=True, enable_autospeed=False, autospeed_limit_offset_mph=5)
         ps = d.AcbmParamsSync(cfg, params_dir=str(self.params_dir))
         ps.load_initial()
@@ -2917,8 +2919,8 @@ class TestAcbmParamsAndTuning(unittest.TestCase):
         self.assertEqual(self._get("AcbmLeadPrebrake"), "0")
         self.assertEqual(self._get("AcbmAutospeed"), "1")
         self.assertTrue(rc.paused)
-        # Pause and cruise are NEVER written to params_dir
-        self.assertIsNone(self._get("AcbmEnabled"))
+        # Pause and cruise are NEVER written to params_dir (AcbmEnabled stays unchanged at "1")
+        self.assertEqual(self._get("AcbmEnabled"), "1")
         self.assertFalse(any(p.name.startswith(".") for p in self.params_dir.iterdir()))
 
         # Resume while cruise off, then send offset + cruise_mph -> offset persists, cruise does not
@@ -2929,7 +2931,7 @@ class TestAcbmParamsAndTuning(unittest.TestCase):
         )
         self.assertEqual(self._get("AcbmAutospeedOffset"), "8")
         self.assertEqual(sorted(p.name for p in self.params_dir.iterdir()),
-                         ["AcbmAutospeed", "AcbmAutospeedOffset", "AcbmLeadPrebrake"])
+                         ["AcbmAutospeed", "AcbmAutospeedOffset", "AcbmEnabled", "AcbmLeadPrebrake"])
 
         # Subsequent param poll produces zero echo events because _last_raw was updated on write-back
         evs = ps.poll(make_snap(now=5.0, v_mph=65, cluster_mph=65, cruise_enabled=True), rc)
@@ -3177,6 +3179,7 @@ class TestAcbmParamsAndTuning(unittest.TestCase):
         from contextlib import redirect_stdout
         from unittest import mock
 
+        self._put("AcbmEnabled", "1")
         self._put("AcbmAutospeed", "1")
         self._put("AcbmAutospeedOffset", "11")
         self._put("AcbmDynamicGap", "0")
@@ -3237,6 +3240,47 @@ class TestAcbmParamsAndTuning(unittest.TestCase):
                 d.signal.signal(sig, handler)
             os.close(master_fd)
             os.close(slave_fd)
+
+    def test_opt_in_default_disabled_when_acbm_enabled_absent(self) -> None:
+        import subprocess
+
+        # 1. Daemon AcbmParamsSync defaults to disabled (fail-closed) when params_dir exists without AcbmEnabled
+        cfg = d.DaemonConfig()
+        ps = d.AcbmParamsSync(cfg, params_dir=str(self.params_dir))
+        applied = ps.load_initial()
+        self.assertFalse(ps.enabled)
+        self.assertIn("enabled=False(default)", applied)
+        tp = d.BoundedButtonTransport(cfg)
+        rc = d.RuntimeControl(cfg, tp, path=str(self.ctrl_path), params_sync=ps)
+        self.assertTrue(rc.quiet)
+        cmd = rc.step(make_snap(now=1.0, v_mph=65, cluster_mph=65, cruise_enabled=True))
+        self.assertEqual(cmd.reason, "acbm_disabled")
+
+        # 2. Deleting AcbmEnabled while running quiets immediately (missing -> False)
+        self._put("AcbmEnabled", "1")
+        rc.poll(make_snap(now=2.5, v_mph=0.0, cluster_mph=0, cruise_enabled=False))
+        self.assertTrue(ps.enabled)
+        (self.params_dir / "AcbmEnabled").unlink()
+        rc.poll(make_snap(now=4.0, v_mph=65, cluster_mph=65, cruise_enabled=True))
+        self.assertFalse(ps.enabled)
+
+        # 3. acbm_autostart.sh exits cleanly with zero log files when not opted in
+        repo = pathlib.Path(__file__).resolve().parents[2]
+        suplog = self.root / "sup.log"
+        env = {
+            **os.environ,
+            "ACBM_PARAMS_DIR": str(self.params_dir),
+            "ACBM_SUPLOG": str(suplog),
+            "ACBM_SESSION": "acbm_test_should_not_start",
+        }
+        res = subprocess.run(["bash", str(repo / "tools" / "device" / "acbm_autostart.sh")], env=env, check=False)
+        self.assertEqual(res.returncode, 0)
+        self.assertFalse(suplog.exists())
+        # Still inert if only IntelligentCruiseButtonManagement=1 without AcbmEnabled=1
+        self._put("IntelligentCruiseButtonManagement", "1")
+        res2 = subprocess.run(["bash", str(repo / "tools" / "device" / "acbm_autostart.sh")], env=env, check=False)
+        self.assertEqual(res2.returncode, 0)
+        self.assertFalse(suplog.exists())
 
 
 if __name__ == "__main__":

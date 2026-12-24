@@ -394,7 +394,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"Offroad_BPRemoteSupport", {CLEAR_ON_MANAGER_START, JSON}},
 
     // BluePilot: Adaptive Cruise Button Management (ACBM)
-    {"AcbmEnabled", {PERSISTENT | BACKUP, BOOL, "1"}},
+    {"AcbmEnabled", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"AcbmVisionCurve", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"AcbmMapCurve", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"AcbmLeadPrebrake", {PERSISTENT | BACKUP, BOOL, "1"}},

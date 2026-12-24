@@ -1,18 +1,21 @@
 #!/usr/bin/env bash
 # Start the BluePilot ACBM daemon after boot, supervised, in tmux session `acbm`.
 #
-# Shipped in the fork tree at tools/device/acbm_autostart.sh and called from launch_openpilot.sh
-# at boot (a manual /data copy on a stock install can also be called from /data/continue.sh):
+# Completely inert unless BOTH IntelligentCruiseButtonManagement=1 AND AcbmEnabled=1
+# are set in /data/params/d (zero tmux session, zero log files, zero /dev/ttyACM0 access
+# for users who have not opted in).
+#
+# Shipped in the fork tree at tools/device/acbm_autostart.sh and called from launch_openpilot.sh:
 #
 #   timeout 5 bash tools/device/acbm_autostart.sh >/dev/null 2>&1 || true
 #
 # Modes:
-#   acbm_autostart.sh              start the supervisor in tmux if it is not already running
+#   acbm_autostart.sh              start the supervisor in tmux if opted in and not already running
 #   acbm_autostart.sh --supervise  (run inside tmux) wait for the adapter, run the daemon, restart it
 #
 # Off switch:   touch /data/acbm_autostart.disabled   (checked at boot and before every restart)
 # Debug switch: touch /data/acbm.debug                (appends --debug on next daemon start)
-# Extra flags:  /data/acbm.extra_flags                (optional extra CLI flags; falls back to legacy /data/hs2_icbm.extra_flags)
+# Extra flags:  /data/acbm.extra_flags                (optional extra CLI flags, one or more per line)
 # Paths:        overridable with ACBM_<NAME> env vars.
 
 set -u
@@ -22,12 +25,10 @@ DAEMON=${ACBM_DAEMON:-/data/openpilot/tools/device/acbm_daemon.py}
 PY=${ACBM_PY:-/usr/local/venv/bin/python}
 PORT=${ACBM_PORT:-/dev/ttyACM0}
 SESSION=${ACBM_SESSION:-acbm}
+PARAMS_DIR=${ACBM_PARAMS_DIR:-/data/params/d}
 DISABLE=${ACBM_DISABLE:-/data/acbm_autostart.disabled}
-[ "$DISABLE" = "/data/acbm_autostart.disabled" ] && LEGACY_DISABLE=/data/hs2_icbm_autostart.disabled || LEGACY_DISABLE=""
 DEBUG_FILE=${ACBM_DEBUG_FILE:-/data/acbm.debug}
-[ "$DEBUG_FILE" = "/data/acbm.debug" ] && LEGACY_DEBUG_FILE=/data/hs2_icbm.debug || LEGACY_DEBUG_FILE=""
 EXTRA_FLAGS_FILE=${ACBM_EXTRA_FLAGS_FILE:-/data/acbm.extra_flags}
-[ "$EXTRA_FLAGS_FILE" = "/data/acbm.extra_flags" ] && LEGACY_EXTRA_FLAGS_FILE=/data/hs2_icbm.extra_flags || LEGACY_EXTRA_FLAGS_FILE=""
 LOG=${ACBM_LOG:-/data/acbm_live.log}
 JSONL=${ACBM_JSONL:-/data/acbm_live.jsonl}
 ARCHIVE=${ACBM_ARCHIVE:-/data/acbm_logs}
@@ -37,10 +38,13 @@ FLAGS=${ACBM_FLAGS:-"--live-tx --confirm-tx --vtsc --no-mtsc --lead-prebrake --a
 
 say() { echo "$(date -u +%FT%TZ) up=$(cut -d' ' -f1 /proc/uptime)s $*" >> "$SUPLOG"; }
 
-disabled_by() {
-  if [ -e "$DISABLE" ]; then echo "$DISABLE"; return 0; fi
-  if [ -n "$LEGACY_DISABLE" ] && [ -e "$LEGACY_DISABLE" ]; then echo "$LEGACY_DISABLE"; return 0; fi
-  return 1
+is_opted_in() {
+  [ -z "$PARAMS_DIR" ] && return 0
+  [ -r "$PARAMS_DIR/IntelligentCruiseButtonManagement" ] && [ -r "$PARAMS_DIR/AcbmEnabled" ] || return 1
+  local icbm acbm
+  icbm=$(tr -d '[:space:]' < "$PARAMS_DIR/IntelligentCruiseButtonManagement" 2>/dev/null || true)
+  acbm=$(tr -d '[:space:]' < "$PARAMS_DIR/AcbmEnabled" 2>/dev/null || true)
+  [ "$icbm" = "1" ] && [ "$acbm" = "1" ]
 }
 
 archive_logs() {
@@ -59,16 +63,8 @@ archive_logs() {
 }
 
 read_extra_flags() {
-  local f=""
-  if [ -e "$EXTRA_FLAGS_FILE" ]; then
-    [ -s "$EXTRA_FLAGS_FILE" ] || return 0
-    f="$EXTRA_FLAGS_FILE"
-  elif [ -n "$LEGACY_EXTRA_FLAGS_FILE" ] && [ -s "$LEGACY_EXTRA_FLAGS_FILE" ]; then
-    f="$LEGACY_EXTRA_FLAGS_FILE"
-  else
-    return 0
-  fi
-  sed -e 's/#.*$//' -e '/^[[:space:]]*$/d' "$f" | tr '\n' ' '
+  [ -s "$EXTRA_FLAGS_FILE" ] || return 0
+  sed -e 's/#.*$//' -e '/^[[:space:]]*$/d' "$EXTRA_FLAGS_FILE" | tr '\n' ' '
 }
 
 clear_stale_control_file() {
@@ -91,9 +87,14 @@ supervise() {
   clear_stale_control_file
   local backoff=5
   local port_wait_logged=0
-  local off_by
+  local optin_wait_logged=0
   while true; do
-    if off_by=$(disabled_by); then say "disabled by $off_by; supervisor exits"; exit 0; fi
+    if [ -e "$DISABLE" ]; then say "disabled by $DISABLE; supervisor exits"; exit 0; fi
+    if ! is_opted_in; then
+      if [ "$optin_wait_logged" = 0 ]; then say "not opted in (requires IntelligentCruiseButtonManagement=1 and AcbmEnabled=1); waiting"; optin_wait_logged=1; fi
+      sleep 5; continue
+    fi
+    optin_wait_logged=0
     if [ ! -e "$DAEMON" ]; then say "no $DAEMON; retry in 30 s"; sleep 30; continue; fi
     if [ ! -e "$PORT" ]; then
       if [ "$port_wait_logged" = 0 ]; then say "no $PORT yet; waiting for the slcan adapter"; port_wait_logged=1; fi
@@ -101,9 +102,7 @@ supervise() {
     fi
     port_wait_logged=0
     local flags="$FLAGS"
-    if [ -e "$DEBUG_FILE" ] || { [ -n "$LEGACY_DEBUG_FILE" ] && [ -e "$LEGACY_DEBUG_FILE" ]; }; then
-      flags="$flags --debug"
-    fi
+    [ -e "$DEBUG_FILE" ] && flags="$flags --debug"
     local extra
     extra=$(read_extra_flags)
     [ -n "$extra" ] && flags="$flags $extra"
@@ -123,17 +122,13 @@ if [ "${1:-}" = "--supervise" ]; then
   exit 0
 fi
 
-disabled_by >/dev/null && exit 0
+[ -e "$DISABLE" ] && exit 0
+is_opted_in || exit 0
 tmux has-session -t "=$SESSION" 2>/dev/null && exit 0
-# Prevent dual-daemon /dev/ttyACM0 collision on in-place upgrade from legacy hs2_icbm session.
-if [ "$SESSION" = "acbm" ] && tmux has-session -t "=hs2_icbm" 2>/dev/null; then
-  tmux kill-session -t "=hs2_icbm" 2>/dev/null || true
-  sleep 0.5
-fi
 SELF=$(readlink -f "$0")
 # tmux is already running openpilot's session, so pass every resolved path explicitly.
 ENVS=""
-for k in DAEMON PY PORT SESSION DISABLE DEBUG_FILE EXTRA_FLAGS_FILE LOG JSONL ARCHIVE SUPLOG KEEP FLAGS; do
+for k in DAEMON PY PORT SESSION PARAMS_DIR DISABLE DEBUG_FILE EXTRA_FLAGS_FILE LOG JSONL ARCHIVE SUPLOG KEEP FLAGS; do
   ENVS+="ACBM_$k=$(printf %q "${!k}") "
 done
 tmux new-session -d -s "$SESSION" "env $ENVS /bin/bash $(printf %q "$SELF") --supervise"

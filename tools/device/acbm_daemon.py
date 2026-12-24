@@ -2433,10 +2433,15 @@ class AcbmParamsSync:
             self.errors += 1
         else:
             self._last_raw[ACBM_ENABLED_PARAM] = raw_en
-            parsed_en = _parse_param_bool(raw_en)
-            if parsed_en is not None:
-                self.enabled = parsed_en
-                applied.append(f"enabled={self.enabled}")
+            if raw_en is _PARAM_MISSING:
+                # Match params_keys.h default ("0"): strictly opt-in when params_dir is active.
+                self.enabled = False
+                applied.append("enabled=False(default)")
+            else:
+                parsed_en = _parse_param_bool(raw_en)
+                if parsed_en is not None:
+                    self.enabled = parsed_en
+                    applied.append(f"enabled={self.enabled}")
 
         for feat_name, pkey in ACBM_FEATURE_PARAMS.items():
             raw = _read_param_raw(pdir, pkey)
@@ -2523,13 +2528,13 @@ class AcbmParamsSync:
         events: list[dict[str, Any]] = []
         applied: list[str] = []
         try:
-            # 1. Master AcbmEnabled toggle (transient OSError preserves prior state; only missing or b"1" enables)
+            # 1. Master AcbmEnabled toggle (transient OSError preserves prior state; missing defaults to False/opt-in)
             raw_en = _read_param_raw(pdir, ACBM_ENABLED_PARAM)
             if raw_en is _PARAM_ERROR:
                 self.errors += 1
             elif raw_en != self._last_raw.get(ACBM_ENABLED_PARAM):
                 self._last_raw[ACBM_ENABLED_PARAM] = raw_en
-                want_en: bool | None = True if raw_en is _PARAM_MISSING else _parse_param_bool(raw_en)
+                want_en: bool | None = False if raw_en is _PARAM_MISSING else _parse_param_bool(raw_en)
                 if want_en is False:
                     self.waiting_enable = False
                     if self.enabled:

@@ -6,8 +6,10 @@ pre-braking, anti-surge, standstill auto-resume, saved-speed restore, and Auto S
 CAN or panda firmware: it presses the steering column's own cruise buttons on the HS2 CAN bus, so stock Ford ACC and AEB
 stay 100% in control of the throttle and brakes.
 
-Nothing here is endorsed by, affiliated with, or supported by BluePilot, sunnypilot, or comma.ai.
-It transmits frames on a safety-relevant bus. Read the whole page before running it live.
+**Beta safety notice:** ACBM is strictly **opt-in** (`AcbmEnabled` defaults to `0`) and has only been tested on a
+2025 Ford Maverick XLT Hybrid with an HS2 CAN slcan adapter. It transmits frames on a safety-relevant bus—read this
+whole page before enabling it live. Stock Ford ACC and AEB stay 100% in control of throttle and brakes, and any
+physical steering-wheel button press wins immediately.
 
 ## What it does
 
@@ -62,7 +64,7 @@ params in `openpilot/common/params_keys.h`:
 
 | param | default | controls |
 |---|---|---|
-| `AcbmEnabled` | `1` | master ACBM enable (live quiet lock when `0`) |
+| `AcbmEnabled` | `0` | opt-in master ACBM enable (live quiet lock when `0`; reboot after first enable) |
 | `AcbmLeadPrebrake` | `1` | lead pre-braking (`--lead-prebrake`) |
 | `AcbmPrebrakeFeel` | `1` | pre-brake preset: `0` Gentle, `1` Balanced, `2` Early |
 | `AcbmAntiSurge` | `1` | anti-surge (`--antisurge`) |
@@ -148,22 +150,23 @@ timed-out press instead of being read as a driver set-speed change (which would 
 * Follow-gap changes are visible on the cluster; each press pops the gap menu.
 * Not validated on any vehicle other than a 2025 Maverick XLT Hybrid.
 
-## Install and run
+## Enable and run
 
-This branch is upstream BluePilot `bp-7.1-tron` plus the standalone ACBM daemon, its supervisor script,
-host unit tests, this README, and a 1-line autostart hook in `launch_openpilot.sh`.
+ACBM is shipped as an **opt-in beta feature** on `bp-7.1-tron` (completely inert—no tmux session, no log files, and no
+`/dev/ttyACM0` access—unless both `IntelligentCruiseButtonManagement=1` and `AcbmEnabled=1`).
 
-1. On the comma four setup screen choose **Custom Software (Advanced)** and enter `<owner>/bp-7.1-tron-icbm-camcdono`.
-2. Let openpilot finish installing and boot.
-3. Pick the vehicle and enable the cruise params (see **Params required** above).
-4. Wire the adapter (see **Hardware**) and plug it in. At boot `launch_openpilot.sh` calls
-   `tools/device/acbm_autostart.sh`, which starts the supervisor in tmux session `acbm` and runs:
+1. Wire the isolated `slcan` adapter (see **Hardware**) and plug it in.
+2. Pick the vehicle and enable `IntelligentCruiseButtonManagement` (and `SmartCruiseControlVision` for VTSC) in
+   **sunnylink → Cruise** (see **Params required** above).
+3. Open **sunnylink → Cruise → `[BluePilot] Adaptive Cruise Button Management (ACBM) (Beta)`** and turn on
+   **`[BluePilot] Enable ACBM (Beta)`**, then reboot once.
+4. At boot `launch_openpilot.sh` calls `tools/device/acbm_autostart.sh`, which starts the supervisor in tmux session
+   `acbm` and runs:
    ```
    --live-tx --confirm-tx --vtsc --no-mtsc --lead-prebrake --antisurge --auto-resume --saved-restore --dynamic-gap --dashcam-lock --status-interval-s 5
    ```
-   It waits for `/dev/ttyACM0` and restarts the daemon if it exits. **It sends live frames as soon as the adapter
-   is present**; touch `/data/acbm_autostart.disabled` before plugging in if you want to run only the
-   listen-only smoke test first.
+   It waits for `/dev/ttyACM0` and restarts the daemon if it exits. To run only the listen-only smoke test first, leave
+   `AcbmEnabled` off (or `touch /data/acbm_autostart.disabled`).
 
 ```bash
 # off switch (checked at boot and before every restart)
@@ -171,8 +174,8 @@ touch /data/acbm_autostart.disabled
 # enable enhanced --debug logging on next daemon start (remove file to turn off)
 touch /data/acbm.debug
 # optional extra CLI flags appended on daemon start (e.g. --live-state / --control)
-# /data/acbm.extra_flags   (falls back to legacy /data/hs2_icbm.extra_flags if absent)
-# stop / restart supervisor (reboot re-arms unless .disabled exists)
+# /data/acbm.extra_flags
+# stop / restart supervisor (reboot re-arms if opted in and .disabled does not exist)
 tmux kill-session -t acbm
 bash /data/openpilot/tools/device/acbm_autostart.sh
 
