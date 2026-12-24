@@ -1,4 +1,4 @@
-"""BluePilot: the upstream sync job's decisions (.github/bp_sync.py, ford-op/bp-sunnypilot#76), run against throwaway git repos."""
+"""BluePilot: the upstream sync job's decisions (.github/bp_sync.py, BluePilotDev/bp-sunnypilot#76), run against throwaway git repos."""
 import importlib.util
 import json
 import os
@@ -41,14 +41,14 @@ class Repo:
 
 
 class TestOwner(unittest.TestCase):
-  """BluePilotDev/bluepilot#816: opendbc is looked up under this repo's owner, before and after both repos move."""
-  def test_opendbc_follows_the_repo_owner(self):
+  """BluePilotDev/bluepilot#816: this repo and opendbc are looked up under BluePilotDev, also outside Actions."""
+  def test_repo_and_opendbc_are_bluepilotdevs(self):
     assert spec and spec.loader
-    for owner in ("ford-op", "BluePilotDev"):
-      with mock.patch.dict(os.environ, {"GITHUB_REPOSITORY": f"{owner}/bp-sunnypilot"}):
-        m = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(m)
-      self.assertEqual((m.REPO, m.OPENDBC), (f"{owner}/bp-sunnypilot", f"{owner}/opendbc"))
+    with mock.patch.dict(os.environ):
+      os.environ.pop("GITHUB_REPOSITORY", None)
+      m = importlib.util.module_from_spec(spec)
+      spec.loader.exec_module(m)
+    self.assertEqual((m.REPO, m.OPENDBC), ("BluePilotDev/bp-sunnypilot", "BluePilotDev/opendbc"))
 
 
 class TestPlan(unittest.TestCase):

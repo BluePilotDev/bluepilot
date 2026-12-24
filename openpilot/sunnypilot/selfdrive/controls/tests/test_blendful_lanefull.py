@@ -28,7 +28,7 @@ def _published(ext) -> dict[str, bytes]:
 
 
 class TestLanefullOffWhileBlendfulRuns(OpenpilotTestCase):
-  """BluePilot (ford-op/bp-sunnypilot#45): while Blendful runs (its toggle on and a tinygrad model active), both
+  """BluePilot (BluePilotDev/bp-sunnypilot#45): while Blendful runs (its toggle on and a tinygrad model active), both
   Lanefull settings reach the car code as off, whatever is saved. Nothing saved is written."""
 
   def setup_method(self):
