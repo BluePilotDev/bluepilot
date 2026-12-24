@@ -113,7 +113,7 @@ LOCAL_CAPABILITY_LABELS = {
   "bp_blinker_hold": "a blinker hold on this vehicle",
   "bp_regen": "regen on this vehicle",
   "bp_canfd_radar": "the CAN FD front radar on this vehicle",
-  "bp_wheel_alerts": "shaking the steering wheel on this vehicle",
+  "bp_wheel_alerts": "the wheel shake and dash chime for alerts on this vehicle",
 }
 
 # What stops a setting from changing now, as Companion groups it: "parked" (park the comma first), "support" (this car,
@@ -150,6 +150,7 @@ EXTRA_RULES: dict[str, list[dict]] = {
   "BPLongRegenBlend": [_capability("bp_regen")],
   "FordPrefCanFdRadarLeads": [_capability("bp_canfd_radar")],
   "send_wheel_vibration_alerts": [_capability("bp_wheel_alerts")],
+  "send_cluster_alert_chime": [_capability("bp_wheel_alerts")],
   "FordPrefHybridDriveGaugeSize": POWER_FLOW,
   "FordPrefGaugeStyle": POWER_FLOW,
   "FordPrefHybridPowerFlowAlternate": POWER_FLOW,

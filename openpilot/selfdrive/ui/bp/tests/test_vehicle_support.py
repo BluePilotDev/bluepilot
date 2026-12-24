@@ -141,18 +141,21 @@ class TestSettingsRows(OpenpilotTestCase):
         self.assertTrue(layout._park_sensors.action_item.enabled)  # the rest of the section is untouched
 
   def test_wheel_alerts_rows(self):
-    """Both devices list the setting, grayed out with the note on a TRON Ford; off by default."""
+    """Both devices list the shake and the chime, grayed out with the note on a TRON Ford; off by default."""
     from openpilot.selfdrive.ui.bp.mici.layouts.settings.vehicle_mici import VehicleLayoutMici
     with _tron_exposed():
       for CP, supported in ((None, True), (_cp(flags=CANFD), True), (_cp(flags=CANFD | TRON), False)):
         layout = self._tici(CP)
         with self.subTest(flags=None if CP is None else CP.flags), mock.patch.object(self.ui_state, "CP", CP):
-          self._assert_tici_row(layout._vehicle_header, layout._wheel_alerts, supported)
+          for row in (layout._wheel_alerts, layout._alert_chime):
+            self._assert_tici_row(layout._vehicle_header, row, supported)
           mici = VehicleLayoutMici()
           mici.show_event()
-          self.assertEqual(mici.wheel_alerts.enabled, supported)
-          self.assertEqual(mici.wheel_alerts.value, "" if supported else MICI_NOTE)
-    self.assertIs(Params().get_default_value("send_wheel_vibration_alerts"), False)
+          for item in (mici.wheel_alerts, mici.alert_chime):
+            self.assertEqual(item.enabled, supported)
+            self.assertEqual(item.value, "" if supported else MICI_NOTE)
+    for key in ("send_wheel_vibration_alerts", "send_cluster_alert_chime"):
+      self.assertIs(Params().get_default_value(key), False)
 
   def test_tici_regen_row(self):
     for CP, supported in ((None, True), (_cp(flags=0), False), (_cp(flags=FORD_FLAG_BP_HEV_CLUSTER_DATA), True)):

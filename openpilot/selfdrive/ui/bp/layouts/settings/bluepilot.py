@@ -121,6 +121,7 @@ class BluePilotLayout(Widget):
       ("BPCarGps", self._car_gps),
       ("BPCabinBrightness", self._cabin_brightness),
       ("send_wheel_vibration_alerts", self._wheel_alerts),
+      ("send_cluster_alert_chime", self._alert_chime),
       ("FordPrefCanFdRadarLeads", self._canfd_radar_leads),
       ("BPDisableLaneLineStatusColor", self._disable_lane_line_status_color),
       ("BPHideCameraView", self._hide_camera_view),
@@ -260,6 +261,18 @@ class BluePilotLayout(Widget):
       initial_state=self._safe_get_bool(self._params, "send_wheel_vibration_alerts"),
       callback=lambda state: self._toggle_callback(state, "send_wheel_vibration_alerts"),
       icon=bp_list_icon("animate_wheel"),
+      enabled=lambda: "wheel_alerts" not in self._unsupported,
+    )
+
+    # The dash's hands-on-wheel chime for openpilot's critical alerts (opendbc hud_ext.py)
+    self._alert_chime = toggle_item(
+      lambda: tr("Dash Chime for Alerts"),
+      self._vehicle_note("wheel_alerts", lambda: tr("Play the dash's own hands-on-wheel chime for BluePilot's most serious " +
+                                                    "warnings, the ones with a warning sound, such as TAKE CONTROL IMMEDIATELY. " +
+                                                    "It plays along with BluePilot's own sound.")),
+      initial_state=self._safe_get_bool(self._params, "send_cluster_alert_chime"),
+      callback=lambda state: self._toggle_callback(state, "send_cluster_alert_chime"),
+      icon=bp_list_icon("cluster"),
       enabled=lambda: "wheel_alerts" not in self._unsupported,
     )
 
@@ -1100,6 +1113,7 @@ class BluePilotLayout(Widget):
       self._car_gps,
       self._cabin_brightness,
       self._wheel_alerts,
+      self._alert_chime,
       self._dc_charge_screen,
       self._canfd_radar_leads,
       self._vbatt_pause_charging,

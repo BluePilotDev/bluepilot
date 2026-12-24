@@ -9,7 +9,7 @@ from openpilot.common.test import OpenpilotTestCase
 from openpilot.sunnypilot.selfdrive.controls.controlsd_ext import ControlsExt
 
 SETTINGS = ("disable_BP_long_UI", "disable_downhill_comp_UI", "send_hands_free_cluster_msg", "BPLaneChangeCluster",
-            "send_wheel_vibration_alerts")
+            "send_wheel_vibration_alerts", "send_cluster_alert_chime")
 DEFAULT_ON = ("BPLaneChangeCluster",)
 
 
@@ -118,11 +118,11 @@ class TestBlinkerHoldPublished(OpenpilotTestCase):
 
 
 class TestHudAudibleAlert(OpenpilotTestCase):
-  """hudControl.audibleAlert carries the alert's sound to the Ford car code while the wheel shakes for alerts."""
+  """hudControl.audibleAlert carries the alert's sound to the Ford car code while the wheel shakes or the dash chimes for alerts."""
 
-  def _ext(self, on: bool):
+  def _ext(self, on: bool, key="send_wheel_vibration_alerts"):
     ext = ControlsExt.__new__(ControlsExt)
-    ext.params = _Written(Params(), send_wheel_vibration_alerts=on)
+    ext.params = _Written(Params(), **{key: on})
     ext._bp_unknown_keys_logged = set()
     with mock.patch("openpilot.common.bluepilot.is_bluepilot", return_value=True):
       ext.published_params()
@@ -155,7 +155,10 @@ class TestHudAudibleAlert(OpenpilotTestCase):
       published = _published(_Written(Params(), IsLdwEnabled=on), bluepilot=True)
       self.assertEqual(published["IsLdwEnabled"], b"1" if on else b"0")
 
-  def test_none_with_the_setting_off(self):
+  def test_the_chime_alone_gets_the_sound_too(self):
+    self.assertEqual(self._ext(True, "send_cluster_alert_chime").hud_audible_alert(self._sound("warningSoft")), "warningSoft")
+
+  def test_none_with_both_settings_off(self):
     for ext in (self._ext(False), ControlsExt.__new__(ControlsExt)):  # and on a car that reads no settings
       for name in log.SelfdriveState.AudibleAlert.schema.enumerants:
         self.assertEqual(ext.hud_audible_alert(self._sound(name)), "none")

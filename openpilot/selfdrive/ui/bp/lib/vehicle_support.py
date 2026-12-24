@@ -14,8 +14,8 @@ With no car known yet, or with an empty opendbc_repo, everything counts as suppo
   (opendbc sunnypilot/car/ford/bluepilot/radar_canfd.py).
 - Holding the blinker through a lane change, and one-tap lane changes with it: the 16-byte Fords (FordFlags.TRON), the
   only ones the camera's turn request was decoded on (bluepilot/selfdrive/controls/bp_desire_helper.py BPLaneChangeHold).
-- Shaking the steering wheel for alerts: every Ford but the 16-byte ones, where it isn't known to work (opendbc
-  sunnypilot/car/ford/bluepilot/wheel_alert_ext.py).
+- Shaking the steering wheel and the dash chime for alerts: every Ford but the 16-byte ones, where the shake isn't known
+  to work and the dash message stays the camera's (opendbc sunnypilot/car/ford/bluepilot/wheel_alert_ext.py, hud_ext.py).
 - The DC charge screen: the F-150 Lightning, the car its bus 0 signals and DIDs were found on
   (bluepilot/selfdrive/dc_charge).
 """
@@ -80,7 +80,7 @@ def blinker_hold_supported(CP) -> bool:
 
 
 def wheel_alerts_supported(CP) -> bool:
-  """The steering wheel can shake for alerts: a Ford that isn't a 16-byte (TRON) one."""
+  """The steering wheel can shake and the dash can chime for alerts: a Ford that isn't a 16-byte (TRON) one."""
   if CP is None:
     return True
   try:

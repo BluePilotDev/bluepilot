@@ -16,6 +16,7 @@ _BP = {
   "BPCarGps": "gps",
   "BPCabinBrightness": "brightness",
   "send_wheel_vibration_alerts": "animate_wheel",
+  "send_cluster_alert_chime": "cluster",
   "BPDcChargeMode": "ev_battery",
   "vbatt_pause_charging": "battery_12v",
   # BlueCruise

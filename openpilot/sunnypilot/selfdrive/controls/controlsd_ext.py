@@ -28,7 +28,7 @@ HUD_SOUNDS = structs.CarControl.HUDControl.AudibleAlert.schema.enumerants
 HUD_SOUND_NAMES = {"warningImmediateSystem": "warningImmediate", "warningImmediateUser": "warningImmediate"}
 HUD_SOUND_BY_RAW = {raw: HUD_SOUND_NAMES.get(name, name) for name, raw in log.SelfdriveState.AudibleAlert.schema.enumerants.items()
                     if HUD_SOUND_NAMES.get(name, name) in HUD_SOUNDS}
-WHEEL_ALERTS_KEY = "send_wheel_vibration_alerts"
+ALERT_SOUND_KEYS = ("send_wheel_vibration_alerts", "send_cluster_alert_chime")  # the settings that need the sound
 # End BluePilot
 
 # BluePilot: the panda's modes that run no car's safety (panda board/main.c is_car_safety_mode)
@@ -138,10 +138,10 @@ class ControlsExt(ModelStateBase):
     return CC_SP
 
   def hud_audible_alert(self, alert_sound) -> str:
-    """BluePilot: selfdriveState.alertSound as a hudControl.audibleAlert name while Ford's wheel shakes for alerts
-    (opendbc wheel_alert_ext.py), else none, as upstream leaves it. A sound the car enum doesn't have (preAlert,
+    """BluePilot: selfdriveState.alertSound as a hudControl.audibleAlert name while Ford's wheel shakes or its dash
+    chimes for alerts (opendbc wheel_alert_ext.py, hud_ext.py), else none, as upstream leaves it. A sound the car enum doesn't have (preAlert,
     complete) and a number with no name are none too: assigning either, or reading the latter's name, raises."""
-    if not getattr(self, "_bp_wheel_alerts", False):
+    if not getattr(self, "_bp_alert_sounds", False):
       return "none"
     return HUD_SOUND_BY_RAW.get(getattr(alert_sound, "raw", alert_sound), "none")
 
@@ -154,7 +154,7 @@ class ControlsExt(ModelStateBase):
       # BluePilot: the lateral library's own lateral (classic) reads its tuning every frame, and the BPx settings
       cached = self.read_lateral_params() + self.read_bpx_params()
       self._bp_params_cache = cached
-      self._bp_wheel_alerts = any(p["key"] == WHEEL_ALERTS_KEY and p["value"] == b"1" for p in cached)
+      self._bp_alert_sounds = any(p["key"] in ALERT_SOUND_KEYS and p["value"] == b"1" for p in cached)
       self._bp_params_cache_time = now
     return cached
 

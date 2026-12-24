@@ -197,7 +197,7 @@ class Controls(ControlsExt):
     hudControl.leadDistanceBars = lead_distance_bars(self.sm['selfdriveState'].personality.raw, five_bars=self.CP.brand == 'ford')
     # End BluePilot
     hudControl.visualAlert = self.sm['selfdriveState'].alertHudVisual
-    # BluePilot: the alert's sound too, while Ford's wheel shakes for alerts: a warning sound shakes it harder
+    # BluePilot: the alert's sound too, for Ford's wheel shake and dash chime: a warning sound makes the alert critical
     hudControl.audibleAlert = self.hud_audible_alert(self.sm['selfdriveState'].alertSound)
     # End BluePilot
 

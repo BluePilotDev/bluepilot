@@ -74,6 +74,9 @@ class VehicleLayoutMici(NavScroller):
     self.wheel_alerts = BigParamControlBP("Shake Wheel for Alerts", "send_wheel_vibration_alerts")
     self._wheel_alerts_supported = True
     self.wheel_alerts.set_enabled(lambda: self._wheel_alerts_supported)
+    # The dash's hands-on-wheel chime for openpilot's critical alerts (opendbc hud_ext.py)
+    self.alert_chime = BigParamControlBP("Dash Chime for Alerts", "send_cluster_alert_chime")
+    self.alert_chime.set_enabled(lambda: self._wheel_alerts_supported)
     # F-150 Lightning only: the charge screen while it DC charges in Park (bluepilot/selfdrive/dc_charge). "can + obd" also
     # reads the charge module over the OBD-II port (optional comma power), with BluePilot offroad for the charge
     self.dc_charge_screen = BigMultiParamToggleBP("DC Charge Screen", "BPDcChargeMode", ["off", "can", "can + obd"])
@@ -103,6 +106,7 @@ class VehicleLayoutMici(NavScroller):
       self.car_gps,
       self.cabin_brightness,
       self.wheel_alerts,
+      self.alert_chime,
       self.dc_charge_screen,
       self.canfd_radar_leads,
       self.vbatt_pause_charging,
@@ -114,6 +118,7 @@ class VehicleLayoutMici(NavScroller):
       ("BPCarGps", self.car_gps),
       ("BPCabinBrightness", self.cabin_brightness),
       ("send_wheel_vibration_alerts", self.wheel_alerts),
+      ("send_cluster_alert_chime", self.alert_chime),
       ("FordPrefCanFdRadarLeads", self.canfd_radar_leads),
     )
 
@@ -140,7 +145,8 @@ class VehicleLayoutMici(NavScroller):
     self.dc_charge_screen._load_value()
     self.steer_angle_curvature.set_value("" if ui_state.is_offroad() else "Offroad only")
     self._wheel_alerts_supported = wheel_alerts_supported(ui_state.CP)
-    self.wheel_alerts.set_value("" if self._wheel_alerts_supported else tr("not supported on this vehicle"))
+    for item in (self.wheel_alerts, self.alert_chime):
+      item.set_value("" if self._wheel_alerts_supported else tr("not supported on this vehicle"))
     self._radar_supported = canfd_radar_supported(ui_state.CP)
     if not self._radar_supported:
       self.canfd_radar_leads.set_value(tr("not supported on this vehicle"))
