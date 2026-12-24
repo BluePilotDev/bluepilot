@@ -193,6 +193,10 @@ class TestUiFrames(unittest.TestCase):
     for family in ("tici", "mici"):
       self._check(family, "companion/bluetooth, ", len(COMPANION_BLUETOOTH_STATES))
 
+  def test_companion_first_boot_on_both_displays(self):
+    for family in ("tici", "mici"):
+      self._check(family, "companion/first boot", 1)
+
   def test_companion_pairing_shows_name_then_code_and_lockout(self):
     for family in ("tici", "mici"):
       self._check(family, "companion/pairing, ", 3)
