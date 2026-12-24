@@ -11,7 +11,7 @@ When the inputs give RESOLVED, the PR is a resolve (`sync/resolve-<branch>`): RE
 Your verdict decides whether the job merges the PR on green: only "Do not merge" holds it for a maintainer. So hold only for something the required checks don't cover. The checks already enforce these, so none of them is a reason for a hold (you may still explain what happened to one):
 - `settings_ui.json` matches what `settings_ui_src` compiles to (`unit tests`: `test_compile_settings_ui.py`)
 - every upstream file BluePilot changes is on the hook list (`bluepilot-hooks`)
-- `opendbc_repo` and `panda` (set by the job, or by the maintainer on a hand resolve; `submodule pins` checks them)
+- `opendbc_repo` and `panda` (set by the job, or by the maintainer on a hand resolve; `submodule pins` checks them, and `jetlink_repo`)
 - the behavior of the replayed processes (`process replay`)
 - the Ford lateral params list against the library (`unit tests`: `test_lateral_params.py`)
 - in step 1, the panda safety code and the library (`safety`, `bluepilot-safety`, `./test.sh (Linux)`)
