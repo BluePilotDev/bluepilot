@@ -10,6 +10,7 @@ PARKED_LEASE_SECONDS = 1.0
 PANDA_MAX_AGE = 0.75
 PARKED_LEASE = Path("/dev/shm/bp_companion_first_boot")
 TESTFLIGHT_URL = "https://testflight.apple.com/join/vugnhQzb"
+ANDROID_APK_URL = "https://github.com/BluePilotDev/bluepilot/releases/download/companion-android-beta/BluePilot-Companion-Android.apk"
 
 
 def needs_first_setup(params) -> bool:
@@ -61,7 +62,7 @@ def download_url(platform: str) -> str:
   if platform == "ios":
     url = os.environ.get("BP_COMPANION_IOS_URL") or TESTFLIGHT_URL
   else:
-    url = os.environ.get("BP_COMPANION_ANDROID_URL", "")
+    url = os.environ.get("BP_COMPANION_ANDROID_URL") or ANDROID_APK_URL
   try:
     parts = urlsplit(url)
     return url if len(url) <= 512 and parts.scheme == "https" and parts.hostname and not parts.username and not parts.password else ""
