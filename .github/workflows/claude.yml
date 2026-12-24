@@ -14,7 +14,7 @@ jobs:
   claude:
     # BluePilot: ford-op only; BluePilotDev/bluepilot (which carries this file too) has no token for it
     if: |
-      github.repository == 'ford-op/bp-sunnypilot' && (
+      (github.repository == 'ford-op/bp-sunnypilot' || github.repository == 'BluePilotDev/bp-sunnypilot') && (
       (github.event_name == 'issue_comment' && contains(github.event.comment.body, '@claude')) ||
       (github.event_name == 'pull_request_review_comment' && contains(github.event.comment.body, '@claude')) ||
       (github.event_name == 'pull_request_review' && contains(github.event.review.body, '@claude')) ||

@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   publish:
-    if: github.repository == 'ford-op/bp-sunnypilot'
+    if: github.repository == 'ford-op/bp-sunnypilot' || github.repository == 'BluePilotDev/bp-sunnypilot'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout bp-sunnypilot tip (full history, no creds persisted)

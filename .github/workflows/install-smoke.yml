@@ -12,7 +12,7 @@ jobs:
     # install path): every PR and pushes to its work and version branches, but nothing on its bp-sunnypilot branch,
     # which is this repo's mirror.
     if: >-
-      (github.repository == 'ford-op/bp-sunnypilot' && (github.event_name != 'push' || github.ref_name == 'bp-sunnypilot')) ||
+      ((github.repository == 'ford-op/bp-sunnypilot' || github.repository == 'BluePilotDev/bp-sunnypilot') && (github.event_name != 'push' || github.ref_name == 'bp-sunnypilot')) ||
       (github.repository == 'BluePilotDev/bluepilot' && (github.base_ref || github.ref_name) != 'bp-sunnypilot')
     runs-on: ubuntu-latest
     steps:
