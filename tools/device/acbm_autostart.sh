@@ -23,11 +23,11 @@ PY=${ACBM_PY:-/usr/local/venv/bin/python}
 PORT=${ACBM_PORT:-/dev/ttyACM0}
 SESSION=${ACBM_SESSION:-acbm}
 DISABLE=${ACBM_DISABLE:-/data/acbm_autostart.disabled}
-LEGACY_DISABLE=/data/hs2_icbm_autostart.disabled
+[ "$DISABLE" = "/data/acbm_autostart.disabled" ] && LEGACY_DISABLE=/data/hs2_icbm_autostart.disabled || LEGACY_DISABLE=""
 DEBUG_FILE=${ACBM_DEBUG_FILE:-/data/acbm.debug}
-LEGACY_DEBUG_FILE=/data/hs2_icbm.debug
+[ "$DEBUG_FILE" = "/data/acbm.debug" ] && LEGACY_DEBUG_FILE=/data/hs2_icbm.debug || LEGACY_DEBUG_FILE=""
 EXTRA_FLAGS_FILE=${ACBM_EXTRA_FLAGS_FILE:-/data/acbm.extra_flags}
-LEGACY_EXTRA_FLAGS_FILE=/data/hs2_icbm.extra_flags
+[ "$EXTRA_FLAGS_FILE" = "/data/acbm.extra_flags" ] && LEGACY_EXTRA_FLAGS_FILE=/data/hs2_icbm.extra_flags || LEGACY_EXTRA_FLAGS_FILE=""
 LOG=${ACBM_LOG:-/data/acbm_live.log}
 JSONL=${ACBM_JSONL:-/data/acbm_live.jsonl}
 ARCHIVE=${ACBM_ARCHIVE:-/data/acbm_logs}
@@ -37,8 +37,10 @@ FLAGS=${ACBM_FLAGS:-"--live-tx --confirm-tx --vtsc --no-mtsc --lead-prebrake --a
 
 say() { echo "$(date -u +%FT%TZ) up=$(cut -d' ' -f1 /proc/uptime)s $*" >> "$SUPLOG"; }
 
-is_disabled() {
-  [ -e "$DISABLE" ] || [ -e "$LEGACY_DISABLE" ]
+disabled_by() {
+  if [ -e "$DISABLE" ]; then echo "$DISABLE"; return 0; fi
+  if [ -n "$LEGACY_DISABLE" ] && [ -e "$LEGACY_DISABLE" ]; then echo "$LEGACY_DISABLE"; return 0; fi
+  return 1
 }
 
 archive_logs() {
@@ -58,9 +60,10 @@ archive_logs() {
 
 read_extra_flags() {
   local f=""
-  if [ -s "$EXTRA_FLAGS_FILE" ]; then
+  if [ -e "$EXTRA_FLAGS_FILE" ]; then
+    [ -s "$EXTRA_FLAGS_FILE" ] || return 0
     f="$EXTRA_FLAGS_FILE"
-  elif [ -s "$LEGACY_EXTRA_FLAGS_FILE" ]; then
+  elif [ -n "$LEGACY_EXTRA_FLAGS_FILE" ] && [ -s "$LEGACY_EXTRA_FLAGS_FILE" ]; then
     f="$LEGACY_EXTRA_FLAGS_FILE"
   else
     return 0
@@ -88,8 +91,9 @@ supervise() {
   clear_stale_control_file
   local backoff=5
   local port_wait_logged=0
+  local off_by
   while true; do
-    if is_disabled; then say "disabled by off switch; supervisor exits"; exit 0; fi
+    if off_by=$(disabled_by); then say "disabled by $off_by; supervisor exits"; exit 0; fi
     if [ ! -e "$DAEMON" ]; then say "no $DAEMON; retry in 30 s"; sleep 30; continue; fi
     if [ ! -e "$PORT" ]; then
       if [ "$port_wait_logged" = 0 ]; then say "no $PORT yet; waiting for the slcan adapter"; port_wait_logged=1; fi
@@ -97,7 +101,9 @@ supervise() {
     fi
     port_wait_logged=0
     local flags="$FLAGS"
-    if [ -e "$DEBUG_FILE" ] || [ -e "$LEGACY_DEBUG_FILE" ]; then flags="$flags --debug"; fi
+    if [ -e "$DEBUG_FILE" ] || { [ -n "$LEGACY_DEBUG_FILE" ] && [ -e "$LEGACY_DEBUG_FILE" ]; }; then
+      flags="$flags --debug"
+    fi
     local extra
     extra=$(read_extra_flags)
     [ -n "$extra" ] && flags="$flags $extra"
@@ -117,8 +123,13 @@ if [ "${1:-}" = "--supervise" ]; then
   exit 0
 fi
 
-is_disabled && exit 0
+disabled_by >/dev/null && exit 0
 tmux has-session -t "=$SESSION" 2>/dev/null && exit 0
+# Prevent dual-daemon /dev/ttyACM0 collision on in-place upgrade from legacy hs2_icbm session.
+if [ "$SESSION" = "acbm" ] && tmux has-session -t "=hs2_icbm" 2>/dev/null; then
+  tmux kill-session -t "=hs2_icbm" 2>/dev/null || true
+  sleep 0.5
+fi
 SELF=$(readlink -f "$0")
 # tmux is already running openpilot's session, so pass every resolved path explicitly.
 ENVS=""

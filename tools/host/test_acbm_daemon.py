@@ -2236,12 +2236,13 @@ class TestRuntimeControlAndLiveState(unittest.TestCase):
         self.assertEqual(tp.v_cruise_saved_mph, 62)
         self.assertEqual(tp.hold_target_mph, 62)
 
-        # While paused -> rejected
-        self._write_req({"seq": 5, "paused": True, "cruise_mph": 60})
+        # While paused -> cruise_mph and autospeed_offset_mph both rejected with "ACBM is paused"
+        self._write_req({"seq": 5, "paused": True, "cruise_mph": 60, "autospeed_offset_mph": 7})
         rc.poll(make_snap(now=9.6, v_mph=65, cluster_mph=65, cruise_enabled=True))
         self.assertIn("pause", rc.last["accepted"])
-        self.assertEqual(rc.last["rejected"][0]["name"], "cruise")
-        self.assertIn("paused", rc.last["rejected"][0]["why"])
+        rej = {r["name"]: r["why"] for r in rc.last["rejected"]}
+        self.assertEqual(rej.get("cruise"), "ACBM is paused")
+        self.assertEqual(rej.get("autospeed_offset"), "ACBM is paused")
 
     def test_live_state_writer_and_schema(self) -> None:
         _, tp, _, rc = self._make_ctrl()

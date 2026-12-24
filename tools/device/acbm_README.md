@@ -150,7 +150,7 @@ timed-out press instead of being read as a driver set-speed change (which would 
 
 ## Install and run
 
-This branch is upstream BluePilot `bp-7.1-tron` plus the standalone ICBM daemon, its supervisor script,
+This branch is upstream BluePilot `bp-7.1-tron` plus the standalone ACBM daemon, its supervisor script,
 host unit tests, this README, and a 1-line autostart hook in `launch_openpilot.sh`.
 
 1. On the comma four setup screen choose **Custom Software (Advanced)** and enter `<owner>/bp-7.1-tron-icbm-camcdono`.
