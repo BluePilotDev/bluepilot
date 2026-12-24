@@ -38,6 +38,18 @@ def draw_first_boot_pairing(layout, draw, attempt) -> None:
         page._show_download()
         draw(page, 1)
         check_touch_targets(page._ios, page._android, page._pair, page._use_comma)
+        if not gui_app.big_ui():
+          if page._page != Page.PLATFORM or page._download_qr is not None:
+            raise AssertionError("The four should offer platform selection before making a download QR")
+          page._select_platform("ios")
+          draw(page, 1)
+          check_touch_targets(page._pair, page._back_to_platform)
+          if page._page != Page.DOWNLOAD or page._download_qr is None or page._download_qr._size < 200 * page._scale:
+            raise AssertionError("The four should show a full-height QR on its own download page")
+          page._show_platform()
+          draw(page, 1)
+          if page._page != Page.PLATFORM or page._download_qr is not None:
+            raise AssertionError("Back should return to the platform picker and clear the QR")
         page._select_platform("android")
         draw(page, 1)
         if page._download_qr is not None:
