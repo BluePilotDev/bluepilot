@@ -15,6 +15,7 @@ _BP = {
   "FordPrefSteerAngleCurvature": "yaw",
   "BPCarGps": "gps",
   "BPCabinBrightness": "brightness",
+  "send_wheel_vibration_alerts": "animate_wheel",
   "BPDcChargeMode": "ev_battery",
   "vbatt_pause_charging": "battery_12v",
   # BlueCruise

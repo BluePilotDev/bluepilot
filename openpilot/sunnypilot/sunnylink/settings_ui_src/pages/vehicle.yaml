@@ -406,6 +406,14 @@ sections:
     widget: toggle
     title: '[Vehicle] Match Dash Brightness'
     description: At night the screen follows the dash lights and the dimmer wheel. By day it uses its own light sensor.
+  # BluePilot: opendbc sunnypilot/car/ford/bluepilot/wheel_alert_ext.py
+  - key: send_wheel_vibration_alerts
+    widget: toggle
+    title: '[Vehicle] Shake Wheel for Alerts'
+    description: Shake the steering wheel for BluePilot's main warnings while it steers, such as a turn it can't make or
+      your eyes off the road, harder when a warning sound comes with it. On Fords that lose Ford's own lane warning, also
+      for drifting out of the lane while BluePilot isn't steering, if Lane Departure Warnings are on. Not on the 2024-26
+      F-150 and the other Fords with its newer messages. Still being road-tested, so it can't be your only warning.
   # BluePilot: the F-150 Lightning DC charge screen (bluepilot/selfdrive/dc_charge), shown for the Lightning only
   - key: BPDcChargeMode
     widget: multiple_button

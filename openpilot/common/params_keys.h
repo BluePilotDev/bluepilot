@@ -361,6 +361,8 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"ShowBlindspotOverlay", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"send_hands_free_cluster_msg", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"BPLaneChangeCluster", {PERSISTENT | BACKUP, BOOL, "1"}},
+    // the steering wheel shakes for openpilot's alerts (opendbc sunnypilot/car/ford/bluepilot/wheel_alert_ext.py)
+    {"send_wheel_vibration_alerts", {PERSISTENT | BACKUP, BOOL, "0"}},
     // Ford Radar Leads: the CAN FD front radar's own detections as radar tracks in place of the camera's 0x3D7 object,
     // read at car start (opendbc sunnypilot/car/ford/bluepilot/radar_canfd.py)
     {"FordPrefCanFdRadarLeads", {PERSISTENT | BACKUP, BOOL, "0"}},

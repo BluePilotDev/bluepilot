@@ -12,6 +12,7 @@ FORD_CAPABILITIES = {
   "stock_longitudinal": False, "device_type": "tizi", "subaru_has_sng": False, "hyundai_alpha_long_available": False,
   "toyota_tss2": False, "custom_model_active": False, "bp_battery": True, "bp_power_flow": True,
   "bp_cluster": True, "bp_blinker_hold": True, "bp_canfd_radar": True,
+  "bp_wheel_alerts": True,
 }
 
 

@@ -22,6 +22,15 @@ from openpilot.sunnypilot.selfdrive.controls.lib.latcontrol_torque_v0 import Lat
 BP_PARAMS_REFRESH_PERIOD = 0.5  # seconds
 
 
+# BluePilot: selfdriveState.alertSound's number -> hudControl.audibleAlert's name for the same sound. They are different
+# enums: selfdriveState split its immediate warning in two (the system's fault, or the driver's attention)
+HUD_SOUNDS = structs.CarControl.HUDControl.AudibleAlert.schema.enumerants
+HUD_SOUND_NAMES = {"warningImmediateSystem": "warningImmediate", "warningImmediateUser": "warningImmediate"}
+HUD_SOUND_BY_RAW = {raw: HUD_SOUND_NAMES.get(name, name) for name, raw in log.SelfdriveState.AudibleAlert.schema.enumerants.items()
+                    if HUD_SOUND_NAMES.get(name, name) in HUD_SOUNDS}
+WHEEL_ALERTS_KEY = "send_wheel_vibration_alerts"
+# End BluePilot
+
 # BluePilot: the panda's modes that run no car's safety (panda board/main.c is_car_safety_mode)
 NON_CAR_SAFETY_MODELS = ('silent', 'noOutput', 'elm327', 'allOutput')
 
@@ -128,6 +137,14 @@ class ControlsExt(ModelStateBase):
 
     return CC_SP
 
+  def hud_audible_alert(self, alert_sound) -> str:
+    """BluePilot: selfdriveState.alertSound as a hudControl.audibleAlert name while Ford's wheel shakes for alerts
+    (opendbc wheel_alert_ext.py), else none, as upstream leaves it. A sound the car enum doesn't have (preAlert,
+    complete) and a number with no name are none too: assigning either, or reading the latter's name, raises."""
+    if not getattr(self, "_bp_wheel_alerts", False):
+      return "none"
+    return HUD_SOUND_BY_RAW.get(getattr(alert_sound, "raw", alert_sound), "none")
+
   def published_params(self) -> list[dict]:
     """The settings published to the car code, re-read from Params every BP_PARAMS_REFRESH_PERIOD.
     Reading them on every 10 ms frame cost controlsd about 1 ms of CPU per frame on a comma four."""
@@ -137,6 +154,7 @@ class ControlsExt(ModelStateBase):
       # BluePilot: the lateral library's own lateral (classic) reads its tuning every frame, and the BPx settings
       cached = self.read_lateral_params() + self.read_bpx_params()
       self._bp_params_cache = cached
+      self._bp_wheel_alerts = any(p["key"] == WHEEL_ALERTS_KEY and p["value"] == b"1" for p in cached)
       self._bp_params_cache_time = now
     return cached
 
@@ -159,7 +177,11 @@ class ControlsExt(ModelStateBase):
       from opendbc.sunnypilot.car.ford.bluepilot.turn_request import TURN_REQUEST_PARAMS
     except ImportError:  # an opendbc from before the turn request
       TURN_REQUEST_PARAMS = {}
-    return self.read_params([*BPX_LONG_PARAMS, *HUD_PARAMS, *TURN_REQUEST_PARAMS])
+    try:
+      from opendbc.sunnypilot.car.ford.bluepilot.wheel_alert_ext import WHEEL_ALERT_PARAMS
+    except ImportError:  # an opendbc from before the wheel shook for alerts
+      WHEEL_ALERT_PARAMS = {}
+    return self.read_params([*BPX_LONG_PARAMS, *HUD_PARAMS, *TURN_REQUEST_PARAMS, *WHEEL_ALERT_PARAMS])
 
   def read_lateral_params(self) -> list[dict]:
     """BluePilot: the lateral library's per-frame settings (its own lateral's tuning), as CarControlSP.params entries.

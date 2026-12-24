@@ -113,6 +113,7 @@ LOCAL_CAPABILITY_LABELS = {
   "bp_blinker_hold": "a blinker hold on this vehicle",
   "bp_regen": "regen on this vehicle",
   "bp_canfd_radar": "the CAN FD front radar on this vehicle",
+  "bp_wheel_alerts": "shaking the steering wheel on this vehicle",
 }
 
 # What stops a setting from changing now, as Companion groups it: "parked" (park the comma first), "support" (this car,
@@ -148,6 +149,7 @@ EXTRA_RULES: dict[str, list[dict]] = {
   "BPLaneChangeOnTap": [_capability("bp_blinker_hold")],
   "BPLongRegenBlend": [_capability("bp_regen")],
   "FordPrefCanFdRadarLeads": [_capability("bp_canfd_radar")],
+  "send_wheel_vibration_alerts": [_capability("bp_wheel_alerts")],
   "FordPrefHybridDriveGaugeSize": POWER_FLOW,
   "FordPrefGaugeStyle": POWER_FLOW,
   "FordPrefHybridPowerFlowAlternate": POWER_FLOW,
@@ -951,10 +953,12 @@ def _vehicle_features(params):
         return {"bp_battery": vehicle_support.battery_supported(cp), "bp_power_flow": vehicle_support.power_flow_supported(cp),
                 "bp_cluster": vehicle_support.cluster_display_supported(cp),
                 "bp_blinker_hold": vehicle_support.blinker_hold_supported(cp), "bp_regen": vehicle_support.regen_supported(cp),
-                "bp_canfd_radar": vehicle_support.canfd_radar_supported(cp)}
+                "bp_canfd_radar": vehicle_support.canfd_radar_supported(cp),
+                "bp_wheel_alerts": vehicle_support.wheel_alerts_supported(cp)}
     except (KjException, ValueError):
       pass
-  return {"bp_battery": True, "bp_power_flow": True, "bp_cluster": True, "bp_blinker_hold": True, "bp_regen": True, "bp_canfd_radar": True}
+  return {"bp_battery": True, "bp_power_flow": True, "bp_cluster": True, "bp_blinker_hold": True, "bp_regen": True, "bp_canfd_radar": True,
+          "bp_wheel_alerts": True}
 
 
 def capabilities(params, model):
