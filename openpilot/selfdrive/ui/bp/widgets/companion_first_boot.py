@@ -59,6 +59,8 @@ class CompanionFirstBootBP(Widget):
     self._android.set_button_style(ButtonStyle.TRANSPARENT_WHITE_TEXT)
     self._pair = self._button(tr("Pair phone"), self._start_pair)
     self._pair.set_button_style(ButtonStyle.TRANSPARENT_WHITE_TEXT)
+    self._show_qr = self._button(tr("Device not found?"), self._show_pairing_qr)
+    self._back_to_nearby = self._button(tr("Back to nearby pairing"), self._hide_pairing_qr)
     self._retry = self._button(tr("Try again"), self._start_pair, primary=True)
     self._continue = self._button(tr("Continue setup"), self._finish, primary=True)
 
@@ -89,6 +91,7 @@ class CompanionFirstBootBP(Widget):
   def _start_pair(self) -> None:
     self._page = Page.PAIRING
     self._pair_error = ""
+    self._pair_code = ""
     now = time.monotonic()
     if not self._vehicle_parked(now):
       self._fail(tr("Turn the car off to pair."))
@@ -115,13 +118,20 @@ class CompanionFirstBootBP(Widget):
       with suppress(OSError):
         pairing.close_window(self._grant)
       self._grant = None
-    if self._pair_qr is not None:
-      self._pair_qr.hide_event()
-      self._pair_qr = None
+    self._hide_pairing_qr()
     if self._restore_radio and not paired and not bond.paired():
       with suppress(OSError):
         setup.request(False, parked=True)
     self._restore_radio = False
+
+  def _show_pairing_qr(self) -> None:
+    if self._grant is not None and self._pair_qr is None and time.monotonic() < self._grant.expires:
+      self._pair_qr = QRCode(self._grant.qr(), size=round(194 * self._scale))
+
+  def _hide_pairing_qr(self) -> None:
+    if self._pair_qr is not None:
+      self._pair_qr.hide_event()
+      self._pair_qr = None
 
   def _fail(self, message: str) -> None:
     self._stop_pair()
@@ -166,11 +176,12 @@ class CompanionFirstBootBP(Widget):
         elif setup.pairing_available():
           self._grant = pairing.open_window(during_first_boot=True)
           self._supports_code = pair_code.sodium() is not None
-          self._pair_qr = QRCode(self._grant.qr(), size=round(194 * self._scale))
       if self._grant is not None:
         self._pair_code = pair_code.display(self._grant) or ""
-        if now >= self._grant.expires or self._pair_code == "locked":
+        if now >= self._grant.expires:
           self._fail(tr("Pairing ended. Try again."))
+        elif not self._supports_code or self._pair_code == "locked":
+          self._show_pairing_qr()
     except OSError:
       self._fail(tr("Bluetooth pairing is unavailable."))
 
@@ -252,17 +263,23 @@ class CompanionFirstBootBP(Widget):
 
   def _draw_pairing(self) -> None:
     self._text(tr("Pair your comma"), 24, 13, 275, 41, 29, heading=True)
-    if self._grant is not None and self._pair_qr is not None:
-      self._pair_qr.render(self._box(304, 18, 206, 188))
-      self._text(tr("Scan in Companion"), 327, 207, 180, 24, 14)
-      if self._supports_code:
-        self._text(tr("Enter this code in Companion") if self._pair_code else tr("Select this comma in Companion"),
-                   24, 64, 271, 27, 15)
-        self._text(self._pair_code or f"BP-{self._grant.tag()}", 24, 97, 272, 59, 41, heading=True)
-      else:
-        self._text(tr("Open the QR scanner in Companion."), 24, 78, 275, 34, 15)
-    else:
+    if self._grant is None:
       self._text(self._pair_error or tr("Starting Bluetooth…"), 24, 65, 485, 36, 18)
       if self._pair_error:
         self._retry.render(self._box(24, 126, 238, 48))
+    elif self._pair_qr is not None:
+      self._text(tr("Choose Scan pairing QR in Companion."), 24, 68, 277, 29, 15)
+      self._pair_qr.render(self._box(304, 18, 206, 188))
+      self._text(tr("Pairing QR"), 304, 207, 206, 24, 14, alignment=TextAlignment.CENTER)
+      if self._supports_code and self._pair_code != "locked":
+        self._back_to_nearby.render(self._box(24, 126, 258, 44))
+    else:
+      if self._pair_code:
+        self._text(tr("Enter the six digits in Companion."), 24, 68, 277, 29, 15)
+      else:
+        self._text(tr("Open the Companion app and choose"), 24, 65, 277, 22, 15)
+        self._text(tr("Pair nearby Comma."), 24, 87, 277, 22, 15)
+      self._text(tr("Pairing code") if self._pair_code else tr("Bluetooth name"), 295, 57, 217, 27, 16, alignment=TextAlignment.CENTER)
+      self._text(self._pair_code or f"BP-{self._grant.tag()}", 295, 87, 217, 57, 37, heading=True, alignment=TextAlignment.CENTER)
+      self._show_qr.render(self._box(24, 126, 258, 44))
     self._use_comma.render(self._box(24, 181, 258, 44))

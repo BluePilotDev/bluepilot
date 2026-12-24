@@ -23,7 +23,8 @@ def draw_first_boot_pairing(layout, draw, attempt) -> None:
           mock.patch.object(setup, "request"), mock.patch.object(setup, "enabled", return_value=True),
           mock.patch.object(setup, "pairing_available", return_value=True), mock.patch.object(pairing, "open_window", return_value=grant) as window,
           mock.patch.object(pairing, "close_window") as close, mock.patch.object(bond, "listing", return_value=[]) as listing,
-          mock.patch.object(pair_code, "display", return_value=None) as code, mock.patch.object(pair_code, "sodium", return_value=True)):
+          mock.patch.object(pair_code, "display", return_value=None) as code,
+          mock.patch.object(pair_code, "sodium", return_value=True) as sodium):
       gui_app.push_widget(page)
       try:
         draw(page, 1)
@@ -43,11 +44,23 @@ def draw_first_boot_pairing(layout, draw, attempt) -> None:
         page._start_pair()
         draw(page, 1)
         window.assert_called_once_with(during_first_boot=True)
+        if page._pair_qr is not None:
+          raise AssertionError("Nearby discovery should open without a pairing QR")
+        page._show_pairing_qr()
+        draw(page, 1)
+        if page._pair_qr is None:
+          raise AssertionError("The device-not-found action should show the pairing QR")
+        page._hide_pairing_qr()
         code.return_value = "001234"
         page._poll_at = 0
         draw(page, 1)
-        if page._pair_code != "001234":
-          raise AssertionError("Pairing digits were not shown")
+        if page._pair_code != "001234" or page._pair_qr is not None:
+          raise AssertionError("The nearby flow should show the requested digits without a QR")
+        code.return_value = "locked"
+        page._poll_at = 0
+        draw(page, 1)
+        if page._pair_qr is None or page._grant != grant:
+          raise AssertionError("A code lockout should show the QR for the existing window")
         parked.return_value = False
         page._poll_at = 0
         draw(page, 1)
@@ -55,8 +68,12 @@ def draw_first_boot_pairing(layout, draw, attempt) -> None:
         if not page._pair_error:
           raise AssertionError("An ignition change did not stop pairing")
         parked.return_value = True
+        code.return_value = None
+        sodium.return_value = None
         page._start_pair()
         draw(page, 1)
+        if page._pair_qr is None:
+          raise AssertionError("The QR should be available when nearby pairing is unsupported")
         listing.return_value = [bond.Phone("a" * 16, "", 1.0)]
         page._poll_at = 0
         draw(page, 1)
