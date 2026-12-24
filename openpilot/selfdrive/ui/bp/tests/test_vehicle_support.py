@@ -13,7 +13,8 @@ from opendbc.sunnypilot.car.ford.bluepilot.carstate_ext import FORD_FLAG_BP_HEV_
 from openpilot.common.params import Params
 from openpilot.common.test import OpenpilotTestCase
 from openpilot.selfdrive.ui.bp.lib.vehicle_support import (battery_supported, blinker_hold_supported, canfd_radar_supported,
-                                                            cluster_display_supported, power_flow_supported, regen_supported)
+                                                            cluster_display_supported, power_flow_supported, regen_supported,
+                                                            wheel_alerts_supported)
 from openpilot.system.ui.lib.application import gui_app
 
 BOTH = FORD_FLAG_BP_HEV_CLUSTER_DATA | FORD_FLAG_BP_HEV_BATTERY_DATA
@@ -89,6 +90,12 @@ class TestHybridSupport(OpenpilotTestCase):
         with self.subTest(brand=None if CP is None else CP.brand, flags=None if CP is None else CP.flags):
           self.assertEqual(canfd_radar_supported(CP), shown)
 
+  def test_wheel_alerts_on_every_ford_but_tron(self):
+    with _tron_exposed():
+      for CP, shown in ((None, True), (_cp(flags=CANFD), True), (_cp(), True), (_cp(flags=CANFD | TRON), False), (_cp("toyota"), False)):
+        with self.subTest(brand=None if CP is None else CP.brand, flags=None if CP is None else CP.flags):
+          self.assertEqual(wheel_alerts_supported(CP), shown)
+
   def test_canfd_radar_empty_opendbc_shows_it(self):
     with mock.patch.dict("sys.modules", {"opendbc.car.ford.values": None}):
       self.assertTrue(canfd_radar_supported(_cp()))
@@ -132,6 +139,23 @@ class TestSettingsRows(OpenpilotTestCase):
         for item in (layout._show_hybrid_power_flow, layout._hybrid_gauge_size_btn, layout._hybrid_gauge_style_btn):
           self._assert_tici_row(header, item, power_flow)
         self.assertTrue(layout._park_sensors.action_item.enabled)  # the rest of the section is untouched
+
+  def test_wheel_alerts_rows(self):
+    """Both devices list the shake and the chime, grayed out with the note on a TRON Ford; off by default."""
+    from openpilot.selfdrive.ui.bp.mici.layouts.settings.vehicle_mici import VehicleLayoutMici
+    with _tron_exposed():
+      for CP, supported in ((None, True), (_cp(flags=CANFD), True), (_cp(flags=CANFD | TRON), False)):
+        layout = self._tici(CP)
+        with self.subTest(flags=None if CP is None else CP.flags), mock.patch.object(self.ui_state, "CP", CP):
+          for row in (layout._wheel_alerts, layout._alert_chime):
+            self._assert_tici_row(layout._vehicle_header, row, supported)
+          mici = VehicleLayoutMici()
+          mici.show_event()
+          for item in (mici.wheel_alerts, mici.alert_chime):
+            self.assertEqual(item.enabled, supported)
+            self.assertEqual(item.value, "" if supported else MICI_NOTE)
+    for key in ("send_wheel_vibration_alerts", "send_cluster_alert_chime"):
+      self.assertIs(Params().get_default_value(key), False)
 
   def test_tici_regen_row(self):
     for CP, supported in ((None, True), (_cp(flags=0), False), (_cp(flags=FORD_FLAG_BP_HEV_CLUSTER_DATA), True)):

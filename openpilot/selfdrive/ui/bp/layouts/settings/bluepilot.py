@@ -37,7 +37,8 @@ from openpilot.selfdrive.ui.bp.lib.model_path_color_bp import PARAM_KEY as MODEL
 from openpilot.selfdrive.ui.bp.widgets.model_path_color_dialog_bp import ModelPathColorDialogBP
 from openpilot.selfdrive.ui.bp.lib.blendful import blendful_running
 from openpilot.selfdrive.ui.bp.lib.vehicle_support import (battery_supported, blinker_hold_supported, cabin_brightness_supported, canfd_radar_supported,
-                                                            cluster_display_supported, dc_charge_supported, power_flow_supported, regen_supported)
+                                                            cluster_display_supported, dc_charge_supported, power_flow_supported, regen_supported,
+                                                            wheel_alerts_supported)
 from openpilot.selfdrive.ui.bp.onroad.augmented_road_view_bp import GaugeStyle
 from openpilot.selfdrive.ui.bp.onroad.rendered_world import DRIVING_SCENE_RENDERED, DRIVING_SCENES_DRAWN, migrate_scenic_scene
 from openpilot.bluepilot.system.car_gps_bp import car_gps_supported
@@ -119,6 +120,8 @@ class BluePilotLayout(Widget):
       ("FordPrefSteerAngleCurvature", self._steer_angle_curvature),
       ("BPCarGps", self._car_gps),
       ("BPCabinBrightness", self._cabin_brightness),
+      ("send_wheel_vibration_alerts", self._wheel_alerts),
+      ("send_cluster_alert_chime", self._alert_chime),
       ("FordPrefCanFdRadarLeads", self._canfd_radar_leads),
       ("BPDisableLaneLineStatusColor", self._disable_lane_line_status_color),
       ("BPHideCameraView", self._hide_camera_view),
@@ -245,6 +248,32 @@ class BluePilotLayout(Widget):
       callback=lambda state: self._toggle_callback(state, "BPCabinBrightness"),
       icon=bp_list_icon("brightness"),
       enabled=lambda: "cabin_brightness" not in self._unsupported,
+    )
+
+    # The steering wheel shakes for openpilot's alerts (opendbc wheel_alert_ext.py)
+    self._wheel_alerts = toggle_item(
+      lambda: tr("Shake Wheel for Alerts"),
+      self._vehicle_note("wheel_alerts", lambda: tr("Shake the steering wheel for BluePilot's main warnings while it steers, such as a " +
+                                                    "turn it can't make or your eyes off the road, harder when a warning sound " +
+                                                    "comes with it. On Fords that lose Ford's own lane warning, also for drifting " +
+                                                    "out of the lane while BluePilot isn't steering, if Lane Departure Warnings " +
+                                                    "are on. Still being road-tested: it can't be your only warning.")),
+      initial_state=self._safe_get_bool(self._params, "send_wheel_vibration_alerts"),
+      callback=lambda state: self._toggle_callback(state, "send_wheel_vibration_alerts"),
+      icon=bp_list_icon("animate_wheel"),
+      enabled=lambda: "wheel_alerts" not in self._unsupported,
+    )
+
+    # The dash's hands-on-wheel chime for openpilot's critical alerts (opendbc hud_ext.py)
+    self._alert_chime = toggle_item(
+      lambda: tr("Dash Chime for Alerts"),
+      self._vehicle_note("wheel_alerts", lambda: tr("Play the dash's own hands-on-wheel chime for BluePilot's most serious " +
+                                                    "warnings, the ones with a warning sound, such as TAKE CONTROL IMMEDIATELY. " +
+                                                    "It plays along with BluePilot's own sound.")),
+      initial_state=self._safe_get_bool(self._params, "send_cluster_alert_chime"),
+      callback=lambda state: self._toggle_callback(state, "send_cluster_alert_chime"),
+      icon=bp_list_icon("cluster"),
+      enabled=lambda: "wheel_alerts" not in self._unsupported,
     )
 
     # F-150 Lightning DC charge screen (bluepilot/selfdrive/dc_charge): off, bus 0 only, or bus 0 and the OBD-II port
@@ -1078,11 +1107,13 @@ class BluePilotLayout(Widget):
 
     lateral_section = [lateral_header] + lateral_items + [angle_header] + angle_items + [curv_header] + curv_items
 
-    vehicle_section = _section(tr("Vehicle"), tr("Pinion yaw sensor, car GPS, dash brightness, DC charge screen, radar leads, 12V battery"),
+    vehicle_section = _section(tr("Vehicle"), tr("Pinion yaw sensor, car GPS, dash brightness, wheel alerts, DC charge screen, radar leads, 12V battery"),
                                sp_icons + "icon_vehicle.png", [
       self._steer_angle_curvature,
       self._car_gps,
       self._cabin_brightness,
+      self._wheel_alerts,
+      self._alert_chime,
       self._dc_charge_screen,
       self._canfd_radar_leads,
       self._vbatt_pause_charging,
@@ -1298,6 +1329,7 @@ class BluePilotLayout(Widget):
                                                       ("cluster", cluster_display_supported(ui_state.CP)),
                                                       ("blinker_hold", blinker_hold_supported(ui_state.CP)),
                                                       ("cabin_brightness", cabin_brightness_supported(ui_state.CP)),
+                                                      ("wheel_alerts", wheel_alerts_supported(ui_state.CP)),
                                                       ("canfd_radar", canfd_radar_supported(ui_state.CP)),
                                                       ("dc_charge", dc_charge_supported(ui_state.CP))) if not supported}
 
