@@ -30,7 +30,7 @@ from pathlib import Path
 from bluepilot_hooks import listed_hooks
 
 REPO = os.environ.get("GITHUB_REPOSITORY", "BluePilotDev/bluepilot")
-ODBC = "ford-op/opendbc"
+ODBC = f"{os.environ.get('OPENDBC_OWNER') or 'ford-op'}/opendbc"  # the owner follows bpx-sync.yml's OPENDBC_OWNER (#816)
 PANDA, PANDA_BRANCH, PANDA_UPSTREAM = "BluePilotDev/bluepilot-panda", "bp-panda", "sunnypilot/panda"
 PANDA_URL = f"https://github.com/{PANDA}.git"
 PANDA_POINTER, PANDA_RESOLVE = "sync/sunnypilot-pin", "sync/resolve-bp-panda"  # the fork's sync PR heads
@@ -293,7 +293,7 @@ def pr_body(s: Summary) -> str:
   """Step 2's sync PR (and the job's resolve PR) body."""
   st = step_two(s.target)
   pins = {"opendbc_repo": s.q, **({"panda": s.panda_new} if s.panda_new else {})}
-  rows = [f"| ✅ | opendbc | ford-op/opendbc `bp-full` contains bp-sunnypilot's pin {commit_link(ODBC, s.p)}; "
+  rows = [f"| ✅ | opendbc | {ODBC} `bp-full` contains bp-sunnypilot's pin {commit_link(ODBC, s.p)}; "
           + f"`opendbc_repo` → {commit_link(ODBC, s.q)} |"]
   if s.real:
     rows.append(f"| ❌ | Conflicts | {count(len(s.real))}, listed below: resolve them by hand on `{st.resolve}` (how: below) |")
@@ -356,7 +356,7 @@ def bp_full_body(*, t: str, p: str, real: list[str], both: list[str], resolve_pr
     + "commits out of `bp-full`.",
     "",
     *notes(st, resolve_pr, hand, behind, merge),
-    f"Merges {commit_link(ODBC, p)}, the ford-op/opendbc commit that bp-sunnypilot {commit_link(REPO, t)} pins, into `bp-full`. "
+    f"Merges {commit_link(ODBC, p)}, the {ODBC} commit that bp-sunnypilot {commit_link(REPO, t)} pins, into `bp-full`. "
     + f"`{POINTER}` belongs to the BPx sync job (BluePilotDev/bluepilot#225): it points at that commit, and nobody else pushes to it.",
     "",
     "| | Check | Result |",
@@ -461,7 +461,7 @@ def review_prompt(git: Git, prompt: str, r: dict, max_lines: int = 600, max_byte
   odd_conflicts = len(r["conflicts"]) - len(conflicts)
   lines = [prompt, "", "## Inputs", f"- BASE: {r['base']}", f"- UPSTREAM: {r['up']}", f"- INTEGRATION: {bp}"]
   if r["repo"] == ODBC:
-    lines.append("- Step 1, in ford-op/opendbc: UPSTREAM is the bp-opendbc commit bp-sunnypilot pins, INTEGRATION is `bp-full`.")
+    lines.append(f"- Step 1, in {ODBC}: UPSTREAM is the bp-opendbc commit bp-sunnypilot pins, INTEGRATION is `bp-full`.")
   if r["resolved"]:
     lines.append(f"- RESOLVED: {r['resolved']} (this PR is a resolve: review the resolved result)")
   if r["ahead"]:

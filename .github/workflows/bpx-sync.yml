@@ -52,6 +52,9 @@ concurrency:
     format('review-{0}-{1}', github.event.client_payload.comment, github.event.client_payload.pr) || 'sync' }}
 
 env:
+  # opendbc's owner (#816): a repository variable, so the switch to BluePilotDev at its transfer is one settings change.
+  # Unset means ford-op. bpx_sync.py and the two opendbc App tokens follow it.
+  OPENDBC_OWNER: ${{ vars.OPENDBC_OWNER || 'ford-op' }}
   # bpx_sync.py target_of() picks the branch to sync into: a run by hand names any branch; a dispatch (public-sync, or this job
   # after step 1) only the default branch or a bpx-test/ branch; else the default branch, so a cutover needs no edit here (#227)
   INPUT_TARGET: ${{ inputs.target }}
@@ -109,7 +112,7 @@ jobs:
       with:
         app-id: ${{ secrets.SYNC_APP_ID }}
         private-key: ${{ secrets.SYNC_APP_PRIVATE_KEY }}
-        owner: ford-op
+        owner: ${{ env.OPENDBC_OWNER }}
         repositories: opendbc
     - name: Sync
       id: run
@@ -192,7 +195,7 @@ jobs:
       with:
         app-id: ${{ secrets.SYNC_APP_ID }}
         private-key: ${{ secrets.SYNC_APP_PRIVATE_KEY }}
-        owner: ford-op
+        owner: ${{ env.OPENDBC_OWNER }}
         repositories: opendbc
     - uses: actions/checkout@v7
       with:
