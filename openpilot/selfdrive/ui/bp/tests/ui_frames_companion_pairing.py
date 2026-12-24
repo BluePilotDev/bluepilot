@@ -17,6 +17,11 @@ def draw_first_boot_pairing(layout, draw, attempt) -> None:
     finished = mock.Mock()
     page = CompanionFirstBootBP(finished)
     downloads = {"ios": "https://example.org/companion", "android": ""}
+
+    def check_touch_targets(*buttons):
+      if not gui_app.big_ui() and any(button.rect.height < 48 * page._scale for button in buttons):
+        raise AssertionError("The four's setup controls should have at least 48 pixels of height")
+
     with (mock.patch.object(first_boot, "download_url", side_effect=downloads.__getitem__),
           mock.patch.object(first_boot, "refresh_parked"), mock.patch.object(first_boot, "clear_parked"),
           mock.patch.object(first_boot, "limit_until_trained"), mock.patch.object(page, "_vehicle_parked", return_value=True) as parked,
@@ -28,9 +33,11 @@ def draw_first_boot_pairing(layout, draw, attempt) -> None:
       gui_app.push_widget(page)
       try:
         draw(page, 1)
+        check_touch_targets(page._use_companion, page._use_comma)
         window.assert_not_called()
         page._show_download()
         draw(page, 1)
+        check_touch_targets(page._ios, page._android, page._pair, page._use_comma)
         page._select_platform("android")
         draw(page, 1)
         if page._download_qr is not None:
@@ -44,10 +51,12 @@ def draw_first_boot_pairing(layout, draw, attempt) -> None:
         page._start_pair()
         draw(page, 1)
         window.assert_called_once_with(during_first_boot=True)
+        check_touch_targets(page._show_qr, page._use_comma)
         if page._pair_qr is not None:
           raise AssertionError("Nearby discovery should open without a pairing QR")
         page._show_pairing_qr()
         draw(page, 1)
+        check_touch_targets(page._back_to_nearby, page._use_comma)
         if page._pair_qr is None:
           raise AssertionError("The device-not-found action should show the pairing QR")
         page._hide_pairing_qr()

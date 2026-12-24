@@ -35,6 +35,8 @@ class CompanionFirstBootBP(Widget):
     self._on_finish = on_finish
     self._page = Page.CHOICE
     self._scale = min(gui_app.width / 536, gui_app.height / 240)
+    self._compact = not gui_app.big_ui()
+    self._download_qr_size = 156 if self._compact else 146
     self._platform = "ios"
     self._download_qr: QRCode | None = None
     self._pair_qr: QRCode | None = None
@@ -69,7 +71,7 @@ class CompanionFirstBootBP(Widget):
     return True
 
   def _button(self, title: str, callback: Callable[[], None], *, primary: bool = False) -> Button:
-    button = self._child(Button(title, callback, font_size=round(18 * self._scale),
+    button = self._child(Button(title, callback, font_size=round((20 if self._compact else 18) * self._scale),
                                 border_radius=round(10 * self._scale), text_padding=round(6 * self._scale),
                                 button_style=ButtonStyle.PRIMARY if primary else ButtonStyle.NORMAL))
     button.set_touch_valid_callback(lambda: self.enabled)
@@ -83,7 +85,8 @@ class CompanionFirstBootBP(Widget):
     if self._download_qr is not None:
       self._download_qr.hide_event()
     self._platform = platform
-    self._download_qr = QRCode(url, size=round(146 * self._scale)) if (url := first_boot.download_url(platform)) else None
+    size = round(self._download_qr_size * self._scale)
+    self._download_qr = QRCode(url, size=size) if (url := first_boot.download_url(platform)) else None
 
   def _vehicle_parked(self, now: float) -> bool:
     return ui_state.is_offroad() and not ui_state.ignition and first_boot.ignition_off(ui_state.sm, now)
@@ -214,9 +217,10 @@ class CompanionFirstBootBP(Widget):
                                  BPColors.darker(BPColors.ACCENT, 0.21), BACKGROUND)
     self._draw_wordmark(self._box(152, 23, 232, 39))
     self._text(tr("Welcome"), 24, 75, 488, 45, 36, heading=True, alignment=TextAlignment.CENTER)
-    self._text(tr("Let's get your comma set up."), 24, 125, 488, 27, 17, alignment=TextAlignment.CENTER)
-    self._draw_primary(self._use_companion, self._box(24, 173, 238, 48))
-    self._use_comma.render(self._box(274, 173, 238, 48))
+    self._text(tr("Let's get your comma set up."), 24, 125, 488, 27, 19 if self._compact else 17, alignment=TextAlignment.CENTER)
+    y, height = (169, 56) if self._compact else (173, 48)
+    self._draw_primary(self._use_companion, self._box(24, y, 238, height))
+    self._use_comma.render(self._box(274, y, 238, height))
 
   def _draw_wordmark(self, rect: rl.Rectangle) -> None:
     source = rl.Rectangle(0, 0, self._wordmark.width, self._wordmark.height)
@@ -233,53 +237,65 @@ class CompanionFirstBootBP(Widget):
     rl.draw_rectangle_rounded(rect, 0.42, 12, fill)
     rl.draw_rectangle_rounded_lines_ex(rect, 0.42, 12, self._scale, border)
     button.render(rect)
-    padding = round(8 * self._scale)
+    padding = round((7 if self._compact else 8) * self._scale)
     icon_x = rect.x + padding
     rl.draw_texture_v(icon, rl.Vector2(icon_x, rect.y + (rect.height - icon.height) / 2), rl.WHITE)
-    text_x = icon_x + icon.width + round(7 * self._scale)
+    text_x = icon_x + icon.width + round((6 if self._compact else 7) * self._scale)
     text_rect = rl.Rectangle(text_x, rect.y, rect.x + rect.width - padding - text_x, rect.height)
-    gui_label(text_rect, label, font_size=round(15 * self._scale), font_weight=FontWeight.MEDIUM, color=rl.WHITE)
+    gui_label(text_rect, label, font_size=round((16 if self._compact else 15) * self._scale), font_weight=FontWeight.MEDIUM, color=rl.WHITE)
 
   def _draw_download(self) -> None:
-    self._draw_wordmark(self._box(24, 17, 126, 21))
-    self._text(tr("Get Companion"), 24, 44, 247, 39, 29, heading=True)
-    self._draw_platform(self._ios, self._box(24, 90, 134, 43), self._apple_icon, tr("iPhone / iPad"), selected=self._platform == "ios")
-    self._draw_platform(self._android, self._box(166, 90, 103, 43), self._android_icon, tr("Android"), selected=self._platform == "android")
-    self._draw_primary(self._pair, self._box(24, 149, 245, 39))
-    self._use_comma.render(self._box(24, 195, 245, 30))
+    logo_y, title_y, title_height = (10, 32, 36) if self._compact else (17, 44, 39)
+    platform_y, platform_height = (72, 48) if self._compact else (90, 43)
+    pair_y, pair_height = (126, 48) if self._compact else (149, 39)
+    device_y, device_height = (181, 48) if self._compact else (195, 30)
+    self._draw_wordmark(self._box(24, logo_y, 126, 21))
+    self._text(tr("Get Companion"), 24, title_y, 247, title_height, 29, heading=True)
+    self._draw_platform(self._ios, self._box(24, platform_y, 134, platform_height), self._apple_icon, tr("iPhone / iPad"),
+                        selected=self._platform == "ios")
+    self._draw_platform(self._android, self._box(166, platform_y, 103, platform_height), self._android_icon, tr("Android"),
+                        selected=self._platform == "android")
+    self._draw_primary(self._pair, self._box(24, pair_y, 245, pair_height))
+    self._use_comma.render(self._box(24, device_y, 245, device_height))
 
     card = self._box(288, 15, 224, 210)
     rl.draw_rectangle_rounded(card, 0.17, 12, rl.Color(25, 32, 44, 255))
     rl.draw_rectangle_rounded_lines_ex(card, 0.17, 12, self._scale, rl.Color(51, 64, 83, 255))
     center = TextAlignment.CENTER
     title = tr("TestFlight") if self._platform == "ios" else tr("Android APK")
-    self._text(title, 296, 22, 208, 28, 18, heading=True, alignment=center)
+    self._text(title, 296, 18 if self._compact else 22, 208, 28, 18, heading=True, alignment=center)
     if self._download_qr is None:
       self._text(tr("Not available"), 296, 93, 208, 43, 24, heading=True, alignment=center)
     else:
-      self._download_qr.render(self._box(296, 52, 208, 146))
+      qr_y = 46 if self._compact else 52
+      self._download_qr.render(self._box(296, qr_y, 208, self._download_qr_size))
       hint = tr("Scan to join TestFlight") if self._platform == "ios" else tr("Scan to download APK")
-      self._text(hint, 296, 198, 208, 23, 14, alignment=center)
+      self._text(hint, 296, qr_y + self._download_qr_size, 208, 23, 15 if self._compact else 14, alignment=center)
 
   def _draw_pairing(self) -> None:
+    action_height = 48 if self._compact else 44
+    instruction_size = 16 if self._compact else 15
     self._text(tr("Pair your comma"), 24, 13, 275, 41, 29, heading=True)
     if self._grant is None:
       self._text(self._pair_error or tr("Starting Bluetooth…"), 24, 65, 485, 36, 18)
       if self._pair_error:
         self._retry.render(self._box(24, 126, 238, 48))
     elif self._pair_qr is not None:
-      self._text(tr("Choose Scan pairing QR in Companion."), 24, 68, 277, 29, 15)
+      instruction = tr("Tap Scan pairing QR in Companion.") if self._compact else tr("Choose Scan pairing QR in Companion.")
+      self._text(instruction, 24, 68, 277, 29, instruction_size)
       self._pair_qr.render(self._box(304, 18, 206, 188))
-      self._text(tr("Pairing QR"), 304, 207, 206, 24, 14, alignment=TextAlignment.CENTER)
+      self._text(tr("Pairing QR"), 304, 207, 206, 24, 16 if self._compact else 14, alignment=TextAlignment.CENTER)
       if self._supports_code and self._pair_code != "locked":
-        self._back_to_nearby.render(self._box(24, 126, 258, 44))
+        self._back_to_nearby.render(self._box(24, 126, 258, action_height))
     else:
       if self._pair_code:
-        self._text(tr("Enter the six digits in Companion."), 24, 68, 277, 29, 15)
+        self._text(tr("Enter the six digits in Companion."), 24, 68, 277, 29, instruction_size)
       else:
-        self._text(tr("Open the Companion app and choose"), 24, 65, 277, 22, 15)
-        self._text(tr("Pair nearby Comma."), 24, 87, 277, 22, 15)
-      self._text(tr("Pairing code") if self._pair_code else tr("Bluetooth name"), 295, 57, 217, 27, 16, alignment=TextAlignment.CENTER)
-      self._text(self._pair_code or f"BP-{self._grant.tag()}", 295, 87, 217, 57, 37, heading=True, alignment=TextAlignment.CENTER)
-      self._show_qr.render(self._box(24, 126, 258, 44))
-    self._use_comma.render(self._box(24, 181, 258, 44))
+        self._text(tr("Open the Companion app and choose"), 24, 65, 277, 22, instruction_size)
+        self._text(tr("Pair nearby Comma."), 24, 87, 277, 22, instruction_size)
+      self._text(tr("Pairing code") if self._pair_code else tr("Bluetooth name"), 295, 57, 217, 27,
+                 18 if self._compact else 16, alignment=TextAlignment.CENTER)
+      self._text(self._pair_code or f"BP-{self._grant.tag()}", 295, 87, 217, 57,
+                 42 if self._compact else 37, heading=True, alignment=TextAlignment.CENTER)
+      self._show_qr.render(self._box(24, 126, 258, action_height))
+    self._use_comma.render(self._box(24, 181, 258, action_height))
