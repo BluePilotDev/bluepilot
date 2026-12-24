@@ -1,10 +1,10 @@
-# Standalone HS2 CAN ICBM — 2025 Ford Maverick on BluePilot `bp-7.1-tron`
+# BluePilot Adaptive Cruise Button Management (ACBM) (Beta) — 2025 Ford Maverick
 
-A standalone implementation of intelligent cruise-button management (ICBM) for a 2025 Maverick
-XLT running BluePilot `bp-7.1-tron`. The truck ships ACC with no curve slow-down and no automated
-follow-distance change. This daemon adds both without touching Ford longitudinal CAN or panda
-firmware: it presses the steering column's own cruise buttons on the HS2 CAN bus, so stock Ford
-ACC and AEB stay 100% in control of the throttle and brakes.
+Adaptive Cruise Button Management (ACBM) for BluePilot `bp-7.1-tron` (**Beta — only tested on a 2025 Ford Maverick**).
+The truck ships ACC with no curve slow-down and no automated follow-distance change. This daemon adds both plus lead
+pre-braking, anti-surge, standstill auto-resume, saved-speed restore, and Auto Speed without touching Ford longitudinal
+CAN or panda firmware: it presses the steering column's own cruise buttons on the HS2 CAN bus, so stock Ford ACC and AEB
+stay 100% in control of the throttle and brakes.
 
 Nothing here is endorsed by, affiliated with, or supported by BluePilot, sunnypilot, or comma.ai.
 It transmits frames on a safety-relevant bus. Read the whole page before running it live.
@@ -83,7 +83,7 @@ toggles and speed-limit offset changes sent via `--control` (companion side scre
 sunnylink and companion stay in sync; `paused` and `cruise_mph` remain strictly ephemeral. Optional deep-tuning numeric
 overrides can be placed in `/data/acbm_tuning.json` (`--tuning-file`), validated against safe bounds on startup. Note
 that `/data/params/d` persistence requires the branch's updated `params_keys.h` C++ build (`Params::clearAll` removes
-unregistered keys), and standalone manual CLI runs without `hs2_icbm_autostart.sh` start with optional features off
+unregistered keys), and standalone manual CLI runs without `acbm_autostart.sh` start with optional features off
 unless passed on the CLI or persisted in params.
 
 ## `0x083` button bit map (2025 Maverick SCCM)
@@ -157,33 +157,33 @@ host unit tests, this README, and a 1-line autostart hook in `launch_openpilot.s
 2. Let openpilot finish installing and boot.
 3. Pick the vehicle and enable the cruise params (see **Params required** above).
 4. Wire the adapter (see **Hardware**) and plug it in. At boot `launch_openpilot.sh` calls
-   `tools/device/hs2_icbm_autostart.sh`, which starts the supervisor in tmux session `hs2_icbm` and runs:
+   `tools/device/acbm_autostart.sh`, which starts the supervisor in tmux session `acbm` and runs:
    ```
    --live-tx --confirm-tx --vtsc --no-mtsc --lead-prebrake --antisurge --auto-resume --saved-restore --dynamic-gap --dashcam-lock --status-interval-s 5
    ```
    It waits for `/dev/ttyACM0` and restarts the daemon if it exits. **It sends live frames as soon as the adapter
-   is present**; touch `/data/hs2_icbm_autostart.disabled` before plugging in if you want to run only the
+   is present**; touch `/data/acbm_autostart.disabled` before plugging in if you want to run only the
    listen-only smoke test first.
 
 ```bash
 # off switch (checked at boot and before every restart)
-touch /data/hs2_icbm_autostart.disabled
+touch /data/acbm_autostart.disabled
 # enable enhanced --debug logging on next daemon start (remove file to turn off)
-touch /data/hs2_icbm.debug
+touch /data/acbm.debug
 # optional extra CLI flags appended on daemon start (e.g. --live-state / --control)
-# /data/hs2_icbm.extra_flags
+# /data/acbm.extra_flags   (falls back to legacy /data/hs2_icbm.extra_flags if absent)
 # stop / restart supervisor (reboot re-arms unless .disabled exists)
-tmux kill-session -t hs2_icbm
-bash /data/openpilot/tools/device/hs2_icbm_autostart.sh
+tmux kill-session -t acbm
+bash /data/openpilot/tools/device/acbm_autostart.sh
 
 # logs
-#   /data/hs2_icbm_live.log  /data/hs2_icbm_live.jsonl  /data/hs2_icbm_supervisor.log
-#   /data/hs2_icbm_logs/   (previous runs, last 30 kept)
+#   /data/acbm_live.log  /data/acbm_live.jsonl  /data/acbm_supervisor.log
+#   /data/acbm_logs/   (previous runs, last 30 kept)
 
 # listen-only smoke test with enhanced logging, zero TX possible (stop supervisor first):
-touch /data/hs2_icbm_autostart.disabled
-tmux kill-session -t hs2_icbm
-/usr/local/venv/bin/python /data/openpilot/tools/device/hs2_icbm_daemon.py --dry-run --debug --seconds 30
+touch /data/acbm_autostart.disabled
+tmux kill-session -t acbm
+/usr/local/venv/bin/python /data/openpilot/tools/device/acbm_daemon.py --dry-run --debug --seconds 30
 ```
 
 `--live-state PATH` writes what the daemon is doing as JSON, 4 times a second, for a side display. One field comes
@@ -194,7 +194,7 @@ start at night. Nothing in the daemon acts on it.
 Host unit tests (no device needed):
 
 ```bash
-python3 -m unittest tools/host/test_hs2_icbm_daemon.py -v
+python3 -m unittest tools/host/test_acbm_daemon.py -v
 ```
 
 ## License

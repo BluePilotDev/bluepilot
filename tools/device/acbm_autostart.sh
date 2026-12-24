@@ -1,38 +1,45 @@
 #!/usr/bin/env bash
-# Start the HS2 ICBM daemon after boot, supervised, in tmux session `hs2_icbm`.
+# Start the BluePilot ACBM daemon after boot, supervised, in tmux session `acbm`.
 #
-# Shipped in the fork tree at tools/device/hs2_icbm_autostart.sh and called from launch_openpilot.sh
+# Shipped in the fork tree at tools/device/acbm_autostart.sh and called from launch_openpilot.sh
 # at boot (a manual /data copy on a stock install can also be called from /data/continue.sh):
 #
-#   timeout 5 bash tools/device/hs2_icbm_autostart.sh >/dev/null 2>&1 || true
+#   timeout 5 bash tools/device/acbm_autostart.sh >/dev/null 2>&1 || true
 #
 # Modes:
-#   hs2_icbm_autostart.sh              start the supervisor in tmux if it is not already running
-#   hs2_icbm_autostart.sh --supervise  (run inside tmux) wait for the adapter, run the daemon, restart it
+#   acbm_autostart.sh              start the supervisor in tmux if it is not already running
+#   acbm_autostart.sh --supervise  (run inside tmux) wait for the adapter, run the daemon, restart it
 #
-# Off switch:   touch /data/hs2_icbm_autostart.disabled   (checked at boot and before every restart)
-# Debug switch: touch /data/hs2_icbm.debug                (appends --debug on next daemon start)
-# Extra flags:  /data/hs2_icbm.extra_flags                (optional extra CLI flags, one or more per line)
-# Paths:        overridable with HS2_ICBM_<NAME> env vars.
+# Off switch:   touch /data/acbm_autostart.disabled   (checked at boot and before every restart)
+# Debug switch: touch /data/acbm.debug                (appends --debug on next daemon start)
+# Extra flags:  /data/acbm.extra_flags                (optional extra CLI flags; falls back to legacy /data/hs2_icbm.extra_flags)
+# Paths:        overridable with ACBM_<NAME> env vars.
 
 set -u
 
-DAEMON=${HS2_ICBM_DAEMON:-/data/openpilot/tools/device/hs2_icbm_daemon.py}
-[ -e "$DAEMON" ] || [ "${HS2_ICBM_DAEMON:-}" ] || DAEMON=/data/hs2_icbm_daemon.py
-PY=${HS2_ICBM_PY:-/usr/local/venv/bin/python}
-PORT=${HS2_ICBM_PORT:-/dev/ttyACM0}
-SESSION=${HS2_ICBM_SESSION:-hs2_icbm}
-DISABLE=${HS2_ICBM_DISABLE:-/data/hs2_icbm_autostart.disabled}
-DEBUG_FILE=${HS2_ICBM_DEBUG_FILE:-/data/hs2_icbm.debug}
-EXTRA_FLAGS_FILE=${HS2_ICBM_EXTRA_FLAGS_FILE:-/data/hs2_icbm.extra_flags}
-LOG=${HS2_ICBM_LOG:-/data/hs2_icbm_live.log}
-JSONL=${HS2_ICBM_JSONL:-/data/hs2_icbm_live.jsonl}
-ARCHIVE=${HS2_ICBM_ARCHIVE:-/data/hs2_icbm_logs}
-SUPLOG=${HS2_ICBM_SUPLOG:-/data/hs2_icbm_supervisor.log}
-KEEP=${HS2_ICBM_KEEP:-30}
-FLAGS=${HS2_ICBM_FLAGS:-"--live-tx --confirm-tx --vtsc --no-mtsc --lead-prebrake --antisurge --auto-resume --saved-restore --dynamic-gap --dashcam-lock --status-interval-s 5"}
+DAEMON=${ACBM_DAEMON:-/data/openpilot/tools/device/acbm_daemon.py}
+[ -e "$DAEMON" ] || [ "${ACBM_DAEMON:-}" ] || DAEMON=/data/acbm_daemon.py
+PY=${ACBM_PY:-/usr/local/venv/bin/python}
+PORT=${ACBM_PORT:-/dev/ttyACM0}
+SESSION=${ACBM_SESSION:-acbm}
+DISABLE=${ACBM_DISABLE:-/data/acbm_autostart.disabled}
+LEGACY_DISABLE=/data/hs2_icbm_autostart.disabled
+DEBUG_FILE=${ACBM_DEBUG_FILE:-/data/acbm.debug}
+LEGACY_DEBUG_FILE=/data/hs2_icbm.debug
+EXTRA_FLAGS_FILE=${ACBM_EXTRA_FLAGS_FILE:-/data/acbm.extra_flags}
+LEGACY_EXTRA_FLAGS_FILE=/data/hs2_icbm.extra_flags
+LOG=${ACBM_LOG:-/data/acbm_live.log}
+JSONL=${ACBM_JSONL:-/data/acbm_live.jsonl}
+ARCHIVE=${ACBM_ARCHIVE:-/data/acbm_logs}
+SUPLOG=${ACBM_SUPLOG:-/data/acbm_supervisor.log}
+KEEP=${ACBM_KEEP:-30}
+FLAGS=${ACBM_FLAGS:-"--live-tx --confirm-tx --vtsc --no-mtsc --lead-prebrake --antisurge --auto-resume --saved-restore --dynamic-gap --dashcam-lock --status-interval-s 5"}
 
 say() { echo "$(date -u +%FT%TZ) up=$(cut -d' ' -f1 /proc/uptime)s $*" >> "$SUPLOG"; }
+
+is_disabled() {
+  [ -e "$DISABLE" ] || [ -e "$LEGACY_DISABLE" ]
+}
 
 archive_logs() {
   # Boot clock can read an older date until time sync, so archives are numbered, not dated.
@@ -50,8 +57,15 @@ archive_logs() {
 }
 
 read_extra_flags() {
-  [ -s "$EXTRA_FLAGS_FILE" ] || return 0
-  sed -e 's/#.*$//' -e '/^[[:space:]]*$/d' "$EXTRA_FLAGS_FILE" | tr '\n' ' '
+  local f=""
+  if [ -s "$EXTRA_FLAGS_FILE" ]; then
+    f="$EXTRA_FLAGS_FILE"
+  elif [ -s "$LEGACY_EXTRA_FLAGS_FILE" ]; then
+    f="$LEGACY_EXTRA_FLAGS_FILE"
+  else
+    return 0
+  fi
+  sed -e 's/#.*$//' -e '/^[[:space:]]*$/d' "$f" | tr '\n' ' '
 }
 
 clear_stale_control_file() {
@@ -75,7 +89,7 @@ supervise() {
   local backoff=5
   local port_wait_logged=0
   while true; do
-    if [ -e "$DISABLE" ]; then say "disabled by $DISABLE; supervisor exits"; exit 0; fi
+    if is_disabled; then say "disabled by off switch; supervisor exits"; exit 0; fi
     if [ ! -e "$DAEMON" ]; then say "no $DAEMON; retry in 30 s"; sleep 30; continue; fi
     if [ ! -e "$PORT" ]; then
       if [ "$port_wait_logged" = 0 ]; then say "no $PORT yet; waiting for the slcan adapter"; port_wait_logged=1; fi
@@ -83,7 +97,7 @@ supervise() {
     fi
     port_wait_logged=0
     local flags="$FLAGS"
-    [ -e "$DEBUG_FILE" ] && flags="$flags --debug"
+    if [ -e "$DEBUG_FILE" ] || [ -e "$LEGACY_DEBUG_FILE" ]; then flags="$flags --debug"; fi
     local extra
     extra=$(read_extra_flags)
     [ -n "$extra" ] && flags="$flags $extra"
@@ -103,13 +117,13 @@ if [ "${1:-}" = "--supervise" ]; then
   exit 0
 fi
 
-[ -e "$DISABLE" ] && exit 0
+is_disabled && exit 0
 tmux has-session -t "=$SESSION" 2>/dev/null && exit 0
 SELF=$(readlink -f "$0")
 # tmux is already running openpilot's session, so pass every resolved path explicitly.
 ENVS=""
 for k in DAEMON PY PORT SESSION DISABLE DEBUG_FILE EXTRA_FLAGS_FILE LOG JSONL ARCHIVE SUPLOG KEEP FLAGS; do
-  ENVS+="HS2_ICBM_$k=$(printf %q "${!k}") "
+  ENVS+="ACBM_$k=$(printf %q "${!k}") "
 done
 tmux new-session -d -s "$SESSION" "env $ENVS /bin/bash $(printf %q "$SELF") --supervise"
 exit 0

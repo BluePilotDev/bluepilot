@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Zero-patch standalone HS2 CAN (/dev/ttyACM0) ICBM daemon for 2025 Ford Maverick TRON.
+"""BluePilot Adaptive Cruise Button Management (ACBM) daemon (HS2 CAN /dev/ttyACM0, 2025 Maverick Beta).
 
-Runs alongside stock BluePilot bp-7.1-tron (zero /data/openpilot edits) on comma four:
-  - Subscribes to Cereal (carState, carControl, longitudinalPlanSP, radarState; + can if --dynamic-gap or --live-state)
+Runs on BluePilot bp-7.1-tron (comma four):
+  - Subscribes to Cereal (carState, carControl, longitudinalPlanSP, radarState; + can if --dynamic-gap, --live-state, or --params-dir)
   - Reads live SCCM 0x083 frames on /dev/ttyACM0 (CANable 2.0 / RH02 PRO slcan)
   - Drives stock Ford ACC set speed via post-RX phase-locked 0x083 pulses down to 15 mph
     while keeping stock Ford ACC + AEB 100% ON and preserving instant physical driver priority.
@@ -19,10 +19,10 @@ Safety defaults:
 
 Usage:
   # Dry-run listen-only smoke test (zero TX possible):
-  /usr/local/venv/bin/python /data/hs2_icbm_daemon.py --dry-run --debug
+  /usr/local/venv/bin/python /data/openpilot/tools/device/acbm_daemon.py --dry-run --debug
 
   # Live run with every feature toggled explicitly:
-  /usr/local/venv/bin/python /data/hs2_icbm_daemon.py --live-tx --confirm-tx \\
+  /usr/local/venv/bin/python /data/openpilot/tools/device/acbm_daemon.py --live-tx --confirm-tx \\
       --vtsc --no-mtsc --lead-prebrake --antisurge --auto-resume --saved-restore --dynamic-gap
 """
 
@@ -2993,7 +2993,7 @@ class RuntimeControl:
             if not isinstance(raw_mph, int) or isinstance(raw_mph, bool):
                 rejected.append({"name": "cruise", "why": "cruise_mph must be an integer"})
             elif self.paused:
-                rejected.append({"name": "cruise", "why": "ICBM is paused"})
+                rejected.append({"name": "cruise", "why": "ACBM is paused"})
             elif self.dashcam_lock.dashcam:
                 rejected.append({"name": "cruise", "why": "dashcam lock is active"})
             elif self.acbm_disabled:
@@ -3023,7 +3023,7 @@ class RuntimeControl:
             if not isinstance(raw_off, int) or isinstance(raw_off, bool):
                 rejected.append({"name": "autospeed_offset", "why": "autospeed_offset_mph must be an integer"})
             elif self.paused:
-                rejected.append({"name": "autospeed_offset", "why": "ICBM is paused"})
+                rejected.append({"name": "autospeed_offset", "why": "ACBM is paused"})
             elif self.dashcam_lock.dashcam:
                 rejected.append({"name": "autospeed_offset", "why": "dashcam lock is active"})
             elif self.acbm_disabled:
@@ -3302,7 +3302,7 @@ def resolve_dashcam_param(
             f"Refusing live TX: --dashcam-lock could not resolve param {param_arg!r} ({reason}). "
             "Pass --no-dashcam-lock to explicitly disable."
         )
-    print(f"[HS2-ICBM] WARNING (dry-run): dashcam lock INACTIVE, could not resolve param {param_arg!r}: {reason}", flush=True)
+    print(f"[ACBM] WARNING (dry-run): dashcam lock INACTIVE, could not resolve param {param_arg!r}: {reason}", flush=True)
     return None
 
 
@@ -3377,9 +3377,9 @@ def run_daemon(args: argparse.Namespace) -> int:
     mode_tag = "dry-run" if dry_run else "live-tx"
 
     mode_str = "DRY-RUN (M1+O listen-only, ZERO TX)" if dry_run else "LIVE-TX (M0+O active HS2 injection)"
-    print(f"[HS2-ICBM] Starting on {port} | {mode_str} | floor={cfg.floor_mph} mph | debug={debug}", flush=True)
+    print(f"[ACBM] Starting on {port} | {mode_str} | floor={cfg.floor_mph} mph | debug={debug}", flush=True)
     print(
-        f"[HS2-ICBM] Features: vtsc={cfg.enable_vtsc} mtsc={cfg.enable_mtsc} "
+        f"[ACBM] Features: vtsc={cfg.enable_vtsc} mtsc={cfg.enable_mtsc} "
         f"leadPrebrake={cfg.enable_lead_prebrake} antiSurge={cfg.enable_antisurge} "
         f"autoResume={cfg.enable_auto_resume} savedRestore={cfg.enable_saved_restore} "
         f"dynamicGap={cfg.enable_dynamic_gap} autospeed={cfg.enable_autospeed} "
@@ -3387,14 +3387,14 @@ def run_daemon(args: argparse.Namespace) -> int:
         flush=True,
     )
     if params_applied:
-        print(f"[HS2-ICBM] ACBM Params ({args.params_dir}): {', '.join(params_applied)}", flush=True)
+        print(f"[ACBM] ACBM Params ({args.params_dir}): {', '.join(params_applied)}", flush=True)
     if tuning_applied:
-        print(f"[HS2-ICBM] ACBM Tuning ({args.tuning_file}): {', '.join(tuning_applied)}", flush=True)
+        print(f"[ACBM] ACBM Tuning ({args.tuning_file}): {', '.join(tuning_applied)}", flush=True)
     for w in tuning_warnings:
-        print(f"[HS2-ICBM] WARNING tuning ({args.tuning_file}): {w}", flush=True)
+        print(f"[ACBM] WARNING tuning ({args.tuning_file}): {w}", flush=True)
     if args.live_state or args.control:
         print(
-            f"[HS2-ICBM] IPC: live_state={args.live_state or 'off'} ({args.live_state_hz} Hz) "
+            f"[ACBM] IPC: live_state={args.live_state or 'off'} ({args.live_state_hz} Hz) "
             f"control={args.control or 'off'}",
             flush=True,
         )
@@ -3404,9 +3404,9 @@ def run_daemon(args: argparse.Namespace) -> int:
     freshness = CerealFreshness()
 
     if dashcam_lock.dashcam:
-        print("[HS2-ICBM] DASHCAM lock ON -- sending nothing", flush=True)
+        print("[ACBM] DASHCAM lock ON -- sending nothing", flush=True)
     if not params_sync.enabled:
-        print("[HS2-ICBM] ACBM disabled via AcbmEnabled=0 -- sending nothing", flush=True)
+        print("[ACBM] ACBM disabled via AcbmEnabled=0 -- sending nothing", flush=True)
     if debug:
         print(
             f"[DBG] config: services={services} delay_ms={args.delay_ms} "
@@ -3458,7 +3458,7 @@ def run_daemon(args: argparse.Namespace) -> int:
             if cfg.enable_autospeed:
                 if model_sm is None:
                     model_sm = messaging.SubMaster(["modelV2"])
-                    print("[HS2-ICBM] Autospeed enabled: subscribed to modelV2 lazily", flush=True)
+                    print("[ACBM] Autospeed enabled: subscribed to modelV2 lazily", flush=True)
                 model_sm.update(0)
                 if model_sm.updated["modelV2"]:
                     freshness.mark_updated("modelV2", now)
@@ -3526,17 +3526,17 @@ def run_daemon(args: argparse.Namespace) -> int:
             if ctrl_events:
                 for ev in ctrl_events:
                     if ev.get("event") == "dashcam":
-                        print(f"[HS2-ICBM] DASHCAM lock {'ON -- sending nothing' if ev['on'] else 'off'}", flush=True)
+                        print(f"[ACBM] DASHCAM lock {'ON -- sending nothing' if ev['on'] else 'off'}", flush=True)
                     elif ev.get("event") == "acbm_enabled":
-                        print(f"[HS2-ICBM] ACBM {'ENABLED' if ev['on'] else 'DISABLED -- sending nothing'}", flush=True)
+                        print(f"[ACBM] ACBM {'ENABLED' if ev['on'] else 'DISABLED -- sending nothing'}", flush=True)
                     elif ev.get("event") == "acbm_params":
                         print(
-                            f"[HS2-ICBM] ACBM_PARAMS applied={ev['applied']} pending={ev['pending']}",
+                            f"[ACBM] ACBM_PARAMS applied={ev['applied']} pending={ev['pending']}",
                             flush=True,
                         )
                     elif ev.get("event") == "control":
                         print(
-                            f"[HS2-ICBM] CONTROL seq={ev['seq']} ok={ev['accepted']} "
+                            f"[ACBM] CONTROL seq={ev['seq']} ok={ev['accepted']} "
                             f"rej={ev['rejected']} paused={ev['paused']}",
                             flush=True,
                         )
@@ -3712,18 +3712,18 @@ def run_daemon(args: argparse.Namespace) -> int:
                     flush=True,
                 )
     except SlcanDisconnectedError as exc:
-        print(f"[HS2-ICBM] Serial link lost ({exc}); exiting for supervisor restart.", flush=True)
+        print(f"[ACBM] Serial link lost ({exc}); exiting for supervisor restart.", flush=True)
         exit_code = 2
     finally:
         link.close()
         if log_fp:
             log_fp.close()
-        print(f"[HS2-ICBM] Stopped cleanly. 0x083_rx={link.rx_083_count}, tx={link.tx_count}", flush=True)
+        print(f"[ACBM] Stopped cleanly. 0x083_rx={link.rx_083_count}, tx={link.tx_count}", flush=True)
     return exit_code
 
 
 def build_arg_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(description="Standalone zero-patch HS2 CAN ICBM daemon for 2025 Maverick")
+    p = argparse.ArgumentParser(description="BluePilot Adaptive Cruise Button Management (ACBM) daemon (Beta)")
     p.add_argument("--port", default=None, help="Serial device path (default: auto-detect /dev/ttyACM*)")
     p.add_argument("--dry-run", action="store_true", help="Listen-only M1+O (default when --live-tx not set)")
     p.add_argument("--live-tx", action="store_true", help="Enable active HS2 CAN TX (requires --confirm-tx)")
@@ -3732,7 +3732,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--delay-ms", type=float, default=12.0, help="Post-RX TX delay in ms (default: 12)")
     p.add_argument("--seconds", type=float, default=0.0, help="Run for N seconds then exit (0 = indefinite)")
     p.add_argument("--status-interval-s", type=float, default=5.0, help="Heartbeat status print interval (s)")
-    p.add_argument("--log-jsonl", default="/tmp/hs2_icbm.jsonl", help="JSONL event log path (empty string disables)")
+    p.add_argument("--log-jsonl", default="/tmp/acbm.jsonl", help="JSONL event log path (empty string disables)")
     p.add_argument("--debug", action=argparse.BooleanOptionalAction, default=False,
                    help="Enhanced diagnostic logging (state transitions, ACKs, physical RX, gap/prebrake probes)")
 

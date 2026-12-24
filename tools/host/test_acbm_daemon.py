@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Host unit tests for tools/device/hs2_icbm_daemon.py.
+"""Host unit tests for tools/device/acbm_daemon.py.
 
 Run:
-  python3 -m unittest tools/host/test_hs2_icbm_daemon.py -v
+  python3 -m unittest tools/host/test_acbm_daemon.py -v
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ from types import SimpleNamespace
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / "tools" / "device"))
 
-import hs2_icbm_daemon as d  # noqa: E402
+import acbm_daemon as d  # noqa: E402
 
 
 def make_snap(
