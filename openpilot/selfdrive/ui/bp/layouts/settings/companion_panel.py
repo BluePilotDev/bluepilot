@@ -10,7 +10,7 @@ import time
 import raylib_nb as rl
 
 from bluepilot.ui.lib.colors import BPColors
-from openpilot.bluepilot.system.bluetooth import bond, pairing, setup
+from openpilot.bluepilot.system.bluetooth import bond, pair_code, pairing, setup
 from openpilot.selfdrive.ui.bp.lib import companion_status as status
 from openpilot.bluepilot.system.bluetooth.bpview_metered import PARAM as METERED_WIFI
 from openpilot.selfdrive.ui.bp.lib.bpview_screen import HIDE_STATUS, SCREEN_OFF, WARNINGS_ONLY
@@ -88,6 +88,7 @@ class CompanionPanel(Widget):
     self._status = ""
     self._headline, self._color = "", BPColors.DISABLED
     self._grant: pairing.Grant | None = None
+    self._code: str | None = None
     self._phones: list[bond.Phone] = []
     self._links: dict[str, list[str]] = {}
     self._remote_state = status.remote(ui_state.params, record={}, has_login=False)
@@ -222,13 +223,16 @@ class CompanionPanel(Widget):
     if self._sign_in_qr is not None and (remote.sign_in_url != self._sign_in_url or not parked):
       self._close_sign_in()
 
-    if self._grant is not None and pairing.active_grant() != self._grant:
-      self._close_pairing()
+    if self._grant is not None:
+      if pairing.active_grant() != self._grant:
+        self._close_pairing()
+      else:
+        self._code = pair_code.display(self._grant)
 
   def _pair_description(self) -> str:
     if len(self._phones) >= bond.MAX_PHONES:
       return tr("{} phones are paired. Forget one to pair another.").format(bond.MAX_PHONES)
-    return tr("Shows a one-time code to scan in the app. Up to {} phones can be paired.").format(bond.MAX_PHONES)
+    return tr("Choose this comma in the app or scan the QR. Up to {} phones can be paired.").format(bond.MAX_PHONES)
 
   def _phone_title(self, place: int) -> str:
     if place >= len(self._phones):
@@ -282,8 +286,14 @@ class CompanionPanel(Widget):
       cx += _chip(cx, rect.y + 170, text, color, room) + CHIP_GAP
 
   def _qr_card(self) -> tuple[str, str, QRCode] | None:
-    if self._pair_qr is not None:
-      return tr("Pair your phone"), tr("Scan in the Companion app"), self._pair_qr
+    if self._pair_qr is not None and self._grant is not None:
+      if not pair_code.sodium():
+        return tr("Pair your phone"), tr("Scan in the Companion app"), self._pair_qr
+      if self._code == "locked":
+        return tr("Choose New code"), tr("Or scan the QR"), self._pair_qr
+      if self._code:
+        return self._code, tr("Enter in app or scan QR"), self._pair_qr
+      return f"BP-{self._grant.tag()}", tr("Select in app or scan QR"), self._pair_qr
     if self._sign_in_qr is not None:
       return tr("Sign in to Tailscale"), tr("Scan with your phone"), self._sign_in_qr
     if self._store_qr is not None and not self._phones:
@@ -392,6 +402,7 @@ class CompanionPanel(Widget):
     if self._grant is not None:
       pairing.close_window(self._grant)
       self._grant = None
+      self._code = None
     if self._pair_qr is not None:
       self._pair_qr.hide_event()
       self._pair_qr = None

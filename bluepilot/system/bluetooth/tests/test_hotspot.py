@@ -10,6 +10,24 @@ from bluepilot.system.bluetooth import hotspot
 
 
 class TestHotspot(unittest.TestCase):
+  def test_route_part_renews_only_an_active_matching_media_hotspot(self):
+    authorized = True
+    lease = hotspot.Hotspot(lambda: authorized)
+    with patch.multiple(hotspot, ADDRESS="127.0.0.1", PORT=0):
+      lease._serve()
+    self.addCleanup(lease.close)
+    lease._server.renew(10)
+    origin = lease.origin
+    self.assertEqual(lease.renew_download("http://other.local"), 0)
+    self.assertLessEqual(lease.credentials()["expiresIn"], 10)
+    self.assertEqual(lease.renew_download(origin), hotspot.LEASE_SECONDS)
+    self.assertGreater(lease.credentials()["expiresIn"], 590)
+    authorized = False
+    self.assertEqual(lease.renew_download(origin), 0)
+    authorized = True
+    lease._server.renew(0)
+    self.assertEqual(lease.renew_download(origin), 0)
+
   def test_temporary_wifi_profile_follows_bus_and_restores_previous_profile(self):
     bus = Mock()
     lease = hotspot.Hotspot(lambda: True)

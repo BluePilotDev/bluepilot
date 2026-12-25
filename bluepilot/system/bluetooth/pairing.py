@@ -14,7 +14,7 @@ from uuid import UUID
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from bluepilot.system.bluetooth import setup
+from bluepilot.system.bluetooth import first_boot, setup
 
 CHARACTERISTIC = "5545f277-e7ea-4370-ac1d-8e4b9bd3a650"
 SETTING = "BPHideOnroadBorder"
@@ -32,6 +32,17 @@ class Grant:
   service: UUID
   secret: bytes
   expires: float
+  first_boot: bool = False
+
+  def window_id(self) -> str:
+    return hmac.digest(self.secret, b"BluePilot discovery v1", "sha256")[:16].hex()
+
+  def tag(self) -> str:
+    return self.window_id()[:4].upper()
+
+  def digits(self) -> str:
+    number = int.from_bytes(hmac.digest(self.secret, b"BluePilot display v1", "sha256"), "big")
+    return f"{number % 1_000_000:06d}"
 
   def qr(self) -> str:
     key = base64.urlsafe_b64encode(self.secret).decode().rstrip("=")
@@ -87,25 +98,31 @@ def active_grant() -> Grant | None:
     payload = json.loads(PAIRING.read_text())
     if payload["boot_id"] != setup.read(setup.BOOT_ID) or time.monotonic() >= payload["expires"]:
       return None
+    # A crashed or restarted UI must not leave an invisible pairing window open.
+    if not Path(f"/proc/{payload['owner']}").exists() and Path("/proc/self").exists():
+      return None
     secret = bytes.fromhex(payload["secret"])
     if len(secret) != 32:
       return None
-    return Grant(UUID(payload["service"]), secret, payload["expires"])
+    early = payload.get("first_boot", False)
+    if early and not first_boot.parked():
+      return None
+    return Grant(UUID(payload["service"]), secret, payload["expires"], early)
   except (OSError, ValueError, TypeError, KeyError):
     return None
 
 
-def open_window() -> Grant:
-  if not parked():
+def open_window(*, during_first_boot: bool = False) -> Grant:
+  if not parked() or (during_first_boot and not first_boot.parked()):
     raise PermissionError("Pair with the car off and Bluetooth enabled")
   from bluepilot.system.bluetooth import bond
 
   with pairing_lock():
     # A phone paired next to others takes the comma's service UUID (bond.pairing_service), which also refuses a window
     # while bond.MAX_PHONES are paired.
-    grant = Grant(bond.pairing_service(), secrets.token_bytes(32), time.monotonic() + WINDOW_SECONDS)
+    grant = Grant(bond.pairing_service(), secrets.token_bytes(32), time.monotonic() + WINDOW_SECONDS, during_first_boot)
     payload = {"service": str(grant.service), "secret": grant.secret.hex(), "expires": grant.expires,
-               "boot_id": setup.read(setup.BOOT_ID)}
+               "boot_id": setup.read(setup.BOOT_ID), "owner": os.getpid(), "first_boot": during_first_boot}
     # NamedTemporaryFile creates the QR credential with mode 0600 before any data is written.
     with tempfile.NamedTemporaryFile(mode="w", dir=setup.STATE, delete=False) as f:
       temporary = Path(f.name)
@@ -120,7 +137,7 @@ def open_window() -> Grant:
 def close_window(grant: Grant) -> None:
   with pairing_lock():
     try:
-      if json.loads(PAIRING.read_text())["service"] == str(grant.service):
+      if json.loads(PAIRING.read_text())["secret"] == grant.secret.hex():
         PAIRING.unlink(missing_ok=True)
     except (OSError, ValueError, TypeError, KeyError):
       return

@@ -7,7 +7,7 @@ import sys
 from bluepilot.backend.companion import full_log
 from bluepilot.backend.companion_overlay import _log_data
 from bluepilot.system.bluetooth.onroad_frame import Held, SERVICES, Trip, message
-from bluepilot.system.bluetooth.route_replay import COUNT, FPS, HEADER
+from bluepilot.system.bluetooth.route_replay import COUNT, FPS, HEADER, MAX_SEGMENT_BYTES
 from bluepilot.tools.ui_sim.road_video import INDEX, frame_parts, ts_access_units
 from openpilot.cereal import log
 
@@ -21,6 +21,15 @@ def frame_packet(unit, overlay):
   return HEADER.pack(len(payload), len(overlay), key) + payload + overlay
 
 
+def overlay_bytes(data, budget):
+  """Drop the optional scan first if a dense recording would crowd out the normal overlay."""
+  encoded = json.dumps(data, allow_nan=False, separators=(",", ":")).encode()
+  if len(encoded) > budget and "radarScan" in data.get("frame", {}):
+    del data["frame"]["radarScan"]
+    encoded = json.dumps(data, allow_nan=False, separators=(",", ":")).encode()
+  return encoded
+
+
 def read_segment(folder: Path, seed: bytes):
   video = folder / "qcamera.ts"
   recording = full_log(folder)
@@ -29,6 +38,7 @@ def read_segment(folder: Path, seed: bytes):
   units = ts_access_units(video.read_bytes())
   if not 0 < len(units) <= 1500:
     raise ValueError("Invalid video duration")
+  overlay_budget = (MAX_SEGMENT_BYTES - video.stat().st_size) // len(units)
   yield COUNT.pack(len(units))
   next_frame = 0
   matched = False
@@ -43,11 +53,10 @@ def read_segment(folder: Path, seed: bytes):
   if seed:
     trip.distance, trip.engaged, trip.seconds = TOTALS.unpack_from(seed)
     for event in log.Event.read_multiple_bytes(seed[TOTALS.size:]):
-      name = event.which()
-      latest[name] = getattr(event, name)
+      held.remember(latest, event)
     previous = latest.get("modelV2")
-    if previous is not None and (data := message(latest, trip, held=held)) is not None:
-      overlays[previous.timestampEof, previous.frameId] = json.dumps(data, allow_nan=False, separators=(",", ":")).encode()
+    if previous is not None and (data := message(latest, trip, held=held, radar_debug=True)) is not None:
+      overlays[previous.timestampEof, previous.frameId] = overlay_bytes(data, overlay_budget)
   for event in log.Event.read_multiple_bytes(_log_data(recording)):
     name = event.which()
     if name == INDEX:
@@ -66,17 +75,18 @@ def read_segment(folder: Path, seed: bytes):
     if name not in SERVICES:
       continue
     tail[name] = event
-    value = latest[name] = getattr(event, name)
+    held.remember(latest, event)
+    value = latest[name]
     if name == "carState":
       trip.update(event.logMonoTime, value.vEgo, getattr(latest.get("selfdriveState"), "enabled", False))
       held.car(event.logMonoTime, value.standstill)
     elif name == "longitudinalPlanSP":
       held.plan(event.logMonoTime, value.e2eAlerts.greenLightAlert, value.e2eAlerts.leadDepartAlert)
     elif name == "modelV2":
-      data = message(latest, trip, held=held)
+      data = message(latest, trip, held=held, radar_debug=True)
       if data is not None:
         stamp = value.timestampEof, value.frameId
-        overlays[stamp] = json.dumps(data, allow_nan=False, separators=(",", ":")).encode()
+        overlays[stamp] = overlay_bytes(data, overlay_budget)
         matched |= stamp in indexed
   if not matched:
     raise ValueError("Recording has no synchronized driving data")

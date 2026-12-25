@@ -41,7 +41,9 @@ from openpilot.selfdrive.ui.bp.tests.test_ui_frames import COMPANION_BLUETOOTH_S
 from openpilot.selfdrive.ui.bp.tests import ui_frames_egpu as egpu
 from openpilot.selfdrive.ui.bp.tests.ui_frames_cases import onroad_cases
 from openpilot.selfdrive.ui.bp.tests.ui_frames_charge import draw_dc_charge_screen
-from openpilot.selfdrive.ui.bp.tests.ui_frames_companion_pairing import check_pairing_qr, draw_companion_pairing, draw_companion_phones
+from openpilot.selfdrive.ui.bp.tests.ui_frames_fan import draw_fan_control
+from openpilot.selfdrive.ui.bp.tests.ui_frames_update_sheet import draw_update_sheet
+from openpilot.selfdrive.ui.bp.tests.ui_frames_companion_pairing import check_pairing_qr, draw_companion_pairing, draw_companion_phones, draw_first_boot_pairing
 from openpilot.selfdrive.ui.bp.tests.ui_frames_companion_wifi import draw_companion_wifi_approval
 from openpilot.selfdrive.ui.bp.tests.ui_frames_repairs import draw_mici_repairs, draw_tici_repairs
 from openpilot.selfdrive.ui.bp.tests.ui_frames_remote_support import draw_mici_remote_support
@@ -144,7 +146,7 @@ TORQUE_BAR_DRAWS = {
 }
 
 # The display params the cases touch; reset to their defaults before every case.
-DISPLAY_PARAMS = ("FordPrefShowRadarLeadOverlay", "FordPrefRadarOverlayStyle", "BPThemePack", "BPThemeAutoSeasonal", "mici_complication",
+DISPLAY_PARAMS = ("BPShowRadarTracks", "FordPrefShowRadarLeadOverlay", "FordPrefRadarOverlayStyle", "BPThemePack", "BPThemeAutoSeasonal", "mici_complication",
                   "BPSteeringWheelIconStyle", "BPAnimateSteeringWheel", "BpShowLateralControl", "BlindSpot",
                   "ShowBlindspotOverlay", "ShowBrakeStatus", "BPRainbowLines", "BPHideCameraView", "BPHideOnroadBorder",
                   "mici_hide_onroad_fade", "FordPrefHybridBatteryStatus", "FordPrefHybridPowerFlow", "FordPrefGaugeStyle", "RainbowMode",
@@ -243,6 +245,11 @@ def build_messages(opts: dict) -> dict:
   cal.rpyCalib = [0.0, 0.0, 0.0]
   cal.height = [1.22]
 
+  scan = msg("radarTracks")
+  if opts.get("tracks"):
+    points = scan.init("points", 3)
+    for i, (d, y) in enumerate(((30., 3.6), (40., -3.6), (60., -3.6))):
+      points[i].trackId, points[i].dRel, points[i].yRel = i, d, y
   rs = msg("radarState")
   for lead, d in ((rs.leadOne, 30.0), (rs.leadTwo, 60.0)):
     lead.present = True
@@ -436,6 +443,7 @@ def main() -> None:
     print("onroad view", view_cls.__module__, view_cls.__name__)
 
     # COUNTED wraps go on after the main layout exists, so module-level draw_polygon imports are all loaded
+    wrap("openpilot.selfdrive.ui.bp.onroad.radar_tracks_bp", None, "camera_points")
     for spec in COUNTED[FAMILY]:
       wrap(*spec)
     for modname, clsname, meth, label, draw_modname, draw_names in TORQUE_BAR_DRAWS[FAMILY]:
@@ -754,6 +762,7 @@ def main() -> None:
     else:
       draw_mici_software_panel(layout, draw, attempt, lambda name: save_png(PNG_DIR, name) if PNG_DIR else None)
     draw_companion_bluetooth(layout, draw, attempt, lambda name: save_png(PNG_DIR, name) if PNG_DIR else None)
+    draw_first_boot_pairing(layout, draw, attempt)
     draw_companion_pairing(FAMILY, layout, draw, attempt, lambda name: save_png(PNG_DIR, name) if PNG_DIR else None)
     draw_companion_phones(FAMILY, layout, draw, attempt, lambda name: save_png(PNG_DIR, name) if PNG_DIR else None)
     if FAMILY == "mici":
@@ -797,6 +806,9 @@ def main() -> None:
     attempt("settings/lanefull locked", lanefull_locked)
 
     draw_dc_charge_screen(draw, attempt, lambda name: save_png(PNG_DIR, name) if PNG_DIR else None)
+    draw_fan_control(FAMILY, layout, draw, attempt, lambda name: save_png(PNG_DIR, name) if PNG_DIR else None)
+    draw_update_sheet(FAMILY, layout, draw, attempt, updater_state, UPDATER_STATES,
+                      lambda name: save_png(PNG_DIR, name) if PNG_DIR else None)
 
   # flush: a line longer than the pipe buffer is written straight through while its newline stays buffered,
   # and raylib's close_window log (flushed C stdout) would land on the same line
@@ -1406,6 +1418,7 @@ UPDATER_STATES: dict[str, tuple[dict, dict, bool | None, bool]] = {
                       {"UpdateFailedCount": 76}, True, True),
   "updater not running": ({}, {}, False, True),
   "up to date": ({"check": {"result": "up_to_date", "remote": "bc11453aa"}}, {}, True, True),
+  "not on origin": ({"check": {"result": "not_on_origin", "branch": "bp-8.0-tony-dev", "remote": ""}}, {}, True, True),
   "no history": ({"check": {"result": "up_to_date", "remote": "bc11453aa"}},
                  {"LastUpdateTime": datetime.datetime(2026, 12, 5, 12, 0)}, True, False),
 }
@@ -2068,6 +2081,10 @@ def draw_mici_settings(layout, draw, attempt) -> None:
       if panel is not None:
         for x in range(0, 6000, 400):
           draw(widget, 1, lambda x=x: panel.set_offset(-x))
+      for item in scroll_items(widget):  # BluePilot's titles shrink until no word breaks mid-word (button_bp._fit_label)
+        if hasattr(item, "_fit_label") and item._fit_key is not None and item._label.font_size > item.MIN_LABEL_FONT:
+          if item._widest_word(item._label.font_size) > item._width_hint():
+            raise AssertionError(f"{item.text!r} breaks mid-word at {item._label.font_size} px")
     attempt(f"settings{path}", run)
     items = scroll_items(widget)
     if type(widget).__name__ in ("VehicleMakeSelectMici", "VehicleModelSelectMici"):

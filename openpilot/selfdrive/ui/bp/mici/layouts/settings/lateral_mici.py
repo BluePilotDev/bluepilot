@@ -15,8 +15,9 @@ from openpilot.system.ui.lib.application import gui_app
 from openpilot.system.ui.widgets.scroller import NavScroller
 from opendbc.bluepilot_lateral.classic.lateral_curv_ext import PrimaryLateralControl
 from openpilot.bluepilot.selfdrive.car.ford_lateral_support import OFFROAD_ONLY_KEYS, SUPPORT_PARAM, restart_notice, \
-  support_row, tuning_grayed
+  setting_label, support_row, tuning_grayed
 from openpilot.selfdrive.ui.bp.lib.bp_icon import bp_icon
+from openpilot.selfdrive.ui.bp.lib.setting_icons import ROW_ICON_SIZE
 
 # sunnypilot's AutoLaneChangeTimer values, named as its comma 3X lane change settings name them
 AUTO_LANE_CHANGE_LABELS = {
@@ -56,11 +57,11 @@ class LateralLayoutMici(NavScroller):
 
     # How this Ford is steered; a tap shows why, the steering module's part numbers and how the car was matched
     self._support = support_row(None)
-    self.support = BigButtonBP("steering support", self._support[0], bp_icon("steering_support"), icon_size=80)
+    self.support = BigButtonBP("steering support", self._support[0], bp_icon("steering_support"), icon_size=ROW_ICON_SIZE)
     self.support.set_click_callback(lambda: gui_app.push_widget(BigDialog(self._support[0], self._support[1])))
-    # Database Tuning, firmware control in the code (bluepilot_lateral FordPrefFirmwareLateral), off by default; applies
-    # at the next start. Alpha: the name is the library's
-    self.firmware_lateral = BigParamControlBP("Database Tuning (Alpha)", "FordPrefFirmwareLateral",
+    # Database Tuning, firmware control in the code (bluepilot_lateral FordPrefFirmwareLateral): its name and default are
+    # the library's; applies at the next start
+    self.firmware_lateral = BigParamControlBP(setting_label("FordPrefFirmwareLateral"), "FordPrefFirmwareLateral",
                                               toggle_callback=lambda _: show_restart_notice("FordPrefFirmwareLateral"))
 
     # --- Angle-mode-only items ---

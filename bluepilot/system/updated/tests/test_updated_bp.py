@@ -79,6 +79,12 @@ class TestParsing(unittest.TestCase):
     self.assertEqual(ub.git_subcommand(["git", "-C", "/x", "fetch", "origin"]), "fetch")
     self.assertEqual(ub.git_subcommand(["/data/x/tools/lfs.sh", "pull"]), "")
 
+  def test_ls_remote_asks_origin_unless_it_names_a_repository(self):
+    self.assertEqual(ub.ask_origin(["git", "ls-remote", "--heads"]), ["git", "ls-remote", "--heads", "origin"])
+    self.assertEqual(ub.ask_origin(["git", "-c", "a=b", "ls-remote"]), ["git", "-c", "a=b", "ls-remote", "origin"])
+    for cmd in (["git", "ls-remote", "origin", "HEAD"], ["git", "ls-remote", "--heads", "bpc"], ["git", "fetch", "origin"]):
+      self.assertEqual(ub.ask_origin(cmd), cmd)
+
   def test_first_line_prefers_git_s_error(self):
     text = "command failed: ['git', 'fetch']\nremote: hi\nfatal: unable to access 'x': Could not resolve host"
     self.assertEqual(ub._first_line(text), "fatal: unable to access 'x': Could not resolve host")
@@ -169,6 +175,19 @@ class TestNetwork(unittest.TestCase):
     self.assertEqual(ub.failure_reason("fatal: couldn't find remote ref bp-x"), "The branch isn't on origin")
     # one it doesn't know: git's own line
     self.assertEqual(ub.failure_reason("command failed: x\nfatal: something new"), "fatal: something new")
+
+  def test_offline_is_only_origin_out_of_reach(self):
+    for text in ("fatal: unable to access 'https://x/': Could not resolve host: github.com",
+                 "ssh: Could not resolve hostname github.com: Temporary failure in name resolution",
+                 "ssh: connect to host github.com port 22: Network is unreachable",
+                 "ssh: connect to host github.com port 22: No route to host",
+                 "ssh: connect to host github.com port 22: Connection timed out",
+                 "error: RPC failed; curl 28 Operation too slow. Less than 1000 bytes/sec",
+                 f"command failed: x\n{ub.TIMED_OUT} 90 s\n", f"command failed: x\n{ub.FETCH_TIMED_OUT} 180 s\n"):
+      self.assertTrue(ub.is_offline(text), text)
+    for text in (DENIED, None, "", "fatal: couldn't find remote ref bp-x", "fatal: could not read Username for 'https://x'",
+                 "Host key verification failed.", "fatal: something new", "No space left on device"):
+      self.assertFalse(ub.is_offline(text), text)
 
 
 class TestCompare(unittest.TestCase):
@@ -457,6 +476,45 @@ class TestUpdater(UpdaterTest):
     self.attempt()  # once per build in history
     self.assertEqual(self.history(), [(st.LOCAL, "Local build kept")])
 
+  def test_a_branch_that_tracks_another_remote_is_checked_on_origin(self):
+    """The device's case: the branch tracks a fork that has it, origin doesn't. The stock check found it on the fork
+    (a bare ls-remote asks the upstream remote) and its fetch from origin failed, every attempt."""
+    fork = os.path.join(self.tmp, "fork.git")
+    git(self.tmp, "init", "-q", "--bare", "-b", "bp-fork", fork)
+    git(self.r.work, "push", "-q", fork, f"{self.r.branch}:bp-fork")
+    self.r.push("on the fork only")
+    git(self.r.work, "push", "-q", fork, f"{self.r.branch}:bp-fork")
+    git(self.r.origin, "update-ref", f"refs/heads/{self.r.branch}", self.r.first)  # origin keeps only the first commit
+    git(self.merged, "remote", "add", "fork", fork)
+    git(self.merged, "fetch", "-q", "fork")
+    git(self.merged, "checkout", "-q", "-b", "bp-fork", "--track", "fork/bp-fork")
+    self.params.put("UpdaterTargetBranch", "bp-fork")
+    with mock.patch.object(up, "set_offroad_alert"):
+      for _ in range(2):
+        self.attempt()
+    s = self.read_status()
+    self.assertEqual((s.check["result"], s.check["remote"], s.failures, s.error), (st.NOT_ON_ORIGIN, "", 0, {}))
+    self.assertNotIn(st.DOWNLOADING, self.phases)
+    self.assertFalse(self.params.get_bool("UpdateAvailable"))
+    self.assertFalse(self.params.get_bool("UpdaterFetchAvailable"))
+    self.assertIsNone(self.params.get("LastUpdateException"))
+    self.assertIsNotNone(self.params.get("LastUpdateTime"))  # a check that worked
+    self.assertEqual(self.history(), [(st.LOCAL, "Not on origin")])  # once, not per attempt
+
+  def test_a_target_branch_origin_lacks_is_not_a_failure(self):
+    self.params.put("UpdaterTargetBranch", "bp-gone")
+    self.attempt()
+    s = self.read_status()
+    self.assertEqual((s.check["result"], s.check["branch"], s.failures), (st.NOT_ON_ORIGIN, "bp-gone", 0))
+    self.assertNotIn(st.DOWNLOADING, self.phases)
+    self.assertFalse(self.params.get_bool("UpdateAvailable"))
+    new = self.r.push("b")  # back on a branch origin has: updates as before
+    self.params.put("UpdaterTargetBranch", self.r.branch)
+    self.attempt()
+    s = self.read_status()
+    self.assertEqual((s.check["result"], s.check["remote"]), (st.AVAILABLE, new))
+    self.assertTrue(self.params.get_bool("UpdateAvailable"))
+
   def test_a_failure_then_recovery(self):
     git(self.merged, "remote", "set-url", "origin", os.path.join(self.tmp, "gone.git"))
     self.attempt()
@@ -472,6 +530,30 @@ class TestUpdater(UpdaterTest):
     s = self.read_status()
     self.assertEqual((s.failures, s.error), (0, {}))
     self.assertEqual(self.history()[-1], (st.RECOVERED, "Working again"))
+
+  def test_no_internet_is_not_a_failure(self):
+    new = self.r.push("b")
+    self.attempt()  # online: the update is found
+    offline = "command failed: ['git', 'ls-remote']\nssh: Could not resolve hostname x: Temporary failure in name resolution\n"
+    with mock.patch.object(up, "set_offroad_alert") as alert:
+      self.updater.set_params(False, 20, offline)
+    s = self.read_status()
+    self.assertEqual((s.failures, s.error, s.check["result"], s.check["online"]), (0, {}, st.OFFLINE, False))
+    self.assertEqual(s.check["reason"], "Can't look up origin's address: is the device online?")
+    self.assertEqual(s.check["remote"], new)  # the last check's commit is kept
+    self.assertIsNone(self.params.get("LastUpdateException"))
+    self.assertNotIn(mock.call("Offroad_UpdateFailed", True), alert.call_args_list)
+    self.assertNotIn(st.FAILURE, [k for k, _ in self.history()])
+    self.attempt()  # back online: nothing to recover from
+    self.assertEqual(self.read_status().check["result"], st.AVAILABLE)
+    self.assertNotIn(st.RECOVERED, [k for k, _ in self.history()])
+
+  def test_offline_keeps_an_earlier_failure(self):
+    self.updater.set_params(False, 1, DENIED)
+    self.updater.set_params(False, 2, "fatal: unable to access 'https://x/': Could not resolve host: github.com")
+    s = self.read_status()
+    self.assertEqual((s.failures, s.error["reason"], s.check["result"]), (1, "Origin refused this device's SSH key", st.OFFLINE))
+    self.assertEqual(self.history(), [(st.FAILURE, "Update failed")])
 
   def test_a_new_cause_in_a_streak_is_noted(self):
     git(self.merged, "remote", "set-url", "origin", os.path.join(self.tmp, "gone.git"))
@@ -495,7 +577,8 @@ class TestUpdater(UpdaterTest):
       self.assertLess(time.monotonic() - t, 15)
     s = self.read_status()
     self.assertIn(st.CHECKING, self.phases)
-    self.assertEqual((s.failures, s.error["reason"]), (1, "Origin didn't answer within 1 s"))
+    # no answer is what a network with no way out looks like: offline, not a failure
+    self.assertEqual((s.failures, s.check["result"], s.check["reason"]), (0, st.OFFLINE, "Origin didn't answer within 1 s"))
 
   def test_failures_and_the_last_check_carry_over_a_restart(self):
     git(self.merged, "remote", "set-url", "origin", os.path.join(self.tmp, "gone.git"))

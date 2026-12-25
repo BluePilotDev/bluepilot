@@ -118,6 +118,21 @@ def read_bp_version(root: str) -> str:
   return lines[0].strip() if lines else ""
 
 
+_new_bp_versions: dict[str, str] = {}
+
+
+def new_bp_version(description: str, root: str = FINALIZED) -> str:
+  """The ready update's BluePilot version, its BPVERSION in updated's finalized copy: the description updated writes
+  carries sunnypilot's. Read once per description (it names the new commit); "" while it can't be read."""
+  if description not in _new_bp_versions:
+    version = read_bp_version(root)
+    if not version:
+      return ""
+    _new_bp_versions.clear()
+    _new_bp_versions[description] = version
+  return _new_bp_versions[description]
+
+
 def read_agnos_version(root: str) -> str:
   m = _AGNOS.search(_read(os.path.join(root, "launch_env.sh")))
   return m.group(1) if m else ""

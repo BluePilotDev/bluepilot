@@ -311,7 +311,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"FordPrefSteerAngleCurvature", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"disable_BP_lat_UI", {PERSISTENT | BACKUP, BOOL, "0"}},
     // BluePilot: firmware control (the steering module's own numbers, where its software has a row), off by default
-    {"FordPrefFirmwareLateral", {PERSISTENT | BACKUP, BOOL, "0"}},
+    {"FordPrefFirmwareLateral", {PERSISTENT | BACKUP, BOOL, "1"}},
     // curvature-primary mode
     {"enable_human_turn_detection_curv", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"lane_change_factor_high_curv", {PERSISTENT | BACKUP, FLOAT, "0.85"}},
@@ -350,6 +350,9 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"BPCompanionFullPower", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, BOOL}},
     // BluePilot: the Companion page has been shown once at boot (openpilot/selfdrive/ui/bp/widgets/companion_intro.py)
     {"BPCompanionIntroShown", {PERSISTENT, BOOL, "0"}},
+    // BluePilot: the least fan speed in percent, 0 for automatic, set with the slider under the fan icon; hardwared
+    // never runs the fan slower than its own controller asks (bluepilot/system/hardware/fan_speed.py)
+    {"BPFanMinSpeed", {PERSISTENT, INT, "0"}},
     // BluePilot: the F-150 Lightning DC charge screen (bluepilot/selfdrive/dc_charge): 0 off (default), 1 bus 0 only,
     // 2 bus 0 and the OBD-II port (optional comma power)
     {"BPDcChargeMode", {PERSISTENT | BACKUP, INT, "0"}},
@@ -361,6 +364,9 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"ShowBlindspotOverlay", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"send_hands_free_cluster_msg", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"BPLaneChangeCluster", {PERSISTENT | BACKUP, BOOL, "1"}},
+    // Ford Radar Leads: the CAN FD front radar's own detections as radar tracks in place of the camera's 0x3D7 object,
+    // read at car start (opendbc sunnypilot/car/ford/bluepilot/radar_canfd.py)
+    {"FordPrefCanFdRadarLeads", {PERSISTENT | BACKUP, BOOL, "0"}},
     // the lateral settings' names before the curvature / angle split (params_migration.py seeds the new ones from them)
     {"enable_human_turn_detection", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"lane_change_factor_high", {PERSISTENT | BACKUP, FLOAT, "0.85"}},
@@ -376,9 +382,11 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"BPLateralSchemeParamsMigratedV1", {PERSISTENT | BACKUP, STRING, "0"}},
     {"disable_BP_long_UI", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"disable_downhill_comp_UI", {PERSISTENT | BACKUP, BOOL, "0"}},
+    {"BPLongRegenBlend", {PERSISTENT | BACKUP, BOOL, "0"}},  // BluePilot: regen coasting for op long (read at car init)
     {"vbatt_pause_charging", {PERSISTENT | BACKUP, FLOAT, "11.8"}},
     {"show_lead_speed", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"FordPrefShowRadarLeadOverlay", {PERSISTENT | BACKUP, BOOL, "1"}},
+    {"BPShowRadarTracks", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"FordPrefRadarOverlaySize", {PERSISTENT | BACKUP, INT, "1"}},
     {"FordPrefRadarOverlayStyle", {PERSISTENT | BACKUP, INT, "0"}},  // comma 3X camera and plain views: 0=boxes under a chevron, 1=a tag beside the chevron (the rendered world's form)
     {"FordPrefHybridBatteryStatus", {PERSISTENT | BACKUP, BOOL, "0"}},

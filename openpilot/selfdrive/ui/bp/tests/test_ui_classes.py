@@ -224,6 +224,15 @@ class TestUIClasses(unittest.TestCase):
     self.assertGreater(checked, 50)
 
 
+class TestSettingIcons(unittest.TestCase):
+  def test_every_setting_icon_file_exists(self):
+    from openpilot.selfdrive.ui.bp.lib.setting_icons import PARAM_ICONS
+    assets = Path(__file__).resolve().parents[3] / "assets"  # selfdrive/assets, where gui_app.texture resolves paths
+    for param, path in PARAM_ICONS.items():
+      with self.subTest(param=param):
+        self.assertTrue((assets / path).resolve().is_file(), path)
+
+
 class TestComma4SettingsPages(OpenpilotTestCase):
   """Open the comma four BluePilot settings and every page it pushes, and press every item on each
   (step controls through their -/+ handlers). Drawing isn't covered."""
@@ -247,7 +256,10 @@ class TestComma4SettingsPages(OpenpilotTestCase):
     from openpilot.selfdrive.ui.bp.mici.layouts.settings.bluepilot import BluePilotLayoutMici
     from openpilot.system.ui.lib.wifi_manager import Network, SecurityType
 
+    from openpilot.selfdrive.ui.bp.lib.setting_icons import param_icon
+
     seen: set[int] = set()
+    with_icons: list[str] = []
 
     def visit(widget, path):
       if id(widget) in seen:
@@ -261,6 +273,12 @@ class TestComma4SettingsPages(OpenpilotTestCase):
         before = len(pushed)
         with self.subTest(item=f"{path}/{getattr(item, 'text', type(item).__name__)}"):
           item._update_state()
+          # a setting stored in a param shows the comma 3X's icon for it (setting_icons.py)
+          param = getattr(item, "param", None) or getattr(item, "_param", None)
+          if isinstance(param, str) and hasattr(item, "_row_icon"):
+            self.assertIsNotNone(param_icon(param), f"no icon for {param}")
+            self.assertIsNotNone(item._row_icon, f"{param}'s row draws no icon")
+            with_icons.append(param)
           for press in ([item.minus_clicked, item.plus_clicked] if hasattr(item, "minus_clicked")
                         else [lambda item=item: item._handle_mouse_release(rl.Vector2(0, 0))]):
             press()
@@ -272,6 +290,7 @@ class TestComma4SettingsPages(OpenpilotTestCase):
       root._on_network_updated([Network("home", 80, list(SecurityType)[0], False)])  # enables the preferred network page
     visit(root, "")
     self.assertGreater(len(pushed), 10)
+    self.assertGreater(len(with_icons), 50)
 
 
 if __name__ == "__main__":

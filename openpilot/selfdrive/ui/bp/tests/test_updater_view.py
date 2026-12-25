@@ -201,6 +201,29 @@ class TestPanelView(unittest.TestCase):
     v = view(s=status(phase=st.CHECKING, detail="Asking origin", phase_since=NOW - 75))
     self.assertEqual((v.title, v.detail), ("Checking", "for 1 min"))
 
+  def test_offline_is_not_a_failure(self):
+    s = status(failures=0, check={"result": st.OFFLINE, "online": False, "reason": "Can't look up origin's address"})
+    v = view(params(failed_count=12), s=s)
+    self.assertEqual((v.title, v.tone, v.action, v.action_text, v.action_enabled),
+                     ("Offline", hc.IDLE, hc.CHECK, "Check again", True))
+    self.assertEqual(v.detail, "Can't reach origin. Checks again when online")
+    self.assertNotIn("Failures", facts(v))
+    self.assertEqual(facts(v)["Last try"], hc.Fact("Last try", "Can't look up origin's address"))
+    card, _ = uv.card_view(v, "5 min ago")
+    self.assertEqual((card.status, card.tone, card.facts), ("Offline", hc.IDLE, (hc.Fact("Checked", "5 min ago"),)))
+
+  def test_a_branch_origin_lacks_is_not_a_failure(self):
+    s = status(failures=152, check={"result": st.NOT_ON_ORIGIN, "branch": "bp-8.0-tony-dev", "remote": ""})
+    v = view(params(failed_count=3), s=s)
+    self.assertEqual((v.title, v.tone, v.action, v.action_enabled), (uv.NOT_ON_ORIGIN, hc.INFO, hc.CHECK, True))
+    self.assertEqual(v.detail, "Origin has no bp-8.0-tony-dev: nothing to update from")
+    self.assertNotIn("Failures", facts(v))
+
+  def test_offline_still_offers_a_ready_update(self):
+    v = view(params(update_available=True, new_description="8.0 / bp-dev / abc1234 / Dec 06"),
+             s=status(check={"result": st.OFFLINE}))
+    self.assertEqual((v.title, v.action), ("Update ready", uv.INSTALL))
+
   def test_stock_failure_count_counts_too(self):
     self.assertEqual(view(params(failed_count=1)).title, "Check failed")
 

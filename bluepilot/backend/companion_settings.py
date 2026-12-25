@@ -25,6 +25,7 @@ import math
 from dataclasses import dataclass, field
 from typing import Any
 
+from bluepilot.backend.setting_help import HELP
 from bluepilot.backend import companion_params
 from openpilot.common.swaglog import cloudlog
 
@@ -110,6 +111,8 @@ LOCAL_CAPABILITY_LABELS = {
   "bp_power_flow": "power flow data from this vehicle",
   "bp_cluster": "the BlueCruise cluster display on this vehicle",
   "bp_blinker_hold": "a blinker hold on this vehicle",
+  "bp_regen": "regen on this vehicle",
+  "bp_canfd_radar": "the CAN FD front radar on this vehicle",
   "bp_trailer_light": "Turn Signal Views on this vehicle",
 }
 
@@ -144,6 +147,8 @@ EXTRA_RULES: dict[str, list[dict]] = {
   "BPLaneChangeCluster": [_capability("bp_cluster")],
   "BPLaneChangeBlinkerHold": [_capability("bp_blinker_hold")],
   "BPLaneChangeOnTap": [_capability("bp_blinker_hold")],
+  "BPLongRegenBlend": [_capability("bp_regen")],
+  "FordPrefCanFdRadarLeads": [_capability("bp_canfd_radar")],
   "BPTrailerLightSideView": [_capability("bp_trailer_light")],
   "FordPrefHybridDriveGaugeSize": POWER_FLOW,
   "FordPrefGaugeStyle": POWER_FLOW,
@@ -157,8 +162,10 @@ VALUE_ALIASES: dict[str, dict[Any, Any]] = {
 }
 
 
-def _bp(key, widget, title, description, *, options=None, enablement=(), visibility=()):
+def _bp(key, widget, title, description, *, details=None, options=None, enablement=(), visibility=()):
   item: dict[str, Any] = {"key": key, "widget": widget, "title": title, "description": description}
+  if details:
+    item["details"] = details
   if options is not None:
     item["options"] = [{"value": value, "label": label} for value, label in options]
   if enablement:
@@ -234,6 +241,8 @@ BP_ITEMS: tuple[tuple[str, str, str, tuple[dict, ...]], ...] = (
         enablement=[MINIMAL, RENDERED], visibility=[C3X_ONLY]),
   )),
   ("visuals", "bp_radar", "Radar lead", (
+    _bp("BPShowRadarTracks", "toggle", "Show radar tracks",
+        "Mark additional radar returns with rings on the comma. These may include roadside objects."),
     _bp("FordPrefShowRadarLeadOverlay", "toggle", "Radar lead overlay",
         "Show lead vehicle information with Ford stock cruise control.", visibility=[C3X_ONLY]),
     _bp("FordPrefRadarOverlaySize", "multiple_button", "Radar overlay size", "Set the size of the radar lead indicator.",
@@ -274,9 +283,9 @@ BP_ITEMS: tuple[tuple[str, str, str, tuple[dict, ...]], ...] = (
         "The screen goes dark while the app shows the drive. Alerts light it. The normal view returns when the app " +
         "is hidden, including during picture in picture."),
     _bp("BPViewHideStatus", "toggle", "Hide driver monitor and status",
-        "The comma's screen leaves out the driver monitor icon and the engagement status (the comma 3X's border, the " +
-        "comma four's confidence ball) while BP view shows the drive. Driver monitoring still runs, and its alerts " +
-        "still show."),
+        "Hides the driver icon and assist status during BP View. Driver monitoring stays on.",
+        details="The comma 3X hides the colored border. The comma four hides the round confidence indicator. " +
+                "Driver monitoring alerts still appear on the comma."),
     _bp("BPViewWarningsOnly", "toggle", "Warnings and critical alerts only",
         "The comma's screen leaves out info alerts while BP view shows the drive; BP view still shows them. Driver " +
         "monitoring alerts always show on the comma."),
@@ -726,7 +735,10 @@ class Item:
     title = _title(definition, ctx)
     result: dict[str, Any] = {"handle": self.handle, "key": self.key, "label": title, "kind": self.kind,
                               "value": self.value(ctx), "disabledReason": self.disabled_reason(ctx)}
-    if description := (definition.get("description") or "").strip():
+    if self.key == "InteractivityTimeout":
+      result["description"] = "Closes the comma’s settings after a period of inactivity."
+      result["details"] = "Touching the screen restarts the timer. Choose Default to use the comma’s usual timeout."
+    elif description := (definition.get("description") or "").strip() or HELP.get(self.key):
       result["description"] = description
     if details := (definition.get("details") or "").strip():
       result["details"] = details
@@ -940,11 +952,13 @@ def _vehicle_features(params):
       with car.CarParams.from_bytes(value) as cp:
         return {"bp_battery": vehicle_support.battery_supported(cp), "bp_power_flow": vehicle_support.power_flow_supported(cp),
                 "bp_cluster": vehicle_support.cluster_display_supported(cp),
-                "bp_blinker_hold": vehicle_support.blinker_hold_supported(cp),
+                "bp_blinker_hold": vehicle_support.blinker_hold_supported(cp), "bp_regen": vehicle_support.regen_supported(cp),
+                "bp_canfd_radar": vehicle_support.canfd_radar_supported(cp),
                 "bp_trailer_light": vehicle_support.trailer_light_supported(cp)}
     except (KjException, ValueError):
       pass
-  return {"bp_battery": True, "bp_power_flow": True, "bp_cluster": True, "bp_blinker_hold": True, "bp_trailer_light": True}
+  return {"bp_battery": True, "bp_power_flow": True, "bp_cluster": True, "bp_blinker_hold": True, "bp_regen": True, "bp_canfd_radar": True,
+          "bp_trailer_light": True}
 
 
 def capabilities(params, model):

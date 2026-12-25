@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""BluePilot: fail a PR whose opendbc_repo pin isn't on ford-op/opendbc bp-full, whose pinned opendbc commit points
-the nested library at a commit that isn't on BluePilotDev/bluepilot-lateral main (#520), or whose panda pin isn't on
-BluePilotDev/bluepilot-panda bp-panda.
+"""BluePilot: fail a PR whose opendbc_repo pin isn't on BluePilotDev/opendbc bp-full, whose pinned opendbc commit points
+the nested library at a commit that isn't on BluePilotDev/bluepilot-lateral main (#520), whose panda pin isn't on
+BluePilotDev/bluepilot-panda bp-panda, or whose jetlink_repo pin isn't on BluePilotDev/jetlink bp-jetlink (#801).
 
 A pin on an open PR branch can vanish when that branch is rebased or deleted, and it skips that repo's own review and
 checks. GitHub's compare API answers reachability without a clone: compare/<branch>...<pin> is `behind` or `identical`
@@ -13,11 +13,13 @@ import subprocess
 import sys
 import urllib.request
 
-ODBC, ODBC_BRANCH = "ford-op/opendbc", "bp-full"
+ODBC, ODBC_BRANCH = "BluePilotDev/opendbc", "bp-full"
 LIBRARY, LIBRARY_BRANCH, LIBRARY_PATH = "BluePilotDev/bluepilot-lateral", "main", "opendbc/bluepilot_lateral"
 PANDA, PANDA_BRANCH = "BluePilotDev/bluepilot-panda", "bp-panda"
+JETLINK, JETLINK_BRANCH = "BluePilotDev/jetlink", "bp-jetlink"
 FIX = "merge the car code / library PR first, then move the pin to its merge commit"
 PANDA_FIX = "merge the panda PR into bp-panda first, then move the pin to its merge commit"
+JETLINK_FIX = "merge the JetLink PR into bp-jetlink first, then move the pin to its merge commit"
 
 
 def api(path: str):
@@ -64,6 +66,9 @@ def main(argv: list[str]) -> int:
                     f"library pin in {ODBC} {odbc_pin[:9]} could not be read ({e!r}): {FIX}"))
   panda_pin = gitlink(ref, "panda")
   results.append(("panda", "panda", panda_pin, PANDA, PANDA_BRANCH, check("panda", panda_pin, PANDA, PANDA_BRANCH, PANDA_FIX)))
+  jetlink_pin = gitlink(ref, "jetlink_repo")
+  results.append(("jetlink_repo", "jetlink_repo", jetlink_pin, JETLINK, JETLINK_BRANCH,
+                  check("jetlink_repo", jetlink_pin, JETLINK, JETLINK_BRANCH, JETLINK_FIX)))
 
   for path, name, pin, repo, branch, error in results:
     print(f"::error file={path}::{error}" if error else f"ok: {name} pin {pin[:9]} is on {repo} {branch}")

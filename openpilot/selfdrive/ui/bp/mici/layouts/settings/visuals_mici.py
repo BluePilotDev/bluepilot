@@ -23,6 +23,7 @@ from openpilot.selfdrive.ui.bp.mici.widgets.button_bp import (
 # BluePilot: seasonal theme packs (discovered on disk at panel build time)
 from openpilot.selfdrive.ui.bp.lib import theme_pack
 from openpilot.selfdrive.ui.bp.lib.bp_icon import bp_icon
+from openpilot.selfdrive.ui.bp.lib.setting_icons import ROW_ICON_SIZE
 from openpilot.selfdrive.ui.bp.lib.vehicle_support import power_flow_supported
 from openpilot.selfdrive.ui.bp.lib import egpu_badge
 from openpilot.selfdrive.ui.bp.lib.model_path_color_bp import PARAM_KEY as MODEL_PATH_COLOR_PARAM, model_path_color_label
@@ -43,12 +44,13 @@ class VisualsLayoutMici(NavScroller):
       "Lower Right Display", "mici_complication",
       ["off", "lead car speed", "speed", "lead car distance", "time to lead car"],
     )
+    self.show_radar_tracks = BigParamControlBP("Show Radar Tracks", "BPShowRadarTracks")
     self.rainbow_mode = BigParamControlBP("Rainbow Mode", "RainbowMode")
     self._model_path_color = BigButtonBP(
       "Model Path Color",
       model_path_color_label(Params().get(MODEL_PATH_COLOR_PARAM, return_default=True)),
       bp_icon("path_color"),
-      value_size=24, icon_size=80,
+      value_size=24, icon_size=ROW_ICON_SIZE,
     )
     self._model_path_color.set_click_callback(self._show_model_path_color_dialog)
     # BluePilot: one theme selector for everything (8-Bit Racer + seasonal packs),
@@ -104,6 +106,7 @@ class VisualsLayoutMici(NavScroller):
 
     self._scroller.add_widgets([
       self.show_lead_vehicle,
+      self.show_radar_tracks,
       self._model_path_color,
       self.rainbow_mode,
       self.theme_pack_sel,
@@ -129,6 +132,7 @@ class VisualsLayoutMici(NavScroller):
     ])
 
     self._refresh_toggles = (
+      ("BPShowRadarTracks", self.show_radar_tracks),
       ("RainbowMode", self.rainbow_mode),
       ("mici_hide_onroad_fade", self.hide_fade),
       ("BPHideOnroadBorder", self.hide_border),

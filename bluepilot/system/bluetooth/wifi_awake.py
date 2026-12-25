@@ -1,8 +1,8 @@
-"""Keep WLAN awake through a drive while a Companion phone is paired, and for parked Companion cameras.
+"""Keep WLAN awake for paired drives, parked cameras and active parked recording work.
 
 NetworkManager reapplies Wi-Fi power save on association. hardwared's noncritical hardware poll owns the
 policy: onroad only with Companion Bluetooth on and a phone paired (the drives a phone can follow), and parked
-only while a camera hold is fresh. It reasserts the setting without cycling the interface, and is the only
+only while a camera or route hold is fresh. It reasserts the setting without cycling the interface, and is the only
 process that restores power save. The Companion worker signals a camera hold in memory, separate from the BP
 view display marker. The hold expires even if the worker dies.
 """
@@ -15,6 +15,7 @@ import tempfile
 import time
 from threading import Lock, Thread
 
+from bluepilot.system.bluetooth import route_power, wifi_readback
 from bluepilot.system.bluetooth.bpview_streaming import StreamingBeat, bp_view_streaming
 
 CAMERA_HOLD = "/dev/shm/bp_wifi_camera"
@@ -69,16 +70,21 @@ class WifiPower:
     self._note = note
     self._said_off_at = None
     self._restore = False
+    self._was_off = False
     self._failed = False
 
-  def update(self, onroad: bool, camera: bool) -> None:
+  def update(self, onroad: bool, camera: bool, routes: bool = False) -> None:
     now = self._clock()
-    if onroad or camera:
+    if onroad or camera or routes:
       if self._said_off_at is not None and now - self._said_off_at < REASSERT_SECONDS:
         return
+      if not self._restore:
+        # Do not turn power save on after a transfer if the network already had it disabled.
+        self._was_off = routes and wifi_readback.power_save() is False
       if self._send("SET ps 0"):
         if not self._restore or self._failed:
-          self._log("Wi-Fi power save off onroad" if onroad else "Wi-Fi power save off for the camera")
+          reason = "onroad" if onroad else "for the camera" if camera else "for routes"
+          self._log(f"Wi-Fi power save off {reason}")
         self._restore = True
         self._failed = False
         self._said_off_at = now
@@ -88,7 +94,9 @@ class WifiPower:
     else:
       self._said_off_at = None
       if self._restore:
-        if self._send("SET ps 1"):
+        if self._was_off:
+          self._restore = False
+        elif self._send("SET ps 1"):
           self._restore = False
           self._log("Wi-Fi power save back on")
         elif not self._failed:
@@ -169,4 +177,4 @@ def poll_wifi_power(power: WifiPower, paired=companion_paired) -> None:
   except OSError:
     return
   if phase in (b"0", b"1"):
-    power.update(phase == b"0" and paired(), bp_view_streaming(CAMERA_HOLD))
+    power.update(phase == b"0" and paired(), bp_view_streaming(CAMERA_HOLD), phase == b"1" and route_power.active())

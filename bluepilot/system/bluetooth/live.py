@@ -24,6 +24,14 @@ learn the comma has op 11 from the live ping or the parked hello (session.PHONE_
 
 Op 12 is BP view's bookmark button (BOOKMARK); apps learn the comma has it from the live ping's "bookmark".
 
+Ops 13 to 16 check readiness, poll, stop and begin read-only CAN discovery (can_discovery.py). Require the live
+ping's "canDiscovery" revision 1. The worker separately requires Park, standstill and disengagement throughout.
+Op 17 (canDefinitions: 1) reads installed DBC matches for the completed run. Its extra word is the page offset.
+Op 18 (canTrace: 1) reads relative transition times of unique matches for this run and its vehicle digest.
+Op 19 (canReplay: 1) checks the run's matched received header again for local playback on the phone.
+Op 20 (canPassive: 1) observes a saved six-byte bus/ID/length header in Park. Op 21 rechecks that run.
+Ops 22 and 23 (canEvents: 1) enable guided event detection and verify three saved periodic references on the same bus.
+
 Ops 80 to 83 read the comma's logs while driving, as the parked session's Diagnostics do (diagnostic_tools.py, same
 numbers): 80 the list of logs, 81 opens the log its argument indexes, 82 the next lines, 83 older ones. Read only, in
 the parked session's Bluetooth-sized pages, each a document read on with op 7, and only with Live view while driving on.
@@ -40,7 +48,7 @@ import time
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from bluepilot.system.bluetooth import bond, link_log, pairing, phone_bookmark, phone_hotspot, setup
+from bluepilot.system.bluetooth import bond, can_discovery, link_log, pairing, phone_bookmark, phone_hotspot, setup
 
 DOMAIN = b"BluePilot Companion live v1"
 CHALLENGE_VERSION = 1
@@ -59,7 +67,7 @@ CAMERA_START, CAMERA_STOP, CAMERA_HOTSPOT = 2, 3, 4
 LIVE_CAMERAS = ("road", "wide", "driver")
 ALL_CAMERAS = 255
 OPERATIONS = (0, 1, 2, 3, 4, SETTINGS_LIST, SETTINGS_WRITE, SETTINGS_PAGE, SETTINGS_WRITE_CONFIRMED, SCREEN_START, SCREEN_STOP,
-              PHONE_HOTSPOT_JOIN, BOOKMARK, *LOG_READS)
+              PHONE_HOTSPOT_JOIN, BOOKMARK, *LOG_READS, *can_discovery.OPERATIONS)
 MAX_REPLY = 496  # one Bluetooth reply, less the AES-GCM tag
 DOCUMENT_LIMIT = 60_000  # the 2-byte length in front of a document
 WRITE_INTERVAL = .25
@@ -146,6 +154,7 @@ class LiveSession:
     self._last_write = -math.inf
     self._last_join_state = None
     self._last_bookmark = -math.inf
+    self._discovery = can_discovery.Discovery(self._live_authorized)
     self._logs = None
     self.expires = time.monotonic() + IDLE_SECONDS
 
@@ -157,15 +166,18 @@ class LiveSession:
 
   def command(self, request):
     now = time.monotonic()
-    if now >= self.expires or len(request) not in (20, 24) or not self.credential_valid():
+    if now >= self.expires or len(request) not in (20, 24, 26, 41) or not self.credential_valid():
       raise PermissionError("Live Bluetooth session unavailable")
     body, tag = request[:-12], request[-12:]
     sequence, word = struct.unpack(">II", body[:8])
     operation, argument, data = word >> 24, word & 0xFFFFFF, body[8:]
-    takes_argument = operation in (*SETTINGS_WRITES, SETTINGS_PAGE, CAMERA_START, CAMERA_STOP, LOG_OPEN)
+    takes_argument = operation in (*SETTINGS_WRITES, SETTINGS_PAGE, CAMERA_START, CAMERA_STOP, LOG_OPEN, *can_discovery.OPERATIONS)
+    data_size = 4 if operation in (*SETTINGS_WRITES, can_discovery.DEFINITIONS) else 0
+    if operation in (can_discovery.PASSIVE, can_discovery.PASSIVE_EVENT):
+      data_size = 21 if operation == can_discovery.PASSIVE_EVENT else 6
     if (not hmac.compare_digest(tag, hmac.digest(self._key, body, "sha256")[:12]) or sequence <= self._sequence
         or operation not in OPERATIONS or (argument and not takes_argument)
-        or len(data) != (4 if operation in SETTINGS_WRITES else 0)
+        or len(data) != data_size
         or (operation == CAMERA_START and argument >= len(LIVE_CAMERAS))
         or (operation == CAMERA_STOP and argument >= len(LIVE_CAMERAS) and argument != ALL_CAMERAS)):
       raise PermissionError("Invalid live Bluetooth command")
@@ -176,9 +188,19 @@ class LiveSession:
       profile = {"v": 1, "livePreview": enabled, "cameraPreview": enabled and setup.camera_preview_enabled(), "phoneHotspot": enabled,
                  "bookmark": enabled, "logs": enabled}
       if enabled:
+        profile["canDiscovery"] = 1
+        profile["canDefinitions"] = 1
+        profile["canTrace"] = 1
+        profile["canReplay"] = 1
+        profile["canPassive"] = 1
+        profile["canEvents"] = 1
         # BP view gets video and overlays together, without the road model's separate telemetry poll.
         profile["metric"] = setup.read(pairing.PARAMS / "IsMetric") == "1"
       result = json.dumps(profile, separators=(",", ":")).encode()
+    elif operation == can_discovery.DEFINITIONS:
+      result = self._discovery.definitions(argument, int.from_bytes(data, "big"))
+    elif operation in can_discovery.OPERATIONS:
+      result = self._discovery.command(operation, argument, data)
     elif operation in (1, SCREEN_START, PHONE_HOTSPOT_JOIN, BOOKMARK) and not setup.live_preview_enabled():
       self._streams = None
       result = b'{"error":"Live view while driving is off on this comma.","code":"live_disabled"}'
@@ -432,6 +454,7 @@ class LiveSession:
 
   def close(self):
     self.expires = 0
+    self._discovery.close()
     self._streams = None
     self._stop_camera()
     self._stop_screen()
