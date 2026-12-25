@@ -89,7 +89,8 @@ class TestBluetoothSession(unittest.TestCase):
       self.connection.command(request)
     self.connection.over_wifi = True
     self.connection.tailnet_host = "remote"
-    self.assertEqual(len(self.decode(0, self.connection.hello())), 4)
+    # the fourth capability byte goes to every session, without the map bit from afar
+    self.assertEqual(self.decode(0, self.connection.hello())[4:], bytes([session.STEERING_DATABASE_CAPABILITY]))
     with self.assertRaises(PermissionError):
       self.connection.command(request)
     self.connection.tailnet_host = None
@@ -176,7 +177,8 @@ class TestBluetoothSession(unittest.TestCase):
     original = self.connection.reply(self.connection.settings())
     self.assertEqual(self.decode(0, original), bytes([5]))
     self.assertEqual(original.hex(), "df28a1093d030d057dfe97831c57e3ac88")
-    self.assertEqual(self.decode(0, self.connection.hello()), bytes([5, session.PARKED_CAPABILITIES, session.EXTENDED_CAPABILITIES, session.MORE_CAPABILITIES]))
+    self.assertEqual(self.decode(0, self.connection.hello()), bytes([5, session.PARKED_CAPABILITIES, session.EXTENDED_CAPABILITIES, session.MORE_CAPABILITIES,
+                                                                     session.STEERING_DATABASE_CAPABILITY]))
     command = self.request(1, 1, 0)
     self.connection.command(command)
     self.params.put_bool.assert_called_once_with("BPHideOnroadBorder", True, block=True)
@@ -391,10 +393,42 @@ class TestBluetoothSession(unittest.TestCase):
     self.assertEqual(sorted(session.REMOTE_COMMANDS), [
       4, 8, 9, 10, 11, 12, 14, 15, 16, 17, 19, 21, 22, 28, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 48, 49, 50,
       51, 52, 53, 54, 56, 61, 62, 63, 64, 65, 66, 67, 72, 80, 81, 82, 83, 84, 85, 88, 96, 99, 100, 101, 103, 105, 119,
-      120, 129, 130])
+      120, 129, 130, 134])
     self.assertEqual({operation: list(arguments) for operation, arguments in session.REMOTE_ARGUMENTS.items()},
                      {0: [0], 24: [0], 27: [0, 1], 55: [0, 1], 107: [0, 2], 110: [0]})
     self.assertEqual(sorted(session.REMOTE_SETTINGS_COMMANDS), [1, 2, 3, 13, 60, 73, 74, 75, 76])
+
+  def test_steering_database_is_a_paired_read_that_changes_nothing(self):
+    from bluepilot.system.bluetooth import steering_database
+
+    self.assertEqual((session.STEERING_DATABASE, session.STEERING_DATABASE_CAPABILITY), (134, 2))
+    self.assertTrue(self.decode(0, self.connection.hello())[4] & session.STEERING_DATABASE_CAPABILITY)
+    shown = {"revision": 1, "recorded": False, "level": "Not read"}
+    with patch.object(steering_database, "snapshot", return_value=shown) as snapshot, patch.object(bond, "trusted", return_value=True):
+      with self.assertRaisesRegex(PermissionError, "Pair before"):
+        self.connection.command(self.request(1, session.STEERING_DATABASE, 0))
+      snapshot.assert_not_called()
+      self.connection._trusted = Mock()
+      with self.assertRaisesRegex(ValueError, "Unknown Bluetooth command"):
+        self.connection.command(self.request(1, session.STEERING_DATABASE, 1))
+      with self.assertRaisesRegex(ValueError, "Unexpected Bluetooth command data"):
+        self.connection.command(self.request(1, session.STEERING_DATABASE, 0, b"data"))
+      sequence, document = self.document(1, session.STEERING_DATABASE, 0)
+      self.assertEqual(document, shown)
+      snapshot.assert_called_once_with(self.params)
+      # a remote access session reads it too, as it reads Device health
+      self.connection.tailnet_host = "100.101.102.103"
+      self.assertTrue(session.remote_allowed(session.STEERING_DATABASE, 0))
+      self.assertEqual(self.document(sequence, session.STEERING_DATABASE, 0)[1], shown)
+    self.params.put.assert_not_called()
+    self.params.put_bool.assert_not_called()
+    self.params.remove.assert_not_called()
+
+  def test_steering_database_is_refused_once_the_comma_drives(self):
+    self.connection._trusted = Mock()
+    with patch.object(bond, "trusted", return_value=True), patch("bluepilot.system.bluetooth.pairing.parked", return_value=False), \
+         self.assertRaisesRegex(PermissionError, "session unavailable"):
+      self.connection.command(self.request(1, session.STEERING_DATABASE, 0))
 
   def test_settings_changes_from_afar_follow_the_commas_own_switch(self):
     self.connection.tailnet_host = "100.101.102.103"
@@ -561,7 +595,8 @@ class TestBluetoothSession(unittest.TestCase):
         connection, reply = session.reconnect(saved, challenge, self.nonce + tag)
         key = hmac.digest(saved.secret, session.RESPONSE_KEY + challenge + self.nonce, "sha256")
         self.assertEqual(AESGCM(key).decrypt(bytes(12), reply, session.RESPONSE_AAD),
-                         bytes([5, session.PARKED_CAPABILITIES, session.EXTENDED_CAPABILITIES, session.MORE_CAPABILITIES]))
+                         bytes([5, session.PARKED_CAPABILITIES, session.EXTENDED_CAPABILITIES, session.MORE_CAPABILITIES,
+                                session.STEERING_DATABASE_CAPABILITY]))
         with self.assertRaises(PermissionError):
           session.reconnect(saved, bytes(16), self.nonce + tag)
         with patch.object(session.pairing, "parked", return_value=False):
@@ -1633,7 +1668,7 @@ class TestCommandNumbers(unittest.TestCase):
     groups = {
       "settings": session.SETTINGS_WRITES, "models": session.MODEL_COMMANDS,
       "terminal": terminal.COMMANDS, "diagnostics": diagnostic_tools.COMMANDS,
-      "map tiles": (session.MAP_TILES,),
+      "map tiles": (session.MAP_TILES,), "steering database": (session.STEERING_DATABASE,),
     }
     seen = {}
     for name, operations in groups.items():
