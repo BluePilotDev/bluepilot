@@ -638,12 +638,22 @@
                   "type": "offroad_only"
                 },
                 {
-                  "type": "not",
-                  "condition": {
-                    "type": "capability",
-                    "field": "has_longitudinal_control",
-                    "equals": true
-                  }
+                  "type": "any",
+                  "conditions": [
+                    {
+                      "type": "not",
+                      "condition": {
+                        "type": "capability",
+                        "field": "has_longitudinal_control",
+                        "equals": true
+                      }
+                    },
+                    {
+                      "type": "capability",
+                      "field": "brand",
+                      "equals": "ford"
+                    }
+                  ]
                 }
               ]
             }
@@ -679,9 +689,32 @@
                   ]
                 },
                 {
-                  "type": "capability",
-                  "field": "has_icbm",
-                  "equals": true
+                  "type": "all",
+                  "conditions": [
+                    {
+                      "type": "capability",
+                      "field": "has_icbm",
+                      "equals": true
+                    },
+                    {
+                      "type": "not",
+                      "condition": {
+                        "type": "all",
+                        "conditions": [
+                          {
+                            "type": "capability",
+                            "field": "brand",
+                            "equals": "ford"
+                          },
+                          {
+                            "type": "capability",
+                            "field": "has_longitudinal_control",
+                            "equals": true
+                          }
+                        ]
+                      }
+                    }
+                  ]
                 }
               ]
             }
@@ -717,9 +750,32 @@
                       ]
                     },
                     {
-                      "type": "capability",
-                      "field": "has_icbm",
-                      "equals": true
+                      "type": "all",
+                      "conditions": [
+                        {
+                          "type": "capability",
+                          "field": "has_icbm",
+                          "equals": true
+                        },
+                        {
+                          "type": "not",
+                          "condition": {
+                            "type": "all",
+                            "conditions": [
+                              {
+                                "type": "capability",
+                                "field": "brand",
+                                "equals": "ford"
+                              },
+                              {
+                                "type": "capability",
+                                "field": "has_longitudinal_control",
+                                "equals": true
+                              }
+                            ]
+                          }
+                        }
+                      ]
                     }
                   ]
                 }
@@ -845,6 +901,80 @@
                           }
                         }
                       ]
+                    }
+                  ]
+                },
+                {
+                  "key": "BPSpeedLimitNoConfirm",
+                  "widget": "toggle",
+                  "title": "Apply Speed Limits Without Confirming",
+                  "description": "With Speed Limit Assist: a new speed limit becomes the set speed without a +/- press, also when it is higher, so a wrong map or sign reading can speed the car up. A +/- press holds your own speed until the next limit.",
+                  "visibility": [
+                    {
+                      "type": "capability",
+                      "field": "brand",
+                      "equals": "ford"
+                    },
+                    {
+                      "type": "capability",
+                      "field": "pcm_cruise",
+                      "equals": true
+                    },
+                    {
+                      "type": "capability",
+                      "field": "has_icbm",
+                      "equals": true
+                    }
+                  ],
+                  "enablement": [
+                    {
+                      "type": "param_compare",
+                      "key": "SpeedLimitMode",
+                      "op": ">",
+                      "value": 2
+                    }
+                  ]
+                },
+                {
+                  "key": "BPSpeedLimitConfirmChange",
+                  "widget": "option",
+                  "title": "Still Confirm A Change Of",
+                  "description": "With limits applied without confirming: a limit that would move the set speed by this much or more still asks for a +/- press first. At the highest position, 100, nothing is asked.",
+                  "min": 5,
+                  "max": 100,
+                  "step": 5,
+                  "unit": {
+                    "metric": "km/h",
+                    "imperial": "mph"
+                  },
+                  "visibility": [
+                    {
+                      "type": "capability",
+                      "field": "brand",
+                      "equals": "ford"
+                    },
+                    {
+                      "type": "capability",
+                      "field": "pcm_cruise",
+                      "equals": true
+                    },
+                    {
+                      "type": "capability",
+                      "field": "has_icbm",
+                      "equals": true
+                    },
+                    {
+                      "type": "param",
+                      "key": "BPSpeedLimitNoConfirm",
+                      "equals": true
+                    }
+                  ],
+                  "enablement": [
+                    {
+                      "type": "param_compare",
+                      "key": "SpeedLimitMode",
+                      "op": ">",
+                      "value": 2
                     }
                   ]
                 },

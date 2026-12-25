@@ -45,11 +45,19 @@ sections:
       equals: true
     enablement:
     - $ref: '#/macros/offroad'
-    - type: not
-      condition:
-        type: capability
-        field: has_longitudinal_control
-        equals: true
+    # BluePilot: a Ford keeps the ICBM toggle under openpilot longitudinal (bluepilot/selfdrive/car/bp_icbm_op_long.py);
+    # upstream's rule is the "not has_longitudinal_control" below
+    - type: any
+      conditions:
+      - type: not
+        condition:
+          type: capability
+          field: has_longitudinal_control
+          equals: true
+      - type: capability
+        field: brand
+        equals: ford
+    # End BluePilot
 - id: custom_acc_increments
   title: Custom ACC Speed Intervals
   description: ''
@@ -67,9 +75,24 @@ sections:
           type: capability
           field: pcm_cruise
           equals: true
-    - type: capability
-      field: has_icbm
-      equals: true
+    # BluePilot: ICBM can now be on under openpilot longitudinal on a Ford, where the intervals stay unavailable;
+    # upstream's rule is the "has_icbm" alone
+    - type: all
+      conditions:
+      - type: capability
+        field: has_icbm
+        equals: true
+      - type: not
+        condition:
+          type: all
+          conditions:
+          - type: capability
+            field: brand
+            equals: ford
+          - type: capability
+            field: has_longitudinal_control
+            equals: true
+    # End BluePilot
   items:
   - key: CustomAccIncrementsEnabled
     widget: toggle
@@ -88,9 +111,23 @@ sections:
             type: capability
             field: pcm_cruise
             equals: true
-      - type: capability
-        field: has_icbm
-        equals: true
+      # BluePilot: as the section above: not on a Ford under openpilot longitudinal; upstream's rule is the "has_icbm"
+      - type: all
+        conditions:
+        - type: capability
+          field: has_icbm
+          equals: true
+        - type: not
+          condition:
+            type: all
+            conditions:
+            - type: capability
+              field: brand
+              equals: ford
+            - type: capability
+              field: has_longitudinal_control
+              equals: true
+      # End BluePilot
   sub_panels:
   - id: custom_acc_intervals
     label: Custom ACC Speed Intervals Settings
@@ -165,6 +202,59 @@ sections:
             - type: capability
               field: is_sp_release
               equals: true
+    # BluePilot: a Ford with ICBM on, with or without openpilot longitudinal: limits without a +/- press
+    # (bluepilot/selfdrive/car/bp_speed_limit_no_confirm.py)
+    - key: BPSpeedLimitNoConfirm
+      widget: toggle
+      title: Apply Speed Limits Without Confirming
+      description: 'With Speed Limit Assist: a new speed limit becomes the set speed without a +/- press, also when it
+        is higher, so a wrong map or sign reading can speed the car up. A +/- press holds your own speed until the
+        next limit.'
+      visibility:
+      - type: capability
+        field: brand
+        equals: ford
+      - type: capability
+        field: pcm_cruise
+        equals: true
+      - type: capability
+        field: has_icbm
+        equals: true
+      enablement:
+      - type: param_compare
+        key: SpeedLimitMode
+        op: '>'
+        value: 2
+    - key: BPSpeedLimitConfirmChange
+      widget: option
+      title: Still Confirm A Change Of
+      description: 'With limits applied without confirming: a limit that would move the set speed by this much or
+        more still asks for a +/- press first. At the highest position, 100, nothing is asked.'
+      min: 5
+      max: 100
+      step: 5
+      unit:
+        metric: km/h
+        imperial: mph
+      visibility:
+      - type: capability
+        field: brand
+        equals: ford
+      - type: capability
+        field: pcm_cruise
+        equals: true
+      - type: capability
+        field: has_icbm
+        equals: true
+      - type: param
+        key: BPSpeedLimitNoConfirm
+        equals: true
+      enablement:
+      - type: param_compare
+        key: SpeedLimitMode
+        op: '>'
+        value: 2
+    # End BluePilot
     - key: SpeedLimitPolicy
       widget: multiple_button
       title: Speed Limit Source

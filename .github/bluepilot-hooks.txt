@@ -28,7 +28,7 @@ openpilot/common/params.h                                                       
 openpilot/common/params_keys.h                                                         # BluePilot params
 openpilot/selfdrive/car/card.py                                                        # publishes controllerStateBP / carStateBP; crash reporting
 openpilot/selfdrive/car/cruise.py                                                      # ICBM target follows the Ford cluster set speed (#232)
-openpilot/selfdrive/controls/controlsd.py                                              # the Ford lateral accel cap on the plan; gap bars for five personalities (#572)
+openpilot/selfdrive/controls/controlsd.py                                              # the Ford lateral accel cap on the plan; gap bars for five personalities (#572); ICBM under openpilot longitudinal on a Ford (#344): acceleration limits from the lower of openpilot's and the PCM's set speed
 openpilot/selfdrive/controls/lib/accel_boost.py                                        # YOLO and Texas take aggressive's accel boost (#572)
 openpilot/selfdrive/controls/lib/desire_helper.py                                      # blinker lane change pause, blinker hold, one-tap lane changes
 openpilot/selfdrive/controls/lib/drive_helpers.py                                      # clip_curvature takes the steering's lateral accel limit
@@ -40,7 +40,7 @@ openpilot/selfdrive/pandad/pandad.cc                                            
 openpilot/selfdrive/pandad/pandad.py                                                   # reports the existing Panda firmware comparison to Companion diagnostics
 openpilot/selfdrive/selfdrived/alerts_offroad.json                                     # JetLink's offroad alert; the Ford lateral support notice
 openpilot/selfdrive/selfdrived/events.py                                               # personality alert shows YOLO in capitals (#572)
-openpilot/selfdrive/selfdrived/selfdrived.py                                           # commIssue debounce; steerSaturated when the Ford steering module is at its limit and the car runs wide; distance button cycles five personalities (#572)
+openpilot/selfdrive/selfdrived/selfdrived.py                                           # commIssue debounce; steerSaturated when the Ford steering module is at its limit and the car runs wide; distance button cycles five personalities (#572); ICBM under openpilot longitudinal on a Ford (#344): hands the Speed Limit Assist prompt its CarParamsSP
 openpilot/selfdrive/test/process_replay/test_processes.py                              # a replay difference fails the step, not only an error
 openpilot/selfdrive/ui/layouts/main.py                                                 # BluePilot sidebar (debug, network, BluePilot settings buttons), home, onroad view, debug panel; Driving Models card opens Models; Companion terminal and Wi-Fi approval prompts and BP view bookmarks; DC charge screen
 openpilot/selfdrive/ui/layouts/settings/developer.py                                   # Enable ADB locked off while JetLink holds the USB port (#584)
@@ -52,11 +52,13 @@ openpilot/selfdrive/ui/mici/layouts/settings/device/prime.py                    
 openpilot/selfdrive/ui/mici/layouts/settings/driving.py                                # five driving personalities, closest first (#572)
 openpilot/selfdrive/ui/mici/onroad/long_indicator.py                                   # three arcs for five personalities (#572)
 openpilot/selfdrive/ui/mici/widgets/button.py                                          # a saved option this build doesn't offer shows the default, not a UI crash (#565); goes when upstream has the fix
+openpilot/selfdrive/ui/sunnypilot/layouts/settings/cruise.py                           # ICBM under openpilot longitudinal on a Ford (#344): the toggle stays available, Custom ACC Speed Intervals stay as they were
+openpilot/selfdrive/ui/sunnypilot/layouts/settings/cruise_sub_layouts/speed_limit_settings.py  # a Ford with ICBM on (#344): the setting that takes a limit without a press
 openpilot/selfdrive/ui/sunnypilot/layouts/settings/settings.py                         # BluePilot, Big Model and Companion settings panels
 openpilot/selfdrive/ui/sunnypilot/layouts/settings/vehicle/__init__.py                 # BluePilot platform selector
 openpilot/selfdrive/ui/sunnypilot/mici/layouts/settings.py                             # BluePilot settings button; Models panel shared with the Driving Models page, BluePilot's with Camera Offset (comma four); BluePilot panel shared with the home row's shortcuts, Software panel with the home's update sheet
 openpilot/selfdrive/ui/sunnypilot/model_info.py                                        # JetLink's default big model in the pickers
-openpilot/selfdrive/ui/sunnypilot/ui_state.py                                          # subscribes to controllerStateBP and chestnutState; skips an unreadable vehicle cache; a mirroring phone may turn the screen off onroad; so may BP view's screen-off setting
+openpilot/selfdrive/ui/sunnypilot/ui_state.py                                          # subscribes to controllerStateBP and chestnutState; skips an unreadable vehicle cache; a mirroring phone may turn the screen off onroad; so may BP view's screen-off setting; ICBM under openpilot longitudinal on a Ford (#344): the toggle is not cleared
 openpilot/selfdrive/ui/ui_state.py                                                     # subscribes to carStateBP and radarTracks; a JetLink host on the port is not a chestnut nor an unknown USB device; skips an unreadable vehicle cache; a Ford's screen follows the dash brightness at night
 openpilot/selfdrive/ui/ui.py                                                           # hands frames to a phone mirroring the screen
 openpilot/selfdrive/ui/widgets/pairing_dialog.py                                       # pairing on the selected connect backend
@@ -64,20 +66,21 @@ openpilot/sunnypilot/mads/state.py                                              
 openpilot/sunnypilot/mapd/mapd_installer.py                                            # crash reporting
 openpilot/sunnypilot/modeld_v2/modeld.py                                               # crash reporting; JetLink: the big model on a USB host
 openpilot/sunnypilot/models/manager.py                                                 # JetLink's big-model list
-openpilot/sunnypilot/selfdrive/car/intelligent_cruise_button_management/controller.py  # ICBM target cap at the cluster set speed
-openpilot/sunnypilot/selfdrive/car/interfaces.py                                       # Ford params read at car init: who steers, Database Tuning, the module's last answer, the cluster lane-change display, Ford Radar Leads
+openpilot/sunnypilot/selfdrive/car/intelligent_cruise_button_management/controller.py  # ICBM target cap at the cluster set speed; no curve targets under openpilot longitudinal on a Ford (#344)
+openpilot/sunnypilot/selfdrive/car/interfaces.py                                       # Ford params read at car init: who steers, Database Tuning, the module's last answer, the cluster lane-change display, Ford Radar Leads; ICBM under openpilot longitudinal on a Ford (#344): the toggle applies
 openpilot/sunnypilot/selfdrive/controls/controlsd_ext.py                               # publishes the BPx settings to the car code
 openpilot/sunnypilot/selfdrive/controls/lib/blinker_pause_lateral.py                   # enable param can be chosen
 openpilot/sunnypilot/selfdrive/controls/lib/smart_cruise_control/tests/test_vision_controller.py  # tests for the steering limit on the curve speed
 openpilot/sunnypilot/selfdrive/controls/lib/smart_cruise_control/vision_controller.py  # SCC-V curve speed held to the steering's lateral accel limit
+openpilot/sunnypilot/selfdrive/controls/lib/speed_limit/speed_limit_assist.py          # ICBM under openpilot longitudinal on a Ford (#344): Speed Limit Assist writes the limit into openpilot's set speed, and a press confirms a limit only while its prompt shows; a Ford with ICBM on: the setting that takes a limit without a press
 openpilot/sunnypilot/selfdrive/controls/tests/test_lateral_params.py                   # Ford lateral: classic/'s params, the manifest registered in params_keys.h
 openpilot/sunnypilot/selfdrive/pandad/rivian_long_flasher.py                           # ignores an unreadable vehicle cache before checking for a Rivian
-openpilot/sunnypilot/selfdrive/selfdrived/events.py                                    # Speed Limit Assist prompt direction on the comma four: sunnypilot#1961 ahead of upstream (#272)
+openpilot/sunnypilot/selfdrive/selfdrived/events.py                                    # Speed Limit Assist prompt direction on the comma four: sunnypilot#1961 ahead of upstream (#272); ICBM under openpilot longitudinal on a Ford (#344): the prompt asks for a press, not for 70/80
 openpilot/sunnypilot/sunnylink/capabilities.py                                         # platform capability for the settings schema
 openpilot/sunnypilot/sunnylink/docs/README.md                                          # platform capability
 openpilot/sunnypilot/sunnylink/settings_ui.json                                        # compiled from the settings_ui_src changes below
 openpilot/sunnypilot/sunnylink/settings_ui_src/_macros.yaml                            # comma-four-only and Edge MK2 rules
-openpilot/sunnypilot/sunnylink/settings_ui_src/pages/cruise.yaml                       # YOLO and Texas driving personalities (#572)
+openpilot/sunnypilot/sunnylink/settings_ui_src/pages/cruise.yaml                       # YOLO and Texas driving personalities (#572); ICBM under openpilot longitudinal on a Ford (#344): the toggle stays available, Custom ACC Speed Intervals stay as they were; a Ford with ICBM on: limits without a press
 openpilot/sunnypilot/sunnylink/settings_ui_src/pages/vehicle.yaml                      # BluePilot's Ford settings
 openpilot/sunnypilot/sunnylink/tests/test_ford_settings.py                             # Ford lateral: sunnylink's Ford section against the manifest (Database Tuning, grayed tuning)
 openpilot/sunnypilot/sunnylink/tests/test_settings_changes.py                          # tests for BluePilot's Ford settings page
