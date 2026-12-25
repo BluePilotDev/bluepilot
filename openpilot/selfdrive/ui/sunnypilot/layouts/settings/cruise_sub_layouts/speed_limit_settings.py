@@ -166,9 +166,9 @@ class SpeedLimitSettingsLayout(Widget):
     else:
       self._speed_limit_mode.action_item.set_enabled_buttons(None)
 
-    # BluePilot: shown on a Ford with ICBM under openpilot longitudinal, and used in Assist only
+    # BluePilot: shown on a Ford with ICBM on, and used in Assist only
     if is_bluepilot():
-      self._no_confirm.set_visible(bp_speed_limit_no_confirm.available(ui_state.CP, ui_state.has_icbm, ui_state.has_longitudinal_control))
+      self._no_confirm.set_visible(bp_speed_limit_no_confirm.available(ui_state.CP, ui_state.has_icbm))
       self._no_confirm.action_item.set_enabled(speed_limit_mode_param == int(SpeedLimitMode.assist))
     # End BluePilot
 

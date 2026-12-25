@@ -22,7 +22,7 @@ from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.helpers import comp
 from openpilot.common.bluepilot import is_bluepilot
 if is_bluepilot():
   from openpilot.bluepilot.selfdrive.car.bp_icbm_op_long import icbm_manages_pcm_set_speed
-  from openpilot.bluepilot.selfdrive.car.bp_speed_limit_no_confirm import SpeedLimitNoConfirm
+  from openpilot.bluepilot.selfdrive.car import bp_speed_limit_no_confirm
 # End BluePilot
 
 ButtonType = car.CarState.ButtonEvent.Type
@@ -99,7 +99,10 @@ class SpeedLimitAssist:
     self.bp_icbm_op_long = is_bluepilot() and icbm_manages_pcm_set_speed(CP, CP_SP)
     if self.bp_icbm_op_long:
       self.pcm_op_long = False
-      self.bp_no_confirm = SpeedLimitNoConfirm()  # the setting that takes a limit without a +/- press
+    # the setting that takes a limit without a +/- press: a Ford with ICBM on, on Ford's own ACC as well
+    self.bp_no_confirm = None
+    if is_bluepilot() and bp_speed_limit_no_confirm.applies(CP, CP_SP):
+      self.bp_no_confirm = bp_speed_limit_no_confirm.SpeedLimitNoConfirm()
     # End BluePilot
 
     self._plus_hold = 0.
@@ -144,7 +147,7 @@ class SpeedLimitAssist:
       if self.pcm_op_long and self.is_enabled:
         return self._speed_limit_final_last
       # BluePilot: limits without a press: the limit as the cruise helper stores it
-      if self.bp_icbm_op_long and self.bp_no_confirm.on and self.is_active:
+      if self.bp_no_confirm is not None and self.bp_no_confirm.on and self.is_active:
         return self.bp_no_confirm.v_target(self)
       # End BluePilot
       if not self.pcm_op_long and self.is_active:
@@ -163,7 +166,7 @@ class SpeedLimitAssist:
       set_speed_limit_assist_availability(self.CP, self.CP_SP, self.params)
       self.enabled = self.params.get("SpeedLimitMode", return_default=True) == Mode.assist
       # BluePilot: limits without a press, if that setting is on
-      if self.bp_icbm_op_long:
+      if self.bp_no_confirm is not None:
         self.bp_no_confirm.read_params(self.params)
       # End BluePilot
 
@@ -429,7 +432,7 @@ class SpeedLimitAssist:
     if self.pcm_op_long:
       self.is_enabled, self.is_active = self.update_state_machine_pcm_op_long()
     # BluePilot: limits without a press, if that setting is on
-    elif self.bp_icbm_op_long and self.bp_no_confirm.on:
+    elif self.bp_no_confirm is not None and self.bp_no_confirm.on:
       self.is_enabled, self.is_active = self.bp_no_confirm.update_state_machine(self)
     # End BluePilot
     else:

@@ -917,11 +917,6 @@
                     },
                     {
                       "type": "capability",
-                      "field": "has_longitudinal_control",
-                      "equals": true
-                    },
-                    {
-                      "type": "capability",
                       "field": "pcm_cruise",
                       "equals": true
                     },
