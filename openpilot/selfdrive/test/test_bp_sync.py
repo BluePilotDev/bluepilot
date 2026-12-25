@@ -1,4 +1,4 @@
-"""BluePilot: the upstream sync job's decisions (.github/bp_sync.py, ford-op/bp-sunnypilot#76), run against throwaway git repos."""
+"""BluePilot: the upstream sync job's decisions (.github/bp_sync.py, BluePilotDev/bp-sunnypilot#76), run against throwaway git repos."""
 import importlib.util
 import json
 import os
@@ -38,6 +38,17 @@ class Repo:
       self.git("update-index", "--add", "--cacheinfo", f"160000,{pin},opendbc_repo", env=env)
       tree = self.git("write-tree", env=env)
       return self.git("commit-tree", tree, *[a for p in parents for a in ("-p", p)], "-m", "c", env=env)
+
+
+class TestOwner(unittest.TestCase):
+  """BluePilotDev/bluepilot#816: this repo and opendbc are looked up under BluePilotDev, also outside Actions."""
+  def test_repo_and_opendbc_are_bluepilotdevs(self):
+    assert spec and spec.loader
+    with mock.patch.dict(os.environ):
+      os.environ.pop("GITHUB_REPOSITORY", None)
+      m = importlib.util.module_from_spec(spec)
+      spec.loader.exec_module(m)
+    self.assertEqual((m.REPO, m.OPENDBC), ("BluePilotDev/bp-sunnypilot", "BluePilotDev/opendbc"))
 
 
 class TestPlan(unittest.TestCase):

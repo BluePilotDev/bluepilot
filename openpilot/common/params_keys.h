@@ -311,7 +311,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"FordPrefSteerAngleCurvature", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"disable_BP_lat_UI", {PERSISTENT | BACKUP, BOOL, "0"}},
     // BluePilot: firmware control (the steering module's own numbers, where its software has a row), off by default
-    {"FordPrefFirmwareLateral", {PERSISTENT | BACKUP, BOOL, "0"}},
+    {"FordPrefFirmwareLateral", {PERSISTENT | BACKUP, BOOL, "1"}},
     // curvature-primary mode
     {"enable_human_turn_detection_curv", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"lane_change_factor_high_curv", {PERSISTENT | BACKUP, FLOAT, "0.85"}},
@@ -379,6 +379,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"BPLateralSchemeParamsMigratedV1", {PERSISTENT | BACKUP, STRING, "0"}},
     {"disable_BP_long_UI", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"disable_downhill_comp_UI", {PERSISTENT | BACKUP, BOOL, "0"}},
+    {"BPLongRegenBlend", {PERSISTENT | BACKUP, BOOL, "0"}},  // BluePilot: regen coasting for op long (read at car init)
     {"vbatt_pause_charging", {PERSISTENT | BACKUP, FLOAT, "11.8"}},
     {"show_lead_speed", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"FordPrefShowRadarLeadOverlay", {PERSISTENT | BACKUP, BOOL, "1"}},

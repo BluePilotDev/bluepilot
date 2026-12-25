@@ -36,7 +36,7 @@ class TestSunnylinkSettingsBP(unittest.TestCase):
     self.assertEqual(item, {"key": "BPCarGps", "widget": "toggle"})
 
 
-DESCRIPTION = "Alpha. At each start, read the steering module's software."  # as settings_ui.json has it
+DESCRIPTION = "On by default. At each start, read the steering module's software."  # as settings_ui.json has it
 RECORD = {"vin": "TESTVIN0000000003", "fingerprint": "FORD_F_150_MK14", "matchedBy": "fw", "fuzzy": False, "active": True,
           "controller": int(LateralController.classic), "firmwareSetting": False, "level": int(SupportLevel.full),
           "reason": "Steering software and data file match BluePilot's database", "pathAngle": True,

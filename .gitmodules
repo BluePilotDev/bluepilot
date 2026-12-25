@@ -3,7 +3,7 @@
   url = https://github.com/BluePilotDev/bluepilot-panda.git
 [submodule "opendbc"]
   path = opendbc_repo
-  url = https://github.com/ford-op/opendbc.git
+  url = https://github.com/BluePilotDev/opendbc.git
 [submodule "msgq"]
   path = msgq_repo
   url = https://github.com/sunnypilot/msgq.git
@@ -23,4 +23,4 @@
 
 [submodule "jetlink_repo"]
 	path = jetlink_repo
-	url = https://github.com/zoompilot/jetlink.git
+	url = https://github.com/BluePilotDev/jetlink.git
