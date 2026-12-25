@@ -202,7 +202,7 @@ sections:
             - type: capability
               field: is_sp_release
               equals: true
-    # BluePilot: ICBM under openpilot longitudinal on a Ford: limits without a +/- press
+    # BluePilot: a Ford with ICBM on, with or without openpilot longitudinal: limits without a +/- press
     # (bluepilot/selfdrive/car/bp_speed_limit_no_confirm.py)
     - key: BPSpeedLimitNoConfirm
       widget: toggle
@@ -214,9 +214,6 @@ sections:
       - type: capability
         field: brand
         equals: ford
-      - type: capability
-        field: has_longitudinal_control
-        equals: true
       - type: capability
         field: pcm_cruise
         equals: true

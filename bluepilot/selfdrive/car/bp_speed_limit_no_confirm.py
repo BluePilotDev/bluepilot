@@ -1,4 +1,5 @@
-"""BluePilot: "Apply Speed Limits Without Confirming", a setting for ICBM under openpilot longitudinal on a Ford
+"""BluePilot: "Apply Speed Limits Without Confirming", a setting for a Ford with ICBM on, where openpilot keeps the set
+speed and ICBM presses Set+/Set- until the car's matches it: on Ford's own ACC, and under openpilot longitudinal
 (bp_icbm_op_long.py, BluePilotDev/bluepilot#344). Off by default.
 
 Speed Limit Assist asks for a +/- press before it takes a limit. With this setting on it takes each new limit at once,
@@ -13,6 +14,7 @@ from openpilot.cereal import custom
 from openpilot.common.constants import CV
 from openpilot.common.realtime import DT_MDL
 from openpilot.sunnypilot.selfdrive.car.intelligent_cruise_button_management.helpers import get_minimum_set_speed
+from openpilot.bluepilot.selfdrive.car.bp_cluster_set_speed import follows_cluster
 
 PARAM = "BPSpeedLimitNoConfirm"
 TITLE = "Apply Speed Limits Without Confirming"
@@ -27,9 +29,15 @@ SAME_LIMIT_GAP = 60.  # s without a posted limit after which the same limit coun
 V_CRUISE_MAX = 145.  # km/h, selfdrive/car/cruise.py
 
 
-def available(CP, has_icbm: bool, has_long: bool) -> bool:
-  """Whether the settings show it: a Ford with ICBM on under openpilot longitudinal."""
-  return CP is not None and CP.brand == "ford" and CP.pcmCruise and has_icbm and has_long
+def available(CP, has_icbm: bool) -> bool:
+  """Whether the settings show it: a Ford with ICBM on, with or without openpilot longitudinal."""
+  return CP is not None and CP.brand == "ford" and CP.pcmCruise and has_icbm
+
+
+def applies(CP, CP_SP) -> bool:
+  """Whether a drive can use it: ICBM moves this Ford's set speed. The same cars whose target follows the cluster
+  through a driver's press (bp_cluster_set_speed.py), which the wait after a write here counts on."""
+  return follows_cluster(CP, CP_SP)
 
 
 def same(a: float, b: float | None) -> bool:

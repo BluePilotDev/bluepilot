@@ -1,6 +1,7 @@
 """Limits without a +/- press (bp_speed_limit_no_confirm.py): with the setting on a new limit becomes the set speed at
 once and the cluster is walked to it, the driver's own press holds until the next limit, and with the setting off, or
-outside ICBM under openpilot longitudinal on a Ford, Speed Limit Assist asks as before."""
+on a car where ICBM does not move a Ford's set speed, Speed Limit Assist is as before. Every drive and every state
+here runs twice: under openpilot longitudinal, and on Ford's own ACC (the FordAcc classes)."""
 import json
 from types import SimpleNamespace as NS
 from unittest import mock
@@ -29,10 +30,11 @@ def turn_on(on=True) -> None:
 
 class TestLimitToCluster(OpenpilotTestCase):
   """card, plannerd and selfdrived together, against a PCM that moves 1 mph for each press (Drive)."""
+  OP_LONG = True
 
   def drive(self, engage_mph, on=True, **setup):
     turn_on(on)
-    return Drive(engage_mph, **setup)
+    return Drive(engage_mph, **{"op_long": self.OP_LONG, **setup})
 
   def test_each_limit_is_taken_without_a_press_and_the_cluster_follows_up_and_down(self):
     drive = self.drive(30)
@@ -58,14 +60,14 @@ class TestLimitToCluster(OpenpilotTestCase):
     self.assertEqual(drive.sla.state, SlaState.preActive)
     self.assertEqual((drive.target_mph, drive.pcm_mph, drive.presses), (60, 60, 0))
 
-  def test_outside_the_mode_the_setting_does_nothing(self):
-    for setup in ({"op_long": False}, {"icbm": False}):
-      with self.subTest(setup=setup):
-        drive = self.drive(45, **setup)
-        drive.limit_mph = 35
-        drive.frames(300)
-        self.assertEqual(drive.sla.state, SlaState.preActive)
-        self.assertEqual((drive.target_mph, drive.pcm_mph, drive.presses), (45, 45, 0))
+  def test_with_icbm_off_the_setting_does_nothing(self):
+    drive = self.drive(45, icbm=False)
+    self.assertIsNone(drive.sla.bp_no_confirm)
+    drive.limit_mph = 35
+    drive.frames(300)
+    # under openpilot longitudinal Speed Limit Assist asks; on Ford's own ACC without ICBM it is not offered at all
+    self.assertEqual(drive.sla.state, SlaState.preActive if self.OP_LONG else SlaState.disabled)
+    self.assertEqual((drive.pcm_mph, drive.presses), (45, 0))
 
   def test_a_driver_press_holds_until_the_next_limit(self):
     for button, held_mph in ((ButtonType.accelCruise, 46), (ButtonType.decelCruise, 44)):
@@ -216,9 +218,11 @@ class TestLimitToCluster(OpenpilotTestCase):
 class TestStates(OpenpilotTestCase):
   """Speed Limit Assist alone, one planner sample at a time, with the limit posted now and the one kept from before."""
 
-  def sla(self, on=True, car_name=EXPEDITION, op_long=True, icbm=True, metric=False):
+  OP_LONG = True
+
+  def sla(self, on=True, car_name=EXPEDITION, op_long=None, icbm=True, metric=False):
     turn_on(on)
-    CI, params = setup_car(car_name, op_long=op_long, icbm=icbm)
+    CI, params = setup_car(car_name, op_long=self.OP_LONG if op_long is None else op_long, icbm=icbm)
     params.put_bool("IsMetric", metric, block=True)
     return SpeedLimitAssist(CI.CP, CI.CP_SP)
 
@@ -351,13 +355,23 @@ class TestStates(OpenpilotTestCase):
     self.assertAlmostEqual(sla.output_v_target, 8 * CV.MPH_TO_MS)
 
   def test_other_cars_and_builds_are_unchanged(self):
-    for setup in ({"car_name": HYUNDAI.HYUNDAI_SONATA}, {"icbm": False}, {"op_long": False}):
+    for setup in ({"car_name": HYUNDAI.HYUNDAI_SONATA}, {"icbm": False}):  # another brand with ICBM on; a Ford with it off
       with self.subTest(setup=setup):
-        self.assertFalse(self.sla(**setup).bp_icbm_op_long)
+        turn_on()
+        sla = self.sla(**setup)
+        self.assertIsNone(sla.bp_no_confirm)
+        self.assertNotEqual(self.sample(sla, 45, 60, n=100), SlaState.active)
     with mock.patch.object(speed_limit_assist, "is_bluepilot", return_value=False):
       sla = self.sla()
-      self.assertFalse(sla.bp_icbm_op_long)
-      self.sample(sla, 45, 60, n=100)
+      self.assertIsNone(sla.bp_no_confirm)
+      self.assertNotEqual(self.sample(sla, 45, 60, n=100), SlaState.active)
+
+  def test_the_ford_it_applies_to(self):
+    sla = self.sla()
+    self.assertIsNotNone(sla.bp_no_confirm)
+    self.assertFalse(sla.pcm_op_long)               # openpilot keeps the set speed in both modes
+    self.assertEqual(sla.bp_icbm_op_long, self.OP_LONG)
+    self.assertTrue(no_confirm.applies(sla.CP, sla.CP_SP))
 
   def test_the_constants_it_repeats(self):
     self.assertEqual(no_confirm.ACTIVE, ACTIVE_STATES)
@@ -365,24 +379,45 @@ class TestStates(OpenpilotTestCase):
     self.assertEqual(no_confirm.ENGAGE_GUARD, speed_limit_assist.DISABLED_GUARD_PERIOD)
 
 
+class TestLimitToClusterFordAcc(TestLimitToCluster):
+  """The same drives on Ford's own ACC with ICBM on."""
+  OP_LONG = False
+
+
+class TestStatesFordAcc(TestStates):
+  """The same states on Ford's own ACC with ICBM on."""
+  OP_LONG = False
+
+
 class TestShown(OpenpilotTestCase):
   def test_available(self):
     ford = NS(brand="ford", pcmCruise=True)
-    self.assertTrue(no_confirm.available(ford, has_icbm=True, has_long=True))
-    self.assertFalse(no_confirm.available(None, True, True))
-    self.assertFalse(no_confirm.available(NS(brand="hyundai", pcmCruise=True), True, True))
-    self.assertFalse(no_confirm.available(ford, False, True))
-    self.assertFalse(no_confirm.available(ford, True, False))
+    self.assertTrue(no_confirm.available(ford, has_icbm=True))
+    self.assertFalse(no_confirm.available(None, True))
+    self.assertFalse(no_confirm.available(NS(brand="hyundai", pcmCruise=True), True))
+    self.assertFalse(no_confirm.available(NS(brand="ford", pcmCruise=False), True))
+    self.assertFalse(no_confirm.available(ford, False))
+
+  def test_shown_where_it_applies(self):
+    # the settings go by the brand and the ICBM toggle, a drive by the car's parameters: the same cars
+    for car_name in (EXPEDITION, HYUNDAI.HYUNDAI_SONATA):
+      for op_long in (True, False):
+        for icbm in (True, False):
+          with self.subTest(car=car_name, op_long=op_long, icbm=icbm):
+            CI, params = setup_car(car_name, op_long=op_long, icbm=icbm)
+            has_icbm = CI.CP_SP.intelligentCruiseButtonManagementAvailable and params.get_bool("IntelligentCruiseButtonManagement")
+            self.assertEqual(no_confirm.available(CI.CP, has_icbm), no_confirm.applies(CI.CP, CI.CP_SP))
 
   def test_the_comma_3x_page(self):
     from openpilot.selfdrive.ui.sunnypilot.layouts.settings.cruise_sub_layouts import speed_limit_settings as page
-    for has_icbm, mode, shown, enabled in ((True, 3, True, True), (True, 2, True, False), (False, 3, False, True)):
-      with self.subTest(has_icbm=has_icbm, mode=mode):
+    for has_icbm, has_long, mode, shown, enabled in ((True, True, 3, True, True), (True, False, 3, True, True), (True, True, 2, True, False),
+                                                     (False, True, 3, False, True), (False, False, 3, False, True)):
+      with self.subTest(has_icbm=has_icbm, has_long=has_long, mode=mode):
         layout = page.SpeedLimitSettingsLayout.__new__(page.SpeedLimitSettingsLayout)
         for name in ("_no_confirm", "_speed_limit_mode", "_speed_limit_value_offset"):
           setattr(layout, name, mock.MagicMock())
         params = mock.MagicMock(get=lambda key, return_default=False, mode=mode: mode if key == "SpeedLimitMode" else 0)
-        ui = NS(CP=NS(brand="ford", pcmCruise=True), CP_SP=NS(), has_icbm=has_icbm, has_longitudinal_control=True, is_sp_release=False, params=params)
+        ui = NS(CP=NS(brand="ford", pcmCruise=True), CP_SP=NS(), has_icbm=has_icbm, has_longitudinal_control=has_long, is_sp_release=False, params=params)
         with mock.patch.object(page, "ui_state", ui):
           layout._update_state()
         layout._no_confirm.set_visible.assert_called_once_with(shown)
@@ -410,7 +445,7 @@ class TestShown(OpenpilotTestCase):
       item = find(json.load(f))
     self.assertEqual((item["title"], item["description"]), (no_confirm.TITLE, no_confirm.DESCRIPTION))
     rules = {rule["field"]: rule["equals"] for rule in item["visibility"]}
-    self.assertEqual(rules, {"brand": "ford", "has_longitudinal_control": True, "pcm_cruise": True, "has_icbm": True})
+    self.assertEqual(rules, {"brand": "ford", "pcm_cruise": True, "has_icbm": True})
     self.assertEqual(item["enablement"], [{"type": "param_compare", "key": "SpeedLimitMode", "op": ">", "value": 2}])
 
 
