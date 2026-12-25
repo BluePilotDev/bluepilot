@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """BluePilot: fail when an upstream file differs from bp-sunnypilot without being on the hook list (#224).
 
-"Upstream" is this repo's bp-sunnypilot branch (ford-op/bp-sunnypilot's integration branch, mirrored).
+"Upstream" is this repo's bp-sunnypilot branch (BluePilotDev/bp-sunnypilot's integration branch, mirrored).
 Compares the end state (a PR's merge result in CI), not the files a PR touched, so a sync PR passes as
-long as the work branch differs from bp-sunnypilot only by hooks. Same design as ford-op/opendbc's check.
+long as the work branch differs from bp-sunnypilot only by hooks. Same design as BluePilotDev/opendbc's check.
 usage: bluepilot_hooks.py <bp-sunnypilot ref> [<merge result ref>, default HEAD]"""
 import subprocess
 import sys

@@ -17,11 +17,12 @@ from uuid import uuid4
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from bluepilot.system import recording_retention
-from bluepilot.system.bluetooth import bond, links, session
+from bluepilot.system.bluetooth import bond, first_boot, links, session
 # Loaded before any test patches media.MediaServer: a module first imported under that patch keeps the mock.
 from bluepilot.system.bluetooth import hotspot
 from bluepilot.system.companion_tailnet import tailnet
 from openpilot.system.loggerd import deleter
+from openpilot.common.version import terms_version, terms_version_sp, training_version
 
 
 class TestBluetoothSession(unittest.TestCase):
@@ -50,6 +51,18 @@ class TestBluetoothSession(unittest.TestCase):
   def decode(self, sequence, response):
     key = hmac.digest(self.secret, session.RESPONSE_KEY + self.nonce, "sha256")
     return AESGCM(key).decrypt(sequence.to_bytes(12, "big"), response, session.RESPONSE_AAD)
+
+  def test_pairing_before_training_keeps_other_companion_operations_locked(self):
+    current = {"HasAcceptedTerms": terms_version, "HasAcceptedTermsSP": terms_version_sp}
+    self.params.get.side_effect = current.get
+    first_boot.limit_until_trained()
+    self.assertEqual(self.decode(0, self.connection.hello())[1:], bytes([session.PHONE_NAME_CAPABILITY, session.RETIRE_CAPABILITY]))
+    self.assertEqual(self.decode(1, self.connection.command(self.request(1, 0, 0))), self.connection.settings())
+    for operation in (1, 4, 8, session.WIFI, session.SCREEN_GRANT):
+      with self.subTest(operation=operation), self.assertRaisesRegex(PermissionError, "Finish setup"):
+        self.connection.command(self.request(2, operation, 0))
+    current["CompletedTrainingVersion"] = training_version
+    self.assertFalse(first_boot.restricted(self.params))
 
   def document(self, sequence, operation, argument):
     first = self.decode(sequence, self.connection.command(self.request(sequence, operation, argument)))

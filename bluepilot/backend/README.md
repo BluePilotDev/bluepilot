@@ -25,6 +25,13 @@ the Wi-Fi media session. This package has no server of its own.
 | `config.py` | Shared paths (`ROUTES_DIR`, the per-route caches under `/data/bluepilot/routes/`) and the FFmpeg tools. |
 | `network/utils.py` | `get_wifi_ip`: the comma's Wi-Fi address, for shared-Wi-Fi transfers and status. |
 
+## Panda status
+
+Device Health (operation 84) includes `pandaStatus.lastSeen`, the last valid Panda telemetry timestamp in Unix seconds,
+and `pandaStatus.firmwareMatchesBuild`, the result of pandad's existing comparison against the firmware bundled with
+the running build. A match requires fresh telemetry from the verified connection. Unavailable values are `null`.
+The Logs catalog supplies `swaglog:pandad` when the device has Panda logs.
+
 ## Drive place names
 
 `bp_route_places` runs only after someone enables **Drive place names** in Companion on the comma. This is off by
@@ -149,11 +156,19 @@ and disengaged assistance and cruise. Losing those conditions, the credential or
 | 15 | Run ID | Stop only the matching run on this live connection. |
 | 16 | Run ID shifted left one bit, low bit set for a toggle | Begin after readiness. A clear low bit selects press and hold. |
 | 17 | Run ID and a four-byte page offset | Read installed DBC definitions for completed candidates with `canDefinitions: 1`. |
+| 18 | Run ID | Retrieve measured transitions for unique results with `canTrace: 1`. |
+| 19 | Run ID shifted left one bit, low bit set for pulse or clear for state | Recheck vehicle identity and current reception of the matching message with `canReplay: 1`. |
+| 20 | Run ID plus a six-byte header | With `canPassive: 1`, check current vehicle state and observe reception of the selected header in Park. |
+| 21 | Run ID | Confirm a live passive match before phone playback or resume. |
+| 22 | Run ID | Check readiness and allow the next guided run to recognize event-driven signals with `canEvents: 1`. |
+| 23 | Run ID plus 21 bytes | Passively check the saved event and three reference headers on one bus with `canEvents: 1`. |
 
 One worker owns the subscriptions. Its lease expires after 1.5 seconds without a request. The phone has 60 seconds
-to begin and the session lasts at most two minutes. The [matcher](../system/bluetooth/can_signals.py) uses the
+to begin and a two-minute limit from preparation through measurement. A usable trace starts a separate
+90-second window to request replay. Each successful verification leaves at least 45 seconds for playback,
+with an absolute limit of 135 seconds after measurement. The [matcher](../system/bluetooth/can_signals.py) uses the
 comma's monotonic timestamps. It ignores returned and rejected traffic, aborts on invalid batches or gaps over
-100 ms, and excludes individual streams with gaps over 250 ms. Limits are 1,024 bus/ID/length combinations
+100 ms, and excludes periodic streams with gaps over 250 ms. Limits are 1,024 bus/ID/length combinations
 and 65,536 bits. No DBC, raw payload transfer, additional recording or CAN transmission is involved.
 
 The JSON reply fits the 496-byte live limit. It carries `v`, `id` and a phase or error. Four rounds require eight
@@ -161,6 +176,43 @@ changes within two seconds of their cues and no extra changes during quiet inter
 return within 600 ms. Results count every match and include up to five state rows and three pulse rows.
 Each row holds bus, arbitration ID, payload length, zero-based bit index (LSB first within each byte) and
 initial bit value. A match alone cannot identify the originating control.
+
+With `canTrace: 1`, live operation 18 accepts only a completed discovery ID. It rechecks authorization,
+the worker lease and the current vehicle. A unique row in each class can include a sixth field containing
+relative transition times in milliseconds. No frames, user-selected addresses or persistent recordings
+are involved. The response includes a SHA-256 digest of the versioned domain, brand, platform, flags and
+VIN from current CarParams. A missing, invalid or ambiguous identity prevents trace export. The worker
+ends the session if an established vehicle identity changes. This digest is a comparison aid, never a
+credential or authority for a vehicle action.
+
+Operation 19 only selects a unique state or pulse from the completed run. The worker tracks the last
+valid receive time for those headers on the original subscription. A matching bus, ID and length must
+have been seen in the last 250 ms after measurement. Success returns the vehicle digest, class and
+five-field result row. Loss of the selected stream ends the session. The phone checks this reply before
+playing or resuming. Only the phone plays the recorded transitions.
+
+Passive replay uses a separate run. Operation 20 adds the bus byte, a four-byte big-endian arbitration
+ID and the payload length byte to the authenticated command. It accepts received buses 0–127, IDs up
+to 29 bits and lengths 1–64. The same vehicle, authorization, owner and lease checks apply as in guided
+discovery. The worker opens the subscription only after confirming a specific vehicle and safe state.
+It compares the header only. Repeated matching batches must span at least 500 ms within three seconds
+of opening the subscription. Invalid batches, a conflicting length or a gap of 250 ms end the run.
+Operation 14 reports progress and keeps the session alive. The phone checks the live vehicle digest,
+header and run ID again in the operation 21 reply. The 90-second review window begins at the first
+continuous match. Playback uses the same 45-second allowance. No bit value or payload is returned.
+
+Operation 22 adds event detection without changing normal preparation on operation 13. A candidate ID
+must first appear in the first response window and remain silent outside the action and return windows.
+The matcher takes the first observed bit value as active and requires alternating measured changes
+through the final return. It counts all matches, including ties with periodic signals. Three distinct
+fixed-length received IDs on the same bus must cover the entire guide with gaps at most 125 ms.
+Only unique event traces include these three ID and length pairs as a seventh field on operation 18.
+
+Operation 23 carries one bus byte and four big-endian ID and length pairs of five bytes each, event first.
+The worker requires all three periodic references to overlap for 500 ms and stay fresh throughout playback.
+Operation 14 and operation 21 include the three references and `eventSeen` for this session only. A
+conflicting length on any of the four IDs revokes the match. The phone separately compares vehicle
+identity and requires the event itself unless the user enabled idle playback for this capture locally.
 
 ### Offline road tiles
 

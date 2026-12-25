@@ -111,6 +111,7 @@ LOCAL_CAPABILITY_LABELS = {
   "bp_power_flow": "power flow data from this vehicle",
   "bp_cluster": "the BlueCruise cluster display on this vehicle",
   "bp_blinker_hold": "a blinker hold on this vehicle",
+  "bp_regen": "regen on this vehicle",
   "bp_canfd_radar": "the CAN FD front radar on this vehicle",
 }
 
@@ -145,6 +146,7 @@ EXTRA_RULES: dict[str, list[dict]] = {
   "BPLaneChangeCluster": [_capability("bp_cluster")],
   "BPLaneChangeBlinkerHold": [_capability("bp_blinker_hold")],
   "BPLaneChangeOnTap": [_capability("bp_blinker_hold")],
+  "BPLongRegenBlend": [_capability("bp_regen")],
   "FordPrefCanFdRadarLeads": [_capability("bp_canfd_radar")],
   "FordPrefHybridDriveGaugeSize": POWER_FLOW,
   "FordPrefGaugeStyle": POWER_FLOW,
@@ -948,11 +950,11 @@ def _vehicle_features(params):
       with car.CarParams.from_bytes(value) as cp:
         return {"bp_battery": vehicle_support.battery_supported(cp), "bp_power_flow": vehicle_support.power_flow_supported(cp),
                 "bp_cluster": vehicle_support.cluster_display_supported(cp),
-                "bp_blinker_hold": vehicle_support.blinker_hold_supported(cp),
+                "bp_blinker_hold": vehicle_support.blinker_hold_supported(cp), "bp_regen": vehicle_support.regen_supported(cp),
                 "bp_canfd_radar": vehicle_support.canfd_radar_supported(cp)}
     except (KjException, ValueError):
       pass
-  return {"bp_battery": True, "bp_power_flow": True, "bp_cluster": True, "bp_blinker_hold": True, "bp_canfd_radar": True}
+  return {"bp_battery": True, "bp_power_flow": True, "bp_cluster": True, "bp_blinker_hold": True, "bp_regen": True, "bp_canfd_radar": True}
 
 
 def capabilities(params, model):
