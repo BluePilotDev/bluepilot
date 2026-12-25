@@ -10,6 +10,7 @@ from unittest import mock
 
 import raylib_nb as rl
 
+from openpilot.common.params import Params
 from openpilot.common.test import OpenpilotTestCase
 from openpilot.system.ui.lib.application import gui_app
 
@@ -49,3 +50,22 @@ class TestHiddenRowHeight(OpenpilotTestCase):
         self.assertEqual(row.rect.height, opened)
         row._set_description_visible(False)
         self.assertEqual(row.rect.height, closed)
+
+
+class TestNoResetMenuLayout(OpenpilotTestCase):
+  """"Reset Menu Layout" was the workaround for this bug; with the fix it is gone from BluePilot's settings."""
+
+  def setUp(self):
+    from openpilot.selfdrive.ui.ui_state import ui_state
+    for patch in (mock.patch.object(gui_app, "font", return_value=rl.Font()),
+                  mock.patch.object(gui_app, "texture", return_value=rl.Texture()),
+                  mock.patch.object(ui_state, "params", Params()),
+                  mock.patch.object(ui_state, "update_params")):
+      patch.start()
+      self.addCleanup(patch.stop)
+
+  def test_settings_have_no_reset_menu_layout_row(self):
+    from openpilot.selfdrive.ui.bp.layouts.settings.bluepilot import BluePilotLayout
+    titles = [item.title for item in BluePilotLayout()._scroller._items if hasattr(item, "title")]
+    self.assertTrue("Report Firmware Status" in titles, titles)
+    self.assertFalse("Reset Menu Layout" in titles, titles)
