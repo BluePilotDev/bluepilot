@@ -229,7 +229,7 @@ sections:
       widget: option
       title: Still Confirm A Change Of
       description: 'With limits applied without confirming: a limit that would move the set speed by this much or
-        more still asks for a +/- press first. At the highest position nothing is asked.'
+        more still asks for a +/- press first. At the highest position, 100, nothing is asked.'
       min: 5
       max: 100
       step: 5
