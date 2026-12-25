@@ -6,6 +6,7 @@ from opendbc.bluepilot_lateral.core import strategy
 from opendbc.bluepilot_lateral.core.values_ext import FordSafetyFlagsSP
 from opendbc.bluepilot_lateral.tests.harness import ford_fw_entries
 from opendbc.bluepilot_lateral.host_types import LateralController, LateralStatus, SupportLevel
+from opendbc.bluepilot_lateral.params.manifest import SETTINGS
 from opendbc.bluepilot_lateral.tests import harness
 from opendbc.car import structs
 from opendbc.car.car_helpers import interfaces
@@ -85,9 +86,9 @@ class TestStartRecordWithTheCarInterface(OpenpilotTestCase):
     self.assertIsNone(self.params.get(support.NOTICE_ALERT))
 
   def test_firmware_control_off_is_bluepilots_own_lateral(self):
-    """Its default: BluePilot's own lateral steers a row's module too; the row is shown, and nothing is told."""
+    """Switched off (stored "0"): BluePilot's own lateral steers a row's module too; the row is shown, and nothing is told."""
     self.params.put_bool(support.FIRMWARE_SETTING, False, block=True)
-    support.record_start(_real_ci(harness.F150_2021, None), self.params)
+    support.record_start(_real_ci(harness.F150_2021, [harness.FIRMWARE_OFF]), self.params)
     stored = self.params.get(support.SUPPORT_PARAM)
     self.assertEqual((stored["active"], stored["controller"], stored["level"]), (True, LateralController.classic, SupportLevel.full))
     value, text = support.support_row(stored)
@@ -386,7 +387,8 @@ class TestSupportRow(OpenpilotTestCase):
   def test_setting_off_with_the_module_in_the_database_says_it_can_be_turned_on(self):
     value, text = self._setting_off(F150)
     self.assertEqual(value, "BluePilot lateral")
-    self.assertIn("BluePilot's database has this steering module: Database Tuning (Alpha) can be turned on in the " +
+    label = next(s.label for s in SETTINGS if s.key == support.FIRMWARE_SETTING)  # the library's name for it
+    self.assertIn(f"BluePilot's database has this steering module: {label} can be turned on in the " +
                   "lateral settings, offroad, and applies at the next start.", text)
 
   def test_setting_off_without_the_module_in_the_database_says_nothing_more(self):

@@ -28,18 +28,19 @@ if is_bluepilot():
 # End BluePilot
 ```
 
-## Five repos
+## Six repos
 
 Not all of BluePilot is in this repo. Ford steering is a library, and Ford car code lives in a fork of opendbc; both
 arrive here as git submodules under `opendbc_repo/`. The panda firmware is a fork of sunnypilot's panda, the `panda/`
-submodule.
+submodule. JetLink comes from BluePilot's fork of zoompilot/jetlink, the `jetlink_repo/` submodule.
 
 | What | Where |
 |---|---|
 | Ford steering (lateral control and its safety code) | [BluePilotDev/bluepilot-lateral](https://github.com/BluePilotDev/bluepilot-lateral) |
-| Ford car code (CAN messages, speed control, cluster, hybrid data) | [ford-op/opendbc](https://github.com/ford-op/opendbc), branch `bp-full` |
+| Ford car code (CAN messages, speed control, cluster, hybrid data) | [BluePilotDev/opendbc](https://github.com/BluePilotDev/opendbc), branch `bp-full` |
 | Panda firmware outside the safety code (the board code, such as how the panda decides ignition) | [BluePilotDev/bluepilot-panda](https://github.com/BluePilotDev/bluepilot-panda), branch `bp-panda` |
-| sunnypilot plus Ford steering only, no BluePilot UI | [ford-op/bp-sunnypilot](https://github.com/ford-op/bp-sunnypilot) |
+| JetLink (runs the big driving model on a computer on the USB-C port) | [BluePilotDev/jetlink](https://github.com/BluePilotDev/jetlink), branch `bp-jetlink` |
+| sunnypilot plus Ford steering only, no BluePilot UI | [BluePilotDev/bp-sunnypilot](https://github.com/BluePilotDev/bp-sunnypilot) |
 | Everything else: UI, the Companion's device side, settings, sounds, crash reporting | this repo, branch `bp-dev` |
 
 [How code reaches each branch](CONTRIBUTING.md#how-code-reaches-each-branch) shows how upstream changes move through
@@ -202,5 +203,6 @@ by scanning a one-time code, and then connects over Bluetooth.
 | A new process | `openpilot/system/manager/process_config.py` (BluePilot block at the end) |
 | What the updater does or shows | `bluepilot/system/updated/`, then `openpilot/selfdrive/ui/bp/lib/updater_view.py` |
 | How the Ford steers | not here: [bluepilot-lateral](https://github.com/BluePilotDev/bluepilot-lateral) |
-| Ford speed control, cruise buttons, cluster | not here: [ford-op/opendbc](https://github.com/ford-op/opendbc) `bp-full` |
+| Ford speed control, cruise buttons, cluster | not here: [BluePilotDev/opendbc](https://github.com/BluePilotDev/opendbc) `bp-full` |
 | Panda board code (not safety) | not here: [bluepilot-panda](https://github.com/BluePilotDev/bluepilot-panda) `bp-panda` |
+| JetLink itself (not BluePilot's adapter) | not here: [jetlink](https://github.com/BluePilotDev/jetlink) `bp-jetlink` |

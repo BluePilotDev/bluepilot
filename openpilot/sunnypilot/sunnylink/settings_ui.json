@@ -2277,8 +2277,8 @@
           "key": "FordPrefFirmwareLateral",
           "widget": "toggle",
           "needs_onroad_cycle": true,
-          "title": "[Lateral Tuning] Database Tuning (Alpha)",
-          "description": "Alpha. At each start, read the steering module's software and, when it is in BluePilot's database, steer with the tuning the database holds for that module. The BluePilot lateral tuning below is then not used. Off, or when the module doesn't answer or isn't in the database: BluePilot's lateral with its tuning. Offroad only: change it before the car is started. It applies at the next start.",
+          "title": "[Lateral Tuning] Database Tuning",
+          "description": "On by default. At each start, read the steering module's software and, when it is in BluePilot's database, steer with the tuning the database holds for that module. The BluePilot lateral tuning below is then not used. Off, or when the module doesn't answer or isn't in the database: BluePilot's lateral with its tuning. Offroad only: change it before the car is started. It applies at the next start.",
           "enablement": [
             {
               "type": "offroad_only"
@@ -3595,6 +3595,20 @@
           "widget": "toggle",
           "title": "[Longitudinal Tuning] Bypass BP Longitudinal Control",
           "description": "Use stock longitudinal logic instead of BluePilot TTC/coasting tuning."
+        },
+        {
+          "key": "BPLongRegenBlend",
+          "widget": "toggle",
+          "needs_onroad_cycle": true,
+          "title": "[Longitudinal Tuning] Regen Coasting (Stock-Like Decel Experimental)",
+          "description": "Slow with regen like stock Ford ACC and use the friction brakes only for firmer braking. Hybrid and electric Fords only. Turning it on takes effect after a restart; turning it off is immediate.",
+          "enablement": [
+            {
+              "type": "capability",
+              "field": "regen_supported",
+              "equals": true
+            }
+          ]
         },
         {
           "key": "disable_downhill_comp_UI",
