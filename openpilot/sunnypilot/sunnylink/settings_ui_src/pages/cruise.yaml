@@ -225,6 +225,35 @@ sections:
         key: SpeedLimitMode
         op: '>'
         value: 2
+    - key: BPSpeedLimitConfirmChange
+      widget: option
+      title: Still Confirm A Change Of
+      description: 'With limits applied without confirming: a limit that would move the set speed by this much or
+        more still asks for a +/- press first. At the highest position nothing is asked.'
+      min: 5
+      max: 100
+      step: 5
+      unit:
+        metric: km/h
+        imperial: mph
+      visibility:
+      - type: capability
+        field: brand
+        equals: ford
+      - type: capability
+        field: pcm_cruise
+        equals: true
+      - type: capability
+        field: has_icbm
+        equals: true
+      - type: param
+        key: BPSpeedLimitNoConfirm
+        equals: true
+      enablement:
+      - type: param_compare
+        key: SpeedLimitMode
+        op: '>'
+        value: 2
     # End BluePilot
     - key: SpeedLimitPolicy
       widget: multiple_button

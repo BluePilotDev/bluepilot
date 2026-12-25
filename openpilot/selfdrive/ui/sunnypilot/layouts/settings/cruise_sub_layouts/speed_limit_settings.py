@@ -104,7 +104,12 @@ class SpeedLimitSettingsLayout(Widget):
       self._no_confirm = toggle_item_sp(title=lambda: tr(bp_speed_limit_no_confirm.TITLE),
                                         description=lambda: tr(bp_speed_limit_no_confirm.DESCRIPTION),
                                         param=bp_speed_limit_no_confirm.PARAM)
-      items.insert(1, self._no_confirm)
+      self._confirm_change = option_item_sp(title=lambda: tr(bp_speed_limit_no_confirm.CONFIRM_TITLE),
+                                            description=lambda: tr(bp_speed_limit_no_confirm.CONFIRM_DESCRIPTION),
+                                            param=bp_speed_limit_no_confirm.CONFIRM_PARAM,
+                                            min_value=bp_speed_limit_no_confirm.CONFIRM_MIN, max_value=bp_speed_limit_no_confirm.CONFIRM_NEVER,
+                                            value_change_step=bp_speed_limit_no_confirm.CONFIRM_STEP, label_callback=self._bp_confirm_change_label)
+      items[1:1] = [self._no_confirm, self._confirm_change]
     # End BluePilot
     return items
 
@@ -131,6 +136,14 @@ class SpeedLimitSettingsLayout(Widget):
     elif offset_type == int(SpeedLimitOffsetType.fixed):
       return f"{value} {unit}"
     return str(value)
+
+  # BluePilot: the highest position asks about nothing
+  @staticmethod
+  def _bp_confirm_change_label(value):
+    if value >= bp_speed_limit_no_confirm.CONFIRM_NEVER:
+      return tr("Never")
+    return f"{value} {tr('km/h') if ui_state.is_metric else tr('mph')}"
+  # End BluePilot
 
   def _update_state(self):
     super()._update_state()
@@ -170,6 +183,9 @@ class SpeedLimitSettingsLayout(Widget):
     if is_bluepilot():
       self._no_confirm.set_visible(bp_speed_limit_no_confirm.available(ui_state.CP, ui_state.has_icbm))
       self._no_confirm.action_item.set_enabled(speed_limit_mode_param == int(SpeedLimitMode.assist))
+      self._confirm_change.set_visible(bp_speed_limit_no_confirm.available(ui_state.CP, ui_state.has_icbm) and
+                                       ui_state.params.get_bool(bp_speed_limit_no_confirm.PARAM))
+      self._confirm_change.action_item.set_enabled(speed_limit_mode_param == int(SpeedLimitMode.assist))
     # End BluePilot
 
     offset_type = ui_state.params.get("SpeedLimitOffsetType", return_default=True)
@@ -193,6 +209,7 @@ class SpeedLimitSettingsLayout(Widget):
     # BluePilot: Companion and sunnylink can change it too
     if is_bluepilot():
       self._no_confirm.action_item.set_state(ui_state.params.get_bool(bp_speed_limit_no_confirm.PARAM))
+      self._confirm_change.action_item.set_value(ui_state.params.get(bp_speed_limit_no_confirm.CONFIRM_PARAM, return_default=True))
     # End BluePilot
 
   def hide_event(self):
