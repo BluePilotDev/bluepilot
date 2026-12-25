@@ -121,6 +121,11 @@ class TestVisible(unittest.TestCase):
   def test_default_is_always(self):
     self.assertEqual(BadgeMode(1), BadgeMode.always)
 
+  def test_the_style_is_the_badge_unless_set_to_the_icon(self):
+    self.assertEqual(egpu_badge.read_style(FakeParams({})), egpu_badge.BadgeStyle.badge)  # ty: ignore[invalid-argument-type]
+    self.assertEqual(egpu_badge.read_style(FakeParams({egpu_badge.STYLE_PARAM: 1})), egpu_badge.BadgeStyle.icon)  # ty: ignore[invalid-argument-type]
+    self.assertEqual(egpu_badge.read_style(FakeParams({egpu_badge.STYLE_PARAM: 7})), egpu_badge.BadgeStyle.badge)  # ty: ignore[invalid-argument-type]
+
 
 class FakeParams:
   def __init__(self, values: dict):
@@ -146,8 +151,20 @@ class TestBadgeReader(unittest.TestCase):
     self.addCleanup(self.state.stop)
     self.reader._read_telemetry = lambda: WORKING  # no chestnutState socket here
 
+  def test_the_style_is_read_with_the_other_settings_and_changes_nothing_shown(self):
+    self.assertEqual(self.reader.style, egpu_badge.BadgeStyle.badge)
+    self.params.values[egpu_badge.STYLE_PARAM] = 1
+    self.assertEqual(self.reader.update(), Badge(Level.GOOD, "142W", "71°"))  # each widget draws only its own style
+    self.assertEqual(self.reader.style, egpu_badge.BadgeStyle.icon)
+    self.params.values[egpu_badge.MODE_PARAM] = 0  # read even with the badge off: the settings gray by it
+    self.params.values[egpu_badge.STYLE_PARAM] = 0
+    self.now[0] += egpu_badge.SLOW_PERIOD_S
+    self.assertIsNone(self.reader.update())
+    self.assertEqual(self.reader.style, egpu_badge.BadgeStyle.badge)
+
   def test_chestnut_badge_and_params_on_a_timer(self):
     self.assertEqual(self.reader.update(), Badge(Level.GOOD, "142W", "71°"))
+    self.assertFalse(self.reader.jetlink)
     reads = self.params.reads
     for _ in range(30):
       self.reader.update()
@@ -179,10 +196,38 @@ class TestBadgeReader(unittest.TestCase):
          mock.patch.object(egpu_badge.jetlink_adapter, 'status', return_value=Status('reconnecting')), \
          mock.patch.object(egpu_badge.jetlink_adapter, 'usb_speed', return_value='super-speed'):
       self.assertEqual(self.reader.update(), Badge(Level.FAULT, "LINK", "RECONNECT"))
+      self.assertTrue(self.reader.jetlink)
     with mock.patch.object(egpu_badge.ui_state, 'chestnut_state', mock.Mock(value='disconnected'), create=True), \
          mock.patch.object(egpu_badge.jetlink_adapter, 'link_on', return_value=False):
       self.now[0] += egpu_badge.SLOW_PERIOD_S
       self.assertIsNone(self.reader.update())
+
+
+
+class TestEgpuIconView(unittest.TestCase):
+  """egpu_watts.icon_view: the eGPU icon as BP view reads it (bluetooth/egpu_share.py IconShare)."""
+
+  def test_running_loading_and_failed(self):
+    from openpilot.selfdrive.ui.bp.lib.egpu_watts import icon_view
+    self.assertIsNone(icon_view(None, None, 140., 70., 50., "MODEL"))
+    self.assertEqual(icon_view("watts", None, 141.6, 71.2, 55., "MODEL"),
+                     {"mode": "running", "link": False, "text": "142W", "temp": "71°", "tempColor": "#ffd200", "usage": .55,
+                      "caption": ""})
+    self.assertEqual((icon_view("watts", None, None, None, None, "MODEL") or {}).get("text"), "--W")
+    self.assertEqual(icon_view("loading", None, None, None, None, "MODEL"),
+                     {"mode": "loading", "link": False, "text": "", "temp": "", "tempColor": "#ffffff", "usage": None,
+                      "caption": "LOADING"})
+    self.assertEqual((icon_view("failed", None, None, None, None, "NO 12V") or {}).get("caption"), "NO 12V")
+
+  def test_jetlink(self):
+    from openpilot.selfdrive.ui.bp.lib.egpu_watts import icon_view
+    from types import SimpleNamespace
+    usb3 = SimpleNamespace(level=Level.GOOD, label="USB3")
+    self.assertEqual(icon_view("link", usb3, 140., 70., 50., "MODEL"),
+                     {"mode": "running", "link": True, "text": "LINK", "temp": "USB3", "tempColor": "#3cdc64", "usage": None,
+                      "caption": ""})
+    connecting = SimpleNamespace(level=Level.READY, label="CONNECTING")
+    self.assertEqual((icon_view("loading", connecting, None, None, None, "MODEL") or {}).get("caption"), "CONNECTING")
 
 
 if __name__ == '__main__':

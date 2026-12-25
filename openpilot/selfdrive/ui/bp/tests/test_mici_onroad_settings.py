@@ -88,7 +88,9 @@ class TestMiciOnroadSettings(OpenpilotTestCase):
     """comma four HUD with upstream's per-frame update stubbed; the frame has brake lights on and a lateral mode."""
     from openpilot.selfdrive.ui.bp.mici.onroad.hud_renderer_bp import LateralMode, MiciHudRendererBP
     from openpilot.selfdrive.ui.sunnypilot.mici.onroad.hud_renderer import HudRendererSP
-    sm = _SM(carStateBP=SimpleNamespace(brakeLightStatus=SimpleNamespace(dataAvailable=True, brakeLightsOn=True)),
+    sm = _SM(carStateBP=SimpleNamespace(brakeLightStatus=SimpleNamespace(dataAvailable=True, brakeLightsOn=True),
+                                        longitudinal=SimpleNamespace(frictionBrake=False, regenDecel=0.0)),
+             carState=SimpleNamespace(brakePressed=False, aEgo=0.0, vEgo=0.0),
              controllerStateBP=SimpleNamespace(activeLateralMode=LateralMode.angle))
     for patch in (mock.patch.object(HudRendererSP, "_update_state"), mock.patch.object(self.ui_state, "sm", sm)):
       patch.start()

@@ -80,6 +80,14 @@ class Hotspot:
   def proof_key(self):
     return self._key
 
+  def renew_download(self, origin):
+    """A large route can take longer than the hotspot lease. Never restart an expired or camera session."""
+    server = self._server
+    if server is None or server.camera is not None or not origin or server.origin != origin:
+      return 0
+    server.renew(LEASE_SECONDS)
+    return LEASE_SECONDS
+
   @property
   def expired(self):
     server = self._server
@@ -201,6 +209,9 @@ class HotspotWorker:
   @property
   def proof_key(self):
     return self._lease.proof_key
+
+  def renew_download(self, origin):
+    return self._lease.renew_download(origin)
 
   @property
   def result(self):

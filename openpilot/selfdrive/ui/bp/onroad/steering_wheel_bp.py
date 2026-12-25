@@ -1,6 +1,8 @@
 import raylib_nb as rl
 
+from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.common.params import Params
+from openpilot.selfdrive.ui.bp.lib import wheel_hand
 from openpilot.selfdrive.ui.bp.lib.steering_wheel_style import (
   ensure_steering_wheel_icon_style_initialized,
   get_steering_wheel_icon_style,
@@ -15,8 +17,9 @@ from openpilot.selfdrive.ui.bp.lib import theme_pack
 
 class SteeringWheelBP(Widget):
   """BluePilot's 3X onroad wheel icon in a dark circle: the chosen wheel style (or the theme pack's wheel),
-  turning with the steering angle when BPAnimateSteeringWheel is on, dimmed while openpilot can't engage.
-  Display only: upstream removed experimental mode, so there's no tap action."""
+  turning with the steering angle when BPAnimateSteeringWheel is on, dimmed while openpilot can't engage, with a hand
+  on it while the driver steers when BPShowWheelHand is on. Display only: upstream removed experimental mode, so
+  there's no tap action."""
 
   def __init__(self, icon_size: int):
     super().__init__()
@@ -25,6 +28,10 @@ class SteeringWheelBP(Widget):
     self._txt_wheel_comma_3x = gui_app.texture("icons/chffr_wheel.png", icon_size, icon_size)
     self._txt_wheel_comma_4 = gui_app.texture("icons_mici/wheel.png", icon_size, icon_size)
     self._black_bg = rl.Color(0, 0, 0, 166)
+    hand_size = wheel_hand.hand_size(icon_size)
+    self._txt_hand = gui_app.texture(wheel_hand.TEXTURE, hand_size, hand_size)
+    self._hand_fade = FirstOrderFilter(0, 0.08, 1 / gui_app.target_fps)
+    self._show_wheel_hand = self._params.get_bool(wheel_hand.PARAM)
     self._engageable = False
     self._animate_steering_wheel = self._params.get_bool("BPAnimateSteeringWheel")
     self._wheel_icon_style = ensure_steering_wheel_icon_style_initialized(self._params, SteeringWheelIconStyle.COMMA_3X)
@@ -40,6 +47,7 @@ class SteeringWheelBP(Widget):
     if self._param_counter >= 60:
       self._param_counter = 0
       self._animate_steering_wheel = self._params.get_bool("BPAnimateSteeringWheel")
+      self._show_wheel_hand = self._params.get_bool(wheel_hand.PARAM)
       self._wheel_icon_style = get_steering_wheel_icon_style(self._params, SteeringWheelIconStyle.COMMA_3X)
       self._theme_pack = theme_pack.get_active_pack()
 
@@ -66,3 +74,11 @@ class SteeringWheelBP(Widget):
       rotation,
       color,
     )
+
+    # a hand on the wheel while the driver steers, turning with the wheel; opaque, so the rim doesn't show through it
+    fade = self._hand_fade.update(1.0 if self._show_wheel_hand and ui_state.sm["carState"].steeringPressed else 0.0)
+    hand = wheel_hand.hand_texture(self._theme_pack, self._icon_size, self._txt_hand)
+    alpha = wheel_hand.hand_alpha(fade, 1.0, 1.0)
+    if hand is not None and alpha > 2:
+      rl.draw_texture_pro(hand, rl.Rectangle(0, 0, hand.width, hand.height), rl.Rectangle(center_x, center_y, hand.width, hand.height),
+                          rl.Vector2(hand.width / 2, hand.height / 2), rotation, rl.Color(255, 255, 255, alpha))

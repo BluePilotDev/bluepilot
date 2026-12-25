@@ -243,6 +243,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"SubaruStopAndGoManualParkingBrake", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"TeslaCoopSteering", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"TeslaMadsScreenButton", {PERSISTENT | BACKUP, INT, "0"}},
+    {"ToyotaEnhancedBsm", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"ToyotaEnforceStockLongitudinal", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"ToyotaStopAndGoHack", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"ToyotaTSS2Smooth", {PERSISTENT | BACKUP, BOOL, "0"}},
@@ -310,7 +311,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"FordPrefSteerAngleCurvature", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"disable_BP_lat_UI", {PERSISTENT | BACKUP, BOOL, "0"}},
     // BluePilot: firmware control (the steering module's own numbers, where its software has a row), off by default
-    {"FordPrefFirmwareLateral", {PERSISTENT | BACKUP, BOOL, "0"}},
+    {"FordPrefFirmwareLateral", {PERSISTENT | BACKUP, BOOL, "1"}},
     // curvature-primary mode
     {"enable_human_turn_detection_curv", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"lane_change_factor_high_curv", {PERSISTENT | BACKUP, FLOAT, "0.85"}},
@@ -341,13 +342,28 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
 
     // BluePilot: a manager process the paired Companion asked to restart while offroad (bluepilot/system/manager/companion_restart.py)
     {"BPCompanionRestartProcess", {CLEAR_ON_MANAGER_START, STRING}},
+    // BluePilot: manager processes the paired Companion stopped while offroad, comma-separated, until the next drive
+    // (bluepilot/system/manager/companion_restart.py)
+    {"BPCompanionStoppedProcesses", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, STRING}},
+    // BluePilot: the paired Companion holds the parked comma out of power save until the next drive
+    // (bluepilot/system/hardware/companion_power.py)
+    {"BPCompanionFullPower", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, BOOL}},
     // BluePilot: the Companion page has been shown once at boot (openpilot/selfdrive/ui/bp/widgets/companion_intro.py)
     {"BPCompanionIntroShown", {PERSISTENT, BOOL, "0"}},
+    // BluePilot: the least fan speed in percent, 0 for automatic, set with the slider under the fan icon; hardwared
+    // never runs the fan slower than its own controller asks (bluepilot/system/hardware/fan_speed.py)
+    {"BPFanMinSpeed", {PERSISTENT, INT, "0"}},
+    // BluePilot: the F-150 Lightning DC charge screen (bluepilot/selfdrive/dc_charge): 0 off (default), 1 bus 0 only,
+    // 2 bus 0 and the OBD-II port (optional comma power)
+    {"BPDcChargeMode", {PERSISTENT | BACKUP, INT, "0"}},
 
     // BluePilot (BPx): BluePilot's own settings
     {"ShowBlindspotOverlay", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"send_hands_free_cluster_msg", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"BPLaneChangeCluster", {PERSISTENT | BACKUP, BOOL, "1"}},
+    // Ford Radar Leads: the CAN FD front radar's own detections as radar tracks in place of the camera's 0x3D7 object,
+    // read at car start (opendbc sunnypilot/car/ford/bluepilot/radar_canfd.py)
+    {"FordPrefCanFdRadarLeads", {PERSISTENT | BACKUP, BOOL, "0"}},
     // the lateral settings' names before the curvature / angle split (params_migration.py seeds the new ones from them)
     {"enable_human_turn_detection", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"lane_change_factor_high", {PERSISTENT | BACKUP, FLOAT, "0.85"}},
@@ -363,9 +379,11 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"BPLateralSchemeParamsMigratedV1", {PERSISTENT | BACKUP, STRING, "0"}},
     {"disable_BP_long_UI", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"disable_downhill_comp_UI", {PERSISTENT | BACKUP, BOOL, "0"}},
+    {"BPLongRegenBlend", {PERSISTENT | BACKUP, BOOL, "0"}},  // BluePilot: regen coasting for op long (read at car init)
     {"vbatt_pause_charging", {PERSISTENT | BACKUP, FLOAT, "11.8"}},
     {"show_lead_speed", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"FordPrefShowRadarLeadOverlay", {PERSISTENT | BACKUP, BOOL, "1"}},
+    {"BPShowRadarTracks", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"FordPrefRadarOverlaySize", {PERSISTENT | BACKUP, INT, "1"}},
     {"FordPrefRadarOverlayStyle", {PERSISTENT | BACKUP, INT, "0"}},  // comma 3X camera and plain views: 0=boxes under a chevron, 1=a tag beside the chevron (the rendered world's form)
     {"FordPrefHybridBatteryStatus", {PERSISTENT | BACKUP, BOOL, "0"}},
@@ -380,6 +398,10 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"mici_hide_onroad_fade", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"mici_hide_onroad_border", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"BPHideOnroadBorder", {PERSISTENT | BACKUP, BOOL, "0"}},
+    {"BPViewScreenOff", {PERSISTENT | BACKUP, BOOL, "0"}},  // comma screen dark while BP view shows the drive on the phone; alerts it shows light it
+    {"BPViewHideStatus", {PERSISTENT | BACKUP, BOOL, "0"}},  // comma 3X BP view screen: no driver monitor icon or status border
+    {"BPViewWarningsOnly", {PERSISTENT | BACKUP, BOOL, "0"}},  // comma 3X BP view screen: warnings and critical alerts, and driver monitoring's
+    {"BPViewMeteredWifi", {PERSISTENT | BACKUP, BOOL, "1"}},  // while a drive has BP view streaming, the comma's Wi-Fi is metered; put back after
     {"BPDrivingScene", {PERSISTENT | BACKUP, INT, "0"}},  // comma 3X Minimal Driving View scene: 0=plain, 1=rendered world (2, the old scenic road, reads as 1 with BPSceneScenery)
     {"BPSceneRoadMotion", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"BPSceneDashedLines", {PERSISTENT | BACKUP, BOOL, "0"}},
@@ -395,20 +417,24 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"BPThemePack", {PERSISTENT | BACKUP, STRING}},  // no default: unset reads as None, which every reader takes as "" (off); an empty default fails test_set_params_with_default_value
     {"BPThemeAutoSeasonal", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"BPRainbowLines", {PERSISTENT | BACKUP, BOOL, "0"}},
+    {"BPShowBatteryTemp", {PERSISTENT | BACKUP, BOOL, "0"}},  // BluePilot: HV battery temperature icon with coolant heating/cooling arrow (bp/mici/onroad/battery_temp_icon.py)
     {"BPShowConfidenceBall", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"BPShowMadsBeam", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"BPAnimateSteeringWheel", {PERSISTENT | BACKUP, BOOL, "1"}},
+    {"BPShowWheelHand", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"BPSteeringWheelIconStyle", {PERSISTENT | BACKUP, INT}},
     {"BPDMStylingChoice", {PERSISTENT | BACKUP, INT}},
     {"BPUseCustomSounds", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"BPCustSoundsSelection", {PERSISTENT | BACKUP, INT, "0"}},  // 0=Comma 4, 1=Comma 3x, 2=Tesla
     {"BpShowLateralControl", {PERSISTENT | BACKUP, BOOL, "0"}},
+    {"BPShowSteerAtLimit", {PERSISTENT | BACKUP, BOOL, "0"}},  // the quiet "Steering at Limit" note: a Ford's steering module at its limit in a turn the car still makes (#658)
     {"BPLaneChangeBlinkerHold", {PERSISTENT | BACKUP, BOOL, "0"}},  // BluePilot: TRON holds the blinker through openpilot's lane change; off by default
     {"BPLaneChangeOnTap", {PERSISTENT | BACKUP, BOOL, "0"}},  // BluePilot: with the hold, a tap changes lanes once the blind spot clears
     {"BPDisableLaneLineStatusColor", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"BPUIDebugLog", {PERSISTENT, BOOL, "0"}},
     {"BPEgpuBadge", {PERSISTENT | BACKUP, INT, "1"}},  // onroad external GPU badge (chestnut, JetLink): 0=off, 1=always, 2=warnings only
     {"BPEgpuBadgeBar", {PERSISTENT | BACKUP, BOOL, "0"}},  // the badge's heat bar: the chestnut GPU's headroom to its limit
+    {"BPEgpuBadgeStyle", {PERSISTENT | BACKUP, INT, "0"}},  // the badge's look: 0=badge, 1=icon (the eGPU logo with power, load and temperature)
     // BluePilot: register the legacy model-path color setting with core Params validation
     {"CustomModelPathColor", {PERSISTENT | BACKUP, STRING, "Stock"}},
     // End BluePilot
@@ -421,6 +447,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"BPDongleIdKonik", {PERSISTENT, STRING}},
     {"BPLastSeenVersion", {PERSISTENT, STRING}},
     {"BPCarGps", {PERSISTENT | BACKUP, BOOL, "1"}},  // BluePilot: car GPS fallback
+    {"BPCabinBrightness", {PERSISTENT | BACKUP, BOOL, "1"}},  // BluePilot: at night a Ford's screen follows the dash dimmer
     {"WifiFavoriteSSID", {PERSISTENT | BACKUP, STRING}},
     {"BPUpdaterStatus", {PERSISTENT, JSON}},  // BluePilot's updater wrapper: phase, progress, last check (bluepilot/system/updated)
     {"BPUpdaterHistory", {PERSISTENT, JSON}},  // and what it did: found, downloaded, installed, failed, kept local
@@ -440,5 +467,13 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     // A reboot or a drive clears the request, which ends the session.
     {"BPRemoteSupport", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, BOOL}},
     {"Offroad_BPRemoteSupport", {CLEAR_ON_MANAGER_START, JSON}},
+    // End BluePilot
+
+    // BluePilot: Companion remote access, the comma's own node on the owner's tailnet while parked
+    // (bluepilot/system/companion_tailnet). SignOut asks it to log out and forget its state at the next park.
+    {"BPCompanionTailnet", {PERSISTENT, BOOL, "0"}},
+    {"BPCompanionTailnetSignOut", {PERSISTENT, BOOL, "0"}},
+    // BluePilot: a phone on the tailnet may change settings, not only read them. Set on the comma's Companion page only.
+    {"BPCompanionRemoteSettings", {PERSISTENT, BOOL, "0"}},
     // End BluePilot
 };

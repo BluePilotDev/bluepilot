@@ -4,13 +4,15 @@ The radio is AGNOS's own. sunnypilot's AGNOS (20.8-sunnypilot.1 and later) has t
 btattach.service, which attaches the Qualcomm controller with a per-device address; bluetooth.service then runs
 bluetoothd on the system D-Bus and keeps its pairings in /data/bluetooth. An AGNOS without them has no Companion
 Bluetooth. AGNOS's own switch (the BluetoothEnabled param watcher) is not used: BluePilot starts and stops the two units
-itself, parked, or driving with live view on and a phone paired.
+itself while parked or driving with a paired phone. Live data and cameras have separate opt-ins.
 """
 import logging
 import os
 from pathlib import Path
 import subprocess
 import sys
+from threading import Lock
+import time
 from urllib.parse import urlsplit
 
 logger = logging.getLogger(__name__)
@@ -20,6 +22,7 @@ STATE = Path("/data/bluepilot-bluetooth")
 ENABLED = STATE / "enabled"
 LIVE_PREVIEW = STATE / "live-preview"
 CAMERA_PREVIEW = STATE / "camera-preview"
+DRIVE_PLACES = STATE / "drive-places"
 BOOT_ID = Path("/proc/sys/kernel/random/boot_id")
 ERROR = STATE / "error"
 # Left by the boot image installer BluePilot used before AGNOS had Bluetooth; removed when the radio starts
@@ -77,8 +80,55 @@ def camera_preview_enabled() -> bool:
   return live_preview_enabled() and read(CAMERA_PREVIEW) == "1"
 
 
+def drive_places_enabled() -> bool:
+  """Device-local permission, independent of pairing and the live view switches."""
+  try:
+    return DRIVE_PLACES.read_bytes() == b"1"
+  except OSError:
+    return False
+
+
+def set_drive_places(allow: bool, parked: bool) -> None:
+  if not parked:
+    return
+  if allow:
+    put(DRIVE_PLACES, "1")
+  else:
+    DRIVE_PLACES.unlink(missing_ok=True)
+
+
+def can_name_drives() -> bool:
+  from bluepilot.system.bluetooth import bond, pairing
+  return drive_places_enabled() and pairing.parked() and bond.paired()
+
+
 def pairing_available() -> bool:
   return enabled() and ADAPTER.exists()
+
+
+# Registration survives while the GATT loop is alive. hci0 alone can outlive the service.
+RADIO_BEAT = Path('/dev/shm/bp_companion_radio')
+
+
+def radio_beat() -> None:
+  try:
+    RADIO_BEAT.write_text(str(time.monotonic()))
+  except OSError:
+    pass
+
+
+def radio_ready() -> bool:
+  try:
+    return 0 <= time.monotonic() - float(read(RADIO_BEAT)) < 10
+  except ValueError:
+    return False
+
+
+def preview_status(radio: str, live: bool, cameras: bool) -> tuple[str, str]:
+  if radio != "Bluetooth is on":
+    inactive = "Bluetooth off" if radio == "Off" or radio.startswith("Off while") else "Starting" if radio.startswith("Starting") else "Unavailable"
+    return inactive, inactive
+  return ("Allowed" if live else "Off", ("Over Wi-Fi" if cameras else "Off") if live else "Needs live view")
 
 
 def status() -> str:
@@ -87,15 +137,19 @@ def status() -> str:
   if not available():
     return "Bluetooth needs sunnypilot AGNOS"
   if enabled() and ADAPTER.exists():
-    return "Bluetooth is on"
+    return "Bluetooth is on" if radio_ready() else "Waiting for Companion"
   if enabled():
+    from bluepilot.system.bluetooth import bond, pairing
+
+    # With the car on the radio runs only for a paired phone (should_run).
+    if read(pairing.PARAMS / "IsOffroad") == "0" and not bond.paired():
+      return "Off while the car is on. Pair a phone with the car off."
     return "Starting Bluetooth"
   return "Off"
 
 
 def set_live_preview(enabled_value: bool, parked: bool) -> None:
-  """The comma screen's switch for Live View while driving. Bluetooth then keeps running on road for the paired
-  phone, read-only; the road camera preview is a second switch under it, and turning this off clears both."""
+  """Allow live data and driving settings. Turning this off clears the separate camera opt-in too."""
   if not parked:
     return
   if enabled_value:
@@ -134,10 +188,40 @@ def radio(action: str) -> int:
   return subprocess.run(["sudo", "-n", "systemctl", action, *units], check=False).returncode
 
 
+# The Wi-Fi picker runs in the UI process. Only the Companion service writes this boot-local heartbeat.
+# A short expiry spans GATT re-registration at ignition and also releases the network if the service dies.
+NETWORK_HOLD = Path("/run/bluepilot-companion-wifi")
+NETWORK_HOLD_SECONDS = 15
+_HOLD_LOCK = Lock()
+_hold_until = 0.0
+
+
+def network_held() -> bool:
+  try:
+    return 0 <= time.monotonic() - float(read(NETWORK_HOLD)) < NETWORK_HOLD_SECONDS
+  except ValueError:
+    return False
+
+
+def hold_network() -> None:
+  global _hold_until
+  with _HOLD_LOCK:
+    now = time.monotonic()
+    if now < _hold_until:
+      return
+    try:
+      temporary = NETWORK_HOLD.with_suffix(f".{os.getpid()}.tmp")
+      temporary.write_text(str(now))
+      temporary.replace(NETWORK_HOLD)
+      _hold_until = now + 4
+    except OSError:
+      pass
+
+
 def should_run(started, params, CP) -> bool:
   from bluepilot.system.bluetooth import bond
 
-  return enabled() and available() and (not started or (live_preview_enabled() and bond.paired()))
+  return enabled() and available() and (not started or bond.paired())
 
 
 def fail(message: str) -> None:
@@ -169,12 +253,12 @@ def main() -> None:
   exits while it should run. hci0 comes and goes on its own: btattach.sh power-cycles the controller to retry a failed
   firmware load, and its unit restarts on failure, so a missing radio is waited for, and started again every
   RADIO_RETRY seconds, while the process keeps running. The Companion service is started again too if it exits."""
-  import time
-
   from bluepilot.system.bluetooth import bond, pairing
 
   def available_in_phase():
-    return pairing.parked() or (pairing.onroad() and bond.paired())
+    # Reading the phase twice can miss the transition back to parked and stop the supervisor even
+    # though manager still wants it running. GATT checks the phase separately before every operation.
+    return pairing.parked() or (enabled() and bond.paired())
 
   if not available():
     return

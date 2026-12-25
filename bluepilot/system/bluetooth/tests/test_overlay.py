@@ -8,7 +8,7 @@ import numpy as np
 from zstandard import ZstdCompressor
 
 from bluepilot.backend import companion_overlay as overlay
-from bluepilot.backend.config import FFMPEG_BINARY
+from bluepilot.backend.config import FFMPEG_BINARY, FFPROBE_BINARY
 from openpilot.cereal import log
 
 
@@ -32,6 +32,28 @@ class TestRecordedDrivingOverlay(unittest.TestCase):
     self.assertEqual(len(frames), frame_bytes * 12)
     self.assertLess(frames[5 * frame_bytes], 50)
     self.assertGreater(frames[6 * frame_bytes], 190)
+
+  def test_a_comma_fours_clip_plays_at_its_cameras_shape(self):
+    from bluepilot.backend.companion import display_aspect
+    self.assertEqual(display_aspect(round(1928 / 1208, 4)), [])  # a 3X's clip is already its camera's shape
+    self.assertEqual(display_aspect(None), [])
+    self.assertEqual(display_aspect(1344 / 760), ["-aspect", "1.7684"])
+    with tempfile.TemporaryDirectory() as directory:
+      root = Path(directory)
+      source = root / "four.ts"
+      pixels = overlay.WIDTH * overlay.HEIGHT
+      subprocess.run([FFMPEG_BINARY, "-v", "error", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-s",
+                      f"{overlay.WIDTH}x{overlay.HEIGHT}", "-r", "20", "-i", "pipe:0",
+                      "-c:v", "libx264", "-preset", "ultrafast", "-threads", "1", str(source)],
+                     input=(bytes([90]) * pixels + bytes([128]) * (pixels // 2)) * 4, timeout=5, check=True)
+      output = root / "four.mp4"
+      overlay.render_parts(FFMPEG_BINARY, [(source, 0, 4)], output, None, 2 * 1024 * 1024, 1344 / 760)
+      shape = subprocess.check_output([FFPROBE_BINARY, "-v", "error", "-select_streams", "v:0", "-show_entries",
+                                       "stream=width,height,display_aspect_ratio", "-of", "csv=p=0", str(output)], timeout=5)
+    width, height, aspect = shape.decode().strip().split(",")
+    self.assertEqual((int(width), int(height)), (overlay.WIDTH, overlay.HEIGHT))  # the same pixels, drawn wider
+    numerator, denominator = map(int, aspect.split(":"))
+    self.assertAlmostEqual(numerator / denominator, 1344 / 760, places=2)
 
   def test_geometry_uses_the_matching_camera_frame_and_stale_data_disappears(self):
     start = 1_000_000_000

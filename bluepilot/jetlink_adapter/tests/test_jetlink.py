@@ -446,6 +446,25 @@ class TestJetlinkShutdown(unittest.TestCase):
                              (('Offroad_JetlinkUnavailable', True), {'extra_text': 'no gadget'})])
 
 
+class TestAdbGuard(ParamsStoreTest):
+  """JetLink will not take the USB port from AGNOS's ADB gadget (#584): while the link holds the port, ADB is off."""
+
+  def test_usb_and_ios_hold_the_port(self):
+    # 3 is JetLink's Wi-Fi mode (set over SSH only): it leaves the port alone, as do off and anything unreadable
+    self.assertEqual([m for m in (None, -1, 0, 1, 2, 3, 4, '1') if jetlink_adapter.holds_port(m)], [1, 2])
+
+  def test_the_guard_turns_adb_off_only_while_the_link_holds_the_port(self):
+    # no screen (sunnylink, SSH, a restore, both already on at an update): no prompt, ADB simply goes off
+    params = sync_params()
+    for link, adb, off in ((None, True, False), (0, True, False), (3, True, False), (1, False, False),
+                           (1, True, True), (2, True, True)):
+      with self.subTest(link=link, adb=adb):
+        self.set_link(link)
+        params.put_bool(jetlink_adapter.ADB, adb, block=True)
+        self.assertEqual(jetlink_adapter.turn_adb_off(params), off)
+        self.assertEqual(params.get_bool(jetlink_adapter.ADB), adb and not off)
+
+
 def sync_params():
   """Params whose put lands before it returns: the UI's put is asynchronous and the tests read straight back."""
   from openpilot.common.params import Params
@@ -498,6 +517,35 @@ class TestJetlinkSettings(ParamsStoreTest):
     params.put(progress, {"phase": "failed"})
     self.assertTrue(js.write_link(params, 2, offroad=True))  # iOS again: kept
     self.assertEqual(params.get(progress), {"phase": "failed"})
+
+  def test_picking_usb_or_ios_with_adb_on_asks_first(self):
+    # both menus ask "JetLink needs the USB port. Turn ADB off?" (#584); Yes writes ADB off, then the link
+    from openpilot.selfdrive.ui.bp.lib import jetlink_settings as js
+    params = sync_params()
+    params.put_bool(jetlink_adapter.ADB, True, block=True)
+    self.assertEqual([i for i in range(-1, 4) if js.asks_adb_off(params, i)], [1, 2])
+    self.assertFalse(js.adb_locked(params))
+    self.assertFalse(js.write_link(params, 1, offroad=False, adb_off=True))  # onroad: neither is written
+    self.assertTrue(params.get_bool(jetlink_adapter.ADB))
+    self.assertTrue(js.write_link(params, 1, offroad=True, adb_off=True))
+    self.assertFalse(params.get_bool(jetlink_adapter.ADB))
+    self.assertEqual(js.read_link(params), 1)
+    self.assertTrue(js.adb_locked(params))
+    self.assertEqual(js.adb_description(params, "ADB."), "<b>Off while JetLink holds the USB port.</b><br><br>ADB.")
+    # ADB already off: no question
+    self.assertFalse(js.asks_adb_off(params, 2))
+    # the toggle's lock shows it off, and turns ADB off itself where jetlinkd's guard is not running
+    params.put_bool(jetlink_adapter.ADB, True, block=True)
+    shown = []
+    self.assertTrue(js.lock_adb(params, shown.append))
+    self.assertEqual(shown, [False])
+    self.assertFalse(params.get_bool(jetlink_adapter.ADB))
+    # link off again: ADB stays off, the toggle unlocks
+    self.assertTrue(js.write_link(params, 0, offroad=True))
+    self.assertFalse(params.get_bool(jetlink_adapter.ADB))
+    self.assertFalse(js.lock_adb(params, shown.append))
+    self.assertEqual(shown, [False])
+    self.assertEqual(js.adb_description(params, "ADB."), "ADB.")
 
 
 if __name__ == '__main__':

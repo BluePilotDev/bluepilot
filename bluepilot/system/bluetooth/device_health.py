@@ -6,9 +6,12 @@ import subprocess
 import time
 
 from bluepilot.system.bluetooth import setup, vehicle_status
+from bluepilot.system.hardware import companion_power, panda_status
+from bluepilot.system.manager import companion_restart
 from bluepilot.system.bluetooth.log_redaction import redact
 
 SERVICES = ("deviceState", "managerState", "pandaStates", "peripheralState")
+PANDA_MAX_AGE = 1.0  # Panda publishes at 10 Hz. Use its message timestamp even if a queued sample has just arrived.
 # Onroad only, read conflated so a snapshot gets the newest message rather than the oldest queued one.
 LIVE_SERVICES = ("extrinsicsCalibration", "vehicleParameters", "lateralTorqueParameters", "drivingModelData")
 PARAMS_PAGE = 40
@@ -156,7 +159,10 @@ class HealthReader:
     self._pids: dict[str, int] = {}
     self.restarts: dict[str, int] = {}
     self.restartable: list[str] = []
+    self.stopped: list[str] = []
+    self.stoppable: list[str] = []
     self._live: dict | None = None
+    self._panda_last_seen = 0.0
 
   def _streams(self):
     if self._submaster is None:
@@ -205,15 +211,46 @@ class HealthReader:
         "exitCode": int(_field(process, "exitCode", 0) or 0), "pid": pid or None, "restarts": self.restarts.get(name, 0),
       })
     rows.sort(key=lambda row: (row["running"] or not row["shouldBeRunning"], row["name"]))
-    # Daemons report shouldBeRunning false; manager refuses them anyway.
-    self.restartable = sorted(row["name"] for row in rows if row["shouldBeRunning"])
+    # The processes the phone can act on, which its process actions index: the ones manager runs now, and the ones the
+    # phone stopped (they report shouldBeRunning false while stopped). Daemons report it false; manager refuses them.
+    known = {str(row["name"]) for row in rows}
+    self.stopped = sorted(name for name in companion_restart.stopped(self.params) if name in known)
+    self.restartable = sorted({str(row["name"]) for row in rows if row["shouldBeRunning"]} | set(self.stopped))
+    self.stoppable = sorted(str(row["name"]) for row in rows
+                            if row["shouldBeRunning"] and row["running"] and row["name"] not in companion_restart.PROTECTED)
     return rows
+
+  def _panda_snapshot(self, sm, manager):
+    now = panda_status.boot_time()
+    service = "pandaStates"
+    samples = sm[service] if sm.seen[service] and sm.valid[service] else []
+    pandas = [panda for panda in samples if _enum(_field(panda, "pandaType")) not in (None, "unknown")]
+    timestamp = sm.logMonoTime[service] * 1e-9
+    if pandas and 0 < timestamp <= now:
+      self._panda_last_seen = max(self._panda_last_seen, timestamp)
+    fresh = bool(pandas and sm.alive[service] and timestamp > 0 and 0 <= now - timestamp <= PANDA_MAX_AGE)
+
+    matches = None
+    if manager is not None and sm.alive["managerState"] and sm.valid["managerState"]:
+      pid = next((_field(p, "pid", 0) for p in manager.processes
+                  if p.name == "pandad" and p.running), 0)
+      if pid > 1 and (check := panda_status.firmware_check(pid)) is not None:
+        checked_at, matches_build = check
+        if not matches_build or (fresh and timestamp >= checked_at):
+          matches = matches_build
+
+    # Convert the boot-clock timestamp to wall time only for display.
+    last_seen = time.clock_gettime(time.CLOCK_REALTIME) - (now - self._panda_last_seen) if self._panda_last_seen else None
+    return pandas if fresh else [], {
+      "lastSeen": _number(last_seen, 3),
+      "firmwareMatchesBuild": matches,
+    }
 
   def snapshot(self):
     sm = self._streams()
     device = sm["deviceState"] if sm.seen["deviceState"] else None
     manager = sm["managerState"] if sm.seen["managerState"] else None
-    pandas = sm["pandaStates"] if sm.seen["pandaStates"] else []
+    pandas, panda = self._panda_snapshot(sm, manager)
     peripheral = sm["peripheralState"] if sm.seen["peripheralState"] else None
     uptime = setup.read(Path("/proc/uptime")).split()
     load = setup.read(Path("/proc/loadavg")).split()
@@ -235,6 +272,12 @@ class HealthReader:
       "load": [_number(value, 2) for value in load[:3]],
       "processes": self._processes(manager) if manager is not None else None,
       "restartable": self.restartable if manager is not None else [],
+      # Stopped by the phone until it starts them or the car starts; the running ones it may stop.
+      "stopped": self.stopped if manager is not None else [],
+      "stoppable": self.stoppable if manager is not None else [],
+      # Hardware readback, manual override until the next drive, and temporary recording activity.
+      "powerSave": {"active": companion_power.active(), "held": companion_power.manual_hold(self.params),
+                    "routes": companion_power.routes_active(self.params)},
       "device": None if device is None else {
         "started": bool(_field(device, "started", False)),
         "thermalStatus": _enum(_field(device, "thermalStatus")),
@@ -254,6 +297,7 @@ class HealthReader:
       },
       "fanRpm": _field(peripheral, "fanSpeedRpm") if peripheral is not None else None,
       "pandas": [_panda(panda) for panda in pandas][:3],
+      "pandaStatus": panda,
       "memory": _meminfo(),
       "vehicle": vehicle_status.vehicle(self.params),
       "calibration": vehicle_status.calibration(self.params, live.get("extrinsicsCalibration")),

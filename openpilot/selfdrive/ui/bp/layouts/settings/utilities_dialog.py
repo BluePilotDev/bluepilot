@@ -34,7 +34,7 @@ from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.lib.wrap_text import wrap_text
 from openpilot.system.ui.widgets import DialogResult
-from openpilot.system.ui.widgets.confirm_dialog import ConfirmDialog
+from openpilot.selfdrive.ui.bp.widgets.confirm_dialog_bp import ConfirmDialogBP
 
 CARD = rl.Color(21, 21, 21, 255)
 DIVIDER = rl.Color(44, 44, 44, 255)
@@ -204,7 +204,7 @@ class UtilitiesDialog(FullscreenPage):
     def done(result: DialogResult):
       if result == DialogResult.CONFIRM and ui_state.is_offroad():
         then()
-    gui_app.push_widget(ConfirmDialog(text, button, callback=done))
+    gui_app.push_widget(ConfirmDialogBP(text, button, callback=done))
 
   def _start_repair(self, job: str) -> None:
     self._errors.pop(job, None)
@@ -244,7 +244,7 @@ class UtilitiesDialog(FullscreenPage):
         if result == DialogResult.CONFIRM:
           self._jobs.start(RESTORE)
       when = kj.short_date(self._state.backup_date) or tr("the backup")
-      gui_app.push_widget(ConfirmDialog(tr("Replace the GitHub key on this device with the one saved {}?").format(when),
+      gui_app.push_widget(ConfirmDialogBP(tr("Replace the GitHub key on this device with the one saved {}?").format(when),
                                         tr("Restore"), callback=confirm))
     else:
       self._jobs.start(job)

@@ -90,3 +90,11 @@ class TestCompanionSoftware(unittest.TestCase):
     self.assertEqual(value["percent"], 23)
     self.assertIsNone(value["rate"])
     self.assertEqual(value["actions"], {"check": False, "download": False})
+
+  def test_offline_is_not_reported_as_a_failure(self):
+    self.params.get.side_effect = {**self.values, "UpdateFailedCount": 9}.get
+    with patch.object(updater, "read_history", return_value=[]), patch.object(software.setup, "read", return_value=""):
+      self.assertEqual((software.snapshot(self.params)["failures"], software.snapshot(self.params)["offline"]), (9, False))
+      self.status.check = {"result": updater.OFFLINE}
+      value = software.snapshot(self.params)
+    self.assertEqual((value["failures"], value["offline"], value["relation"]), (0, True, None))

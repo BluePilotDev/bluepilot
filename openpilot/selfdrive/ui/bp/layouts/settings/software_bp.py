@@ -25,6 +25,7 @@ from openpilot.selfdrive.ui.bp.lib import home_cards as hc
 from openpilot.selfdrive.ui.bp.lib import software_cards as sc
 from openpilot.selfdrive.ui.bp.lib import software_icons as icons
 from openpilot.selfdrive.ui.bp.lib import updater_view as uv
+from openpilot.selfdrive.ui.bp.layouts.settings.history_dialog import HistoryDialog
 from openpilot.selfdrive.ui.bp.layouts.settings.submodules_dialog import SubmodulesDialog
 from openpilot.selfdrive.ui.bp.layouts.settings.updater_history import UpdaterHistoryDialog
 from openpilot.selfdrive.ui.bp.layouts.settings.utilities_dialog import UtilitiesDialog
@@ -39,7 +40,7 @@ from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.lib.wrap_text import wrap_text
 from openpilot.system.ui.widgets import DialogResult
-from openpilot.system.ui.widgets.confirm_dialog import ConfirmDialog
+from openpilot.selfdrive.ui.bp.widgets.confirm_dialog_bp import ConfirmDialogBP
 from bluepilot.ui.lib.colors import BPColors
 
 CARD = rl.Color(21, 21, 21, 255)
@@ -75,7 +76,7 @@ UPDATED_TIMEOUT = 10.0      # as upstream's panel: how long a press waits for up
 STOCK_TITLE = "openpilot.system.updated.updated"
 
 BRANCH, NOTES, UNINSTALL, UPDATES = "branch", "notes", "uninstall", "updates"
-CHECK, HISTORY = "check", "history"
+CHECK, HISTORY, COMMITS = "check", "history", "commits"
 UTILITIES = "utilities"
 SUBMODULES = "submodules"
 
@@ -216,14 +217,17 @@ class SoftwareLayoutBP(SoftwareLayoutSP):
   def _submodules(self) -> None:
     gui_app.push_widget(SubmodulesDialog())
 
+  def _commits(self) -> None:
+    gui_app.push_widget(HistoryDialog())
+
   def _utilities(self) -> None:
     gui_app.push_widget(UtilitiesDialog())
 
   def _notes(self) -> None:
-    gui_app.push_widget(ConfirmDialog(self._view.notes or tr("No release notes."), tr("OK"), cancel_text=""))
+    gui_app.push_widget(ConfirmDialogBP(self._view.notes or tr("No release notes."), tr("OK"), cancel_text=""))
 
   def _error(self) -> None:
-    gui_app.push_widget(ConfirmDialog(self._view.error, tr("OK"), cancel_text=""))
+    gui_app.push_widget(ConfirmDialogBP(self._view.error, tr("OK"), cancel_text=""))
 
   def _toggle_updates(self) -> None:
     """sunnypilot's Disable Updates, with its reboot prompt."""
@@ -247,9 +251,10 @@ class SoftwareLayoutBP(SoftwareLayoutSP):
       rows.append(Row(NOTES, icons.NOTES, tr("What's New"), tr("Release notes"), hc.IDLE, self._notes, True))
     if v.history:
       latest = v.history[0]
-      rows.append(Row(HISTORY, icons.HISTORY, tr("History"), f"{tr(latest.title)}, {latest.when}", hc.IDLE, self._history, True))
+      rows.append(Row(HISTORY, icons.HISTORY, tr("Update log"), f"{tr(latest.title)}, {latest.when}", hc.IDLE, self._history, True))
     else:
-      rows.append(Row(HISTORY, icons.HISTORY, tr("History"), tr("Nothing yet"), hc.IDLE, self._history, False))
+      rows.append(Row(HISTORY, icons.HISTORY, tr("Update log"), tr("Nothing yet"), hc.IDLE, self._history, False))
+    rows.append(Row(COMMITS, icons.BRANCH, tr("History"), tr("Check out an earlier commit"), hc.IDLE, self._commits, True))
     text, tone = sc.submodule_summary(self._repairs.data.modules)
     rows.append(Row(SUBMODULES, icons.SUBMODULES, tr("Submodules"), text, tone, self._submodules, offroad))
     status = sc.repair_status(self._repairs.data.repair_job, st.wall_time())

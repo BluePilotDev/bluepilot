@@ -73,6 +73,38 @@ class TestCompanionDownload(unittest.TestCase):
         file.truncate(companion_download.MAX_CLIP_BYTES + 1)
       self.assertIsNone(companion_download.route_log(self.clip, "qlog"))
 
+  def test_original_file_larger_than_clip_limit_round_trips_over_one_time_grants(self):
+    size = companion_download.MAX_CLIP_BYTES + 71
+    source = self.clip / "rlog.zst"
+    source.write_bytes(os.urandom(size))
+    self.assertIsNone(companion_download.route_log(self.clip, "rlog"))
+    result = bytearray()
+    with patch.object(companion_download, "ROUTES_DIR", self.root):
+      for part in range(5):
+        chunk = companion_download.original_chunk(self.clip, source.name, part)
+        grant = companion_download.grant_clip(self.clip, self.identity, chunk)
+        header = f"Bearer {grant['token']}"
+        name, key, bounds, units = companion_download.redeem_clip(header)
+        with self.assertRaises(PermissionError):
+          companion_download.redeem_clip(header)
+        sealed = companion_download.encrypted_clip(name, key, bounds, units)
+        self.assertLessEqual(len(sealed), companion_download.ORIGINAL_CHUNK + 28)
+        aad = f"BluePilot Companion v1 original\0{name}/rlog.zst\0{chunk.version}\0{part}".encode()
+        result.extend(AESGCM(key).decrypt(sealed[:12], sealed[12:], aad))
+        with self.assertRaises(InvalidTag):
+          AESGCM(key).decrypt(sealed[:12], sealed[12:], aad + b"1")
+      self.assertEqual(result, source.read_bytes())
+      with self.assertRaises(ValueError):
+        companion_download.original_chunk(self.clip, source.name, 5)
+      with self.assertRaises(ValueError):
+        companion_download.original_chunk(self.clip, "../qlog")
+      source.unlink()
+      source.symlink_to(setup.BOOT_ID)
+      with self.assertRaises(ValueError):
+        companion_download.original_chunk(self.clip, source.name)
+      with self.assertRaises(FileNotFoundError):
+        companion_download.encrypted_clip(name, key, bounds, units)
+
   def test_trimmed_download_grant_contains_a_bounded_recording_range(self):
     grant = companion_download.grant_clip(self.clip, self.identity, (16, 38))
     _, _, bounds, _ = companion_download.redeem_clip(f"Bearer {grant['token']}")

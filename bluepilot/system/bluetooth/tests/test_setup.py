@@ -1,5 +1,7 @@
 import subprocess
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import call, patch
@@ -8,6 +10,14 @@ from bluepilot.system.bluetooth import setup
 
 
 class TestBluetoothSetup(unittest.TestCase):
+  def test_operational_status_never_grants_live_or_camera_permission(self):
+    for state, label in [("Off", "Bluetooth off"), ("Starting Bluetooth", "Starting"),
+                         ("Waiting for Companion", "Unavailable"), ("No radio", "Unavailable")]:
+      self.assertEqual(setup.preview_status(state, True, True), (label, label))
+    self.assertEqual(setup.preview_status("Bluetooth is on", True, False), ("Allowed", "Off"))
+    self.assertEqual(setup.preview_status("Bluetooth is on", False, True), ("Off", "Needs live view"))
+
+
   def test_radio_can_cross_ignition_only_with_an_enabled_saved_pairing(self):
     with (tempfile.TemporaryDirectory() as directory,
           patch.object(setup, "enabled", return_value=True) as enabled,
@@ -19,13 +29,27 @@ class TestBluetoothSetup(unittest.TestCase):
       self.assertFalse(setup.should_run(True, None, None))
       saved.touch()
       camera.write_text("1")
-      self.assertFalse(setup.should_run(True, None, None))
+      self.assertTrue(setup.should_run(True, None, None))
+      self.assertFalse(setup.live_preview_enabled())
       self.assertFalse(setup.camera_preview_enabled())
       preview.write_text("1")
       self.assertTrue(setup.should_run(True, None, None))
       self.assertTrue(setup.camera_preview_enabled())
       enabled.return_value = False
       self.assertFalse(setup.should_run(True, None, None))
+
+  def test_network_hold_expires_when_companion_stops_refreshing_it(self):
+    with (tempfile.TemporaryDirectory() as directory, patch.object(setup, "NETWORK_HOLD", Path(directory) / "hold"),
+          patch.object(setup, "_hold_until", 0)):
+      self.assertFalse(setup.network_held())
+      setup.hold_network()
+      self.assertTrue(setup.network_held())
+      # time.monotonic is patched for the whole process: a thread another test left running that calls hold_network
+      # would read the expired time, write it as a fresh hold and keep the network held. Only this thread jumps ahead.
+      main_thread, real_monotonic = threading.get_ident(), time.monotonic
+      expired = float(setup.NETWORK_HOLD.read_text()) + setup.NETWORK_HOLD_SECONDS
+      with patch.object(setup.time, "monotonic", side_effect=lambda: expired if threading.get_ident() == main_thread else real_monotonic()):
+        self.assertFalse(setup.network_held())
 
   def test_live_view_switches_change_only_while_parked_and_off_clears_the_camera(self):
     with (tempfile.TemporaryDirectory() as directory,
@@ -99,9 +123,39 @@ class TestBluetoothSetup(unittest.TestCase):
         setup.ENABLED.touch()
         self.assertEqual(setup.status(), "Starting Bluetooth")
         setup.ADAPTER.touch()
-        self.assertEqual(setup.status(), "Bluetooth is on")
+        with patch.object(setup, "RADIO_BEAT", setup.ADAPTER.with_name("beat")):
+          self.assertEqual(setup.status(), "Waiting for Companion")
+          setup.radio_beat()
+          self.assertEqual(setup.status(), "Bluetooth is on")
+          setup.RADIO_BEAT.write_text(str(time.monotonic() - 11))
+          self.assertEqual(setup.status(), "Waiting for Companion")
         setup.ERROR.write_text("Bluetooth radio stopped")
         self.assertEqual(setup.status(), "Bluetooth radio stopped")
+
+  def test_status_with_the_car_on_says_why_bluetooth_is_off(self):
+    with tempfile.TemporaryDirectory() as directory:
+      root = Path(directory)
+      params = root / "params"
+      params.mkdir()
+      offroad = params / "IsOffroad"
+      with (
+        patch.multiple(setup, STATE=root, ENABLED=root / "enabled", ERROR=root / "error", ADAPTER=root / "hci0",
+                       LIVE_PREVIEW=root / "live-preview"),
+        patch.object(setup, "available", return_value=True),
+        patch("bluepilot.system.bluetooth.pairing.PARAMS", params),
+        patch("bluepilot.system.bluetooth.bond.BOND_FILE", root / "bond.json"),
+      ):
+        setup.ENABLED.touch()
+        offroad.write_text("0")
+        self.assertEqual(setup.status(), "Off while the car is on. Pair a phone with the car off.")
+        (root / "bond.json").write_text("{}")
+        self.assertEqual(setup.status(), "Starting Bluetooth")
+        setup.LIVE_PREVIEW.write_text("1")
+        self.assertEqual(setup.status(), "Starting Bluetooth")  # the radio runs for the phone; hci0 is coming up
+        (root / "bond.json").unlink()
+        self.assertEqual(setup.status(), "Off while the car is on. Pair a phone with the car off.")
+        offroad.write_text("1")
+        self.assertEqual(setup.status(), "Starting Bluetooth")
 
   def test_radio_starts_attach_before_bluez_and_stops_in_reverse(self):
     with patch.object(setup.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as run:
@@ -146,8 +200,14 @@ class TestBluetoothSetup(unittest.TestCase):
       adapter = root / "hci0"
       ticks = iter(range(100))
       present = {*range(3), *range(70, 73)}
+      # time.sleep is patched for the whole process: a thread another test left running sleeps for real instead of
+      # taking main's ticks
+      main_thread, real_sleep = threading.get_ident(), time.sleep
 
-      def tick(_):
+      def tick(seconds):
+        if threading.get_ident() != main_thread:
+          real_sleep(seconds)
+          return
         if next(ticks) + 1 in present:
           adapter.touch()
         else:

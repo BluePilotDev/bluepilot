@@ -17,7 +17,7 @@ from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.lib.wrap_text import wrap_text
 from openpilot.system.ui.widgets import Widget, DialogResult
 from openpilot.system.ui.widgets.button import Button, ButtonStyle
-from openpilot.system.ui.widgets.confirm_dialog import ConfirmDialog
+from openpilot.selfdrive.ui.bp.widgets.confirm_dialog_bp import ConfirmDialogBP
 from openpilot.system.ui.widgets.label import gui_label
 
 PADDING = 50
@@ -94,7 +94,7 @@ class RemoteSupportPanel(Widget):
       body = tr("You will get a link to send to the developer helping you. Whoever approves it can log in to this " +
                 "device with full access until the session ends.")
     text = f"<h1>{title}</h1><p>{body}</p>"
-    gui_app.push_widget(ConfirmDialog(text, tr("Start"), rich=True, callback=self._on_start_confirmed))
+    gui_app.push_widget(ConfirmDialogBP(text, tr("Start"), rich=True, callback=self._on_start_confirmed))
 
   def _on_start_confirmed(self, result: DialogResult) -> None:
     if result != DialogResult.CONFIRM or ui_state.started:

@@ -96,6 +96,41 @@ class TestDurableExports(unittest.TestCase):
       with self.assertRaises(ValueError):
         companion_onroad.parse_parts(bad)
 
+  def test_onroad_render_draws_the_road_view_of_the_comma_that_recorded_it(self):
+    from bluepilot.backend import companion_onroad
+
+    four = companion_onroad.screen_for("mici")
+    self.assertEqual((four.view, four.width, four.height), ("MiciAugmentedRoadViewBP", 536, 240))
+    self.assertNotIn("BIG", four.environment)  # the comma four's layout
+    three_x = companion_onroad.screen_for("tizi")
+    self.assertEqual((three_x.view, three_x.width, three_x.height, three_x.environment["BIG"]), ("AugmentedRoadViewBP", 1080, 540, "1"))
+    self.assertEqual(companion_onroad.screen_for("pc"), three_x)
+    for screen in (four, three_x):  # H.264 takes even sizes
+      self.assertEqual((screen.width % 2, screen.height % 2), (0, 0))
+
+  def test_onroad_render_reads_the_low_res_videos_size(self):
+    from bluepilot.backend import companion_onroad
+
+    # ffprobe lists a qcamera.ts stream once for each MPEG-TS program it is in
+    with patch.object(companion_onroad.subprocess, "check_output", return_value="526,330\n\n526,330\n"):
+      self.assertEqual(companion_onroad._size("ffprobe", Path("qcamera.ts")), (526, 330))
+    with patch.object(companion_onroad.subprocess, "check_output", return_value="1928,1208\n"):
+      self.assertEqual(companion_onroad._size("ffprobe", Path("fcamera.hevc")), (1928, 1208))
+
+  def test_onroad_render_leaves_the_commas_own_screen_alone(self):
+    from bluepilot.backend import companion_onroad
+    from openpilot.common.hardware import HARDWARE
+
+    with patch.object(HARDWARE, "set_screen_brightness", create=True) as brightness, \
+         patch.object(HARDWARE, "set_display_power", create=True) as power:
+      with companion_onroad._screen_untouched():
+        HARDWARE.set_screen_brightness(30)
+        HARDWARE.set_display_power(False)
+      brightness.assert_not_called()
+      power.assert_not_called()
+      HARDWARE.set_screen_brightness(70)  # back to the real call afterwards
+      brightness.assert_called_once_with(70)
+
   def test_acknowledging_an_earlier_job_keeps_a_replacement_file(self):
     exports.submit(17, self.span, self.clip, self.identity, None)
     job = exports._take()

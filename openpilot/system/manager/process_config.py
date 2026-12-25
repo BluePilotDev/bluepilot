@@ -187,17 +187,17 @@ procs += [
   PythonProcess("gps_fuser", "openpilot.sunnypilot.selfdrive.locationd.gps_fuser", only_onroad),
 ]
 
-# BluePilot: Companion drive place names, while parked once a phone is paired
+# BluePilot: optional Companion drive place names, only while paired and parked.
 if is_bluepilot():
+  from openpilot.bluepilot.system.bluetooth import setup as bluetooth_setup
+
   def _bp_route_places_enabled(started, params, CP):
-    from openpilot.bluepilot.system.bluetooth import bond
-    return only_offroad(started, params, CP) and bond.paired()
+    return only_offroad(started, params, CP) and bluetooth_setup.can_name_drives()
   procs += [
     PythonProcess("bp_route_places", "bluepilot.backend.route_places", _bp_route_places_enabled),
   ]
 
-  # BluePilot: run Bluetooth while parked, with an explicit read-only live preview gate.
-  from openpilot.bluepilot.system.bluetooth import setup as bluetooth_setup
+  # BluePilot: paired phones can reconnect onroad. The live profile enforces the separate preview permissions.
   procs += [PythonProcess("bp_bluetooth", bluetooth_setup.__name__, bluetooth_setup.should_run, enabled=COMMA_HARDWARE)]
   # End BluePilot
 
@@ -225,16 +225,34 @@ if is_bluepilot():
   ]
 
   # BluePilot: a paired Companion phone may watch the cameras while parked (bluepilot/system/bluetooth/parked_cameras.py)
-  from openpilot.bluepilot.system.bluetooth import parked_cameras
+  from openpilot.bluepilot.system.bluetooth import mount_level, parked_cameras
   for _proc in procs:
     if _proc.name in ("camerad", "stream_encoderd"):
       _proc.should_run = or_(_proc.should_run, parked_cameras.wanted)
+    elif _proc.name == "sensord":
+      # BluePilot: the parked mounting level shares manager's single sensor process with driving.
+      _proc.should_run = or_(_proc.should_run, mount_level.wanted)
 
   # BluePilot: remote support, parked only, while the user has a session open
   from openpilot.bluepilot.system.remote_support import session as remote_support
   procs += [
     PythonProcess(remote_support.PROCESS, "openpilot.bluepilot.system.remote_support.remote_supportd",
                   remote_support.should_run),
+  ]
+
+  # BluePilot: Companion remote access, parked only, while the owner has it on (bluepilot/system/companion_tailnet).
+  # Its node runs in userspace mode, apart from remote support's.
+  from openpilot.bluepilot.system.companion_tailnet import tailnet as companion_tailnet
+  procs += [
+    RestartingPythonProcess(companion_tailnet.PROCESS, "openpilot.bluepilot.system.companion_tailnet.tailnetd",
+                            companion_tailnet.should_run),
+  ]
+
+  # BluePilot: the F-150 Lightning DC charge screen: watches for a DC charge in Park, then reads the charge module over
+  # the OBD-II port while the device is offroad (bluepilot/selfdrive/dc_charge). Off by default
+  from openpilot.bluepilot.selfdrive.dc_charge import gate as dc_charge_gate
+  procs += [
+    RestartingPythonProcess(dc_charge_gate.PROCESS, "openpilot.bluepilot.selfdrive.dc_charge.dc_charged", dc_charge_gate.should_run),
   ]
 
   # BluePilot: keep updated's manager entry and conditions while publishing BluePilot progress and history.

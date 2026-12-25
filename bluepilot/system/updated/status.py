@@ -38,6 +38,8 @@ SWITCH = "switch"            # another branch picked
 KEPT_LOCAL = "kept_local"    # origin's commit is older than this build, which wasn't installed from origin
 DIVERGED = "diverged"        # both have commits the other lacks: the update replaces the local ones
 FAILED = "failed"
+OFFLINE = "offline"          # origin couldn't be reached (no internet): not a failure
+NOT_ON_ORIGIN = "not_on_origin"  # origin answered without the target branch: nothing to update from, not a failure
 
 # history entries
 FOUND = "found"
@@ -69,7 +71,7 @@ class Status:
   done_bytes: int | None = None
   rate: float | None = None           # bytes/s
   next_check: float = 0.0             # while idle: when the next attempt starts (0: unknown)
-  check: dict = field(default_factory=dict)  # at, result, branch, local, remote, ahead, behind
+  check: dict = field(default_factory=dict)  # at, result, branch, local, remote, ahead, behind, online; offline: reason
   error: dict = field(default_factory=dict)  # at, text, reason (updated_bp.failure_reason)
   failures: int = 0
   agnos: dict = field(default_factory=dict)  # from, to, part, index, count

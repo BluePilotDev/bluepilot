@@ -41,7 +41,7 @@ from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.lib.wrap_text import wrap_text
 from openpilot.system.ui.widgets import DialogResult, Widget
-from openpilot.system.ui.widgets.confirm_dialog import ConfirmDialog, alert_dialog
+from openpilot.selfdrive.ui.bp.widgets.confirm_dialog_bp import ConfirmDialogBP, alert_dialog_bp
 from openpilot.system.ui.widgets.option_dialog import MultiOptionDialog
 import itertools
 
@@ -98,8 +98,9 @@ TREND_SPAN = 0.1
 ICON_PATH = "../../../bluepilot/assets/offroad/icon_big_model.png"
 SETTINGS_PERIOD_S = 1.0
 
-LINK, PICK, CHARGE, BADGE, BAR, JETSON = 'link', 'pick', 'charge', 'badge', 'bar', 'jetson'
-TITLES = {LINK: "Link", PICK: "Big Model", CHARGE: "Charge Phone", BADGE: "Onroad Badge", BAR: "Heat Bar", JETSON: "Jetson"}
+LINK, PICK, CHARGE, BADGE, STYLE, BAR, JETSON = 'link', 'pick', 'charge', 'badge', 'style', 'bar', 'jetson'
+TITLES = {LINK: "Link", PICK: "Big Model", CHARGE: "Charge Phone", BADGE: "Onroad Badge", STYLE: "Badge Style", BAR: "Heat Bar",
+          JETSON: "Jetson"}
 HELP = {
   LINK: (jetlink_settings.TITLE, jetlink_settings.DESCRIPTION),
   PICK: ("Big Model", "The big model JetLink's host or the chestnut runs, from the Models panel's big-model list. "
@@ -108,8 +109,11 @@ HELP = {
   BADGE: ("Onroad Badge", "Show the chestnut's or JetLink's state in the lower right while driving: green while the "
                           + "big model drives, orange when it runs hot or slow, red when it is lost and the small "
                           + "model drives. Warnings shows it only when orange or red."),
+  STYLE: ("Badge Style", "Badge: the colored badge in the lower right, with the power draw and one word under it. "
+                        + "Icon: the eGPU logo under the steering wheel, with the power draw, the GPU's load and its "
+                        + "temperature, or LINK for JetLink. It needs the Onroad Badge on."),
   BAR: ("Heat Bar", "Fill a bar in the badge as the chestnut's GPU nears its temperature limit, in place of the "
-                    + "temperature under it. It needs the Onroad Badge on."),
+                    + "temperature under it. It needs the Onroad Badge on, in the Badge style."),
   JETSON: ("Jetson", "The Jetson sleeps after a minute with nothing to do, and wakes for a drive. Wake it to read it "
                      + "parked: it stays awake while this panel is open."),
 }
@@ -269,6 +273,7 @@ class BigModelLayout(Widget):
       LINK: gui_app.texture("icons/link.png", TILE_ICON, TILE_ICON),
       PICK: gui_app.texture(ICON_PATH, TILE_ICON, TILE_ICON),
       BADGE: gui_app.texture("icons_mici/alerts_bell.png", TILE_ICON, TILE_ICON),
+      STYLE: gui_app.texture("icons_mici/chestnut.png", TILE_ICON, TILE_ICON),
       BAR: gui_app.texture("icons/fire.png", TILE_ICON, TILE_ICON),
     }
     # the onroad badge's own drawing, small; it is given a badge to draw, never asked to read one
@@ -278,6 +283,7 @@ class BigModelLayout(Widget):
     self._link = jetlink_settings.selected_index(self._params)
     self._charge = False
     self._badge = egpu_badge.BadgeMode.always
+    self._style = egpu_badge.BadgeStyle.badge
     self._bar = False
     self._pick_name = ""
     # what a tap can hit, as drawn last frame: (name, rect, action); the names are for the tests
@@ -304,6 +310,7 @@ class BigModelLayout(Widget):
     self._link = jetlink_settings.selected_index(self._params)
     self._charge = self._get_bool(jetlink_settings.CHARGE_PHONE_PARAM)
     self._badge = egpu_badge.read_mode(self._params)
+    self._style = egpu_badge.read_style(self._params)
     self._bar = self._get_bool(egpu_badge.BAR_PARAM)
     self._pick_name = self._read_pick_name()
 
@@ -331,6 +338,7 @@ class BigModelLayout(Widget):
     """The settings that apply: Charge Phone only with the iOS link (it charges the phone), Heat Bar only with a
     chestnut (it is the chestnut's GPU temperature)."""
     view, parked = self._view, self._parked()
+    badge_on = self._badge != egpu_badge.BadgeMode.off
     link = jetlink_settings.LINK_LABELS.get(self._link, "Custom")
     cards = [Shortcut(LINK, tr(link), tr(LINK_CAPTIONS.get(self._link, "Not offered here")), self._link > 0, not parked,
                       True, self._open_link)]
@@ -344,14 +352,17 @@ class BigModelLayout(Widget):
                True, self._select_model),
       Shortcut(BADGE, tr(egpu_badge.MODE_LABELS[self._badge]), "", self._badge != egpu_badge.BadgeMode.off, False, True,
                self._open_badge),
+      Shortcut(STYLE, tr(egpu_badge.STYLE_LABELS[self._style]), "" if badge_on else tr("Needs the badge"), badge_on, False,
+               badge_on, self._open_style),
     ]
     if self._link == IOS_LINK:
       cards.append(Shortcut(CHARGE, tr("On" if self._charge else "Off"), tr("Phone charges" if self._charge else "Not charging it"),
                             self._charge, not parked, True, self._confirm_charge))
     if view.hardware == bmp.CHESTNUT:
-      badge_on = self._badge != egpu_badge.BadgeMode.off
-      cards.append(Shortcut(BAR, tr("On" if self._bar else "Off"), "" if badge_on else tr("Needs the badge"),
-                            self._bar and badge_on, False, badge_on, self._toggle_bar))
+      # the heat bar is the badge style's: the icon shows the temperature itself
+      bar_on = badge_on and self._style == egpu_badge.BadgeStyle.badge
+      caption = "" if bar_on else tr("Needs the badge") if not badge_on else tr("Badge style only")
+      cards.append(Shortcut(BAR, tr("On" if self._bar else "Off"), caption, self._bar and bar_on, False, bar_on, self._toggle_bar))
     return cards
 
   # -- taps ---------------------------------------------------------------------------------------------------------
@@ -362,8 +373,16 @@ class BigModelLayout(Widget):
         action()
         return
 
-  def _set_link(self, index: int) -> None:
-    if index != self._link and jetlink_settings.write_link(self._params, index, self._parked()):
+  def _set_link(self, index: int, adb_off: bool = False) -> None:
+    if index == self._link:
+      return
+    if not adb_off and jetlink_settings.asks_adb_off(self._params, index):
+      def on_result(result: DialogResult) -> None:
+        if result == DialogResult.CONFIRM:
+          self._set_link(index, adb_off=True)
+
+      gui_app.push_widget(ConfirmDialogBP(tr(jetlink_settings.ADB_PROMPT), tr("Turn off ADB"), callback=on_result))
+    elif jetlink_settings.write_link(self._params, index, self._parked(), adb_off):
       self._link = index
 
   def _set_charge(self, on: bool) -> None:
@@ -378,8 +397,15 @@ class BigModelLayout(Widget):
     except (UnknownKeyName, ValueError):
       pass
 
+  def _set_style(self, index: int) -> None:
+    try:
+      self._params.put(egpu_badge.STYLE_PARAM, int(egpu_badge.BadgeStyle(index)))
+      self._style = egpu_badge.BadgeStyle(index)
+    except (UnknownKeyName, ValueError):
+      pass
+
   def _toggle_bar(self) -> None:
-    if self._badge != egpu_badge.BadgeMode.off:
+    if self._badge != egpu_badge.BadgeMode.off and self._style == egpu_badge.BadgeStyle.badge:
       self._put_bool(egpu_badge.BAR_PARAM, not self._bar)
       self._bar = not self._bar
 
@@ -393,7 +419,7 @@ class BigModelLayout(Widget):
     if not self._parked():
       return
     if self._pick_model is None:
-      gui_app.push_widget(alert_dialog(tr("Pick the big model in the Models panel.")))
+      gui_app.push_widget(alert_dialog_bp(tr("Pick the big model in the Models panel.")))
       return
     try:
       self._pick_model()
@@ -419,6 +445,10 @@ class BigModelLayout(Widget):
   def _open_badge(self) -> None:
     self._options(BADGE, {int(m): label for m, label in egpu_badge.MODE_LABELS.items()}, int(self._badge), self._set_badge)
 
+  def _open_style(self) -> None:
+    if self._badge != egpu_badge.BadgeMode.off:
+      self._options(STYLE, {int(s): label for s, label in egpu_badge.STYLE_LABELS.items()}, int(self._style), self._set_style)
+
   def _confirm_charge(self) -> None:
     if not self._parked():
       return
@@ -428,7 +458,7 @@ class BigModelLayout(Widget):
       if result == DialogResult.CONFIRM:
         self._set_charge(not on)
 
-    gui_app.push_widget(ConfirmDialog(self._help_text(CHARGE), tr("Turn off" if on else "Turn on"), rich=True,
+    gui_app.push_widget(ConfirmDialogBP(self._help_text(CHARGE), tr("Turn off" if on else "Turn on"), rich=True,
                                       callback=on_result))
 
   def _act(self, action: str) -> None:
@@ -444,7 +474,7 @@ class BigModelLayout(Widget):
     return f"<h1>{tr(title)}</h1><br><p>{tr(text)}</p>"
 
   def _help(self, key: str) -> None:
-    gui_app.push_widget(ConfirmDialog(self._help_text(key), tr("OK"), cancel_text="", rich=True))
+    gui_app.push_widget(ConfirmDialogBP(self._help_text(key), tr("OK"), cancel_text="", rich=True))
 
   # -- drawing ------------------------------------------------------------------------------------------------------
 

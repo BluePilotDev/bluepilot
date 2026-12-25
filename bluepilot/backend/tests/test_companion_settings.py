@@ -26,6 +26,47 @@ class TestCompanionSettingsCatalog(unittest.TestCase):
     capabilities = {**FORD_CAPABILITIES, "device_type": cs.DEVICE_TYPES[model], **caps}
     return params, cs.build(params, model, source=self.schema, caps=capabilities)
 
+  def test_radar_track_display_is_optional_and_independent_of_ford_acc(self):
+    for model in (cs.THREE_X, cs.FOUR):
+      _, catalog = self.build({"FordPrefShowRadarLeadOverlay": False}, model=model)
+      matches = [item for item in catalog.items.values() if item.key == "BPShowRadarTracks"]
+      self.assertEqual(len(matches), 1)
+      item = items_of(catalog, cs.VEHICLE_PANEL)[1]["BPShowRadarTracks"]
+      self.assertFalse(item["default"])
+      self.assertFalse(item["disabledReason"])
+      self.assertFalse(item.get("driving"))
+
+  def test_ford_radar_source_requires_can_fd_and_a_restart(self):
+    for supported in (False, True):
+      _, catalog = self.build(bp_canfd_radar=supported)
+      item = items_of(catalog, cs.VEHICLE_PANEL)[1]["FordPrefCanFdRadarLeads"]
+      self.assertEqual(bool(item["disabledReason"]), not supported)
+      self.assertTrue(item["driving"] and item["restart"])
+      self.assertFalse(item.get("onroad"))
+      self.assertFalse(item["default"])
+
+  def test_phone_settings_have_help_on_both_devices(self):
+    for model in (cs.THREE_X, cs.FOUR):
+      with self.subTest(model=model):
+        _, catalog = self.build(model=model)
+        missing = []
+        for panel in catalog.panels:
+          _, items = items_of(catalog, panel["id"])
+          missing.extend(key for key, item in items.items() if not (item.get("description") or item.get("details")))
+        self.assertEqual(missing, [])
+        _, display = items_of(catalog, "display")
+        self.assertRegex(display["OnroadScreenOffTimer"]["description"], "brightness")
+        self.assertRegex(display["BPViewHideStatus"]["description"], "monitoring stays on")
+        self.assertRegex(display["BPViewHideStatus"]["details"], "alerts still appear")
+
+  def test_brand_specific_controls_have_explanations(self):
+    for brand in self.schema["vehicle_settings"]:
+      with self.subTest(brand=brand):
+        _, catalog = self.build(brand=brand, torque_allowed=True, has_icbm=True, icbm_available=True)
+        for panel in catalog.panels:
+          _, items = items_of(catalog, panel["id"])
+          self.assertEqual([k for k, v in items.items() if not (v.get("description") or v.get("details"))], [])
+
   def test_categories_are_every_schema_panel_the_brand_and_more(self):
     _, catalog = self.build()
     panels = sorted(self.schema["panels"], key=lambda panel: panel["order"])
@@ -202,19 +243,47 @@ class TestCompanionSettingsCatalog(unittest.TestCase):
     self.assertEqual(items["custom_path_offset_curv"]["unit"], "m")
     _, toyota = self.build(brand="toyota")
     _, items = items_of(toyota, cs.VEHICLE_PANEL)
-    self.assertEqual(set(items), {"ToyotaEnforceStockLongitudinal", "ToyotaStopAndGoHack", "ToyotaTSS2Smooth"})
+    self.assertEqual(set(items), {"ToyotaEnforceStockLongitudinal", "ToyotaEnhancedBsm", "ToyotaStopAndGoHack", "ToyotaTSS2Smooth"})
 
   def test_database_tuning_and_device_only_items(self):
     _, public = self.build()
-    self.assertIn(cs.handle_for("FordPrefFirmwareLateral"), public.items)  # Database Tuning (Alpha) on any build
+    self.assertIn(cs.handle_for("FordPrefFirmwareLateral"), public.items)  # Database Tuning on any build
     _, four = self.build(model=cs.FOUR)
     self.assertIn(cs.handle_for("mici_hide_onroad_fade"), four.items)
     self.assertNotIn(cs.handle_for("mici_hide_onroad_fade"), public.items)
-    self.assertNotIn(cs.handle_for("DevUIInfo"), four.items)  # the section is hidden on a comma four
+    # sunnylink's Developer UI section is hidden on a comma four: its DevUIInfo there is BP view's on/off, not the
+    # screen positions (test_bp_view_screen_settings_are_a_display_section)
+    self.assertEqual([option.value for option in four.items[cs.handle_for("DevUIInfo")].options], [0, 1])
     _, release = self.build(is_development=False, is_sp_release=False)
     self.assertNotIn(cs.handle_for("LateralManeuverMode"), release.items)
     _, items = items_of(public, "developer")
     self.assertIn("DANGER", items["LateralManeuverMode"]["attestation"])
+
+  def test_bp_view_screen_settings_are_a_display_section(self):
+    _, three_x = self.build()
+    document, items = items_of(three_x, "display")
+    section = next(section for section in document["sections"] if section["id"] == "bp_view")
+    self.assertEqual([item["key"] for item in section["items"]],
+                     ["BPViewScreenOff", "BPViewHideStatus", "BPViewWarningsOnly", "BPViewMeteredWifi"])
+    self.assertTrue(all(items[key]["kind"] == "toggle" and items[key]["value"] is False for key in
+                        ("BPViewScreenOff", "BPViewHideStatus", "BPViewWarningsOnly")))
+    # Metered Wi-Fi is on by default and, not changing how the car drives or what its screen shows, needs no confirmation
+    self.assertEqual((items["BPViewMeteredWifi"]["kind"], items["BPViewMeteredWifi"]["value"]), ("toggle", True))
+    self.assertNotIn("confirm", items["BPViewMeteredWifi"])
+    # The comma four has the same BP view screen as the 3X, so the same four settings, and the settings for what BP view
+    # shows that its own screen never draws, here: on the 3X they stay with its screen's settings
+    _, four = self.build(model=cs.FOUR)
+    for key in ("BPViewScreenOff", "BPViewHideStatus", "BPViewWarningsOnly", "BPViewMeteredWifi"):
+      self.assertIn(cs.handle_for(key), four.items, key)
+    four_document, four_items = items_of(four, "display")
+    four_section = next(section for section in four_document["sections"] if section["id"] == "bp_view")
+    self.assertEqual([item["key"] for item in four_section["items"]],
+                     ["BPViewScreenOff", "BPViewHideStatus", "BPViewWarningsOnly", "StandstillTimer", "BPParkSensors",
+                      "DevUIInfo", "BPViewMeteredWifi"])
+    self.assertEqual([option["value"] for option in four_items["DevUIInfo"]["options"]], [0, 1])
+    for key in ("StandstillTimer", "BPParkSensors", "DevUIInfo"):
+      self.assertNotIn(key, items)  # the 3X lists them with its screen's settings
+      self.assertIn(cs.handle_for(key), three_x.items, key)
 
   def test_handles_are_derived_from_keys_and_unique(self):
     self.assertEqual(cs.handle_for("Mads"), 0xFA7FBC)
@@ -416,6 +485,15 @@ class TestCompanionSettingsWrites(unittest.TestCase):
     self.assertTrue(all("confirm" in doc for doc in catalog.onroad_document()["items"]
                         if doc["handle"] == cs.handle_for("LongitudinalPersonality")))
 
+  def test_bp_view_screen_settings_change_while_driving_once_confirmed(self):
+    driving = SettingsParams({"IsOffroad": False})
+    for key in ("BPViewScreenOff", "BPViewHideStatus", "BPViewWarningsOnly"):
+      with self.subTest(key=key), self.assertRaisesRegex(PermissionError, "Confirm this change"):
+        self.write(driving, key, 1)
+    self.assertEqual(driving.writes, [])
+    self.write(driving, "BPViewScreenOff", 1, confirmed=True)
+    self.write(SettingsParams(), "BPViewWarningsOnly", 1)  # parked: no confirmation
+
   def test_live_lateral_tuning_is_what_the_lateral_library_reads_every_frame(self):
     from opendbc.bluepilot_lateral.params import manifest
 
@@ -435,7 +513,7 @@ class TestCompanionSettingsWrites(unittest.TestCase):
     with self.assertRaisesRegex(PermissionError, "unavailable"):
       self.write(params, "NotASetting", 1)
     tuning = SettingsParams()
-    self.write(tuning, "FordPrefFirmwareLateral", 1)  # Database Tuning (Alpha): on any build
+    self.write(tuning, "FordPrefFirmwareLateral", 1)  # Database Tuning: on any build
     self.assertEqual(tuning.writes, [("FordPrefFirmwareLateral", True)])
     with self.assertRaisesRegex(PermissionError, "on the comma"):
       self.write(params, "SshEnabled", 1)
@@ -551,6 +629,29 @@ class TestCompanionParams(unittest.TestCase):
     self.assertEqual(controls["SunnylinkEnabled"].panel, "sunnylink")
     self.assertTrue(controls["SunnylinkEnabled"].bound)
     self.assertFalse(controls["DoReboot"].bound)  # a button writes it
+
+  def test_a_parse_another_caller_is_making_is_waited_for_not_repeated(self):
+    import threading
+    import time
+
+    started, calls = threading.Event(), []
+
+    def parse():
+      calls.append(1)
+      started.set()
+      time.sleep(.2)
+      return {"Key": 1}
+
+    once = companion_params._once(parse)
+    results = []
+    warm = threading.Thread(target=lambda: results.append(once()))
+    warm.start()
+    self.assertTrue(started.wait(1))
+    results.append(once())  # the phone's request, while the warm-up parses
+    warm.join(1)
+    self.assertEqual(len(calls), 1)
+    self.assertEqual(results, [{"Key": 1}, {"Key": 1}])
+    self.assertIs(results[0], results[1])
 
   def test_names(self):
     self.assertEqual(companion_params.humanize("BPConnectBackend"), "BP Connect Backend")

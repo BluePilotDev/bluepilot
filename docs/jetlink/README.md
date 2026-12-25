@@ -4,8 +4,9 @@ JetLink runs openpilot's large driving models on a computer connected to the com
 camera frames over the cable and drives on the big model's output. The comma's own small model drives until the big
 model is ready, and takes back over whenever the link drops or falls behind.
 
-JetLink is [zoompilot/jetlink](https://github.com/zoompilot/jetlink) by Zeph Leggett, MIT-licensed. BluePilot pins
-the `jetlink_repo` submodule to `5760e709`, one commit after v0.11.0. The Jetson or app must run v0.11.0 or later
+JetLink is [zoompilot/jetlink](https://github.com/zoompilot/jetlink) by Zeph Leggett, MIT-licensed. BluePilot
+takes it from its own fork, [BluePilotDev/jetlink](https://github.com/BluePilotDev/jetlink) branch `bp-jetlink`, as the
+`jetlink_repo` submodule. The Jetson or app must run v0.11.0 or later
 for the Behavior Conditioning Model; on an older one that model does not run and the small model drives. **It is
 experimental.** If the link drops or lags while engaged, the comma chimes once, shows **Big Model Lost** and stays
 engaged on the small model. Be ready to take over.
@@ -82,7 +83,11 @@ as no chestnut is fitted. The model that runs when you have not picked one is Je
 
 ### Good to know
 
-- **ADB over USB is unavailable while JetLink holds the port.** The Companion app over Bluetooth and Wi-Fi still works.
+- **Turning the link on (USB or iOS) turns ADB off.** JetLink and ADB both need the USB port. Picking USB or iOS
+  with ADB on asks first; turned on another way (sunnylink, SSH, a settings restore), the comma turns ADB off by itself.
+  While the link holds the port the Enable ADB toggle stays off and locked. ADB is one switch for USB and the network,
+  so ADB over Wi-Fi is off too; SSH and the Companion app still work. Turning the link off leaves ADB off: turn it back
+  on if you want it.
 - **Big models read lanes narrower, which reduces angle-mode lane centering.** On the same road a big model places
   the lane lines closer to the car than the small model does (about 2.85 m against 3.4 m on one highway lane). The
   car's position in the lane reads the same. Angle-mode lane centering does less as the lane reads narrower: it
@@ -102,7 +107,7 @@ as no chestnut is fitted. The model that runs when you have not picked one is Je
 
 | What | Where |
 |---|---|
-| JetLink, pinned to `5760e709` (API 4) | `jetlink_repo` (submodule), linked as `jetlink` by `launch_chffrplus.sh` |
+| JetLink (API 4), from BluePilotDev/jetlink `bp-jetlink` | `jetlink_repo` (submodule), linked as `jetlink` by `launch_chffrplus.sh` |
 | The adapter: JetLink's hooks, or every hook answering as the link off when JetLink is missing, too old or another API | `bluepilot/jetlink_adapter/__init__.py` |
 | The big-model list in sunnypilot's model manager, and a stale pick carried over | `bluepilot/jetlink_adapter/catalog.py`, wired in `openpilot/sunnypilot/models/manager.py` |
 | modelDataV2BP, what both modelds publish | `bluepilot/jetlink_adapter/telemetry.py` |
@@ -166,6 +171,6 @@ JetLink bumps its API between releases, with one minor release of overlap. To mo
 
 1. Read the CHANGELOG's **Forks** group.
 2. Review the diff of `jetlink/comma/jetlink-root.sh`: it runs as root at boot.
-3. Move `jetlink_repo` to the new tag, and the adapter's `API` with it.
+3. Merge the new release into BluePilotDev/jetlink `bp-jetlink`, then move `jetlink_repo` to that merge commit, and the
+   adapter's `API` with it.
 4. Run the tests above, with and without the checkout.
-5. Update the pin row in `THIRD_PARTY_NOTICES.md`.

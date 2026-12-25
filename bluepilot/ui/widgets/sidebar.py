@@ -19,7 +19,9 @@ from openpilot.selfdrive.ui.ui_state import ui_state, ChestnutState
 from openpilot.selfdrive.ui.sunnypilot.layouts.sidebar import SidebarSP
 from openpilot.common.hardware import PC
 from openpilot.selfdrive.ui.bp.lib.bp_icon import BP_ICON
+from openpilot.system.ui.lib.application import gui_app
 from openpilot.system.ui.widgets import Widget
+from openpilot.bluepilot.system.bluetooth import links
 from bluepilot.ui.lib.colors import BPColors
 from bluepilot.ui.lib.constants import BPConstants, get_carrier_name
 from bluepilot.ui.widgets.metric_card import MetricCard, MetricData
@@ -58,6 +60,18 @@ PARAMS_UPDATE_INTERVAL = 40   # ~2 seconds
 # whether the Big Model shortcut shows: a chestnut, or JetLink on or a host on its port, looked at once a second
 BIG_MODEL_CHECK_S = 1.0
 
+# Under the fan: an icon for each way a paired phone is connected to the comma right now (bluetooth/links.py), read
+# once a second. The row is centered under the fan and clears the network card to its left.
+LINK_CHECK_S = 1.0
+LINK_ICONS = {
+  links.BLUETOOTH: "../../../bluepilot/assets/offroad/icon_link_bluetooth.png",
+  links.WIFI: "../../../bluepilot/assets/offroad/icon_link_wifi.png",
+  links.TAILSCALE: "../../../bluepilot/assets/offroad/icon_link_tailscale.png",
+}
+LINK_ICON_SIZE = 40
+LINK_ICON_GAP = 8
+LINK_ROW_TOP = 135  # below the fan's top: the fan (90), its percentage (5 + 28) and a gap
+
 
 class SidebarBP(Widget):
   """
@@ -65,8 +79,9 @@ class SidebarBP(Widget):
   - Network card with carrier/SSID and signal bars
   - CPU, GPU, Memory metric cards (compact layout)
   - Vehicle, Connect, SunnyLink metric cards (standard layout)
-  - Animated fan icon
-  - Settings, Flag/Home, Info, BluePilot and Big Model settings shortcuts, Debug buttons
+  - Animated fan icon, which opens the fan slider, with an icon under it for each link a paired phone is connected over
+    (Bluetooth, Wi-Fi, Tailscale)
+  - Settings, Flag/Home, Info, BluePilot, Companion and Big Model settings shortcuts, Debug buttons
   """
 
   def __init__(self):
@@ -107,6 +122,7 @@ class SidebarBP(Widget):
     self._on_debug_click: Callable | None = None
     self._on_bluepilot_click: Callable | None = None
     self._on_big_model_click: Callable | None = None
+    self._on_companion_click: Callable | None = None
     self._on_network_click: Callable | None = None
     self._open_settings_callback: Callable | None = None  # For compatibility
 
@@ -145,7 +161,12 @@ class SidebarBP(Widget):
     self._bluepilot_btn.set_on_click(self._handle_bluepilot_click)
     self._bluepilot_btn.set_scale(0.65)
 
-    # Shortcut to the Big Model panel (JetLink, chestnut), above the BluePilot one: a GPU card, as in its settings nav
+    # Shortcut to the Companion panel, above the BluePilot one: a phone with link arcs, as in its settings nav entry
+    self._companion_btn = IconButton("../../../bluepilot/assets/offroad/icon_companion.png")
+    self._companion_btn.set_on_click(self._handle_companion_click)
+    self._companion_btn.set_scale(0.65)
+
+    # Shortcut to the Big Model panel (JetLink, chestnut), above the Companion one: a GPU card, as in its settings nav
     # entry. The card is wide and short, so it is drawn larger than the square icons to match their weight
     self._big_model_btn = IconButton("../../../bluepilot/assets/offroad/icon_big_model.png")
     self._big_model_btn.set_on_click(self._handle_big_model_click)
@@ -153,8 +174,14 @@ class SidebarBP(Widget):
     self._big_model_shown = False
     self._big_model_at = -float('inf')
 
-    # Fan widget - rotates continuously based on fan speed
+    # Fan widget - rotates continuously based on fan speed; a tap opens the fan slider (its least speed)
     self._fan_widget = FanWidget()
+    self._fan_widget.set_click_callback(self._handle_fan_click)
+
+    # The links paired phones are connected over now, in LINK_ICONS order
+    self._links: tuple[str, ...] = ()
+    self._links_at = -float('inf')
+    self._link_textures: dict[str, rl.Texture] = {}
 
     # BluePilot: sunnypilot's chestnut icons and state rules, used rather than inherited
     # (SidebarSP sets its own _sunnylink_status, which this class keeps as a tuple)
@@ -186,7 +213,8 @@ class SidebarBP(Widget):
   def set_callbacks(self, on_settings: Callable | None = None, on_flag: Callable | None = None,
                     on_info: Callable | None = None, on_debug: Callable | None = None,
                     on_network: Callable | None = None, open_settings: Callable | None = None,
-                    on_bluepilot: Callable | None = None, on_big_model: Callable | None = None):
+                    on_bluepilot: Callable | None = None, on_big_model: Callable | None = None,
+                    on_companion: Callable | None = None):
     """Set button callbacks - supports both old and new API"""
     self._on_settings_click = on_settings
     self._on_flag_click = on_flag
@@ -195,6 +223,7 @@ class SidebarBP(Widget):
     self._on_network_click = on_network
     self._on_bluepilot_click = on_bluepilot
     self._on_big_model_click = on_big_model
+    self._on_companion_click = on_companion
     self._open_settings_callback = open_settings
 
   def _handle_settings_click(self):
@@ -221,9 +250,18 @@ class SidebarBP(Widget):
     if self._on_bluepilot_click:
       self._on_bluepilot_click()
 
+  def _handle_companion_click(self):
+    if self._on_companion_click:
+      self._on_companion_click()
+
   def _handle_big_model_click(self):
     if self._on_big_model_click:
       self._on_big_model_click()
+
+  @staticmethod
+  def _handle_fan_click():
+    from openpilot.selfdrive.ui.bp.widgets.fan_control_tici import open_fan_control
+    open_fan_control()
 
   def _handle_network_click(self):
     if self._on_network_click:
@@ -243,6 +281,9 @@ class SidebarBP(Widget):
       self._update_network_status(device_state)
       self._update_connection_status(device_state)
       self._update_performance_metrics(device_state)
+      # the fan every message (2 Hz), not with the slower metrics, so a change from its slider shows at once
+      self._fan_demand = f"{device_state.fanSpeedPercentDesired:.0f}%"
+      self._fan_widget.set_fan_speed(int(device_state.fanSpeedPercentDesired))
 
       # Update widget states
       self._network_card.update_network(self._net_type, self._net_carrier_ssid, self._net_strength)
@@ -262,21 +303,47 @@ class SidebarBP(Widget):
       self._big_model_at = now
       self._big_model_shown = self._big_model_in_play()
 
+    if now - self._links_at >= LINK_CHECK_S:
+      self._links_at = now
+      self._links = self._active_links()
+
     # Update metric cards with current values
     self._update_metric_cards()
 
   @staticmethod
   def _big_model_in_play() -> bool:
     """Is there a big model to show: a chestnut on the port, or JetLink on, a host on its port or JetLink unable to run
-    (jetlink_status.shown)? JetLink's status is a few file reads, so this runs once a second, not per frame."""
-    if ui_state.chestnut_state != ChestnutState.DISCONNECTED:
-      return True
+    (jetlink_status.big_model_in_play, which the comma four's home shortcut reads too)? JetLink's status is a few file
+    reads, so this runs once a second, not per frame."""
     try:
-      from openpilot.bluepilot import jetlink_adapter
       from openpilot.selfdrive.ui.bp.lib import jetlink_status
-      return jetlink_status.shown(jetlink_adapter.status())
     except Exception:
-      return False
+      return ui_state.chestnut_state != ChestnutState.DISCONNECTED
+    return jetlink_status.big_model_in_play(ui_state.chestnut_state)
+
+  @staticmethod
+  def _active_links() -> tuple[str, ...]:
+    """The links a paired phone is connected over now, in LINK_ICONS order. A read of one small file in /dev/shm."""
+    try:
+      active = {link["via"] for link in links.read()}
+    except Exception:
+      return ()
+    return tuple(via for via in LINK_ICONS if via in active)
+
+  @staticmethod
+  def _link_rects(vias: tuple[str, ...], fan: rl.Rectangle) -> list[rl.Rectangle]:
+    """One square for each link, in a row centered under the fan."""
+    width = len(vias) * LINK_ICON_SIZE + max(0, len(vias) - 1) * LINK_ICON_GAP
+    x = fan.x + fan.width / 2 - width / 2
+    y = fan.y + LINK_ROW_TOP
+    return [rl.Rectangle(x + i * (LINK_ICON_SIZE + LINK_ICON_GAP), y, LINK_ICON_SIZE, LINK_ICON_SIZE) for i in range(len(vias))]
+
+  def _draw_links(self, fan: rl.Rectangle) -> None:
+    for via, box in zip(self._links, self._link_rects(self._links, fan), strict=True):
+      texture = self._link_textures.get(via)
+      if texture is None:
+        texture = self._link_textures[via] = gui_app.texture(LINK_ICONS[via], LINK_ICON_SIZE, LINK_ICON_SIZE)
+      rl.draw_texture_ex(texture, rl.Vector2(box.x, box.y), 0.0, LINK_ICON_SIZE / max(texture.width, 1), BPColors.WHITE)
 
   def _update_network_status(self, device_state):
     """Update network type and strength"""
@@ -393,11 +460,6 @@ class SidebarBP(Widget):
       # Memory
       mem_usage = device_state.memoryUsagePercent
       self._memory_usage = f"{mem_usage:.0f}%"
-
-      # Fan - update both string and numeric speed
-      fan_demand = device_state.fanSpeedPercentDesired
-      self._fan_demand = f"{fan_demand:.0f}%"
-      self._fan_widget.set_fan_speed(int(fan_demand))
     except Exception:
       # Gracefully handle missing data
       pass
@@ -549,6 +611,7 @@ class SidebarBP(Widget):
     # Draw fan widget
     if 'fan' in self._button_rects:
       self._fan_widget.render(self._button_rects['fan'])
+      self._draw_links(self._button_rects['fan'])
 
     # Draw buttons dynamically stacked from bottom up (no gaps)
     btn_size = BPConstants.BUTTON_SIZE
@@ -574,7 +637,12 @@ class SidebarBP(Widget):
       self._bluepilot_btn.render(rl.Rectangle(self._btn_x, bottom_y, btn_size, btn_size))
       bottom_y -= btn_size + btn_spacing
 
-    # Big Model shortcut, directly above the BluePilot one, while a chestnut or a JetLink host is in play
+    # Companion shortcut, always visible, directly above the BluePilot one
+    if self._on_companion_click is not None:
+      self._companion_btn.render(rl.Rectangle(self._btn_x, bottom_y, btn_size, btn_size))
+      bottom_y -= btn_size + btn_spacing
+
+    # Big Model shortcut, directly above the Companion one, while a chestnut or a JetLink host is in play
     if self._on_big_model_click is not None and self._big_model_shown:
       self._big_model_btn.render(rl.Rectangle(self._btn_x, bottom_y, btn_size, btn_size))
       bottom_y -= btn_size + btn_spacing

@@ -93,6 +93,13 @@ class TestRecordedRouteScene(unittest.TestCase):
         sentinel.type = "endOfSegment"
         return self.telemetry([init, begin, camera, calibration, end])["roadProjection"]
 
+    def test_the_road_cameras_shape_comes_with_the_telemetry(self):
+        from bluepilot.backend import companion
+        self.assertEqual(companion._road_aspect("tizi", "ox03c10"), round(1928 / 1208, 4))
+        self.assertEqual(companion._road_aspect("mici", "os04c10"), round(1344 / 760, 4))  # the comma four
+        self.assertEqual(companion._road_aspect("tici", None), round(1928 / 1208, 4))
+        self.assertIsNone(companion._road_aspect("mici", "unknown"))
+
     def test_the_road_projection_puts_the_road_ahead_below_the_frame_centre(self):
         matrix = self.road_projection()
 
@@ -121,3 +128,32 @@ class TestRecordedRouteScene(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestRecordedSteering(unittest.TestCase):
+    def test_points_carry_driver_torque_and_actual_and_desired_curvature(self):
+        begin, sentinel = message("sentinel", 1000)
+        sentinel.type = "startOfSegment"
+        car, state = message("carState", 1100)
+        state.vEgo = 20.0
+        state.steeringTorque = 1.234
+        controls, values = message("controlsState", 1150)
+        values.curvature = 0.0012345
+        values.desiredCurvature = -0.002
+        bad, broken = message("controlsState", 2100, valid=False)
+        broken.curvature = 0.01
+        wild, outlier = message("controlsState", 3100)
+        outlier.curvature = 2.0
+        outlier.desiredCurvature = float("nan")
+        end, sentinel = message("sentinel", 4000)
+        sentinel.type = "endOfSegment"
+        with tempfile.TemporaryDirectory() as directory:
+            clip = Path(directory)
+            (clip / "qlog.zst").write_bytes(ZstdCompressor().compress(
+                b"".join(event.to_bytes() for event in [begin, car, controls, bad, wild, end])))
+            points = companion.clip_telemetry(clip, "lq")["points"]
+        first = points[0]
+        self.assertEqual(first["torque"], 1.23)
+        self.assertEqual(first["curvature"], 0.00123)
+        self.assertEqual(first["desiredCurvature"], -0.002)
+        self.assertFalse(any("curvature" in point or "desiredCurvature" in point for point in points[1:]), points)

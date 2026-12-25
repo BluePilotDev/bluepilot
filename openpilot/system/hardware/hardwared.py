@@ -30,9 +30,12 @@ from openpilot.system.hardware.fan_controller import FanController
 from openpilot.system.hardware.chestnut.monitoring import chestnut_state_thread
 from openpilot.system.hardware.chestnut.status import ChestnutStatus
 from openpilot.common.version import terms_version, training_version, get_build_metadata, terms_version_sp
-# BluePilot: JetLink's host powers off with the comma, and its offroad alert
+# BluePilot: JetLink's host powers off with the comma, and its offroad alert; the Companion's full-power hold; the fan's
+# least speed set with the slider under the fan icon
 from openpilot.bluepilot.system.hardware.jetlink_shutdown import JetlinkShutdown
+from openpilot.bluepilot.system.hardware import companion_power, fan_speed
 # End BluePilot
+from openpilot.common.bluepilot import is_bluepilot  # BluePilot: a DC charge OBD session holds the device offroad
 
 ThermalStatus = log.DeviceState.ThermalStatus
 NetworkType = log.DeviceState.NetworkType
@@ -162,8 +165,21 @@ def hw_state_thread(end_event, hw_queue):
   count = 0
   prev_hw_state = None
   prev_usb_topology = set()
+  # BluePilot: keep Wi-Fi awake onroad with a Companion phone paired, and for parked camera grants, outside the thermal
+  # control loop
+  from openpilot.common.bluepilot import is_bluepilot
+  if COMMA_HARDWARE and is_bluepilot():
+    from openpilot.bluepilot.system.bluetooth.wifi_awake import WifiPower, poll_wifi_power
+    wifi_power = WifiPower(note=cloudlog.info)
+  else:
+    wifi_power = None
+  # End BluePilot
 
   while not end_event.is_set():
+    # BluePilot: the network may change between the more expensive modem polls
+    if wifi_power is not None:
+      poll_wifi_power(wifi_power)
+    # End BluePilot
     usb_topology = get_usb_topology()
     usb_changed = usb_topology != prev_usb_topology
 
@@ -205,6 +221,9 @@ def hardware_thread(end_event, hw_queue) -> None:
   system_stats = LinuxSystemStats() if sys.platform == "linux" else None
   pm = messaging.PubMaster(['deviceState'])
   sm = messaging.SubMaster(["peripheralState", "gpsLocationExternal", "selfdriveState", "pandaStates", "chestnutState"], poll="pandaStates")
+  # BluePilot: a DC charge OBD session (bluepilot/selfdrive/dc_charge) holds the device offroad
+  sm_bp = messaging.SubMaster(["dcChargeBP"]) if is_bluepilot() else None
+  # End BluePilot
 
   count = 0
 
@@ -345,6 +364,10 @@ def hardware_thread(end_event, hw_queue) -> None:
     msg.deviceState.maxTempC = all_comp_temp
 
     msg.deviceState.fanSpeedPercentDesired = fan_controller.update(all_comp_temp, onroad_conditions["ignition"])
+    # BluePilot: never slower than the least speed set under the fan icon (fan_speed.py); the controller can still go faster
+    if is_bluepilot():
+      msg.deviceState.fanSpeedPercentDesired = fan_speed.at_least(params, msg.deviceState.fanSpeedPercentDesired)
+    # End BluePilot
 
     is_offroad_for_5_min = (started_ts is None) and ((not started_seen) or (off_ts is None) or (time.monotonic() - off_ts > 60 * 5))
     if is_offroad_for_5_min and offroad_comp_temp > OFFROAD_DANGER_TEMP:
@@ -380,6 +403,13 @@ def hardware_thread(end_event, hw_queue) -> None:
     # BluePilot: no drive starts while a power-off waits for JetLink's host to go down
     startup_conditions["not_powering_off"] = not jetlink_shutdown.waiting
     jetlink_shutdown.update_alert(set_offroad_alert_if_changed)
+    # End BluePilot
+
+    # BluePilot: offroad while a DC charge OBD session reads the charge module over the OBD-II port. dcChargeBP is sent
+    # once a second with holdOffroad set; when the session ends, or its process dies (10 s), the device goes onroad again
+    if sm_bp is not None:
+      sm_bp.update(0)
+      onroad_conditions["not_dc_charge_session"] = not (sm_bp.alive["dcChargeBP"] and sm_bp["dcChargeBP"].holdOffroad)
     # End BluePilot
 
     # user-forced status
@@ -418,6 +448,9 @@ def hardware_thread(end_event, hw_queue) -> None:
         pass
 
     should_pwrsave = not onroad_conditions["ignition"] and msg.deviceState.screenBrightnessPercent < 1e-3
+    # BluePilot: the paired Companion can hold the parked comma at full power until the next drive (companion_power.py)
+    should_pwrsave = should_pwrsave and not companion_power.held(params)
+    # End BluePilot
     if should_pwrsave != pwrsave or (count == 0):
       HARDWARE.set_power_save(should_pwrsave)
     pwrsave = should_pwrsave

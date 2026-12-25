@@ -23,6 +23,7 @@ from openpilot.selfdrive.ui.bp.mici.widgets.button_bp import (
 # BluePilot: seasonal theme packs (discovered on disk at panel build time)
 from openpilot.selfdrive.ui.bp.lib import theme_pack
 from openpilot.selfdrive.ui.bp.lib.bp_icon import bp_icon
+from openpilot.selfdrive.ui.bp.lib.setting_icons import ROW_ICON_SIZE
 from openpilot.selfdrive.ui.bp.lib.vehicle_support import power_flow_supported
 from openpilot.selfdrive.ui.bp.lib import egpu_badge
 from openpilot.selfdrive.ui.bp.lib.model_path_color_bp import PARAM_KEY as MODEL_PATH_COLOR_PARAM, model_path_color_label
@@ -43,12 +44,13 @@ class VisualsLayoutMici(NavScroller):
       "Lower Right Display", "mici_complication",
       ["off", "lead car speed", "speed", "lead car distance", "time to lead car"],
     )
+    self.show_radar_tracks = BigParamControlBP("Show Radar Tracks", "BPShowRadarTracks")
     self.rainbow_mode = BigParamControlBP("Rainbow Mode", "RainbowMode")
     self._model_path_color = BigButtonBP(
       "Model Path Color",
       model_path_color_label(Params().get(MODEL_PATH_COLOR_PARAM, return_default=True)),
       bp_icon("path_color"),
-      value_size=24, icon_size=80,
+      value_size=24, icon_size=ROW_ICON_SIZE,
     )
     self._model_path_color.set_click_callback(self._show_model_path_color_dialog)
     # BluePilot: one theme selector for everything (8-Bit Racer + seasonal packs),
@@ -72,7 +74,9 @@ class VisualsLayoutMici(NavScroller):
     self.rainbow_lane_lines = BigParamControlBP("Rainbow Lane Lines", "BPRainbowLines")
     self.show_blindspot_ui = BigParamControlBP("Show Blindspot Overlay", "ShowBlindspotOverlay")
     self.show_brake_status = BigParamControlBP("Show Brake Status", "ShowBrakeStatus")
+    self.show_battery_temp = BigParamControlBP("Show Battery Temp", "BPShowBatteryTemp")
     self.animate_steering_wheel = BigParamControlBP("Animate Steering Wheel", "BPAnimateSteeringWheel")
+    self.show_wheel_hand = BigParamControlBP("Show Hand While You Steer", "BPShowWheelHand")
     ensure_steering_wheel_icon_style_initialized(Params(), SteeringWheelIconStyle.COMMA_4)
     self.wheel_icon_style = BigMultiParamToggleBP(
       "Wheel Icon Style", "BPSteeringWheelIconStyle", ["Comma 4", "Comma 3x"],
@@ -92,11 +96,17 @@ class VisualsLayoutMici(NavScroller):
     self.egpu_badge = BigMultiParamToggleBP(
       "External GPU Badge", egpu_badge.MODE_PARAM, [label.lower() for label in egpu_badge.MODE_LABELS.values()],
     )
+    self.egpu_badge_style = BigMultiParamToggleBP(
+      "External GPU Badge Style", egpu_badge.STYLE_PARAM, [label.lower() for label in egpu_badge.STYLE_LABELS.values()],
+    )
+    self.egpu_badge_style.set_enabled(lambda: self.egpu_badge.value != "off")
     self.egpu_badge_bar = BigParamControlBP("External GPU Heat Bar", egpu_badge.BAR_PARAM)
-    self.egpu_badge_bar.set_enabled(lambda: self.egpu_badge.value != "off")
+    # the heat bar is the badge style's: the icon shows the temperature itself
+    self.egpu_badge_bar.set_enabled(lambda: self.egpu_badge.value != "off" and self.egpu_badge_style.value == "badge")
 
     self._scroller.add_widgets([
       self.show_lead_vehicle,
+      self.show_radar_tracks,
       self._model_path_color,
       self.rainbow_mode,
       self.theme_pack_sel,
@@ -109,16 +119,20 @@ class VisualsLayoutMici(NavScroller):
       self.rainbow_lane_lines,
       self.show_blindspot_ui,
       self.show_brake_status,
+      self.show_battery_temp,
       self.animate_steering_wheel,
+      self.show_wheel_hand,
       self.wheel_icon_style,
       self.dm_icon_style,
       self.show_hybrid_power_flow,
       self.hybrid_power_flow_style,
       self.egpu_badge,
+      self.egpu_badge_style,
       self.egpu_badge_bar,
     ])
 
     self._refresh_toggles = (
+      ("BPShowRadarTracks", self.show_radar_tracks),
       ("RainbowMode", self.rainbow_mode),
       ("mici_hide_onroad_fade", self.hide_fade),
       ("BPHideOnroadBorder", self.hide_border),
@@ -129,7 +143,9 @@ class VisualsLayoutMici(NavScroller):
       ("BPRainbowLines", self.rainbow_lane_lines),
       ("ShowBlindspotOverlay", self.show_blindspot_ui),
       ("ShowBrakeStatus", self.show_brake_status),
+      ("BPShowBatteryTemp", self.show_battery_temp),
       ("BPAnimateSteeringWheel", self.animate_steering_wheel),
+      ("BPShowWheelHand", self.show_wheel_hand),
       ("FordPrefHybridPowerFlow", self.show_hybrid_power_flow),
       (egpu_badge.BAR_PARAM, self.egpu_badge_bar),
     )
@@ -164,6 +180,7 @@ class VisualsLayoutMici(NavScroller):
     dm_style = get_dm_icon_style(ui_state.params, DMIconStyle.COMMA_4)
     self.dm_icon_style.set_value(self.dm_icon_style._options[int(dm_style)])
     self.egpu_badge._load_value()
+    self.egpu_badge_style._load_value()
 
   def _show_model_path_color_dialog(self):
     gui_app.push_widget(ModelPathColorDialogBP(on_saved=lambda _: self._update_model_path_color()))
