@@ -168,6 +168,26 @@ class TestLimitToCluster(OpenpilotTestCase):
     drive.frames(1000)
     self.assertEqual((drive.target_mph, drive.pcm_mph), (45, 45))
 
+  def test_a_set_speed_chosen_in_a_short_gap_holds_when_the_same_limit_returns(self):
+    # the limit goes away, cruise is cancelled and resumed with no limit posted, and the driver lowers the set speed
+    drive = self.drive(65)
+    drive.limit_mph = 65
+    drive.frames(300)
+    drive.limit_mph = 0
+    drive.enabled = False
+    drive.frames(300)
+    drive.enabled = True
+    drive.frames(200)
+    for _ in range(5):
+      drive.tap(ButtonType.decelCruise)
+      drive.frames(65)
+    drive.limit_mph = 65                          # 12 s after it went: the same limit, not a new one
+    drive.frames(700)
+    self.assertEqual((drive.target_mph, drive.pcm_mph, drive.sla.state), (60, 60, SlaState.inactive))
+    drive.limit_mph = 55                          # another one is taken
+    drive.frames(700)
+    self.assertEqual((drive.target_mph, drive.pcm_mph), (55, 55))
+
   def test_taps_right_after_a_resume_hold(self):
     for first in (20, 30, 40):          # frames from the engage to the first tap
       for between in (12, 22, 32):
@@ -323,6 +343,41 @@ class TestStates(OpenpilotTestCase):
     self.sample(sla, 40, 54, engaged=False)
     self.sample(sla, 50, 54, engaged=False)
     self.assertTrue(self.sample(sla, 50, 54, n=12) in ACTIVE_STATES)
+
+  def posted_then_gone(self, limit_mph, set_mph, gap=40):
+    """Cruise engaged with no limit posted, a while after one was. The setting is read on the second sample."""
+    sla = self.sla()
+    self.sample(sla, limit_mph, set_mph, n=3, engaged=False)
+    self.assertEqual(sla.bp_no_confirm.last_limit, limit_mph * CV.MPH_TO_MS)
+    self.assertEqual(self.sample(sla, 0, set_mph, kept_mph=limit_mph, n=gap), SlaState.inactive)
+    return sla
+
+  def test_a_press_with_no_limit_taken_is_a_press_away_from_the_last_one_posted(self):
+    sla = self.posted_then_gone(65, 65)                               # in a short gap in the data
+    self.assertEqual(self.sample(sla, 0, 60, kept_mph=65, n=40), SlaState.inactive)
+    self.assert_stays_inactive(lambda: self.sample(sla, 65, 60))
+    self.assertTrue(self.sample(sla, 55, 60) in ACTIVE_STATES)        # another limit is taken
+    sla = self.posted_then_gone(65, 65)                               # with no press the limit is taken when it returns
+    self.assertTrue(self.sample(sla, 65, 65) in ACTIVE_STATES)
+    sla = self.posted_then_gone(65, 65, gap=1300)                     # after a minute with none it is a new limit,
+    self.assertEqual(self.sample(sla, 0, 60, kept_mph=65), SlaState.inactive)  # also with the press on the sample before
+    self.assertTrue(self.sample(sla, 65, 60) in ACTIVE_STATES)
+    sla = self.sla()                                                  # with no limit posted before, the first one is taken
+    self.sample(sla, 0, 65, kept_mph=0, n=40)
+    self.assertEqual(self.sample(sla, 0, 60, kept_mph=0, n=40), SlaState.inactive)
+    self.assertTrue(self.sample(sla, 65, 60) in ACTIVE_STATES)
+
+  def test_a_press_at_a_limit_left_unconfirmed_holds_against_it(self):
+    sla = self.sla(on=False)
+    while self.sample(sla, 45, 60) != SlaState.preActive:
+      pass
+    while self.sample(sla, 45, 60) != SlaState.inactive:
+      pass
+    turn_on(True)
+    self.assert_stays_inactive(lambda: self.sample(sla, 45, 60))         # read by now; the limit stays untaken
+    self.assertEqual(self.sample(sla, 45, 58), SlaState.inactive)        # the driver's press
+    self.sample(sla, 0, 58, kept_mph=45, n=40)
+    self.assert_stays_inactive(lambda: self.sample(sla, 45, 58))         # back after a short gap: not a new limit
 
   def test_a_set_speed_brought_to_the_limit_by_hand_takes_nothing(self):
     # 75 mph plus 10%, as the plan's 32-bit float: it is stored and shown as 83, and rounds to 82 itself

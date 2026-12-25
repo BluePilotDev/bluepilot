@@ -139,6 +139,9 @@ class SpeedLimitNoConfirm:
       else:
         sla.state = State.active
     else:
+      if changed and self.gap <= SAME_LIMIT_GAP / DT_MDL and self.last_limit > 0:
+        # a press with no limit taken is a press away from the last one posted, also in a short gap in the data
+        self.overridden = self.last_limit
       sla.state = State.inactive
       self.write_again = False
 
