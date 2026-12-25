@@ -55,7 +55,7 @@ class CameraViewBP(TiciCameraView):
     with frame_conversion_skipped():
       TiciCameraView._render(self, rect)
     self._new_frame = True  # not converted yet: the first frame shown again must be, even if no newer one has come in
-    self._calc_frame_matrix(rect)
+    self._calc_frame_matrix(rect)  # the road views set the model's transform here, also when no frame has come yet
 
   def _draw_placeholder(self, rect: rl.Rectangle):
     if self._should_hide_camera_view():
