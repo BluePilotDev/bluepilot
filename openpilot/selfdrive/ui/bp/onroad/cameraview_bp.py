@@ -1,3 +1,5 @@
+from contextlib import contextmanager
+
 import raylib_nb as rl
 
 from openpilot.cereal.visionipc import VisionStreamType
@@ -6,6 +8,18 @@ from openpilot.selfdrive.ui.onroad.cameraview import CameraView as TiciCameraVie
 from openpilot.selfdrive.ui.ui_state import ui_state
 # BluePilot: unified theme selector (BPThemePack param)
 from openpilot.selfdrive.ui.bp.lib import theme_pack
+
+
+@contextmanager
+def frame_conversion_skipped():
+  """Upstream's _render receives, converts and draws the camera frame in one go. Converting is about a quarter of the onroad
+  UI's CPU, wasted on a hidden camera (#837), so the convert call does nothing in here; receiving and switching streams go on."""
+  convert = rl.cpu.nv12
+  rl.cpu.nv12 = lambda *args: None  # ty: ignore[invalid-assignment]  # stands in for the native call
+  try:
+    yield
+  finally:
+    rl.cpu.nv12 = convert
 
 
 class CameraViewBP(TiciCameraView):
@@ -34,13 +48,14 @@ class CameraViewBP(TiciCameraView):
     )
 
   def _render(self, rect: rl.Rectangle):
-    TiciCameraView._render(self, rect)
+    if not self._should_hide_camera_view():
+      TiciCameraView._render(self, rect)
+      return
 
-    # BluePilot: upstream draws the frame inside _render now (no _render_egl/_render_textures to skip), so paint over it.
-    # ponytail: the frame is still converted while hidden, the same CPU cost as showing it
-    if self._should_hide_camera_view():
-      self._calc_frame_matrix(rect)
-      rl.draw_rectangle_rec(rect, rl.BLACK)
+    with frame_conversion_skipped():
+      TiciCameraView._render(self, rect)
+    self._new_frame = True  # not converted yet: the first frame shown again must be, even if no newer one has come in
+    self._calc_frame_matrix(rect)
 
   def _draw_placeholder(self, rect: rl.Rectangle):
     if self._should_hide_camera_view():

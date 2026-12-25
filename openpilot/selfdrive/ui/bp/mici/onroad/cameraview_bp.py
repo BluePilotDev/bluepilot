@@ -6,6 +6,7 @@ from openpilot.selfdrive.ui.mici.onroad.cameraview import CameraView as MiciCame
 from openpilot.selfdrive.ui.ui_state import ui_state
 # BluePilot: unified theme selector (BPThemePack param)
 from openpilot.selfdrive.ui.bp.lib import theme_pack
+from openpilot.selfdrive.ui.bp.onroad.cameraview_bp import frame_conversion_skipped
 
 
 class MiciCameraViewBP(MiciCameraView):
@@ -42,13 +43,14 @@ class MiciCameraViewBP(MiciCameraView):
     )
 
   def _render(self, rect: rl.Rectangle):
-    MiciCameraView._render(self, rect)
+    if not self._should_hide_camera_view():
+      MiciCameraView._render(self, rect)
+      return
 
-    # BluePilot: upstream draws the frame inside _render now (no _render_egl/_render_textures to skip), so paint over it.
-    # ponytail: the frame is still converted while hidden, the same CPU cost as showing it
-    if self._should_hide_camera_view():
-      self._calc_frame_matrix(rect)
-      rl.draw_rectangle_rec(rect, rl.BLACK)
+    with frame_conversion_skipped():
+      MiciCameraView._render(self, rect)
+    self._new_frame = True  # not converted yet: the first frame shown again must be, even if no newer one has come in
+    self._calc_frame_matrix(rect)
 
   def _draw_placeholder(self, rect: rl.Rectangle):
     if self._should_hide_camera_view():
