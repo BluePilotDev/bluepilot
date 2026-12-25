@@ -341,7 +341,6 @@ Many settings can only be changed while the vehicle is off (or in `Always Offroa
 | Preferred WiFi Network | selector: saved networks | Automatically connect to this network when available — e.g. always prefer home WiFi over a hotspot. |
 | Clear Crashed Model | button | Clears the model runner cache and reboots. Fixes "Communication Issue" when modeld fails to start. |
 | UI Debug Logging | toggle | Log UI state transitions for diagnosing rendering issues. |
-| Reset Menu Layout (C3X) | button | Collapse all sections to fix overlapping items if the menu looks broken. |
 
 ### Vehicle
 
@@ -589,8 +588,6 @@ Common questions, known quirks, and their fixes.
 **Experimental Mode is grayed out.** Experimental Mode requires openpilot longitudinal control instead of stock Ford ACC — enable sunnypilot Longitudinal Control (Alpha). Note most Ford drivers prefer stock ACC and skip Experimental Mode.
 
 **MADS doesn't engage with the main cruise button anymore.** Check `Steering` ▶️ `Customize MADS` ▶️ `Toggle with Main Cruise` — updates have been known to flip it off; toggle it off and on if it seems stuck.
-
-**The menu looks broken / items overlap (C3X).** `Settings` ▶️ `BluePilot` ▶️ `System` ▶️ `Reset Menu Layout`.
 
 #### Driving behavior & tuning
 
