@@ -6,10 +6,15 @@ Speed Limit Assist asks for a +/- press before it takes a limit. With this setti
 at any speed, up as well as down, the way Ford's own speed-sign cruise does. The driver still has the last word: a
 Set+/Set- press holds the driver's set speed until another limit is posted, also through a brake and a resume.
 
-speed_limit_assist.py calls update_state_machine() in place of its own state machine while the setting is on. There is
-no prompt here (preActive), so the states are disabled, inactive (the set speed stays as it is) and active (the limit
-is the set speed). The cruise helper writes the limit into openpilot's set speed when the state turns active and when
-the limit changes while active (cruise_ext.py), and ICBM walks the cluster to it."""
+A second setting keeps the press for the big changes: a limit that would move the set speed by that many mph (km/h)
+or more is asked about first, with Speed Limit Assist's own prompt, and a smaller one is taken at once. At its highest
+position, the default, nothing is asked.
+
+speed_limit_assist.py calls update_state_machine() in place of its own state machine while the setting is on. The
+states are disabled, inactive (the set speed stays as it is), active (the limit is the set speed) and, only for a
+change that is asked about, preActive (the prompt shows and the set speed stays as it is). The cruise helper writes
+the limit into openpilot's set speed when the state turns active and when the limit changes while active
+(cruise_ext.py), and ICBM walks the cluster to it."""
 from openpilot.cereal import custom
 from openpilot.common.constants import CV
 from openpilot.common.realtime import DT_MDL
@@ -21,10 +26,18 @@ TITLE = "Apply Speed Limits Without Confirming"
 DESCRIPTION = ("With Speed Limit Assist: a new speed limit becomes the set speed without a +/- press, also when it is higher, " +
                "so a wrong map or sign reading can speed the car up. A +/- press holds your own speed until the next limit.")
 
+CONFIRM_PARAM = "BPSpeedLimitConfirmChange"
+CONFIRM_TITLE = "Still Confirm A Change Of"
+CONFIRM_DESCRIPTION = ("With limits applied without confirming: a limit that would move the set speed by this much or more still " +
+                       "asks for a +/- press first. At the highest position nothing is asked.")
+CONFIRM_MIN, CONFIRM_STEP = 5, 5  # mph, or km/h on a metric car
+CONFIRM_NEVER = 100               # the highest position, and the default: no change is asked about
+
 State = custom.LongitudinalPlanSP.SpeedLimit.AssistState
 ACTIVE = (State.active, State.adapting)
 ENGAGE_GUARD = 0.5  # s after an engage or a set speed change right after it, as in speed_limit_assist.py
 WRITE_SETTLE = 0.5  # s for the set speed to show a written limit; bp_cluster_set_speed.py follows a press for 0.2 s after it
+ASK_TIME = 5.  # s the prompt shows, as in speed_limit_assist.py
 SAME_LIMIT_GAP = 60.  # s without a posted limit after which the same limit counts as a new one
 V_CRUISE_MAX = 145.  # km/h, selfdrive/car/cruise.py
 
@@ -48,6 +61,7 @@ def same(a: float, b: float | None) -> bool:
 class SpeedLimitNoConfirm:
   def __init__(self):
     self.on = False
+    self.confirm_change = CONFIRM_NEVER
     self.reset()
 
   def reset(self) -> None:
@@ -60,9 +74,11 @@ class SpeedLimitNoConfirm:
     self.gap = 0                # samples since a limit was posted
     self.overridden = None      # the limit the driver pressed away from
     self.engaged = 0            # samples since the engage
+    self.asking = False         # the prompt on show is this module's: a change big enough to be asked about
 
   def read_params(self, params) -> None:
     self.on = params.get_bool(PARAM)
+    self.confirm_change = params.get(CONFIRM_PARAM, return_default=True)
     if not self.on:
       self.reset()
 
@@ -70,6 +86,10 @@ class SpeedLimitNoConfirm:
   def written_kph(sla) -> float:
     """The limit as the cruise helper stores it: tenths of a km/h, between its lowest and highest set speed."""
     return min(max(round(sla._speed_limit_final_last * CV.MS_TO_KPH, 1), get_minimum_set_speed(sla.is_metric)), V_CRUISE_MAX)
+
+  def written_conv(self, sla) -> int:
+    """What the set speed shows for that write, in the car's unit."""
+    return round(self.written_kph(sla) * CV.KPH_TO_MS * (CV.MS_TO_KPH if sla.is_metric else CV.MS_TO_MPH))
 
   def v_target(self, sla) -> float:
     """The limit in m/s, as stored: the raw limit beside the stored one can round to different whole mph for ICBM
@@ -94,9 +114,19 @@ class SpeedLimitNoConfirm:
     self.overridden = self.last_limit
     self.write_again = False
 
+  def _take(self, sla) -> None:
+    """The limit becomes the set speed, or, if that would move the set speed far enough, the driver is asked first."""
+    if self.confirm_change < CONFIRM_NEVER and abs(self.written_conv(sla) - sla.v_cruise_cluster_conv) >= self.confirm_change:
+      sla._plus_hold = sla._minus_hold = 0.  # a press from before this prompt does not answer it
+      sla.state = State.preActive
+      sla.pre_active_timer = int(ASK_TIME / DT_MDL)
+      self.asking = True
+    else:
+      sla.state = State.active
+
   def update_state_machine(self, sla) -> tuple[bool, bool]:
     sla.long_engaged_timer = max(0, sla.long_engaged_timer - 1)
-    sla.pre_active_timer = 0
+    sla.pre_active_timer = max(0, sla.pre_active_timer - 1)
     posted, new = self._track_limits(sla)
     can_take = posted and not same(sla._speed_limit, self.overridden)  # not one the driver has already pressed away from
     changed = sla.v_cruise_cluster_changed
@@ -115,12 +145,17 @@ class SpeedLimitNoConfirm:
         sla.long_engaged_timer = int(ENGAGE_GUARD / DT_MDL)
       elif sla.long_engaged_timer <= 0:
         # a limit kept from an earlier road does not move the set speed at an engage: nobody is asked about it here
-        sla.state = State.active if can_take else State.inactive
+        if can_take:
+          self._take(sla)
+        else:
+          sla.state = State.inactive
 
     elif sla.state in ACTIVE:
       if posted and sla.speed_limit_final_last_conv != sla.prev_speed_limit_final_last_conv:
         if changed and not own_write and not lower:
-          self._press_holds(sla)  # a higher limit does not override a press on the same sample; else the helper writes it
+          self._press_holds(sla)  # a higher limit does not override a press on the same sample
+        else:
+          self._take(sla)         # stays active and the helper writes it, unless it is asked about
       elif self.settling > 0:
         # a press still being followed puts the cluster's set speed back over the write. Shown twice in a row it stays
         self.shown = self.shown + 1 if own_write else 0
@@ -133,11 +168,24 @@ class SpeedLimitNoConfirm:
       elif changed:
         self._press_holds(sla)
 
+    elif self.asking and sla.state == State.preActive:
+      away = abs(self.written_conv(sla) - sla.v_cruise_cluster_conv) > abs(self.written_conv(sla) - sla.prev_v_cruise_cluster_conv)
+      if not can_take:
+        sla.state = State.inactive  # the limit went away: nothing is left to ask about
+      elif new:
+        self._take(sla)             # another limit while the prompt shows: taken if it is near, else asked about afresh
+      elif sla._update_non_pcm_long_confirmed_state():
+        sla.state = State.active    # a press toward it, or the set speed brought to it by hand
+      elif (changed and away) or sla.pre_active_timer <= 0:
+        self._press_holds(sla)      # a press away from it, or no answer: the driver's set speed holds against this limit
+
     elif can_take and (self.write_again or new or sla.state == State.preActive):  # preActive: turned on with a prompt showing
       if changed and not lower:
         self._press_holds(sla)
+      elif self.write_again and not new:
+        sla.state = State.active    # a write lost to a press, once more: not asked about a second time
       else:
-        sla.state = State.active
+        self._take(sla)
     else:
       if changed and self.gap <= SAME_LIMIT_GAP / DT_MDL and self.last_limit > 0:
         # a press with no limit taken is a press away from the last one posted, also in a short gap in the data
@@ -147,8 +195,8 @@ class SpeedLimitNoConfirm:
 
     # the cruise helper writes the limit on this sample: what the set speed will show for it
     if sla.state in ACTIVE and (sla._state_prev not in ACTIVE or sla.speed_limit_final_last_conv != sla.prev_speed_limit_final_last_conv):
-      speed_conv = CV.MS_TO_KPH if sla.is_metric else CV.MS_TO_MPH
-      self.own_write_conv = round(self.written_kph(sla) * CV.KPH_TO_MS * speed_conv)
+      self.own_write_conv = self.written_conv(sla)
       self.settling, self.shown = int(WRITE_SETTLE / DT_MDL), 0
       self.retried, self.write_again = self.write_again, False
-    return sla.state in ACTIVE, sla.state in ACTIVE
+    self.asking = self.asking and sla.state == State.preActive
+    return sla.state in ACTIVE or self.asking, sla.state in ACTIVE

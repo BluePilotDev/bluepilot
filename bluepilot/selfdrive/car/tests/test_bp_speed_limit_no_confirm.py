@@ -1,7 +1,9 @@
 """Limits without a +/- press (bp_speed_limit_no_confirm.py): with the setting on a new limit becomes the set speed at
 once and the cluster is walked to it, the driver's own press holds until the next limit, and with the setting off, or
-on a car where ICBM does not move a Ford's set speed, Speed Limit Assist is as before. Every drive and every state
-here runs twice: under openpilot longitudinal, and on Ford's own ACC (the FordAcc classes)."""
+on a car where ICBM does not move a Ford's set speed, Speed Limit Assist is as before. With the second setting a
+change of that size or more is asked about first and a smaller one is taken. Every drive and every state here runs
+twice: under openpilot longitudinal, and on Ford's own ACC (the FordAcc classes)."""
+import itertools
 import json
 from types import SimpleNamespace as NS
 from unittest import mock
@@ -24,16 +26,19 @@ from openpilot.bluepilot.selfdrive.car.tests.test_bp_icbm_op_long import ButtonT
 EXPEDITION = FORD.FORD_EXPEDITION_MK4
 
 
-def turn_on(on=True) -> None:
+def turn_on(on=True, confirm=None) -> None:
+  """confirm: a change of that many mph (km/h) or more is still asked about."""
   Params().put_bool(no_confirm.PARAM, on, block=True)
+  if confirm is not None:
+    Params().put(no_confirm.CONFIRM_PARAM, confirm, block=True)
 
 
 class TestLimitToCluster(OpenpilotTestCase):
   """card, plannerd and selfdrived together, against a PCM that moves 1 mph for each press (Drive)."""
   OP_LONG = True
 
-  def drive(self, engage_mph, on=True, **setup):
-    turn_on(on)
+  def drive(self, engage_mph, on=True, confirm=None, **setup):
+    turn_on(on, confirm)
     return Drive(engage_mph, **{"op_long": self.OP_LONG, **setup})
 
   def test_each_limit_is_taken_without_a_press_and_the_cluster_follows_up_and_down(self):
@@ -169,7 +174,7 @@ class TestLimitToCluster(OpenpilotTestCase):
     self.assertEqual((drive.target_mph, drive.pcm_mph), (45, 45))
 
   def test_a_set_speed_chosen_in_a_short_gap_holds_when_the_same_limit_returns(self):
-    # the limit goes away, cruise is cancelled and resumed with no limit posted, and the driver lowers the set speed
+    # the limit goes away, cruise is canceled and resumed with no limit posted, and the driver lowers the set speed
     drive = self.drive(65)
     drive.limit_mph = 65
     drive.frames(300)
@@ -226,6 +231,86 @@ class TestLimitToCluster(OpenpilotTestCase):
         drive.frames(600)
         self.assertEqual((drive.target_mph, drive.pcm_mph), (held, held))
 
+  def test_a_big_change_is_asked_about_and_a_small_one_is_taken(self):
+    drive = self.drive(60, confirm=20)
+    drive.limit_mph = 45                             # 15 mph: taken
+    drive.frames(1200)
+    self.assertEqual((drive.target_mph, drive.pcm_mph), (45, 45))
+    drive.limit_mph = 70                             # 25 mph: asked about, and nothing moves before the answer
+    drive.frames(300)
+    self.assertEqual(drive.sla.state, SlaState.preActive)
+    self.assertTrue(drive.sla.is_enabled)
+    self.assertEqual((drive.target_mph, drive.pcm_mph), (45, 45))
+    drive.presses = 0
+    drive.tap(ButtonType.accelCruise)
+    drive.frames(5)                                  # the planner's next sample
+    for _ in range(1500):                            # one press: it is not asked about a second time on its way there
+      drive.step()
+      self.assertNotEqual(drive.sla.state, SlaState.preActive)
+    self.assertTrue(drive.sla.state in ACTIVE_STATES)
+    self.assertEqual((drive.target_mph, drive.pcm_mph), (70, 70))
+
+  def test_at_the_lowest_position_every_change_is_asked_about(self):
+    drive = self.drive(60, confirm=no_confirm.CONFIRM_MIN)
+    for limit_mph, button in ((55, ButtonType.decelCruise), (60, ButtonType.accelCruise), (35, ButtonType.decelCruise)):
+      with self.subTest(limit_mph=limit_mph):
+        before = drive.pcm_mph
+        drive.limit_mph = limit_mph
+        drive.frames(200)
+        self.assertEqual(drive.sla.state, SlaState.preActive)
+        self.assertEqual((drive.target_mph, drive.pcm_mph), (before, before))
+        drive.tap(button)
+        drive.frames(1500)
+        self.assertEqual((drive.target_mph, drive.pcm_mph), (limit_mph, limit_mph))
+
+  def test_at_the_highest_position_nothing_is_asked(self):
+    self.assertEqual(Params().get(no_confirm.CONFIRM_PARAM, return_default=True), no_confirm.CONFIRM_NEVER)
+    drive = self.drive(85, confirm=no_confirm.CONFIRM_NEVER)
+    drive.limit_mph = 25
+    for _ in range(4000):
+      drive.step()
+      self.assertNotEqual(drive.sla.state, SlaState.preActive)
+    self.assertEqual((drive.target_mph, drive.pcm_mph), (25, 25))
+
+  def test_a_prompt_left_unanswered_holds_the_drivers_set_speed(self):
+    drive = self.drive(70, confirm=10)
+    drive.limit_mph = 55
+    drive.frames(int(no_confirm.ASK_TIME * 100) - 50)
+    self.assertEqual(drive.sla.state, SlaState.preActive)
+    drive.frames(200)
+    self.assertEqual(drive.sla.state, SlaState.inactive)
+    drive.limit_mph = 0                              # the same limit back after a short gap is not asked about again
+    drive.frames(300)
+    drive.limit_mph = 55
+    for _ in range(600):
+      drive.step()
+      self.assertEqual(drive.sla.state, SlaState.inactive)
+    self.assertEqual((drive.target_mph, drive.pcm_mph, drive.presses), (70, 70, 0))
+    drive.limit_mph = 65                             # another limit, a small change: taken
+    drive.frames(1000)
+    self.assertEqual((drive.target_mph, drive.pcm_mph), (65, 65))
+
+  def test_a_press_away_from_the_limit_asked_about_declines_it(self):
+    drive = self.drive(70, confirm=10)
+    drive.limit_mph = 55
+    drive.frames(200)
+    self.assertEqual(drive.sla.state, SlaState.preActive)
+    drive.tap(ButtonType.accelCruise)
+    drive.frames(40)
+    self.assertEqual(drive.sla.state, SlaState.inactive)   # at once, not when the prompt runs out
+    drive.frames(1500)
+    self.assertEqual((drive.target_mph, drive.pcm_mph), (71, 71))
+
+  def test_a_press_from_before_the_prompt_does_not_answer_it(self):
+    drive = self.drive(70, confirm=10)
+    drive.tap(ButtonType.decelCruise)                # the driver's own Set-, and 100 ms later a much lower limit
+    drive.frames(10)
+    drive.presses = 0
+    drive.limit_mph = 45
+    drive.frames(200)
+    self.assertEqual(drive.sla.state, SlaState.preActive)
+    self.assertEqual((drive.target_mph, drive.pcm_mph, drive.presses), (69, 69, 0))
+
   def test_disengaged_nothing_moves(self):
     drive = self.drive(60)
     drive.enabled = False
@@ -240,8 +325,8 @@ class TestStates(OpenpilotTestCase):
 
   OP_LONG = True
 
-  def sla(self, on=True, car_name=EXPEDITION, op_long=None, icbm=True, metric=False):
-    turn_on(on)
+  def sla(self, on=True, car_name=EXPEDITION, op_long=None, icbm=True, metric=False, confirm=None):
+    turn_on(on, confirm)
     CI, params = setup_car(car_name, op_long=self.OP_LONG if op_long is None else op_long, icbm=icbm)
     params.put_bool("IsMetric", metric, block=True)
     return SpeedLimitAssist(CI.CP, CI.CP_SP)
@@ -253,6 +338,12 @@ class TestStates(OpenpilotTestCase):
       sla.update(engaged, False, set_mph * CV.MPH_TO_MS, 0., set_mph * CV.MPH_TO_MS, posted_mph * CV.MPH_TO_MS,
                  kept_mph * CV.MPH_TO_MS, kept_mph > 0, 0., EventsSP())
     return sla.state
+
+  def asked_about(self, limit_mph, set_mph, confirm):
+    """Active at the set speed, then a limit far enough from it to be asked about."""
+    sla = self.active_at(set_mph, confirm=confirm)
+    self.assertEqual(self.sample(sla, limit_mph, set_mph), SlaState.preActive)
+    return sla
 
   def assert_stays_inactive(self, one_sample, n=100):
     """On every sample: a limit taken for a moment and dropped again would have moved the set speed on the road."""
@@ -409,6 +500,121 @@ class TestStates(OpenpilotTestCase):
     self.assertTrue(self.sample(sla, 8, 12, n=40) in ACTIVE_STATES)                     # under the lowest set speed, 12 mph
     self.assertAlmostEqual(sla.output_v_target, 8 * CV.MPH_TO_MS)
 
+  def test_asked_about_only_from_the_chosen_change_up(self):
+    for confirm, limit_mph, asked in ((20, 64, False), (20, 65, True), (20, 26, False), (20, 25, True), (5, 49, False), (5, 50, True),
+                                      (95, 85, False), (no_confirm.CONFIRM_NEVER, 12, False)):
+      with self.subTest(confirm=confirm, limit_mph=limit_mph):
+        sla = self.active_at(45, confirm=confirm)
+        self.assertEqual(self.sample(sla, limit_mph, 45) == SlaState.preActive, asked)
+        self.assertEqual((sla.is_enabled, sla.is_active), (True, not asked))
+        self.assertEqual(sla.output_v_target == speed_limit_assist.V_CRUISE_UNSET, asked)   # asked about: the set speed stays
+
+  def test_the_change_is_counted_in_the_cars_unit_and_as_the_set_speed_will_show_it(self):
+    sla = self.active_at(60, confirm=20, metric=True)                    # 60 to 45 mph is 15 mph and 25 km/h
+    self.assertEqual(self.sample(sla, 45, 60), SlaState.preActive)
+    self.assertTrue(self.sample(self.active_at(60, confirm=20), 45, 60) in ACTIVE_STATES)
+    # 5 mph is stored and shown as the lowest set speed, 12 mph: 19 from 31, not 26
+    self.assertTrue(self.sample(self.active_at(31, confirm=20), 5, 31) in ACTIVE_STATES)
+    self.assertEqual(self.sample(self.active_at(32, confirm=20), 5, 32), SlaState.preActive)
+    # the highest position asks about nothing, also where a change can be that large: 145 to 32 km/h
+    self.assertTrue(self.sample(self.active_at(90, confirm=no_confirm.CONFIRM_NEVER, metric=True), 20, 90) in ACTIVE_STATES)
+    self.assertEqual(self.sample(self.active_at(90, confirm=95, metric=True), 20, 90), SlaState.preActive)
+
+  def test_asked_about_at_an_engage_too(self):
+    sla = self.sla(confirm=15)
+    self.assertEqual(self.sample(sla, 45, 60, n=10), SlaState.disabled)
+    self.assertEqual(self.sample(sla, 45, 60, n=2), SlaState.preActive)
+    sla = self.sla(confirm=15)
+    self.sample(sla, 45, 59, n=10)
+    self.assertTrue(self.sample(sla, 45, 59, n=2) in ACTIVE_STATES)
+
+  def test_the_prompt_runs_for_as_long_as_speed_limit_assists_own(self):
+    sla = self.asked_about(45, 70, confirm=10)
+    samples = int(no_confirm.ASK_TIME / speed_limit_assist.DT_MDL)
+    self.assertEqual(self.sample(sla, 45, 70, n=samples - 1), SlaState.preActive)
+    self.assertEqual(self.sample(sla, 45, 70), SlaState.inactive)
+    self.assertFalse(sla.is_enabled)
+    self.assert_stays_inactive(lambda: self.sample(sla, 45, 70))
+    self.sample(sla, 0, 70, kept_mph=45, n=40)                           # back after a short gap: not asked about again
+    self.assert_stays_inactive(lambda: self.sample(sla, 45, 70))
+    self.assertTrue(self.sample(sla, 65, 70) in ACTIVE_STATES)           # another limit, a small change: taken
+
+  def test_a_press_while_the_prompt_shows(self):
+    sla = self.asked_about(45, 70, confirm=10)
+    self.assertEqual(self.sample(sla, 45, 71), SlaState.inactive)        # away from it: declined
+    self.assert_stays_inactive(lambda: self.sample(sla, 45, 71))
+    sla = self.asked_about(45, 70, confirm=10)
+    for set_mph in (69, 60, 50, 46):                                     # toward it, by hand: neither an answer nor a no
+      self.assertEqual(self.sample(sla, 45, set_mph), SlaState.preActive)
+    self.assertTrue(self.sample(sla, 45, 45) in ACTIVE_STATES)           # brought all the way: taken
+    sla = self.asked_about(45, 70, confirm=10)
+    self.sample(sla, 45, 70)
+    sla.update_buttons(1 << ButtonType.decelCruise)                      # a Set- release with the prompt up: confirmed
+    self.assertTrue(self.sample(sla, 45, 70) in ACTIVE_STATES)
+    sla = self.asked_about(45, 70, confirm=10)
+    self.sample(sla, 45, 70)
+    sla.update_buttons(1 << ButtonType.accelCruise)                      # a Set+ release is not a yes to a lower limit
+    self.assertEqual(self.sample(sla, 45, 70), SlaState.preActive)
+
+  def test_a_confirmed_limit_whose_write_is_lost_to_the_press_is_not_asked_about_again(self):
+    sla = self.asked_about(45, 70, confirm=10)
+    self.sample(sla, 45, 70)
+    sla.update_buttons(1 << ButtonType.decelCruise)
+    self.assertTrue(self.sample(sla, 45, 70) in ACTIVE_STATES)
+    seen = [self.sample(sla, 45, 69) for _ in range(40)]                 # the press still followed: the write never shows
+    self.assertEqual(seen.count(SlaState.preActive), 0)
+    self.assertEqual(seen[-1], SlaState.inactive)                        # written once more, then the driver's
+    self.assertTrue(any(a == SlaState.inactive and b in ACTIVE_STATES for a, b in itertools.pairwise(seen)))
+
+    sla = self.asked_about(45, 70, confirm=10)                           # a still lower limit on the sample of that second
+    self.sample(sla, 45, 70)                                             # write is a new one: asked about
+    sla.update_buttons(1 << ButtonType.decelCruise)
+    while self.sample(sla, 45, 69) != SlaState.inactive:
+      pass
+    self.assertTrue(sla.bp_no_confirm.write_again)
+    self.assertEqual(self.sample(sla, 30, 69), SlaState.preActive)
+
+  def test_a_press_for_one_limit_does_not_answer_the_next(self):
+    sla = self.asked_about(45, 70, confirm=10)
+    self.sample(sla, 45, 70)
+    sla.update_buttons(1 << ButtonType.decelCruise)                      # and on that sample a still lower limit
+    self.assertEqual(self.sample(sla, 35, 70), SlaState.preActive)
+    self.assertEqual(self.sample(sla, 35, 70, n=5), SlaState.preActive)
+
+  def test_another_limit_while_the_prompt_shows(self):
+    samples = int(no_confirm.ASK_TIME / speed_limit_assist.DT_MDL)
+    sla = self.asked_about(45, 70, confirm=10)
+    self.assertTrue(self.sample(sla, 65, 70) in ACTIVE_STATES)           # a near one is taken
+    sla = self.asked_about(45, 70, confirm=10)
+    self.sample(sla, 45, 70, n=samples - 10)
+    self.assertEqual(self.sample(sla, 35, 70), SlaState.preActive)       # a far one is asked about afresh, for the full time
+    self.assertEqual(self.sample(sla, 35, 70, n=samples - 1), SlaState.preActive)
+    self.assertEqual(self.sample(sla, 35, 70), SlaState.inactive)
+    sla = self.asked_about(45, 70, confirm=10)                           # the limit going away ends the prompt, and its
+    self.assertEqual(self.sample(sla, 0, 70, kept_mph=45), SlaState.inactive)  # return is asked about again
+    self.assertEqual(self.sample(sla, 45, 70), SlaState.preActive)
+    sla = self.asked_about(45, 70, confirm=10)                           # cruise off ends it too
+    self.assertEqual(self.sample(sla, 45, 70, engaged=False), SlaState.disabled)
+    self.assertFalse(sla.bp_no_confirm.asking)
+
+  def test_turned_off_while_the_prompt_shows_it_runs_out_as_speed_limit_assists_own(self):
+    sla = self.asked_about(45, 70, confirm=10)
+    turn_on(False)
+    seen = [self.sample(sla, 45, 70) for _ in range(200)]
+    self.assertFalse(sla.bp_no_confirm.on)
+    self.assertEqual(set(seen), {SlaState.preActive, SlaState.inactive})
+    self.assertEqual(seen.index(SlaState.inactive), int(no_confirm.ASK_TIME / speed_limit_assist.DT_MDL) - 1)
+
+  def test_turned_on_with_speed_limit_assists_own_prompt_showing(self):
+    sla = self.sla(on=False, confirm=10)
+    while self.sample(sla, 45, 70) != SlaState.preActive:
+      pass
+    turn_on(True)
+    seen = [self.sample(sla, 45, 70) for _ in range(200)]                # a big change: still asked about, then left
+    self.assertTrue(sla.bp_no_confirm.on)
+    self.assertEqual(set(seen), {SlaState.preActive, SlaState.inactive})
+    self.assertFalse(any(state in ACTIVE_STATES for state in seen))
+
   def test_other_cars_and_builds_are_unchanged(self):
     for setup in ({"car_name": HYUNDAI.HYUNDAI_SONATA}, {"icbm": False}):  # another brand with ICBM on; a Ford with it off
       with self.subTest(setup=setup):
@@ -432,6 +638,7 @@ class TestStates(OpenpilotTestCase):
     self.assertEqual(no_confirm.ACTIVE, ACTIVE_STATES)
     self.assertEqual(no_confirm.V_CRUISE_MAX, V_CRUISE_MAX)
     self.assertEqual(no_confirm.ENGAGE_GUARD, speed_limit_assist.DISABLED_GUARD_PERIOD)
+    self.assertEqual(no_confirm.ASK_TIME, speed_limit_assist.PRE_ACTIVE_GUARD_PERIOD[False])
 
 
 class TestLimitToClusterFordAcc(TestLimitToCluster):
@@ -469,38 +676,79 @@ class TestShown(OpenpilotTestCase):
                                                      (False, True, 3, False, True), (False, False, 3, False, True)):
       with self.subTest(has_icbm=has_icbm, has_long=has_long, mode=mode):
         layout = page.SpeedLimitSettingsLayout.__new__(page.SpeedLimitSettingsLayout)
-        for name in ("_no_confirm", "_speed_limit_mode", "_speed_limit_value_offset"):
-          setattr(layout, name, mock.MagicMock())
-        params = mock.MagicMock(get=lambda key, return_default=False, mode=mode: mode if key == "SpeedLimitMode" else 0)
-        ui = NS(CP=NS(brand="ford", pcmCruise=True), CP_SP=NS(), has_icbm=has_icbm, has_longitudinal_control=has_long, is_sp_release=False, params=params)
-        with mock.patch.object(page, "ui_state", ui):
-          layout._update_state()
-        layout._no_confirm.set_visible.assert_called_once_with(shown)
-        layout._no_confirm.action_item.set_enabled.assert_called_once_with(enabled)
+        for on in (True, False):
+          for name in ("_no_confirm", "_confirm_change", "_speed_limit_mode", "_speed_limit_value_offset"):
+            setattr(layout, name, mock.MagicMock())
+          params = mock.MagicMock(get=lambda key, return_default=False, mode=mode: mode if key == "SpeedLimitMode" else 0,
+                                  get_bool=lambda key, on=on: on and key == no_confirm.PARAM)
+          ui = NS(CP=NS(brand="ford", pcmCruise=True), CP_SP=NS(), has_icbm=has_icbm, has_longitudinal_control=has_long, is_sp_release=False, params=params)
+          with mock.patch.object(page, "ui_state", ui):
+            layout._update_state()
+          layout._no_confirm.set_visible.assert_called_once_with(shown)
+          layout._no_confirm.action_item.set_enabled.assert_called_once_with(enabled)
+          layout._confirm_change.set_visible.assert_called_once_with(shown and on)   # only with the first setting on
+          layout._confirm_change.action_item.set_enabled.assert_called_once_with(enabled)
 
   def test_the_comma_3x_page_shows_a_change_made_elsewhere(self):
     from openpilot.selfdrive.ui.sunnypilot.layouts.settings.cruise_sub_layouts import speed_limit_settings as page
     layout = page.SpeedLimitSettingsLayout.__new__(page.SpeedLimitSettingsLayout)
-    for name in ("_no_confirm", "_speed_limit_mode", "_scroller"):
+    for name in ("_no_confirm", "_confirm_change", "_speed_limit_mode", "_scroller"):
       setattr(layout, name, mock.MagicMock())
-    for on in (True, False):
-      turn_on(on)
+    for on, confirm in ((True, 25), (False, no_confirm.CONFIRM_NEVER)):
+      turn_on(on, confirm)
       with mock.patch.object(page, "ui_state", NS(params=Params())):
         layout.show_event()
       layout._no_confirm.action_item.set_state.assert_called_with(on)
+      layout._confirm_change.action_item.set_value.assert_called_with(confirm)
+
+  def test_the_comma_3x_page_names_the_highest_position(self):
+    from openpilot.selfdrive.ui.sunnypilot.layouts.settings.cruise_sub_layouts import speed_limit_settings as page
+    label = page.SpeedLimitSettingsLayout._bp_confirm_change_label
+    for metric, unit in ((False, "mph"), (True, "km/h")):
+      with mock.patch.object(page, "ui_state", NS(is_metric=metric)):
+        self.assertEqual((label(5), label(95), label(no_confirm.CONFIRM_NEVER)), (f"5 {unit}", f"95 {unit}", "Never"))
+
+  def test_the_comma_3x_page_offers_the_positions_the_drive_reads(self):
+    from openpilot.selfdrive.ui.sunnypilot.layouts.settings.cruise_sub_layouts import speed_limit_settings as page
+    with mock.patch.object(page, "option_item_sp") as option, mock.patch.object(page, "toggle_item_sp"), \
+         mock.patch.object(page, "multiple_button_item_sp"), mock.patch.object(page, "simple_button_item_sp"), \
+         mock.patch.object(page, "LineSeparatorSP"):
+      layout = page.SpeedLimitSettingsLayout.__new__(page.SpeedLimitSettingsLayout)
+      layout._policy_layout = mock.MagicMock()
+      items = layout._initialize_items()
+    ours = next(call.kwargs for call in option.call_args_list if call.kwargs["param"] == no_confirm.CONFIRM_PARAM)
+    self.assertEqual((ours["min_value"], ours["max_value"], ours["value_change_step"]),
+                     (no_confirm.CONFIRM_MIN, no_confirm.CONFIRM_NEVER, no_confirm.CONFIRM_STEP))
+    self.assertEqual(items[1:3], [layout._no_confirm, layout._confirm_change])   # under the mode they belong to
+
+  def test_companion_can_change_both_while_driving(self):
+    from openpilot.bluepilot.backend import companion_settings
+    self.assertTrue({no_confirm.PARAM, no_confirm.CONFIRM_PARAM} <= set(companion_settings.LIVE_DRIVING_KEYS))
 
   def test_sunnylink_says_the_same_as_the_comma(self):
-    def find(node):
+    def find(node, key=no_confirm.PARAM):
       if isinstance(node, dict):
-        if node.get("key") == no_confirm.PARAM:
+        if node.get("key") == key and "widget" in node:
           return node
         node = list(node.values())
-      return next((hit for child in node if (hit := find(child))), None) if isinstance(node, list) else None
+      return next((hit for child in node if (hit := find(child, key))), None) if isinstance(node, list) else None
     with open(SETTINGS_UI) as f:
       item = find(json.load(f))
     self.assertEqual((item["title"], item["description"]), (no_confirm.TITLE, no_confirm.DESCRIPTION))
     rules = {rule["field"]: rule["equals"] for rule in item["visibility"]}
     self.assertEqual(rules, {"brand": "ford", "pcm_cruise": True, "has_icbm": True})
+    self.assertEqual(item["enablement"], [{"type": "param_compare", "key": "SpeedLimitMode", "op": ">", "value": 2}])
+
+    with open(SETTINGS_UI) as f:
+      item = find(json.load(f), no_confirm.CONFIRM_PARAM)
+    self.assertEqual((item["title"], item["description"]), (no_confirm.CONFIRM_TITLE, no_confirm.CONFIRM_DESCRIPTION))
+    self.assertEqual((item["widget"], item["min"], item["max"], item["step"]),
+                     ("option", no_confirm.CONFIRM_MIN, no_confirm.CONFIRM_NEVER, no_confirm.CONFIRM_STEP))
+    self.assertEqual(item["unit"], {"metric": "km/h", "imperial": "mph"})
+    shown = [rule for rule in item["visibility"] if rule["type"] == "capability"]
+    self.assertEqual({rule["field"]: rule["equals"] for rule in shown}, {"brand": "ford", "pcm_cruise": True, "has_icbm": True})
+    self.assertEqual([rule for rule in item["visibility"] if rule["type"] != "capability"],
+                     [{"type": "param", "key": no_confirm.PARAM, "equals": True}])
     self.assertEqual(item["enablement"], [{"type": "param_compare", "key": "SpeedLimitMode", "op": ">", "value": 2}])
 
 
