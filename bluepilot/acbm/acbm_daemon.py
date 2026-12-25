@@ -23,7 +23,7 @@ Usage:
 
   # Live run with every feature toggled explicitly:
   /usr/local/venv/bin/python /data/openpilot/bluepilot/acbm/acbm_daemon.py --live-tx --confirm-tx \\
-      --vtsc --no-mtsc --lead-prebrake --antisurge --auto-resume --saved-restore --dynamic-gap
+      --vtsc --mtsc --lead-prebrake --antisurge --auto-resume --saved-restore --dynamic-gap
 """
 
 from __future__ import annotations
@@ -2192,9 +2192,8 @@ RUNTIME_FEATURES: dict[str, tuple[str | None, str | None]] = {
 }
 
 # Mapping from runtime feature name -> openpilot Params key (params_keys.h / sunnylink cruise.yaml).
+# Vision/Map curve slow-downs follow sunnypilot's SmartCruiseControlVision / SmartCruiseControlMap directly.
 ACBM_FEATURE_PARAMS: dict[str, str] = {
-    "vtsc": "AcbmVisionCurve",
-    "mtsc": "AcbmMapCurve",
     "leadPrebrake": "AcbmLeadPrebrake",
     "antiSurge": "AcbmAntiSurge",
     "dynamicGap": "AcbmDynamicGap",

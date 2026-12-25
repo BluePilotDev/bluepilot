@@ -35,7 +35,7 @@ JSONL=${ACBM_JSONL:-/data/acbm_live.jsonl}
 ARCHIVE=${ACBM_ARCHIVE:-/data/acbm_logs}
 SUPLOG=${ACBM_SUPLOG:-/data/acbm_supervisor.log}
 KEEP=${ACBM_KEEP:-30}
-FLAGS=${ACBM_FLAGS:-"--live-tx --confirm-tx --vtsc --no-mtsc --lead-prebrake --antisurge --auto-resume --saved-restore --dynamic-gap --dashcam-lock --status-interval-s 5"}
+FLAGS=${ACBM_FLAGS:-"--live-tx --confirm-tx --vtsc --mtsc --lead-prebrake --antisurge --auto-resume --saved-restore --dynamic-gap --dashcam-lock --status-interval-s 5"}
 
 say() { echo "$(date -u +%FT%TZ) up=$(cut -d' ' -f1 /proc/uptime)s $*" >> "$SUPLOG"; }
 

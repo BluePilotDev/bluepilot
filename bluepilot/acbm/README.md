@@ -85,13 +85,13 @@ When `IntelligentCruiseButtonManagement` is enabled, sunnylink's **Cruise** page
 | `AcbmAntiSurgePace` | `1` | anti-surge recovery pace: `0` Gentle, `1` Normal, `2` Brisk |
 | `AcbmDynamicGap` | `1` | dynamic follow gap (`--dynamic-gap`) |
 | `AcbmGapProfile` | `0` | follow-gap bars preset: `0` Close (1/2/2), `1` Balanced (1/2/3), `2` Relaxed (2/3/4) |
-| `AcbmVisionCurve` | `1` | vision curve slow-down (`--vtsc`) |
-| `AcbmMapCurve` | `0` | map curve slow-down (`--mtsc`) |
 | `AcbmAutoResume` | `1` | standstill auto-resume (`--auto-resume`) |
 | `AcbmSavedRestore` | `1` | saved-speed restore after brake (`--saved-restore`) |
 | `AcbmAutospeed` | `0` | Auto Speed (`--autospeed`) |
 | `AcbmAutospeedOffset` | `5` | Auto Speed speed-limit offset (`-5`..`+15 mph`) |
 | `AcbmDebug` | `0` | enhanced debug logging (`--debug`) |
+
+Vision and Map curve slow-downs are controlled directly by sunnypilot's **Cruise → Smart Cruise Control → Vision** (`SmartCruiseControlVision`) and **Map** (`SmartCruiseControlMap`) toggles—no duplicate ACBM curve switches are needed.
 
 The daemon reads `/data/params/d/Acbm*` (`--params-dir`) at startup and polls at 1 Hz using the same safety gates
 (turning OFF applies immediately; turning ON applies with cruise off or at standstill, except Auto Speed ON). Feature
@@ -183,7 +183,7 @@ session, no log files, and no `/dev/ttyACM0` access—unless both `IntelligentCr
 4. At boot `launch_openpilot.sh` calls `bluepilot/acbm/acbm_autostart.sh`, which starts the supervisor in tmux session
    `acbm` and runs:
    ```
-   --live-tx --confirm-tx --vtsc --no-mtsc --lead-prebrake --antisurge --auto-resume --saved-restore --dynamic-gap --dashcam-lock --status-interval-s 5
+   --live-tx --confirm-tx --vtsc --mtsc --lead-prebrake --antisurge --auto-resume --saved-restore --dynamic-gap --dashcam-lock --status-interval-s 5
    ```
    In default **Hardware (USB CAN)** mode it waits cleanly for `/dev/ttyACM*`; in **Software (Panda)** mode (only when
    `ShowAdvancedControls=1`) it launches directly over the panda bridge; and it restarts the daemon if it exits. To run

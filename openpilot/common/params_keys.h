@@ -396,8 +396,6 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     // BluePilot: Adaptive Cruise Button Management (ACBM)
     {"AcbmEnabled", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"AcbmTransport", {PERSISTENT | BACKUP, INT, "0"}},
-    {"AcbmVisionCurve", {PERSISTENT | BACKUP, BOOL, "1"}},
-    {"AcbmMapCurve", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"AcbmLeadPrebrake", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"AcbmPrebrakeFeel", {PERSISTENT | BACKUP, INT, "1"}},
     {"AcbmAntiSurge", {PERSISTENT | BACKUP, BOOL, "1"}},

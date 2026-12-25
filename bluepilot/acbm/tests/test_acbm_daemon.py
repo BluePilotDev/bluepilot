@@ -2828,7 +2828,7 @@ class TestAcbmParamsAndTuning(unittest.TestCase):
         self._put("AcbmAutospeed", "1")
         self._put("AcbmAutospeedOffset", "9")
         self._put("AcbmDebug", "1")
-        # Absent params (e.g. AcbmVisionCurve, AcbmAntiSurge) keep CLI/config defaults.
+        # Absent params (e.g. AcbmAntiSurge) keep CLI/config defaults; Vision/Map follow SmartCruiseControl* directly.
         cfg = d.DaemonConfig(enable_vtsc=True, enable_lead_prebrake=True, enable_antisurge=True, enable_autospeed=False)
         ps = d.AcbmParamsSync(cfg, params_dir=str(self.params_dir), initial_debug=False)
         applied = ps.load_initial()
@@ -3061,14 +3061,14 @@ class TestAcbmParamsAndTuning(unittest.TestCase):
 
         # H2: Empty/corrupt BOOL files never fail-open into True (especially AcbmAutospeed mid-drive)
         self._put("AcbmAutospeed", "")
-        self._put("AcbmMapCurve", "false")
+        self._put("AcbmDynamicGap", "false")
         self._put("AcbmEnabled", "0")
         cfg = d.DaemonConfig(enable_autospeed=False, enable_mtsc=False, enable_dynamic_gap=False, enable_lead_prebrake=True)
         ps = d.AcbmParamsSync(cfg, params_dir=str(self.params_dir), initial_debug=True)
         self._put("AcbmDebug", "0")  # M5: CLI --debug remains a floor even if AcbmDebug="0" on disk
         ps.load_initial()
         self.assertFalse(cfg.enable_autospeed)
-        self.assertFalse(cfg.enable_mtsc)
+        self.assertFalse(cfg.enable_dynamic_gap)
         self.assertFalse(ps.enabled)
         self.assertTrue(ps.debug)
 

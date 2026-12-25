@@ -861,38 +861,6 @@
                   ]
                 },
                 {
-                  "key": "AcbmVisionCurve",
-                  "widget": "toggle",
-                  "title": "Curve Slow-Down (Vision)",
-                  "description": "Steps set speed down for upcoming curves seen by the camera (requires Smart Cruise Control - Vision).",
-                  "enablement": [
-                    {
-                      "type": "not_engaged"
-                    },
-                    {
-                      "type": "param",
-                      "key": "AcbmEnabled",
-                      "equals": true
-                    }
-                  ]
-                },
-                {
-                  "key": "AcbmMapCurve",
-                  "widget": "toggle",
-                  "title": "Curve Slow-Down (Map)",
-                  "description": "Steps set speed down for upcoming curves from map data (requires Smart Cruise Control - Map).",
-                  "enablement": [
-                    {
-                      "type": "not_engaged"
-                    },
-                    {
-                      "type": "param",
-                      "key": "AcbmEnabled",
-                      "equals": true
-                    }
-                  ]
-                },
-                {
                   "key": "AcbmAutoResume",
                   "widget": "toggle",
                   "title": "Standstill Auto-Resume",
@@ -928,7 +896,7 @@
                   "key": "AcbmAutospeed",
                   "widget": "toggle",
                   "title": "Auto Speed",
-                  "description": "Sets cruise speed to the road speed limit plus your offset, while slowing for stops and turns.",
+                  "description": "Sets cruise speed to the road speed limit (using Cruise \u2192 Speed Limit Source) plus ACBM's own offset below, while slowing for stops and turns.",
                   "enablement": [
                     {
                       "type": "not_engaged"
