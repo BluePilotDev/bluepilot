@@ -203,8 +203,7 @@ class Car:
         and not self.CP.openpilotLongitudinalControl
         and bool(self.CP_SP.intelligentCruiseButtonManagementAvailable)
       )
-      bus_offset = 4 * max(0, len(self.CP.safetyConfigs) - 1)
-      self.acbm_bridge = AcbmPandaBridge(ford_stock_icbm_eligible=ford_acbm_ok, bus_offset=bus_offset)
+      self.acbm_bridge = AcbmPandaBridge(ford_stock_icbm_eligible=ford_acbm_ok)
       self.acbm_bridge.update_params(self.params)
     # End BluePilot
 
@@ -310,7 +309,7 @@ class Car:
       # End BluePilot
       self.last_actuators_output, can_sends = self.CI.apply(CC, cc_sp, now_nanos)
       # BluePilot: inject validated short-TTL ACBM 0x083 button presses over panda
-      if self.acbm_bridge is not None:
+      if self.acbm_bridge is not None and self.acbm_bridge.panda_tx_active:
         non_silent = [ps for ps in self.sm['pandaStates']
                       if ps.safetyModel not in (structs.CarParams.SafetyModel.silent, structs.CarParams.SafetyModel.noOutput)]
         panda_controls_allowed = bool(non_silent) and all(ps.controlsAllowed for ps in non_silent)

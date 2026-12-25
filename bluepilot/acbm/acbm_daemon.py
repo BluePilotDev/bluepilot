@@ -45,9 +45,23 @@ import time
 from typing import Any, Callable
 
 try:
-    from bluepilot.acbm.panda_bridge import PANDA_TX_PATH, clear_panda_tx_request, write_panda_tx_request
+    from bluepilot.acbm.panda_bridge import (
+        ACBM_HEARTBEAT_PATH,
+        PANDA_TX_PATH,
+        clear_acbm_heartbeat,
+        clear_panda_tx_request,
+        write_acbm_heartbeat,
+        write_panda_tx_request,
+    )
 except ImportError:
-    from panda_bridge import PANDA_TX_PATH, clear_panda_tx_request, write_panda_tx_request  # type: ignore[no-redef]
+    from panda_bridge import (  # type: ignore[no-redef]
+        ACBM_HEARTBEAT_PATH,
+        PANDA_TX_PATH,
+        clear_acbm_heartbeat,
+        clear_panda_tx_request,
+        write_acbm_heartbeat,
+        write_panda_tx_request,
+    )
 
 ADDR_083 = 0x083
 ADDR_18A = 0x18A
@@ -348,7 +362,7 @@ class PandaFordLink:
     """Zero-hardware-mod Ford panda button transport via openpilot `can` RX + `card.py` TX bridge.
 
     Reads live main-bus `0x083` (`Steering_Data_FD1`) frames from a non-conflated openpilot `can`
-    socket (strictly `src in (0, 4)` for internal / external red panda, never TX echo `>= 128`) for
+    socket (strictly `src == 0` on the internal panda, never TX echo `>= 128`) for
     idle-frame mirroring, wiper status, and instant physical-button abort detection. Sends button
     pulses as short-TTL atomic requests consumed by `AcbmPandaBridge` inside `openpilot/selfdrive/car/card.py`.
     """
@@ -3611,6 +3625,8 @@ def run_daemon(args: argparse.Namespace) -> int:
     t_start = time.monotonic()
     last_status_t = t_start
     last_usb_check_t = t_start
+    last_hb_t = -1e9
+    hb_written = False
     last_reason = ""
     last_dbg_reason = ""
     last_dbg_phys: tuple[str, ...] = ()
@@ -3633,12 +3649,25 @@ def run_daemon(args: argparse.Namespace) -> int:
         link.open()
         t_start = time.monotonic()
         last_status_t = t_start
+        if args.heartbeat_path and not dry_run and params_sync.enabled:
+            write_acbm_heartbeat(args.heartbeat_path, transport_mode, t_start)
+            last_hb_t = t_start
+            hb_written = True
 
         while running:
             now = time.monotonic()
             elapsed = now - t_start
             if args.seconds > 0 and elapsed >= args.seconds:
                 break
+            if args.heartbeat_path and not dry_run:
+                if params_sync.enabled:
+                    if (now - last_hb_t) >= 1.0:
+                        write_acbm_heartbeat(args.heartbeat_path, transport_mode, now)
+                        last_hb_t = now
+                        hb_written = True
+                elif hb_written:
+                    clear_acbm_heartbeat(args.heartbeat_path)
+                    hb_written = False
             if auto_hotplug and transport_mode == "panda" and (now - last_usb_check_t) >= 5.0:
                 last_usb_check_t = now
                 if find_acm_ports():
@@ -3676,16 +3705,16 @@ def run_daemon(args: argparse.Namespace) -> int:
                 for frame in batch:
                     addr = frame.address  # one capnp field per frame: a second one doubles the cost of this loop
                     if addr == ADDR_18A:
-                        if cfg.enable_dynamic_gap and frame.src in (2, 6) and len(frame.dat) >= 5:
+                        if cfg.enable_dynamic_gap and frame.src == 2 and len(frame.dat) >= 5:
                             live_gap_popup, live_gap_bars = decode_18a_gap(bytes(frame.dat))
                             freshness.mark_updated("gap_18a", now)
                             if dry_run and sim_gap_bars == 0 and live_gap_bars > 0:
                                 sim_gap_bars = live_gap_bars
                                 sim_gap_popup = live_gap_popup
-                    elif addr == ADDR_3B3 and frame.src in (0, 4):
+                    elif addr == ADDR_3B3 and frame.src == 0:
                         live_light = decode_3b3_light(bytes(frame.dat))
                         freshness.mark_updated("light_3b3", now)
-                    elif addr == ADDR_083 and isinstance(link, PandaFordLink) and frame.src in (0, 4) and len(frame.dat) == 8:
+                    elif addr == ADDR_083 and isinstance(link, PandaFordLink) and frame.src == 0 and len(frame.dat) == 8:
                         hits = link.ingest_083_frame(bytes(frame.dat), now)
                         if hits:
                             phys_hits.extend(hits)
@@ -3931,6 +3960,8 @@ def run_daemon(args: argparse.Namespace) -> int:
         print(f"[ACBM] Serial link lost ({exc}); exiting for supervisor restart.", flush=True)
         exit_code = 2
     finally:
+        if hb_written:
+            clear_acbm_heartbeat(args.heartbeat_path)
         link.close()
         if log_fp:
             log_fp.close()
@@ -3945,6 +3976,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--port", default=None, help="Serial device path for slcan (forces --transport slcan)")
     p.add_argument("--panda-tx-path", default=PANDA_TX_PATH,
                    help=f"Short-TTL IPC path for Ford panda bridge in card.py (default: {PANDA_TX_PATH})")
+    p.add_argument("--heartbeat-path", default=ACBM_HEARTBEAT_PATH,
+                   help=f"Active-transport heartbeat path read by card.py to gate stock ICBM suppression (default: {ACBM_HEARTBEAT_PATH}; empty disables)")
     p.add_argument("--dry-run", action="store_true", help="Listen-only M1+O (default when --live-tx not set)")
     p.add_argument("--live-tx", action="store_true", help="Enable active HS2 CAN TX (requires --confirm-tx)")
     p.add_argument("--confirm-tx", action="store_true", help="Required safety confirmation with --live-tx")

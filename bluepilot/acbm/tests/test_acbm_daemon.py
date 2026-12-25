@@ -16,6 +16,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stdout
 from types import SimpleNamespace
+from typing import Any
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[3]
 if str(REPO_ROOT) not in sys.path:
@@ -2334,7 +2335,7 @@ class TestTruckLight(unittest.TestCase):
                 state = pathlib.Path(tmp) / "state.json"
                 args = d.build_arg_parser().parse_args(
                     ["--port", os.ttyname(slave_fd), "--dry-run", "--no-dashcam-lock", "--seconds", "0.4",
-                     "--params-dir", "", "--tuning-file", "",
+                     "--params-dir", "", "--tuning-file", "", "--heartbeat-path", "",
                      "--live-state", str(state), "--live-state-hz", "50", *flags])
                 self.assertEqual(d.run_daemon(args), 0)
                 return json.loads(state.read_text(encoding="utf-8")), subscribed
@@ -3231,7 +3232,7 @@ class TestAcbmParamsAndTuning(unittest.TestCase):
                     mock.patch.dict(sys.modules, {"cereal": cereal, "cereal.messaging": messaging}):
                 args = d.build_arg_parser().parse_args([
                     "--port", os.ttyname(slave_fd), "--dry-run", "--no-dashcam-lock", "--seconds", "0.35",
-                    "--no-dynamic-gap",
+                    "--no-dynamic-gap", "--heartbeat-path", "",
                     "--params-dir", str(self.params_dir),
                     "--tuning-file", str(self.tuning_path),
                     "--live-state", str(state_path), "--live-state-hz", "50",
@@ -3301,6 +3302,7 @@ class TestPandaFordTransport(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = pathlib.Path(self.tmp.name)
         self.tx_path = self.root / "acbm_panda_tx.json"
+        self.hb_path = self.root / "acbm_active"
 
     def tearDown(self) -> None:
         self.tmp.cleanup()
@@ -3318,24 +3320,47 @@ class TestPandaFordTransport(unittest.TestCase):
             def get(self, k: str) -> Any:
                 return self.vals.get(k)
 
-        # Non-Ford / ineligible never activates even if params are true
-        b_non_ford = pb.AcbmPandaBridge(path=str(self.tx_path), ford_stock_icbm_eligible=False)
-        b_non_ford.update_params(FakeParams({"IntelligentCruiseButtonManagement": True, "AcbmEnabled": True}))
+        # Non-Ford / ineligible never activates even if params are true and heartbeat is fresh
+        self.assertTrue(pb.write_acbm_heartbeat(str(self.hb_path), "slcan", now_mono=50.0))
+        b_non_ford = pb.AcbmPandaBridge(
+            path=str(self.tx_path), ford_stock_icbm_eligible=False, heartbeat_path=str(self.hb_path),
+        )
+        b_non_ford.update_params(FakeParams({"IntelligentCruiseButtonManagement": True, "AcbmEnabled": True}), now_mono=50.5)
         self.assertFalse(b_non_ford.acbm_active)
         self.assertFalse(b_non_ford.suppress_icbm)
         self.assertFalse(b_non_ford.panda_tx_active)
 
         # Eligible Ford stays inactive when AcbmEnabled=False
-        b = pb.AcbmPandaBridge(path=str(self.tx_path), ford_stock_icbm_eligible=True)
-        b.update_params(FakeParams({"IntelligentCruiseButtonManagement": True, "AcbmEnabled": False}))
+        b = pb.AcbmPandaBridge(
+            path=str(self.tx_path), ford_stock_icbm_eligible=True, heartbeat_path=str(self.hb_path),
+        )
+        b.update_params(FakeParams({"IntelligentCruiseButtonManagement": True, "AcbmEnabled": False}), now_mono=50.5)
         self.assertFalse(b.acbm_active)
         # Real convert_carControlSP() produces plain Python str ("increase"/"decrease"/"none")
         cc_sp_str = SimpleNamespace(intelligentCruiseButtonManagement=SimpleNamespace(sendButton="decrease"))
         b.suppress_stock_icbm(cc_sp_str)
         self.assertEqual(cc_sp_str.intelligentCruiseButtonManagement.sendButton, "decrease")
 
-        # Once both params are True, default AcbmTransport=0 (Hardware USB CAN) suppresses stock ICBM while keeping panda TX off
-        b.update_params(FakeParams({"IntelligentCruiseButtonManagement": True, "AcbmEnabled": True, "AcbmTransport": b"0"}))
+        # Missing heartbeat (e.g. Hardware mode with no USB dongle, or daemon stopped) must NOT mute stock ICBM!
+        pb.clear_acbm_heartbeat(str(self.hb_path))
+        b.update_params(FakeParams({"IntelligentCruiseButtonManagement": True, "AcbmEnabled": True, "AcbmTransport": b"0"}), now_mono=50.5)
+        self.assertTrue(b.acbm_active)
+        self.assertFalse(b.suppress_icbm)
+        self.assertFalse(b.panda_tx_active)
+        b.suppress_stock_icbm(cc_sp_str)
+        self.assertEqual(cc_sp_str.intelligentCruiseButtonManagement.sendButton, "decrease")
+
+        # Stale heartbeat (> 5 s old) or wrong-transport heartbeat must NOT mute stock ICBM
+        self.assertTrue(pb.write_acbm_heartbeat(str(self.hb_path), "slcan", now_mono=40.0))
+        b.update_params(FakeParams({"IntelligentCruiseButtonManagement": True, "AcbmEnabled": True, "AcbmTransport": b"0"}), now_mono=50.5)
+        self.assertFalse(b.suppress_icbm)
+        self.assertTrue(pb.write_acbm_heartbeat(str(self.hb_path), "panda", now_mono=50.0))
+        b.update_params(FakeParams({"IntelligentCruiseButtonManagement": True, "AcbmEnabled": True, "AcbmTransport": b"0"}), now_mono=50.5)
+        self.assertFalse(b.suppress_icbm)
+
+        # Fresh matching slcan heartbeat suppresses stock ICBM while keeping panda TX off
+        self.assertTrue(pb.write_acbm_heartbeat(str(self.hb_path), "slcan", now_mono=50.0))
+        b.update_params(FakeParams({"IntelligentCruiseButtonManagement": True, "AcbmEnabled": True, "AcbmTransport": b"0"}), now_mono=50.5)
         self.assertTrue(b.acbm_active)
         self.assertTrue(b.suppress_icbm)
         self.assertFalse(b.panda_tx_active)
@@ -3350,18 +3375,27 @@ class TestPandaFordTransport(unittest.TestCase):
         self.assertEqual(cc_sp_enum.intelligentCruiseButtonManagement.sendButton, "none")
 
         # AcbmTransport=1 (Software Panda) stays locked out unless ShowAdvancedControls=True
+        self.assertTrue(pb.write_acbm_heartbeat(str(self.hb_path), "panda", now_mono=50.0))
         b.update_params(FakeParams({
             "IntelligentCruiseButtonManagement": True, "AcbmEnabled": True,
             "AcbmTransport": b"1", "ShowAdvancedControls": False,
-        }))
-        self.assertTrue(b.suppress_icbm)
+        }), now_mono=50.5)
+        self.assertFalse(b.suppress_icbm)  # effective transport is slcan, not panda
         self.assertFalse(b.panda_tx_active)
         b.update_params(FakeParams({
             "IntelligentCruiseButtonManagement": True, "AcbmEnabled": True,
             "AcbmTransport": b"1", "ShowAdvancedControls": True,
-        }))
+        }), now_mono=50.5)
         self.assertTrue(b.suppress_icbm)
         self.assertTrue(b.panda_tx_active)
+
+        # Turning off panda_tx_active clears any pending dual_hold second pulse
+        b._second_pulse = (51.0, 51.1, "res", bytes(8), (0, 2))
+        b.update_params(FakeParams({
+            "IntelligentCruiseButtonManagement": True, "AcbmEnabled": True,
+            "AcbmTransport": b"1", "ShowAdvancedControls": False,
+        }), now_mono=50.6)
+        self.assertIsNone(b._second_pulse)
 
     def test_bridge_validates_ttl_seq_bits_controls_allowed_collision_and_dual_hold(self) -> None:
         from bluepilot.acbm import panda_bridge as pb
@@ -3449,13 +3483,6 @@ class TestPandaFordTransport(unittest.TestCase):
         self.assertTrue(pb.write_panda_tx_request(str(self.tx_path), 99, "set_dec", p_dec, now_mono=107.5, session=1000))
         self.assertEqual(b.extend_can_sends([], controls_allowed=True, cruise_engaged=True, now_mono=107.51), [])
 
-        # 8. comma 3 + external red panda bus_offset=4 translates logical buses (0, 2) -> (4, 6)
-        b_red = pb.AcbmPandaBridge(path=str(self.tx_path), ford_stock_icbm_eligible=True, bus_offset=4)
-        b_red.panda_tx_active = True
-        self.assertTrue(pb.write_panda_tx_request(str(self.tx_path), 1, "set_dec", p_dec, now_mono=108.0, session=3000))
-        sends_red = b_red.extend_can_sends([], controls_allowed=True, cruise_engaged=True, now_mono=108.01)
-        self.assertEqual([(m.address, m.src, m.dat) for m in sends_red], [(0x083, 4, p_dec), (0x083, 6, p_dec)])
-
     def test_panda_ford_link_and_run_daemon_panda_mode_end_to_end(self) -> None:
         import types
         from unittest import mock
@@ -3523,13 +3550,15 @@ class TestPandaFordTransport(unittest.TestCase):
         link.close()
         self.assertFalse(self.tx_path.exists())
 
-        # Real run_daemon() in --transport panda mode drains non-conflated can_sock (both src=0 and red-panda src=4)
+        # Real run_daemon() in --transport panda mode drains non-conflated can_sock (src=0 internal panda),
+        # ignores src=128 TX echo, skips heartbeat in --dry-run, and writes+clears heartbeat in --live-tx
         subscribed: list[str] = []
         raw_sub_calls: list[tuple[str, bool]] = []
+        hb_observed: list[dict[str, Any]] = []
         curve = SimpleNamespace(enabled=False, active=False, vTarget=255.0)
         can_batches = [
             SimpleNamespace(can=[
-                SimpleNamespace(src=4, address=d.ADDR_083, dat=idle_rain),
+                SimpleNamespace(src=0, address=d.ADDR_083, dat=idle_rain),
                 SimpleNamespace(src=128, address=d.ADDR_083, dat=phys_set_plus),  # TX echo must be ignored
             ]),
         ]
@@ -3546,7 +3575,8 @@ class TestPandaFordTransport(unittest.TestCase):
                 self.updated = {svc: False for svc in services}
 
             def update(self, _timeout: int) -> None:
-                pass
+                if self_hb.exists():
+                    hb_observed.append(json.loads(self_hb.read_text(encoding="utf-8")))
 
             def __getitem__(self, svc: str):
                 return data[svc]
@@ -3558,6 +3588,7 @@ class TestPandaFordTransport(unittest.TestCase):
         def fake_drain_sock(_sock: Any):
             return list(can_batches)
 
+        self_hb = self.hb_path
         messaging = types.ModuleType("cereal.messaging")
         messaging.SubMaster = FakeSubMaster
         messaging.sub_sock = fake_sub_sock
@@ -3570,21 +3601,187 @@ class TestPandaFordTransport(unittest.TestCase):
             state_path = self.root / "panda_state.json"
             with redirect_stdout(io.StringIO()), \
                     mock.patch.dict(sys.modules, {"cereal": cereal, "cereal.messaging": messaging}):
+                # Dry-run: must NOT write active-TX heartbeat
                 args = d.build_arg_parser().parse_args([
                     "--transport", "panda", "--dry-run", "--no-dashcam-lock", "--seconds", "0.25",
                     "--params-dir", "", "--tuning-file", "",
                     "--panda-tx-path", str(self.tx_path),
+                    "--heartbeat-path", str(self.hb_path),
                     "--live-state", str(state_path), "--live-state-hz", "50",
                 ])
                 self.assertEqual(d.run_daemon(args), 0)
             self.assertNotIn("can", subscribed)  # panda mode must NOT use conflated SubMaster("can")
             self.assertEqual(raw_sub_calls, [("can", False)])
+            self.assertEqual(hb_observed, [])
+            self.assertFalse(self.hb_path.exists())
             st = json.loads(state_path.read_text(encoding="utf-8"))
             self.assertEqual(st["driver_buttons"], [])  # src=128 echo ignored
+
+            # Live-TX: writes heartbeat with transport='panda' while running and unlinks on clean exit
+            with redirect_stdout(io.StringIO()), \
+                    mock.patch.dict(sys.modules, {"cereal": cereal, "cereal.messaging": messaging}):
+                args_live = d.build_arg_parser().parse_args([
+                    "--transport", "panda", "--live-tx", "--confirm-tx", "--no-dashcam-lock", "--seconds", "0.2",
+                    "--params-dir", "", "--tuning-file", "",
+                    "--panda-tx-path", str(self.tx_path),
+                    "--heartbeat-path", str(self.hb_path),
+                ])
+                self.assertEqual(d.run_daemon(args_live), 0)
+            self.assertTrue(hb_observed)
+            self.assertEqual(hb_observed[0]["transport"], "panda")
+            self.assertFalse(self.hb_path.exists())
         finally:
             sys.path[:] = path
             for sig, handler in handlers.items():
                 d.signal.signal(sig, handler)
+
+
+class TestCardAcbmWiring(unittest.TestCase):
+    """Verify openpilot/selfdrive/car/card.py ACBM hook invariants and real-struct execution."""
+
+    def test_card_py_acbm_hook_invariants(self) -> None:
+        card_src = (REPO_ROOT / "openpilot" / "selfdrive" / "car" / "card.py").read_text(encoding="utf-8")
+        # Never regress to nonexistent log.PandaState.SafetyModel (causes onroad AttributeError)
+        self.assertNotIn("log.PandaState.SafetyModel", card_src)
+        self.assertIn("structs.CarParams.SafetyModel.silent", card_src)
+        self.assertIn("structs.CarParams.SafetyModel.noOutput", card_src)
+        # Keep 100 Hz pandaStates/extend_can_sends path gated behind panda_tx_active
+        self.assertIn("self.acbm_bridge is not None and self.acbm_bridge.panda_tx_active", card_src)
+        # Single-panda branch: no dead bus_offset plumbing
+        self.assertNotIn("bus_offset", card_src)
+
+    def test_card_controls_update_real_cereal_structs(self) -> None:
+        import time
+        from unittest import mock
+
+        try:
+            from openpilot.cereal import custom, log
+            from opendbc.car import structs
+            from opendbc.car.structs import car
+            from openpilot.selfdrive.car import card
+            from bluepilot.acbm import panda_bridge as pb
+        except ImportError as exc:
+            self.skipTest(f"openpilot cereal/opendbc not available on host: {exc}")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            tx_path = root / "acbm_panda_tx.json"
+            hb_path = root / "acbm_active"
+
+            class FakeParams:
+                def __init__(self, vals: dict[str, Any]) -> None:
+                    self.vals = vals
+
+                def get_bool(self, k: str) -> bool:
+                    return bool(self.vals.get(k, False))
+
+                def get(self, k: str) -> Any:
+                    return self.vals.get(k)
+
+            class FakeCI:
+                def __init__(self) -> None:
+                    self.seen_send_buttons: list[Any] = []
+
+                def apply(self, _cc: Any, cc_sp: Any, _now_nanos: int):
+                    self.seen_send_buttons.append(cc_sp.intelligentCruiseButtonManagement.sendButton)
+                    return structs.CarControl.Actuators(), []
+
+            class FakeSM:
+                def __init__(self, panda_states: list[Any]) -> None:
+                    self.panda_states = panda_states
+
+                def all_alive(self, _svcs: list[str]) -> bool:
+                    return True
+
+                def __getitem__(self, k: str) -> Any:
+                    if k == "pandaStates":
+                        return self.panda_states
+                    raise KeyError(k)
+
+            class FakePM:
+                def __init__(self) -> None:
+                    self.sent: list[tuple[str, bytes]] = []
+
+                def send(self, svc: str, msg: bytes) -> None:
+                    self.sent.append((svc, msg))
+
+            def make_ps(model: Any, controls_allowed: bool) -> Any:
+                m = log.PandaState.new_message()
+                m.safetyModel = model
+                m.controlsAllowed = controls_allowed
+                return m.as_reader()
+
+            def make_cc_sp(send_btn: str) -> Any:
+                m = custom.CarControlSP.new_message()
+                m.intelligentCruiseButtonManagement.sendButton = send_btn
+                return m.as_reader()
+
+            def make_car(panda_states: list[Any], bridge: Any) -> tuple[Any, FakeCI, FakePM]:
+                c = object.__new__(card.Car)
+                c.initialized_prev = True
+                c.sm = FakeSM(panda_states)
+                c.CI = FakeCI()
+                c.pm = FakePM()
+                c.acbm_bridge = bridge
+                c.last_actuators_output = structs.CarControl.Actuators()
+                c.CC_prev = car.CarControl.new_message()
+                return c, c.CI, c.pm
+
+            def run_tick(c: Any, cc_enabled: bool, cruise_enabled: bool, brake: bool = False, send_btn: str = "increase") -> None:
+                cs = structs.CarState()
+                cs.canValid = True
+                cs.cruiseState.enabled = cruise_enabled
+                cs.brakePressed = brake
+                cc = car.CarControl.new_message()
+                cc.enabled = cc_enabled
+                with mock.patch.object(card, "is_bluepilot", return_value=False):
+                    c.controls_update(cs, cc.as_reader(), make_cc_sp(send_btn))
+
+            idle = bytes.fromhex("00e0000002980000")
+            p_dec = d.build_083_tx_payload(idle, "set_dec")
+            now = time.monotonic()
+
+            # 1. Default Hardware mode with NO heartbeat: controls_update succeeds and leaves stock ICBM unsuppressed
+            b = pb.AcbmPandaBridge(path=str(tx_path), ford_stock_icbm_eligible=True, heartbeat_path=str(hb_path))
+            b.update_params(FakeParams({"IntelligentCruiseButtonManagement": True, "AcbmEnabled": True, "AcbmTransport": b"0"}), now_mono=now)
+            c_hw, ci_hw, pm_hw = make_car([make_ps(structs.CarParams.SafetyModel.ford, True)], b)
+            run_tick(c_hw, cc_enabled=True, cruise_enabled=True)
+            self.assertEqual(str(ci_hw.seen_send_buttons[-1]), "increase")
+            self.assertEqual(len(pm_hw.sent), 1)
+
+            # 2. Software (Panda) mode with fresh heartbeat + [ford(True), silent(False), noOutput(False)]:
+            #    suppresses stock ICBM AND injects validated 0x083 frames on buses (0, 2) into sendcan!
+            self.assertTrue(pb.write_acbm_heartbeat(str(hb_path), "panda", now_mono=now))
+            b.update_params(FakeParams({
+                "IntelligentCruiseButtonManagement": True, "AcbmEnabled": True,
+                "AcbmTransport": b"1", "ShowAdvancedControls": True,
+            }), now_mono=now)
+            self.assertTrue(b.suppress_icbm)
+            self.assertTrue(b.panda_tx_active)
+            c_sw, ci_sw, pm_sw = make_car([
+                make_ps(structs.CarParams.SafetyModel.ford, True),
+                make_ps(structs.CarParams.SafetyModel.silent, False),
+                make_ps(structs.CarParams.SafetyModel.noOutput, False),
+            ], b)
+            self.assertTrue(pb.write_panda_tx_request(str(tx_path), 1, "set_dec", p_dec, now_mono=time.monotonic(), session=1))
+            run_tick(c_sw, cc_enabled=True, cruise_enabled=True)
+            self.assertEqual(ci_sw.seen_send_buttons[-1], "none")
+            with log.Event.from_bytes(pm_sw.sent[-1][1]) as evt:
+                frames = [(m.address, m.src, bytes(m.dat)) for m in evt.sendcan]
+            self.assertEqual(frames, [(0x083, 0, p_dec), (0x083, 2, p_dec)])
+
+            # 3. ford controlsAllowed=False blocks set_dec (zero sendcan frames)
+            c_blocked, _, pm_blocked = make_car([make_ps(structs.CarParams.SafetyModel.ford, False)], b)
+            self.assertTrue(pb.write_panda_tx_request(str(tx_path), 2, "set_dec", p_dec, now_mono=time.monotonic(), session=1))
+            run_tick(c_blocked, cc_enabled=True, cruise_enabled=True)
+            with log.Event.from_bytes(pm_blocked.sent[-1][1]) as evt:
+                self.assertEqual(list(evt.sendcan), [])
+
+            # 4. Brake pressed (driver_intervened) blocks TX
+            self.assertTrue(pb.write_panda_tx_request(str(tx_path), 3, "set_dec", p_dec, now_mono=time.monotonic(), session=1))
+            run_tick(c_sw, cc_enabled=True, cruise_enabled=True, brake=True)
+            with log.Event.from_bytes(pm_sw.sent[-1][1]) as evt:
+                self.assertEqual(list(evt.sendcan), [])
 
 
 if __name__ == "__main__":

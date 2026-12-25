@@ -41,8 +41,9 @@ ACBM supports two interchangeable button transports, selectable in sunnylink und
 
 2. **Software (Panda) Transport (`AcbmTransport = 1`, zero hardware mod — UNTESTED ON-ROAD, requires `ShowAdvancedControls`):**
    - **Locked/grayed out in sunnylink** until **Developer → Show Advanced Controls** (`ShowAdvancedControls = 1`) is enabled, and enforced at runtime in `acbm_autostart.sh`, `acbm_daemon.py`, and `card.py`.
-   - Intended for Ford stock-ACC vehicles where stock sunnypilot ICBM already works over panda (e.g. Ford F-150 TRON / non-TRON Fords).
-   - Drains non-conflated `can` `0x083` (`Steering_Data_FD1`) RX frames (`src in (0, 4)`, never panda TX echo `>= 128`) and sends short-TTL (`<= 140 ms`) button pulses through `bluepilot/acbm/panda_bridge.py` hooked into `openpilot/selfdrive/car/card.py` on main + camera buses (supporting both internal panda and comma 3 + external red panda; using existing `ford.h` panda safety rules; suppressing stock `IcbmExt` while `AcbmEnabled=1`).
+   - Intended for single-internal-panda Ford stock-ACC vehicles where stock sunnypilot ICBM works over panda (non-TRON Fords, and untested TRON validation targets such as 2024–26 F-150, 2025–26 Expedition/Navigator, 2023–26 Super Duty, and 2025–26 Explorer/Aviator).
+   - Drains non-conflated `can` `0x083` (`Steering_Data_FD1`) RX frames (`src == 0`, never panda TX echo `>= 128`) and sends short-TTL (`<= 140 ms`) button pulses through `bluepilot/acbm/panda_bridge.py` hooked into `openpilot/selfdrive/car/card.py` on buses `0` + `2` using existing `ford.h` panda safety rules.
+   - Stock `IcbmExt` is suppressed only while `acbm_daemon.py` has a fresh active-transport heartbeat (`/dev/shm/acbm_active`), so stock ICBM stays functional if ACBM is disabled, stopped, or waiting for an unplugged USB CAN adapter.
    - *Validation status:* **Untested on-road — use at your own risk.** Unit-tested only; awaiting TRON F-150 / stock-ICBM Ford road verification.
 
 ## Params required

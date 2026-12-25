@@ -2,15 +2,18 @@
 
 Allows `bluepilot/acbm/acbm_daemon.py` to send short-TTL Ford `Steering_Data_FD1` (0x083)
 cruise and follow-gap button presses through openpilot's existing 100 Hz `card.py` -> `sendcan` ->
-`pandad` path on vehicles where stock ICBM works over panda (e.g. Ford F-150 TRON / non-TRON
-Fords), with zero opendbc or panda firmware changes.
+`pandad` path on single-internal-panda vehicles where stock ICBM works over panda (non-TRON Fords,
+and untested TRON validation targets such as F-150 / Expedition / Super Duty / Explorer), with zero
+opendbc or panda firmware changes.
 
 Safety properties:
   - Completely inert unless ALL of: not REPLAY, CP.brand == "ford", not openpilotLongitudinalControl,
     ICBM available, IntelligentCruiseButtonManagement == 1, and AcbmEnabled == 1.
   - Panda TX is additionally gated behind BOTH AcbmTransport == 1 (Software Panda) AND
-    ShowAdvancedControls == 1 (zero 100 Hz stat() overhead in default Hardware USB CAN mode),
-    while stock IcbmExt suppression remains active whenever AcbmEnabled == 1 so stock ICBM never fights ACBM.
+    ShowAdvancedControls == 1 (zero 100 Hz overhead in `card.py` in default Hardware USB CAN mode).
+  - Stock `IcbmExt` suppression activates ONLY when ACBM is enabled AND the daemon's monotonic
+    active-transport heartbeat (`/dev/shm/acbm_active`) is fresh for the configured transport, so
+    stock ICBM is never silently muted when no USB CAN dongle is attached or the daemon is stopped.
   - Monotonic (session, seq) tracking + strict 250 ms TTL ceiling: a crashed daemon can never
     stick a button pressed, and a restarted daemon resumes immediately on seq=1.
   - Strict 0x083 single-button bit whitelist: across the full cruise/button bitmask, ONLY the
@@ -38,6 +41,8 @@ except ImportError:  # host unit tests without opendbc on PYTHONPATH
         src: int
 
 PANDA_TX_PATH = "/dev/shm/acbm_panda_tx.json"
+ACBM_HEARTBEAT_PATH = "/dev/shm/acbm_active"
+HEARTBEAT_STALE_S = 5.0
 FORD_STEERING_DATA_FD1_ADDR = 0x083
 ALLOWED_BUSES = (0, 2)
 MAX_TTL_S = 0.25
@@ -109,6 +114,34 @@ def clear_panda_tx_request(path: str) -> None:
         pass
 
 
+def write_acbm_heartbeat(path: str, transport: str, now_mono: float) -> bool:
+    """Atomically write the daemon's active-transport heartbeat (monotonic clock). Never raises."""
+    if not path:
+        return False
+    tmp = f"{path}.tmp.{os.getpid()}"
+    try:
+        with open(tmp, "w", encoding="utf-8") as fp:
+            json.dump({"mono": round(float(now_mono), 3), "transport": str(transport)}, fp, separators=(",", ":"))
+        os.replace(tmp, path)
+        return True
+    except OSError:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        return False
+
+
+def clear_acbm_heartbeat(path: str) -> None:
+    """Remove any active-transport heartbeat file cleanly. Never raises."""
+    if not path:
+        return
+    try:
+        os.unlink(path)
+    except OSError:
+        pass
+
+
 class AcbmPandaBridge:
     """Consumes short-TTL ACBM 0x083 button requests inside `card.py` (`controls_update`)."""
 
@@ -116,11 +149,11 @@ class AcbmPandaBridge:
         self,
         path: str = PANDA_TX_PATH,
         ford_stock_icbm_eligible: bool = False,
-        bus_offset: int = 0,
+        heartbeat_path: str = ACBM_HEARTBEAT_PATH,
     ):
         self.path = path
+        self.heartbeat_path = heartbeat_path
         self.eligible = bool(ford_stock_icbm_eligible)
-        self.bus_offset = max(0, int(bus_offset))
         self.suppress_icbm = False
         self.panda_tx_active = False
         self.acbm_active = False
@@ -142,12 +175,31 @@ class AcbmPandaBridge:
         except Exception:
             return 0
 
-    def update_params(self, params: Any) -> None:
+    def _heartbeat_fresh(self, expected_transport: str, now_mono: float) -> bool:
+        if not self.heartbeat_path:
+            return False
+        try:
+            with open(self.heartbeat_path, encoding="utf-8") as fp:
+                raw = json.load(fp)
+            if not isinstance(raw, dict):
+                return False
+            if raw.get("transport") != expected_transport:
+                return False
+            hb_mono = raw.get("mono")
+            if not isinstance(hb_mono, (int, float)) or isinstance(hb_mono, bool) or not math.isfinite(float(hb_mono)):
+                return False
+            age = now_mono - float(hb_mono)
+            return -1.0 <= age <= HEARTBEAT_STALE_S
+        except (OSError, ValueError):
+            return False
+
+    def update_params(self, params: Any, now_mono: float | None = None) -> None:
         """Called from `card.py`'s background `params_thread` (~10 Hz). Never raises."""
         if not self.eligible:
             self.suppress_icbm = False
             self.panda_tx_active = False
             self.acbm_active = False
+            self._second_pulse = None
             return
         try:
             active = bool(
@@ -156,14 +208,22 @@ class AcbmPandaBridge:
             )
             transport = self._read_transport_int(params) if active else 0
             advanced = bool(params.get_bool("ShowAdvancedControls")) if active else False
-            self.suppress_icbm = active
+            use_panda = active and transport == 1 and advanced
+            expected_transport = "panda" if use_panda else "slcan"
+            now = time.monotonic() if now_mono is None else now_mono
+            # Suppress stock IcbmExt ONLY while the ACBM daemon is actually alive on the active transport,
+            # so stock ICBM stays functional if the dongle is unplugged or the daemon is stopped.
+            self.suppress_icbm = active and self._heartbeat_fresh(expected_transport, now)
             # AcbmTransport == 1 (Software Panda) requires ShowAdvancedControls == 1; default 0 (Hardware USB CAN) skips panda TX polling.
-            self.panda_tx_active = active and transport == 1 and advanced
+            self.panda_tx_active = use_panda
             self.acbm_active = active
+            if not self.panda_tx_active:
+                self._second_pulse = None
         except Exception:
             self.suppress_icbm = False
             self.panda_tx_active = False
             self.acbm_active = False
+            self._second_pulse = None
 
     def suppress_stock_icbm(self, cc_sp: Any) -> None:
         """Suppress stock `IcbmExt` Set+/Set- presses while ACBM owns button TX so they never fight."""
@@ -227,7 +287,7 @@ class AcbmPandaBridge:
 
     def _emit_frames(self, can_sends: list[CanData], payload: bytes, buses: tuple[int, ...]) -> None:
         for bus in buses:
-            can_sends.append(CanData(FORD_STEERING_DATA_FD1_ADDR, payload, bus + self.bus_offset))
+            can_sends.append(CanData(FORD_STEERING_DATA_FD1_ADDR, payload, bus))
 
     def extend_can_sends(
         self,
