@@ -250,7 +250,7 @@ class TestSteeringLimitSetsTheCurveSpeed(OpenpilotTestCase):
       self.assertAlmostEqual(v, (own / max_curve) ** 0.5, places=4, msg=(level, off))
 
   def test_database_tuning_off_keeps_sccvs_own(self):
-    """With "Database Tuning" off (the default), the fallback's limit is not used: SCC-V plans as before."""
+    """With "Database Tuning" off, the fallback's limit is not used: SCC-V plans as before."""
     for level in (0, 3):
       v, max_curve, own = self._target(2.4, level=level, active=False, database_tuning=False)
       self.assertAlmostEqual(v, (own / max_curve) ** 0.5, places=4, msg=level)

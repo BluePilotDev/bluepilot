@@ -56,17 +56,19 @@ def compare(edges: list[int], cues: list[Cue], pulse: bool) -> str:
 
 class Series:
   """Only retain changed bits and up to two edges per action. Drop noisy bits as soon as they exceed that."""
-  def __init__(self, ms: int, value: int):
-    self.last = ms
+  def __init__(self, ms: int, value: int, event: bool = False):
+    self.first = self.last = self.max_gap = ms
+    self.event = event
     self.gap = ms > GAP_MS
     self.initial = self.previous = value
     self.ignore = 0
     self.edges: dict[int, list[int]] = {}
 
   def add(self, ms: int, value: int) -> None:
-    if self.gap or ms - self.last > GAP_MS:
+    if not self.event and (self.gap or ms - self.last > GAP_MS):
       self.gap = True
       return
+    self.max_gap = max(self.max_gap, ms - self.last)
     self.last = ms
     diff = (value ^ self.previous) & ~self.ignore
     self.previous = value
@@ -83,8 +85,11 @@ class Series:
 
 
 class Matcher:
-  def __init__(self, toggle: bool, start_ns: int):
+  def __init__(self, toggle: bool, start_ns: int, events: bool = False):
     self.toggle = toggle
+    self.events = events
+    self.lengths: dict[tuple[int, int], int] = {}
+    self.context: dict[tuple[int, int, int], list[tuple[int, int]]] = {}
     self.cues = prompts(toggle)
     self.duration = self.cues[-1].end
     self.start_ns = self.last_ns = start_ns
@@ -107,6 +112,9 @@ class Matcher:
     ms = (timestamp - self.start_ns) // 1_000_000
     if ms >= self.duration:
       return True
+    # Event bursts must be confined to the response windows. A tap may also contain its return edge.
+    in_window = self.events and any(c.action != "wait" and c.start <= ms <= c.start + RESPONSE_MS + (600 if self.toggle else 0)
+                                    for c in self.cues)
     for frame in batch.can:
       bus = frame.src
       if bus >= 0x80:  # panda returned or rejected traffic
@@ -114,20 +122,39 @@ class Matcher:
       data = frame.dat
       length = len(data)
       if not length:
+        if self.events and (bus, frame.address) in self.lengths:
+          self.lengths[bus, frame.address] = 0
         continue
       if length > 64 or frame.address > 0x1fffffff:
         raise ValueError("can_gap")
       key = (bus, frame.address, length)
+      if self.events:
+        identity = (bus, frame.address)
+        if self.lengths.setdefault(identity, length) != length:
+          self.lengths[identity] = 0
       value = int.from_bytes(data, "little")
       stream = self.series.get(key)
       if stream is None:
         self.bits += 8 * length
         if self.bits > MAX_BITS or len(self.series) >= MAX_SERIES:
           raise ValueError("capacity")
-        self.series[key] = Series(ms, value)
+        event = in_window and ms <= self.cues[1].start + RESPONSE_MS
+        self.series[key] = Series(ms, value, event)
       else:
+        if stream.event and not in_window:
+          stream.event = False
         stream.add(ms, value)
     return False
+
+  def _references(self) -> dict[int, list[tuple[int, int]]]:
+    # Distinct, fixed-length IDs with no long gaps from baseline through the last quiet period.
+    references: dict[int, list[tuple[int, int]]] = {}
+    for (bus, address, length), series in sorted(self.series.items()):
+      if not series.gap and max(series.max_gap, self.duration - series.last) <= 125 and self.lengths.get((bus, address)) == length:
+        group = references.setdefault(bus, [])
+        if len(group) < 3:
+          group.append((address, length))
+    return references
 
   def result(self) -> dict:
     matches: list[list[int]] = []
@@ -135,20 +162,29 @@ class Matcher:
     total = pulse_total = 0
     excluded = 0
     reason = "no-match"
+    references = self._references() if self.events else {}
     for (bus, address, length), stream in self.series.items():
-      if stream.gap or self.duration - stream.last > GAP_MS:
+      event = stream.event and len(references.get(bus, [])) == 3 and self.lengths.get((bus, address)) == length
+      if not event and (stream.gap or self.duration - stream.last > GAP_MS):
         excluded += 1
         continue
+      if event:
+        self.context[bus, address, length] = references[bus]
       for index, times in stream.edges.items():
+        # With no idle frames, the first observed value is active. Require an actual return and
+        # every later transition, including the final confirmation. Never synthesize release times.
+        if event:
+          times = [stream.first, *times]
+        inactive = ((stream.initial >> index) & 1) ^ int(event)
         outcome = compare(times, self.cues, False)
         if outcome == "match":
           total += 1
           if len(matches) < 5:
-            matches.append([bus, address, length, index, (stream.initial >> index) & 1])
+            matches.append([bus, address, length, index, inactive])
         elif self.toggle and compare(times, self.cues, True) == "match":
           pulse_total += 1
           if len(pulses) < 3:
-            pulses.append([bus, address, length, index, (stream.initial >> index) & 1])
+            pulses.append([bus, address, length, index, inactive])
         elif outcome == "confirmation":
           reason = outcome
     if excluded == len(self.series):

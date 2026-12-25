@@ -13,7 +13,7 @@ from opendbc.sunnypilot.car.ford.bluepilot.carstate_ext import FORD_FLAG_BP_HEV_
 from openpilot.common.params import Params
 from openpilot.common.test import OpenpilotTestCase
 from openpilot.selfdrive.ui.bp.lib.vehicle_support import (battery_supported, blinker_hold_supported, canfd_radar_supported,
-                                                            cluster_display_supported, power_flow_supported)
+                                                            cluster_display_supported, power_flow_supported, regen_supported)
 from openpilot.system.ui.lib.application import gui_app
 
 BOTH = FORD_FLAG_BP_HEV_CLUSTER_DATA | FORD_FLAG_BP_HEV_BATTERY_DATA
@@ -55,6 +55,12 @@ class TestHybridSupport(OpenpilotTestCase):
     with mock.patch("openpilot.selfdrive.ui.bp.lib.vehicle_support._hybrid_flags", return_value=None):
       self.assertTrue(power_flow_supported(_cp(flags=0)))
       self.assertTrue(battery_supported(_cp(flags=0)))
+
+  def test_regen_needs_hybrid_or_ev_data(self):
+    for CP, shown in ((None, True), (_cp(flags=0), False), (_cp(flags=FORD_FLAG_BP_HEV_CLUSTER_DATA), True),
+                      (_cp("toyota", FORD_FLAG_BP_HEV_CLUSTER_DATA), False)):
+      with self.subTest(brand=None if CP is None else CP.brand, flags=None if CP is None else CP.flags):
+        self.assertEqual(regen_supported(CP), shown)
 
   def test_cluster_display_on_canfd_fords_on_the_public_pin(self):
     for CP, shown in ((None, True), (_cp(flags=CANFD), True), (_cp(), False), (_cp("toyota", CANFD), False)):
@@ -127,6 +133,13 @@ class TestSettingsRows(OpenpilotTestCase):
           self._assert_tici_row(header, item, power_flow)
         self.assertTrue(layout._park_sensors.action_item.enabled)  # the rest of the section is untouched
 
+  def test_tici_regen_row(self):
+    for CP, supported in ((None, True), (_cp(flags=0), False), (_cp(flags=FORD_FLAG_BP_HEV_CLUSTER_DATA), True)):
+      layout = self._tici(CP)
+      header = next(h for h in layout._section_headers if layout._regen_blend in h._managed_items)
+      with self.subTest(flags=None if CP is None else CP.flags):
+        self._assert_tici_row(header, layout._regen_blend, supported)
+
   def test_tici_cluster_rows(self):
     Params().put_bool("send_hands_free_cluster_msg", True, block=True)
     for CP, supported in ((None, True), (_cp(flags=CANFD), True), (_cp(), False)):
@@ -175,6 +188,16 @@ class TestSettingsRows(OpenpilotTestCase):
         self.assertEqual(panel.show_hybrid_power_flow.enabled, supported)
         self.assertEqual(panel.show_hybrid_power_flow.value, "" if supported else MICI_NOTE)
         self.assertEqual(panel.hybrid_power_flow_style.enabled, supported)
+
+  def test_mici_regen(self):
+    from openpilot.selfdrive.ui.bp.mici.layouts.settings.longitudinal_mici import LongitudinalLayoutMici
+    for CP, supported in ((None, True), (_cp(flags=0), False), (_cp(flags=FORD_FLAG_BP_HEV_CLUSTER_DATA), True)):
+      with mock.patch.object(self.ui_state, "CP", CP), self.subTest(flags=None if CP is None else CP.flags):
+        panel = LongitudinalLayoutMici()
+        panel.show_event()
+        self.assertTrue(panel.regen_blend.is_visible)
+        self.assertEqual(panel.regen_blend.enabled, supported)
+        self.assertEqual(panel.regen_blend.value, "" if supported else MICI_NOTE)
 
   def test_mici_cluster(self):
     from openpilot.selfdrive.ui.bp.mici.layouts.settings.bluecruise_mici import BlueCruiseLayoutMici

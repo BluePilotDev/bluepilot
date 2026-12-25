@@ -9,7 +9,7 @@
 .github/ISSUE_TEMPLATE/config.yml                                                      # BluePilot's issue links: Discussions, Discord, private vulnerability reports
 .github/ISSUE_TEMPLATE/pc_bug_report.yml                                               # BluePilot's PC bug report form
 .gitignore                                                                             # local agent docs and tools
-.gitmodules                                                                            # JetLink submodule (jetlink_repo); panda from BluePilotDev/bluepilot-panda (bp-panda), not sunnypilot's
+.gitmodules                                                                            # JetLink submodule (jetlink_repo) from BluePilotDev/jetlink (bp-jetlink); panda from BluePilotDev/bluepilot-panda (bp-panda), not sunnypilot's
 README.md                                                                              # BluePilot's README
 SECURITY.md                                                                            # BluePilot's vulnerability reporting and routing
 docs/AI_POLICY.md                                                                      # BluePilot model, disclosure, and review requirements
@@ -17,7 +17,7 @@ docs/CONTRIBUTING.md                                                            
 docs/SAFETY.md                                                                         # BluePilot driving change validation
 launch_chffrplus.sh                                                                    # boot logo
 launch_env.sh                                                                          # connect backend (comma / Konik / offline)
-opendbc_repo                                                                           # points at ford-op/opendbc bp-full (BluePilot's Ford car code), not bp-opendbc
+opendbc_repo                                                                           # points at BluePilotDev/opendbc bp-full (BluePilot's Ford car code), not bp-opendbc
 openpilot/cereal/custom.capnp                                                          # controllerStateBP, carStateBP, mapAheadBP and BluePilot's other structs; DcChargeBP (the DC charge screen)
 openpilot/cereal/log.capnp                                                             # controllerStateBP, carStateBP in customReserved13/14; YOLO and Texas personalities (#572); dcChargeBP in customReserved18
 openpilot/cereal/messaging/tests/test_messaging.py                                     # test forks its subprocess, so it runs on macOS
@@ -37,6 +37,7 @@ openpilot/selfdrive/controls/plannerd.py                                        
 openpilot/selfdrive/controls/tests/test_following_distance.py                          # also runs YOLO and Texas (#572)
 openpilot/selfdrive/modeld/modeld.py                                                   # JetLink: the big model on a USB host
 openpilot/selfdrive/pandad/pandad.cc                                                   # ELM327 with OBD multiplexing (the OBD-II port) while a DC charge OBD session (dcChargeBP) holds the device offroad
+openpilot/selfdrive/pandad/pandad.py                                                   # reports the existing Panda firmware comparison to Companion diagnostics
 openpilot/selfdrive/selfdrived/alerts_offroad.json                                     # JetLink's offroad alert; the Ford lateral support notice
 openpilot/selfdrive/selfdrived/events.py                                               # personality alert shows YOLO in capitals (#572)
 openpilot/selfdrive/selfdrived/selfdrived.py                                           # commIssue debounce; steerSaturated when the Ford steering module is at its limit and the car runs wide; distance button cycles five personalities (#572); ICBM under openpilot longitudinal on a Ford (#344): hands the Speed Limit Assist prompt its CarParamsSP
@@ -101,6 +102,7 @@ openpilot/system/ui/lib/networkmanager.py                                       
 openpilot/system/ui/lib/wifi_manager.py                                                # WPA2/WPA3 networks
 openpilot/system/ui/spinner.py                                                         # loads BluePilot's spinner logo (#255)
 openpilot/system/ui/sunnypilot/widgets/screen_saver.py                                 # screensaver text is BluePilot (#255); BluePilot's "bp" logo in place of the text
+openpilot/system/ui/widgets/list_view.py                                               # a row hidden while it measures keeps its height when shown again (#586)
 panda                                                                                  # points at BluePilotDev/bluepilot-panda bp-panda: sunnypilot's panda plus the 16-byte F-150's CAN-only ignition
 pyproject.toml                                                                         # lint and spelling skip bluepilot/vendor
 scripts/lint/lint.sh                                                                   # ruff also lints bluepilot/ (#306); sunnylink settings_ui.json checked at 256 KB, not 120
@@ -108,4 +110,4 @@ tools/release/build_release.sh                                                  
 tools/release/check-submodules.sh                                                      # JetLink's pin must be a tagged release
 tools/release/release_files.py                                                         # ships only JetLink's device code
 tools/test_runner.py                                                                   # also collects bluepilot/ (#238)
-uv.lock                                                                                # pandacan's opendbc source is ford-op/opendbc bp-full, as in BluePilot's panda (bp-panda); the sync job doesn't count it as overlap (a real conflict still stops the sync)
+uv.lock                                                                                # pandacan's opendbc source is BluePilotDev/opendbc bp-full, as in BluePilot's panda (bp-panda); the sync job doesn't count it as overlap (a real conflict still stops the sync)

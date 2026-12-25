@@ -16,6 +16,7 @@ from opendbc.sunnypilot.car.tesla.values import TeslaFlagsSP
 from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
 from openpilot.common.hardware import HARDWARE
+from openpilot.selfdrive.ui.bp.lib.vehicle_support import regen_supported
 
 
 # Wire-protocol version for the capabilities payload. Bump on breaking changes
@@ -48,6 +49,7 @@ CAPABILITY_FIELDS = (
   "toyota_enhanced_bsm_available",
   "toyota_tss2",
   "custom_model_active",
+  "regen_supported",
 )
 
 CAPABILITY_LABELS: dict[str, str] = {
@@ -74,6 +76,7 @@ CAPABILITY_LABELS: dict[str, str] = {
   "toyota_enhanced_bsm_available": "Toyota Enhanced BSM available",
   "toyota_tss2": "Toyota TSS2 platform",
   "custom_model_active": "Non-Default model selected",
+  "regen_supported": "a hybrid or electric vehicle (regen coasting)",
 }
 
 # Fields read from the car (CarParams*, CarPlatformBundle). Until a car is seen these stay at
@@ -94,6 +97,7 @@ CAR_CAPABILITY_FIELDS = (
   "hyundai_alpha_long_available",
   "toyota_tss2",
   "toyota_enhanced_bsm_available",
+  "regen_supported",
 )
 
 # Explicit defaults for non-boolean capability fields
@@ -229,6 +233,7 @@ def generate_capabilities(params: Params | None = None) -> dict:
 
   if CP is not None:
     caps["has_bsm"] = has_bsm(CP, CP_SP)
+    caps["regen_supported"] = regen_supported(CP)
 
   _resolve_brand_capabilities(caps, bundle_platform, CP)
 

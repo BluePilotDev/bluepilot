@@ -23,8 +23,22 @@ Apple Maps and the online region list are described below.
 
 **CAN discovery** is optional. While the vehicle is stationary in Park, the comma compares received vehicle
 messages with actions you take during the guide. It sends the paired phone prompts, capture status and matching
-signal details over Bluetooth. Discovery keeps this data in memory, sends no raw vehicle messages to the phone
-and makes no additional recording. It does not change the comma's normal drive logging.
+signal details over Bluetooth. Compatible devices also send the timing of unique signal changes and a
+vehicle identifier derived by hashing the current vehicle's VIN, manufacturer, platform and configuration.
+This identifier can link captures of the same vehicle. The original VIN and raw messages stay off the
+discovery link. The comma keeps these results in memory and its normal drive logging is unchanged.
+If you choose Save capture, the phone stores the named signal and its metadata. Playback runs on the phone
+and requires a current vehicle and message check. The comma continues checking reception of the required
+messages during playback. Delete a capture in Saved captures.
+
+With discovery enabled, the iPhone makes capture names and record IDs available to the Shortcuts picker.
+Companion excludes its local picker index from backups. Choose a name you are comfortable showing in
+Shortcuts and Siri. The picker receives no vehicle identifier, CAN fields or timing. Running the action
+opens the phone app and sends the saved bus, message ID and payload length to the paired comma over
+Bluetooth. The app checks the vehicle identifier and the comma checks reception in Park. For event-driven
+captures, the app and comma also exchange three reference IDs and their lengths. You can allow playback
+on this phone while the event ID is silent if those three messages are arriving. This choice stays on
+the phone. The passive check does not read button values or send a command to the vehicle.
 
 For automatic signal descriptions, your comma checks its installed definitions for the vehicle manufacturer.
 During discovery it already has the matching message IDs. For a downloaded drive, the app sends the recorded
@@ -46,6 +60,10 @@ the setup guide or App settings › iCloud, and the choice applies to that phone
   the screen mirroring choice.
 - **Network settings:** Auto-connect to hotspots and Wi-Fi for parked controls.
 - **Comma settings backups:** the backups of your comma's settings that you save in the app.
+- **CAN captures** includes your capture names, dates, hashed vehicle identifier, signal positions, timing
+  and match details, including the reference IDs and lengths for event-driven captures. You can also opt
+  in when naming a capture. Deleting a synced item replaces it with a
+  small file containing its random ID, format version and deletion flag to notify other devices.
 - **Pinned routes:** every file of each drive you pin on your comma: the videos from its road cameras, the video from
   its driver-facing camera if your comma records one (it shows the people in the front seats), and the drive's logs,
   which include GPS positions and data from your car. The app copies them from your parked comma over its hotspot or

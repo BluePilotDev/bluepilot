@@ -564,7 +564,11 @@ def discover():
   swaglog = _swaglog_root()
   if swaglog.is_dir() and any(_regular_file(path) for path in swaglog.glob("swaglog.*")):
     add("swaglog", "swaglog (all processes)", "openpilot", lambda: SwaglogReader(swaglog))
-    for daemon in _daemons(swaglog):
+    daemons = _daemons(swaglog)
+    # Panda's startup messages can be in a rotated file even while its log is quiet.
+    if "pandad" not in daemons:
+      daemons.append("pandad")
+    for daemon in daemons:
       add(f"swaglog:{daemon}", DAEMON_LABELS.get(daemon, daemon), "openpilot",
           lambda daemon=daemon: SwaglogReader(swaglog, daemon))
 
