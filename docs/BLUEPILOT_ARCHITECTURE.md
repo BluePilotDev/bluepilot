@@ -77,6 +77,14 @@ reject scans more than 250 ms from the model. The optional BP view field `frame.
 of metres forward and right for live and recorded frames. It stays separate from `leads` so older displays
 keep their existing lead markers, path length and warnings.
 
+BP view can request a diagnostic scan on its existing overlay channel with `radar:all`. This read-only
+request expires after 1.5 seconds. It never acknowledges a displayed picture or changes the comma screen.
+The optional `frame.radarScan` reports all published track positions in metres forward and right, including
+selected leads. It uses the same clock and fault checks as the normal overlay. An empty scan is distinct
+from missing data. Omit the entire field for malformed scans, more than 1,024 points or coordinates
+beyond 1,000 m on either axis. Parked replay can include the same field from the recording. The reader
+omits it when the overlay exceeds the frame's share of the 16 MiB segment budget after video.
+
 Each piece of the screen is a class. sunnypilot extends openpilot's class, and BluePilot extends sunnypilot's (or
 openpilot's, where sunnypilot has none). BluePilot's classes end in `BP`, sunnypilot's in `SP`:
 
