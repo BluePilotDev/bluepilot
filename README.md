@@ -616,7 +616,7 @@ Common questions, known quirks, and their fixes.
 
 **"Communication Issue" / modeld fails to start.** `Settings` ▶️ `BluePilot` ▶️ `System` ▶️ `Clear Crashed Model`. A "speed error: nan m/s" on engagement is usually fixed by re-downloading the driving model.
 
-**Overheating.** The comma 3X runs hot on the new upstream base (the live tuning screen is the worst offender); bp-7.0's AGNOS thermal framework mitigates but doesn't eliminate it. Near the thermal limit the device stops working, including as a dashcam.
+**Overheating.** The comma 3X runs hot on the new upstream base (the live tuning screen is the worst offender); since BluePilot 8.0 the CPU clock is capped while driving, as on comma's own software, which helps but doesn't eliminate it. Near the thermal limit the device stops working, including as a dashcam.
 
 **Lightning shows errors at startup.** Some startup errors are normal on the Lightning and clear after ~30 seconds. Persistent errors: rotate the long USB-C cable, and check the coupler orientation — comma-symbol side toward the device cable, lightning-bolt side toward the truck. The coupler only powers from the car's 12V circuit, so a bench 5V USB supply won't light the device — that's normal.
 
