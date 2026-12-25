@@ -338,19 +338,9 @@ class HardwareComma(HardwareBase):
         continue
       gov = 'ondemand' if powersave_enabled else 'performance'
       sudo_write(gov, f'/sys/devices/system/cpu/cpufreq/policy{n}/scaling_governor')
-      # BluePilot: out of power save, set the maximum frequency of each cluster.
-      # comma 3X (tizi): 1689600, the same cap as upstream. Without it both clusters stay at their hardware maximum
-      # (the performance governor never lowers it): about 13 C hotter and the fan at 100 % instead of 60 %, parked with
-      # the same load. The cap was removed because core 4 (card, selfdrived, controlsd) was full at this frequency and
-      # commIssue followed; selfdrived now runs on core 6 on the comma 3X (see selfdrived.main).
-      # comma four (mici): it boots with 1689600 on both clusters and nothing above raises it, so set the hardware
-      # maximum. The thermal-cpufreq cooling devices still throttle by temperature.
       if not powersave_enabled:
-        max_freq = '1689600' if self.get_device_type() == 'tizi' else \
-                   sudo_read(f'/sys/devices/system/cpu/cpufreq/policy{n}/cpuinfo_max_freq')
-        if max_freq:
-          sudo_write(max_freq, f'/sys/devices/system/cpu/cpufreq/policy{n}/scaling_max_freq')
-      # End BluePilot
+        # cap max core freq to 1689 Mhz
+        sudo_write('1689600', f'/sys/devices/system/cpu/cpufreq/policy{n}/scaling_max_freq')
 
     # *** IRQ config ***
 

@@ -788,9 +788,9 @@ class SelfdriveD:
 
 
 def main():
-  # BluePilot: on the comma 3X the CPU is capped at 1.69 GHz, where card, selfdrived and controlsd fill core 4.
-  # Core 6 (camerad, plannerd, radard) has the room.
-  config_realtime_process(6 if HARDWARE.get_device_type() == "tizi" else 4, Priority.CTRL_HIGH)
+  # BluePilot: core 6, not 4. At comma's 1.69 GHz cap, card, selfdrived and controlsd fill core 4; core 6 (camerad,
+  # plannerd, radard) has the room (#811).
+  config_realtime_process(6, Priority.CTRL_HIGH)
   s = SelfdriveD()
   s.run()
 
