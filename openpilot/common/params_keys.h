@@ -392,5 +392,20 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     // A reboot or a drive clears the request, which ends the session.
     {"BPRemoteSupport", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, BOOL}},
     {"Offroad_BPRemoteSupport", {CLEAR_ON_MANAGER_START, JSON}},
+
+    // BluePilot: Adaptive Cruise Button Management (ACBM)
+    {"AcbmEnabled", {PERSISTENT | BACKUP, BOOL, "0"}},
+    {"AcbmTransport", {PERSISTENT | BACKUP, INT, "0"}},
+    {"AcbmLeadPrebrake", {PERSISTENT | BACKUP, BOOL, "1"}},
+    {"AcbmPrebrakeFeel", {PERSISTENT | BACKUP, INT, "1"}},
+    {"AcbmAntiSurge", {PERSISTENT | BACKUP, BOOL, "1"}},
+    {"AcbmAntiSurgePace", {PERSISTENT | BACKUP, INT, "1"}},
+    {"AcbmDynamicGap", {PERSISTENT | BACKUP, BOOL, "1"}},
+    {"AcbmGapProfile", {PERSISTENT | BACKUP, INT, "0"}},
+    {"AcbmAutoResume", {PERSISTENT | BACKUP, BOOL, "1"}},
+    {"AcbmSavedRestore", {PERSISTENT | BACKUP, BOOL, "1"}},
+    {"AcbmAutospeed", {PERSISTENT | BACKUP, BOOL, "0"}},
+    {"AcbmAutospeedOffset", {PERSISTENT | BACKUP, INT, "5"}},
+    {"AcbmDebug", {PERSISTENT | BACKUP, BOOL, "0"}},
     // End BluePilot
 };

@@ -24,10 +24,11 @@ from openpilot.selfdrive.car.helpers import convert_carControlSP, convert_to_cap
 
 from openpilot.sunnypilot.mads.helpers import set_alternative_experience, set_car_specific_params
 from openpilot.sunnypilot.selfdrive.car import interfaces as sunnypilot_interfaces
-# BluePilot: conditional BP message publishing (controllerStateBP, carStateBP)
+# BluePilot: conditional BP message publishing (controllerStateBP, carStateBP) and ACBM panda bridge
 from openpilot.common.bluepilot import is_bluepilot
 if is_bluepilot():
   from openpilot.bluepilot.selfdrive.car.bp_card_publisher import publish_controller_state_bp, publish_car_state_bp
+  from openpilot.bluepilot.acbm.panda_bridge import AcbmPandaBridge
 # BluePilot: crash reporting; does nothing when it can't run
 from openpilot.common.bluepilot import sentry
 # End BluePilot
@@ -194,6 +195,16 @@ class Car:
 
     # BluePilot: log fingerprint in crash reporting
     sentry.log_fingerprint(self.CP)
+    # BluePilot: ACBM panda button-TX bridge (inert unless Ford stock-ACC + ICBM + AcbmEnabled)
+    self.acbm_bridge = None
+    if is_bluepilot() and not REPLAY:
+      ford_acbm_ok = (
+        self.CP.brand == "ford"
+        and not self.CP.openpilotLongitudinalControl
+        and bool(self.CP_SP.intelligentCruiseButtonManagementAvailable)
+      )
+      self.acbm_bridge = AcbmPandaBridge(ford_stock_icbm_eligible=ford_acbm_ok)
+      self.acbm_bridge.update_params(self.params)
     # End BluePilot
 
   def state_update(self) -> tuple[car.CarState, custom.CarStateSP, structs.RadarDataT | None]:
@@ -291,7 +302,25 @@ class Car:
     if self.sm.all_alive(['carControl']):
       # send car controls over can
       now_nanos = self.can_log_mono_time if REPLAY else int(time.monotonic() * 1e9)
-      self.last_actuators_output, can_sends = self.CI.apply(CC, convert_carControlSP(CC_SP), now_nanos)
+      cc_sp = convert_carControlSP(CC_SP)
+      # BluePilot: suppress stock ICBM button presses while ACBM owns button TX
+      if self.acbm_bridge is not None:
+        self.acbm_bridge.suppress_stock_icbm(cc_sp)
+      # End BluePilot
+      self.last_actuators_output, can_sends = self.CI.apply(CC, cc_sp, now_nanos)
+      # BluePilot: inject validated short-TTL ACBM 0x083 button presses over panda
+      if self.acbm_bridge is not None and self.acbm_bridge.panda_tx_active:
+        non_silent = [ps for ps in self.sm['pandaStates']
+                      if ps.safetyModel not in (structs.CarParams.SafetyModel.silent, structs.CarParams.SafetyModel.noOutput)]
+        panda_controls_allowed = bool(non_silent) and all(ps.controlsAllowed for ps in non_silent)
+        driver_intervened = bool(CS.brakePressed or CS.buttonEvents)
+        can_sends = self.acbm_bridge.extend_can_sends(
+          can_sends,
+          CC.enabled and panda_controls_allowed,
+          CS.cruiseState.enabled,
+          driver_intervened=driver_intervened,
+        )
+      # End BluePilot
       self.pm.send('sendcan', can_list_to_can_capnp(can_sends, msgtype='sendcan', valid=CS.canValid))
 
       self.CC_prev = CC
@@ -322,6 +351,11 @@ class Car:
 
       # sunnypilot
       self.v_cruise_helper.read_custom_set_speed_params()
+
+      # BluePilot: refresh ACBM opt-in state
+      if self.acbm_bridge is not None:
+        self.acbm_bridge.update_params(self.params)
+      # End BluePilot
 
       time.sleep(0.1)
 

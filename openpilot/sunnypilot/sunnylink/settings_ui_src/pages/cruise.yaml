@@ -50,6 +50,179 @@ sections:
         type: capability
         field: has_longitudinal_control
         equals: true
+  # BluePilot: Adaptive Cruise Button Management (ACBM) opt-in alpha sub-panel
+  sub_panels:
+  - id: acbm_settings
+    label: '[BluePilot] Adaptive Cruise Button Management (ACBM) (Alpha)'
+    trigger_key: IntelligentCruiseButtonManagement
+    trigger_condition:
+      type: param
+      key: IntelligentCruiseButtonManagement
+      equals: true
+    items:
+    - key: AcbmEnabled
+      widget: toggle
+      title: '[BluePilot] Enable ACBM (Alpha)'
+      description: 'ALPHA WARNING — Use at your own risk. Only road-tested on a 2025 Ford Maverick (Hardware USB CAN).
+        The Software (Panda) path is untested on-road and locked behind Developer → Show Advanced Controls. Opt-in master
+        switch for BluePilot ACBM—reboot after enabling for the first time; disabling pauses all automated cruise and
+        follow-gap button presses immediately while stock ACC stays in control.'
+      details: 'BluePilot Alpha Feature — Use at your own risk: Adaptive Cruise Button Management (ACBM) has only been
+        road-tested on a 2025 Ford Maverick with an HS2 CAN slcan adapter. The zero-hardware-mod Software (Panda) transport
+        is currently untested on-road and requires Developer → Show Advanced Controls to unlock and test. Stock ACC and AEB
+        stay 100% in control, and any physical steering-wheel button press immediately yields control.'
+      enablement:
+      - $ref: '#/macros/not_engaged'
+    - key: AcbmTransport
+      widget: multiple_button
+      title: Button Transport
+      description: 'How ACBM sends cruise button presses. Hardware (USB CAN) is road-tested on 2025 Maverick. Software
+        (Panda) is untested on-road (use at your own risk)—enable Developer → Show Advanced Controls to unlock and test
+        it.'
+      details: 'Hardware (USB CAN) uses the road-tested HS2 CAN slcan adapter required on 2025 Maverick TRON. Software
+        (Panda) sends 0x083 button presses through panda with no hardware mod on Fords where stock ICBM works, but has
+        not yet been road-tested—you must enable Developer → Show Advanced Controls to unlock and test Software (Panda),
+        and use it at your own risk.'
+      options:
+      - value: 0
+        label: Hardware (USB CAN)
+      - value: 1
+        label: Software (Panda)
+        enablement:
+        - $ref: '#/macros/advanced_only'
+      enablement:
+      - $ref: '#/macros/offroad'
+      - type: param
+        key: AcbmEnabled
+        equals: true
+    - key: AcbmLeadPrebrake
+      widget: toggle
+      title: Lead Pre-Brake
+      description: Eases off early with Set- steps when closing on a slower lead vehicle.
+      enablement:
+      - $ref: '#/macros/not_engaged'
+      - type: param
+        key: AcbmEnabled
+        equals: true
+    - key: AcbmPrebrakeFeel
+      widget: multiple_button
+      title: Lead Pre-Brake Feel
+      description: Controls how early and briskly ACBM steps down when closing on a slower lead while keeping recovery hysteresis matched.
+      options:
+      - value: 0
+        label: Gentle
+      - value: 1
+        label: Balanced
+      - value: 2
+        label: Early
+      enablement:
+      - type: param
+        key: AcbmEnabled
+        equals: true
+      - type: param
+        key: AcbmLeadPrebrake
+        equals: true
+    - key: AcbmAntiSurge
+      widget: toggle
+      title: Anti-Surge
+      description: Holds current speed through lane changes and ramps back smoothly after a slower lead clears.
+      enablement:
+      - $ref: '#/macros/not_engaged'
+      - type: param
+        key: AcbmEnabled
+        equals: true
+    - key: AcbmAntiSurgePace
+      widget: multiple_button
+      title: Anti-Surge Recovery Pace
+      description: Controls how quickly ACBM ramps back to your saved speed after a lane change or lead clear.
+      options:
+      - value: 0
+        label: Gentle
+      - value: 1
+        label: Normal
+      - value: 2
+        label: Brisk
+      enablement:
+      - type: param
+        key: AcbmEnabled
+        equals: true
+      - type: param
+        key: AcbmAntiSurge
+        equals: true
+    - key: AcbmDynamicGap
+      widget: toggle
+      title: Dynamic Follow Gap
+      description: Adjusts ACC follow-distance bars by speed band, rain wipers, and highway cut-ins.
+      enablement:
+      - $ref: '#/macros/not_engaged'
+      - type: param
+        key: AcbmEnabled
+        equals: true
+    - key: AcbmGapProfile
+      widget: multiple_button
+      title: Dynamic Gap Profile
+      description: Preferred follow-distance bars across city, suburban, and highway speed bands.
+      options:
+      - value: 0
+        label: Close (1/2/2)
+      - value: 1
+        label: Balanced (1/2/3)
+      - value: 2
+        label: Relaxed (2/3/4)
+      enablement:
+      - type: param
+        key: AcbmEnabled
+        equals: true
+      - type: param
+        key: AcbmDynamicGap
+        equals: true
+    - key: AcbmAutoResume
+      widget: toggle
+      title: Standstill Auto-Resume
+      description: Presses Res+ automatically when the lead vehicle pulls away from a stop.
+      enablement:
+      - $ref: '#/macros/not_engaged'
+      - type: param
+        key: AcbmEnabled
+        equals: true
+    - key: AcbmSavedRestore
+      widget: toggle
+      title: Saved Speed Restore
+      description: Restores your pre-slowdown cruise speed on Res+ if you tapped the brake during a curve or pre-brake slowdown.
+      enablement:
+      - $ref: '#/macros/not_engaged'
+      - type: param
+        key: AcbmEnabled
+        equals: true
+    - key: AcbmAutospeed
+      widget: toggle
+      title: Auto Speed
+      description: Sets cruise speed to the road speed limit (using Cruise → Speed Limit Source) plus ACBM's own offset below, while slowing for stops and turns.
+      enablement:
+      - $ref: '#/macros/not_engaged'
+      - type: param
+        key: AcbmEnabled
+        equals: true
+    - key: AcbmAutospeedOffset
+      widget: option
+      title: Auto Speed Limit Offset
+      description: Offset added to the detected speed limit when Auto Speed is active.
+      min: -5
+      max: 15
+      step: 1
+      unit: mph
+      enablement:
+      - type: param
+        key: AcbmEnabled
+        equals: true
+      - type: param
+        key: AcbmAutospeed
+        equals: true
+    - key: AcbmDebug
+      widget: toggle
+      title: Enhanced Debug Logging
+      description: Logs state transitions, cluster ACK deltas, physical button presses, and pre-brake probes to the ACBM log.
+  # End BluePilot
 - id: custom_acc_increments
   title: Custom ACC Speed Intervals
   description: ''
