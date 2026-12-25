@@ -86,6 +86,7 @@ ROUTE_FILES, ROUTE_PART = 129, 130
 MODEL_SIZES = 131
 CAN_DEFINITIONS = 132
 MAP_TILES = 133
+STEERING_DATABASE = 134  # the Steering Database card's view, read only (steering_database.py)
 PARKED_CAMERAS = ("road", "wide", "driver")
 # What a remote access session (Session.tailnet_host) may send: reading the comma, its drives, clips, exports and logs,
 # and managing which drives it keeps. Everything else needs the phone beside the car, and a command added later stays
@@ -99,6 +100,7 @@ REMOTE_COMMANDS = frozenset({
   43, 44, 45, 46, 56,                                   # the export list, export downloads and receipts
   17, 61,                                               # the settings catalog and values, read only
   19, 21, 22, 52, 53, MAPS, SUBMODULES, history.HISTORY,  # software, model, accelerator, support, map, submodule status, history
+  STEERING_DATABASE,                                    # how the car was steered at its last start, read only
   28, 33, 72, 48, 49, 62, 63, 64, 65,                   # thumbnails, timing, search, logs and storage of a drive
   ROUTE_FILES, ROUTE_PART,                               # original camera files and logs
   50, 51, 66, 67,                                       # keeping drives, and removing one through its review
@@ -144,6 +146,7 @@ SOFTWARE_TOOLS_CAPABILITY = 32  # third byte, commands 126-128
 MODEL_SIZES_CAPABILITY = 64  # third byte, local parked catalog size lookup
 CAN_DEFINITIONS_CAPABILITY = 128  # local parked lookup by address and length
 MAP_TILES_CAPABILITY = 1  # fourth capability byte, on the local Wi-Fi session only
+STEERING_DATABASE_CAPABILITY = 2  # fourth byte, on every session: STEERING_DATABASE
 MORE_CAPABILITIES = (WIFI_CAPABILITY | MOUNT_LEVEL_CAPABILITY | TAILNET_CAPABILITY | HISTORY_CAPABILITY |
                      PINNED_FILES_CAPABILITY | SOFTWARE_TOOLS_CAPABILITY | MODEL_SIZES_CAPABILITY | CAN_DEFINITIONS_CAPABILITY)
 EXTENDED_CAPABILITIES = (MAPS_CAPABILITY | REPAIRS_CAPABILITY | SCREEN_CAPABILITY | PARKED_CAMERAS_CAPABILITY |
@@ -341,8 +344,9 @@ class Session:
     if first_boot.restricted(self._params):
       return self.reply(self.settings() + bytes([PHONE_NAME_CAPABILITY, RETIRE_CAPABILITY]))
     capabilities = PARKED_CAPABILITIES | (TERMINAL_CAPABILITY | TERMINAL_PTY_CAPABILITY if terminal.available() else 0)
-    extra = bytes([MAP_TILES_CAPABILITY]) if self.over_wifi and self.tailnet_host is None and self._trusted is not None else b""
-    return self.reply(self.settings() + bytes([capabilities, EXTENDED_CAPABILITIES, MORE_CAPABILITIES]) + extra)
+    map_tiles = MAP_TILES_CAPABILITY if self.over_wifi and self.tailnet_host is None and self._trusted is not None else 0
+    return self.reply(self.settings() + bytes([capabilities, EXTENDED_CAPABILITIES, MORE_CAPABILITIES,
+                                                STEERING_DATABASE_CAPABILITY | map_tiles]))
 
   def _display_preferences(self, update=None):
     from bluepilot.backend.companion import display_settings, set_display_setting
@@ -1505,6 +1509,12 @@ class Session:
       if self._trusted is None:
         raise PermissionError("Pair before reading accelerator diagnostics")
       result = self._start_document(snapshot(self._params))
+    elif operation == STEERING_DATABASE and argument == 0:
+      from bluepilot.system.bluetooth import steering_database
+
+      if self._trusted is None:
+        raise PermissionError("Pair before reading the steering database")
+      result = self._start_document(steering_database.snapshot(self._params))
     elif operation in MODEL_COMMANDS:
       result = self._model_command(operation, argument)
     elif operation == 26 and argument in (0, 1):
