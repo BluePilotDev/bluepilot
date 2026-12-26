@@ -170,7 +170,7 @@ def fog_t(x, pal: Palette = RENDERED):
   if isinstance(x, (float, int)):
     t = (x - pal.fog_start) / (pal.fog_end - pal.fog_start)
     return (0.0 if t < 0.0 else 1.0 if t > 1.0 else t) * pal.fog_max
-  return np.clip((np.asarray(x, dtype=np.float32) - pal.fog_start) / (pal.fog_end - pal.fog_start), 0.0, 1.0) * pal.fog_max
+  return np.clip((np.asarray(x) - pal.fog_start) / (pal.fog_end - pal.fog_start), 0.0, 1.0) * pal.fog_max
 
 
 def fogged(color: tuple, x: float, alpha: int = 255, pal: Palette = RENDERED) -> rl.Color:
@@ -249,7 +249,7 @@ def pack_colors(rgb: tuple, alphas) -> np.ndarray:
 
 def fogged_packed(color: tuple, xs: np.ndarray, alphas, pal: Palette = RENDERED) -> np.ndarray:
   """fogged for many distances at once, packed as raylib's cpu drawing takes colors: (N,)."""
-  t = np.asarray(fog_t(np.asarray(xs, dtype=np.float32), pal), dtype=np.float64)
+  t = np.asarray(fog_t(np.asarray(xs), pal), dtype=np.float64)
   rgb = [(color[i] + (pal.fog[i] - color[i]) * t).astype(np.int64).astype(np.uint32) for i in range(3)]
   a = np.broadcast_to(np.asarray(alphas, dtype=np.float64), t.shape).astype(np.int64).astype(np.uint32)
   return rgb[0] | rgb[1] << 8 | rgb[2] << 16 | a << 24
@@ -351,7 +351,7 @@ class SideRoadPath:
   half_w: float
   alpha: float = 1.0
 
-  def covers(self, x: float | np.ndarray, y: float | np.ndarray, margin: float) -> np.ndarray:
+  def covers(self, x: float | np.ndarray, y: float | np.ndarray, margin: float | np.ndarray) -> np.ndarray:
     """Whether each point is within half_w + margin of the center line (past its start: not on your road)."""
     q = np.stack(np.broadcast_arrays(np.asarray(x, dtype=np.float64), np.asarray(y, dtype=np.float64)), axis=-1)
     a, b = self.points[:-1], self.points[1:]
@@ -360,6 +360,15 @@ class SideRoadPath:
     t = np.clip((v * d).sum(-1) / np.maximum((d * d).sum(-1), 1e-9), 0.0, 1.0)
     dist = np.hypot(*np.moveaxis(v - d * t[..., None], -1, 0)).min(-1)
     return (dist < self.half_w + margin) & (np.hypot(*np.moveaxis(q - self.points[0], -1, 0)) > 1.0)
+
+
+def clear_of_side_roads(items: list, at: list[tuple[float, float, float]], roads: list[SideRoadPath]) -> list:
+  """The items that stand in no side road, given each one's x, y and margin."""
+  if not items:
+    return items
+  x, y, margin = np.array(at).T
+  covered = np.any([road.covers(x, y, margin) for road in roads], axis=0)
+  return [item for item, c in zip(items, covered, strict=True) if not c]
 
 
 def _densify(points: np.ndarray, step: float) -> np.ndarray:
@@ -417,17 +426,18 @@ def side_road_paths(roads: list[SceneSideRoad], model: SceneModel, max_x: float)
   return out
 
 
-def side_road_fade(x: float) -> float:
+def side_road_fade(x: float | np.ndarray) -> float | np.ndarray:
   """How much of a side road shows at x m ahead: all of it near, fading out between SIDE_ROAD_FADE_FROM and _TO."""
-  return float(np.clip((SIDE_ROAD_FADE_TO - x) / (SIDE_ROAD_FADE_TO - SIDE_ROAD_FADE_FROM), 0.0, 1.0))
+  return np.clip((SIDE_ROAD_FADE_TO - x) / (SIDE_ROAD_FADE_TO - SIDE_ROAD_FADE_FROM), 0.0, 1.0)
 
 
-def _offset_line(run: np.ndarray, y: float) -> np.ndarray:
-  """The line y meters right of a center line (x forward, y right), kept from coming nearer than NEAR_X."""
+def _offset_line(run: np.ndarray, y: float | np.ndarray) -> np.ndarray:
+  """The line y meters right of a center line (x forward, y right), kept from coming nearer than NEAR_X; y of shape
+  (K, 1, 1) gives K lines."""
   d = np.gradient(run, axis=0)
   n = np.stack([-d[:, 1], d[:, 0]], axis=-1) / np.maximum(np.hypot(d[:, 0], d[:, 1]), 1e-6)[:, None]
   out = run + n * y
-  out[:, 0] = np.maximum(out[:, 0], NEAR_X)
+  out[..., 0] = np.maximum(out[..., 0], NEAR_X)
   return out
 
 
@@ -960,7 +970,7 @@ class RenderedWorld:
       draw_ribbons(rect, [s for s in lane_change_shapes if s.over_path], lambda points: cam.project(points[:, 0], points[:, 1]))
     trees = scene_trees(self._phase, lambda x: edge_bounds(model, x), max_x) if opts.scenery and bounds is not None else []
     if axes:
-      trees = [tree for tree in trees if not any(a.covers(tree.x, tree.y, tree.crown_r + SIDE_ROAD_CLEAR) for a in axes)]
+      trees = clear_of_side_roads(trees, [(tree.x, tree.y, tree.crown_r + SIDE_ROAD_CLEAR) for tree in trees], axes)
     self._draw_roadside(cam, model, bounds is not None, trees, leads if opts.lead_vehicle else [], pal, axes)
 
   # --- background --------------------------------------------------------------------------------------------
@@ -1062,34 +1072,35 @@ class RenderedWorld:
     every edge line, so where two side roads cross, one's shoulder does not cover the other. The edge lines are drawn
     on screen at no less than SIDE_ROAD_LINE_MIN_PX: a side road crosses your view, and far off a line across it
     painted at its real width is under a pixel tall and breaks up into dashes."""
-    runs = [(path.half_w, path.alpha, run) for path in paths for run in visible_runs(path.points)]
-
-    def color(c: tuple, a: float) -> Callable[[float], rl.Color]:
-      return lambda x: fogged(c, x, int(255 * a * side_road_fade(x)), pal)
-
-    for half_w, a, run in runs:
-      for lo, hi in ((-half_w - SHOULDER_W, -half_w), (half_w, half_w + SHOULDER_W)):
-        self._ground_ribbon(cam, run, lo, hi, color(pal.shoulder, a))
-    for half_w, a, run in runs:
-      self._ground_ribbon(cam, run, -half_w, half_w, color(pal.road, a))
-    for half_w, a, run in runs:
-      line = color(pal.line, 0.8 * a)
-      for y in (-half_w + SIDE_ROAD_LINE_INSET, half_w - SIDE_ROAD_LINE_INSET):
-        pts = _offset_line(run, y)
-        p = cam.project(pts[:, 0], pts[:, 1])
-        for i in sorted(range(len(pts) - 1), key=lambda j: -min(pts[j][0], pts[j + 1][0])):
-          x = float(min(pts[i][0], pts[i + 1][0]))
-          width = max(SIDE_ROAD_LINE_MIN_PX, cam.focal * 2 * LINE_HALF_W / max(x - CAM_X, 0.5))
-          rl.draw_line_ex(rl.Vector2(float(p[i][0]), float(p[i][1])), rl.Vector2(float(p[i + 1][0]), float(p[i + 1][1])),
-                          width, line(x))
-
-  def _ground_ribbon(self, cam: ChaseCamera, run: np.ndarray, lo: float, hi: float, color_at: Callable[[float], rl.Color]) -> None:
-    """A strip on the road surface from lo to hi meters right of a center line (x forward, y right), in pieces far
-    to near, each colored for its distance (its fog)."""
-    left, right = _offset_line(run, lo), _offset_line(run, hi)
-    pl, pr = cam.project(left[:, 0], left[:, 1]), cam.project(right[:, 0], right[:, 1])
-    for i in sorted(range(len(run) - 1), key=lambda j: -min(run[j][0], run[j + 1][0])):
-      self._quad(np.array([pl[i], pr[i], pr[i + 1], pl[i + 1]]), color_at(float(min(run[i][0], run[i + 1][0]))))
+    shoulders, roads, edge_lines = [], [], []   # (quads, colors) a ribbon; (from, to, width, color) a line's piece
+    for path in paths:
+      w = path.half_w
+      across = np.array([-w - SHOULDER_W, -w, w, w + SHOULDER_W, -w + SIDE_ROAD_LINE_INSET, w - SIDE_ROAD_LINE_INSET])
+      for run in visible_runs(path.points):
+        lines = _offset_line(run, across[:, None, None])
+        p = cam.project(lines[..., 0], lines[..., 1])
+        # each ribbon and line far to near, in pieces each colored for its distance (its fog)
+        x = np.minimum(run[:-1, 0], run[1:, 0])
+        order = np.argsort(-x, kind="stable")
+        x = x[order]
+        alpha = 255 * path.alpha * side_road_fade(x)
+        near, far = p[:, :-1][:, order], p[:, 1:][:, order]
+        for ribbons, left, color in ((shoulders, 0, pal.shoulder), (shoulders, 2, pal.shoulder), (roads, 1, pal.road)):
+          quads = np.stack([far[left], near[left], near[left + 1], far[left + 1]], axis=1)
+          ribbons.append((quads, fogged_packed(color, x, alpha, pal)))
+        for i in (4, 5):
+          x = np.minimum(lines[i, :-1, 0], lines[i, 1:, 0])
+          order = np.argsort(-x, kind="stable")
+          x = x[order]
+          widths = np.maximum(SIDE_ROAD_LINE_MIN_PX, cam.focal * 2 * LINE_HALF_W / np.maximum(x - CAM_X, 0.5))
+          colors = fogged_packed(pal.line, x, 255 * (0.8 * path.alpha) * side_road_fade(x), pal)
+          edge_lines += zip(p[i, :-1][order].tolist(), p[i, 1:][order].tolist(), widths.tolist(), colors.tolist(), strict=True)
+    if shoulders:   # every shoulder and road in one draw
+      quads, colors = zip(*shoulders, *roads, strict=True)
+      self._quads(np.concatenate(quads), np.concatenate(colors))
+    # one call a piece: a batch's triangles round differently, and a pixel on a line's edge would come and go
+    for a, b, width, c in edge_lines:
+      rl.draw_line_ex(rl.Vector2(*a), rl.Vector2(*b), width, rl.Color(c & 255, c >> 8 & 255, c >> 16 & 255, c >> 24))
 
   def _draw_road(self, rect, cam: ChaseCamera, xs: np.ndarray, bounds, pal: Palette = RENDERED) -> None:
     left, right = bounds
@@ -1210,7 +1221,7 @@ class RenderedWorld:
           post_list.append((float(x), float(bounds[0][i]) - POST_OFFSET, REFLECTOR_LEFT))
           post_list.append((float(x), float(bounds[1][i]) + POST_OFFSET, REFLECTOR_RIGHT))
     if side_roads:
-      post_list = [p for p in post_list if not any(a.covers(p[0], p[1], SIDE_ROAD_CLEAR) for a in side_roads)]
+      post_list = clear_of_side_roads(post_list, [(p[0], p[1], SIDE_ROAD_CLEAR) for p in post_list], side_roads)
     order = ([(p[0], 0, i) for i, p in enumerate(post_list)] + [(t.x, 1, i) for i, t in enumerate(trees)] +
              [(float(ld.d_rel), 2, i) for i, ld in enumerate(leads)])
     posts_drawn = self._post_quads(cam, post_list, pal)
