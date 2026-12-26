@@ -38,7 +38,7 @@ openpilot/selfdrive/controls/tests/test_following_distance.py                   
 openpilot/selfdrive/modeld/modeld.py                                                   # JetLink: the big model on a USB host
 openpilot/selfdrive/pandad/pandad.cc                                                   # ELM327 with OBD multiplexing (the OBD-II port) while a DC charge OBD session (dcChargeBP) holds the device offroad
 openpilot/selfdrive/pandad/pandad.py                                                   # reports the existing Panda firmware comparison to Companion diagnostics
-openpilot/selfdrive/selfdrived/alerts_offroad.json                                     # JetLink's offroad alert; the Ford lateral support notice
+openpilot/selfdrive/selfdrived/alerts_offroad.json                                     # JetLink's offroad alert; the Ford lateral support notice; the excessive actuation and car not recognized texts name BluePilot and its Discord
 openpilot/selfdrive/selfdrived/events.py                                               # personality alert shows YOLO in capitals (#572)
 openpilot/selfdrive/selfdrived/selfdrived.py                                           # commIssue debounce; steerSaturated when the Ford steering module is at its limit and the car runs wide; distance button cycles five personalities (#572)
 openpilot/selfdrive/test/process_replay/test_processes.py                              # a replay difference fails the step, not only an error
