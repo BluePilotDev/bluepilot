@@ -31,8 +31,8 @@ from openpilot.selfdrive.ui.bp.lib.dm_icon_style import (
 )
 from openpilot.selfdrive.ui.bp.lib.custom_sound import get_custom_sound_selection
 from opendbc.bluepilot_lateral.classic.lateral_curv_ext import PrimaryLateralControl
-from openpilot.bluepilot.selfdrive.car.ford_lateral_support import OFFROAD_ONLY_REASON, SUPPORT_PARAM, restart_notice, \
-  setting_description, setting_label, support_row, tuning_grayed
+from openpilot.bluepilot.selfdrive.car.ford_lateral_support import OFFROAD_ONLY_REASON, SUPPORT_PARAM, database_row, \
+  restart_notice, setting_description, setting_label, support_row, tuning_grayed
 from openpilot.selfdrive.ui.bp.lib.model_path_color_bp import PARAM_KEY as MODEL_PATH_COLOR_PARAM, model_path_color_label
 from openpilot.selfdrive.ui.bp.widgets.model_path_color_dialog_bp import ModelPathColorDialogBP
 from openpilot.selfdrive.ui.bp.lib.blendful import blendful_running
@@ -41,6 +41,7 @@ from openpilot.selfdrive.ui.bp.lib.vehicle_support import (battery_supported, bl
 from openpilot.selfdrive.ui.bp.onroad.augmented_road_view_bp import GaugeStyle
 from openpilot.selfdrive.ui.bp.onroad.rendered_world import DRIVING_SCENE_RENDERED, DRIVING_SCENES_DRAWN, migrate_scenic_scene
 from openpilot.bluepilot.system.car_gps_bp import car_gps_supported
+from openpilot.bluepilot.system import database_update
 from openpilot.bluepilot.system.fw_status import report as fw_status_report
 
 
@@ -1003,6 +1004,32 @@ class BluePilotLayout(Widget):
       action_item=self._fw_report_action,
       callback=self._report_fw_status
     )
+    # the same report under the Database Tuning heading (#807): its own row, the one call site and state above
+    self._fw_report_db_action = ButtonAction(lambda: tr("REPORT"), enabled=lambda: self._fw_report_thread is None)
+    self._fw_report_db_action.set_value(lambda: tr("Sending...") if self._fw_report_thread is not None else "")
+    self._fw_report_db_btn = ListItem(
+      lambda: tr("Report Firmware Status"),
+      description=lambda: self._fw_report_btn.description,
+      action_item=self._fw_report_db_action,
+      callback=self._report_fw_status
+    )
+
+    # Update Database: the database published for this build (bluepilot/system/database_update.py), only while the car is
+    # off; it runs on its own thread and its outcome opens a dialog. Under the Database Tuning heading
+    self._database = database_row(None)
+    self._database_update_thread: threading.Thread | None = None
+    self._database_update_result: tuple[str, str] | None = None
+    self._update_database_action = ButtonAction(
+      lambda: tr("UPDATE"), enabled=lambda: self._database_update_thread is None and ui_state.is_offroad())
+    self._update_database_action.set_value(lambda: tr("Updating...") if self._database_update_thread is not None else "")
+    self._update_database_btn = ListItem(
+      lambda: tr("Update Database"),
+      description=lambda: tr("Downloads the newest Database Tuning database for this BluePilot version, only while the car " +
+                             "is off. It is checked before it is kept, and applies at the next car start.") + " " + self._database[1],
+      action_item=self._update_database_action,
+      callback=self._update_database,
+      icon=bp_list_icon("database"),
+    )
 
     # BluePilot: collapsible section groups — all start collapsed when the menu opens, and one is open
     # at a time (opening one closes the others and scrolls it to the top).
@@ -1048,9 +1075,20 @@ class BluePilotLayout(Widget):
 
     # Lateral Tuning: outer section. Disable toggle and mode selector up top, then mode-agnostic
     # lane-change items, then the two nested sub-sections (always visible, grayed by mode above).
+    # Database Tuning: nested collapsible sub-section, its subtitle the database the car ran at its last start
+    # (ford_lateral_support.database_row, _update_toggles); the setting, Update Database and Report Firmware Status (the
+    # Vehicle section keeps its own)
+    database_items = [
+      self._firmware_lateral,
+      self._update_database_btn,
+      self._fw_report_db_btn,
+    ]
+    database_header = CollapsibleSectionHeader(tr("Database Tuning"), subtitle=self._database[0], icon=bp_icon("database"))
+    database_header.set_items(database_items)
+    self._database_header = database_header
+
     lateral_items = [
       self._lateral_support_item,
-      self._firmware_lateral,
       self._disable_BP_lat,
       self._primary_lateral_control_btn,
       self._disable_lane_change_under_speed,
@@ -1060,13 +1098,14 @@ class BluePilotLayout(Widget):
     ]
     lateral_header = CollapsibleSectionHeader(tr("Lateral Tuning"), subtitle=tr("Steering support, Database Tuning, lane changes"),
                                               icon=sp_icons + "icon_lateral.png")
-    lateral_header.set_items(lateral_items + [angle_header, curv_header])
-    lateral_header.set_nested_headers([angle_header, curv_header])
+    lateral_header.set_items(lateral_items + [database_header, angle_header, curv_header])
+    lateral_header.set_nested_headers([database_header, angle_header, curv_header])
     lateral_header.set_toggle_callback(self._on_section_toggled)
     self._section_headers.append(lateral_header)
     self._lateral_header = lateral_header
 
-    lateral_section = [lateral_header] + lateral_items + [angle_header] + angle_items + [curv_header] + curv_items
+    lateral_section = ([lateral_header, lateral_items[0], database_header] + database_items + lateral_items[1:] +
+                       [angle_header] + angle_items + [curv_header] + curv_items)
 
     vehicle_section = _section(tr("Vehicle"), tr("Pinion yaw sensor, car GPS, dash brightness, DC charge screen, radar leads, 12V battery"),
                                sp_icons + "icon_vehicle.png", [
@@ -1280,6 +1319,7 @@ class BluePilotLayout(Widget):
     fresh = just_toggled or {}
     # Report Firmware Status: Fords only (the car last fingerprinted)
     self._vehicle_header.set_item_visible(self._fw_report_btn, ui_state.CP is not None and str(ui_state.CP.brand) == "ford")
+    self._database_header.set_item_visible(self._fw_report_db_btn, ui_state.CP is not None and str(ui_state.CP.brand) == "ford")
 
     self._unsupported = {kind for kind, supported in (("battery", battery_supported(ui_state.CP)),
                                                       ("regen", regen_supported(ui_state.CP)),
@@ -1354,6 +1394,8 @@ class BluePilotLayout(Widget):
       lambda: tuning and self._pinion_yaw_sensor_supported() and ui_state.is_offroad())
     support = self._safe_get(ui_state.params, SUPPORT_PARAM)
     self._lateral_support = support_row(support)
+    self._database = database_row(support)
+    self._database_header.set_subtitle(self._database[0])
     database_tuning = fresh.get("FordPrefFirmwareLateral", self._safe_get_bool(ui_state.params, "FordPrefFirmwareLateral"))
     self._steering_db_card.set_visible(database_tuning)
     if database_tuning:
@@ -1729,8 +1771,31 @@ class BluePilotLayout(Widget):
     self._fw_report_result = None
     gui_app.push_widget(alert_dialog_bp(tr(message)))
 
+  def _update_database(self):
+    """Update Database, on its own thread; _render opens the outcome's dialog."""
+    if self._database_update_thread is not None:
+      return
+
+    def run():
+      self._database_update_result = database_update.update()
+
+    self._database_update_result = None
+    self._database_update_thread = threading.Thread(target=run, name="bp_database_update", daemon=True)
+    self._database_update_thread.start()
+
+  def _check_database_update_done(self):
+    """On the UI thread: when the update has finished, show what happened."""
+    thread = self._database_update_thread
+    if thread is None or thread.is_alive():
+      return
+    self._database_update_thread = None
+    _, message = self._database_update_result or (database_update.FAILED, "Not updated: the update stopped unexpectedly.")
+    self._database_update_result = None
+    gui_app.push_widget(alert_dialog_bp(tr(message)))
+
   def _render(self, rect):
     self._check_fw_report_done()
+    self._check_database_update_done()
     # Process WiFi manager callbacks
     self._wifi_manager.process_callbacks()
     self._scroller.render(rect)

@@ -1,4 +1,9 @@
+import tempfile
+import unittest
+from dataclasses import replace
+from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 from openpilot.common.params import Params
 from openpilot.common.test import OpenpilotTestCase
@@ -418,3 +423,127 @@ class TestRestartNotice(OpenpilotTestCase):
     for key in ("custom_path_offset_curv", "FordPrefLateralControl", "LC_PID_gain_UI_curv", "not_a_setting"):
       with self.subTest(key=key):
         self.assertIsNone(support.restart_notice(key, started=True))
+
+
+def _database_module():
+  try:
+    from opendbc.bluepilot_lateral.core import database
+    return database
+  except ImportError:
+    return None
+
+
+class TestWhichDatabase(OpenpilotTestCase):
+  """The database car start used (the library's match.database), in the record the settings pages show, the reason a
+  downloaded one was refused in the log, and a refused file kept removed so the next start is the build's own."""
+  DOWNLOADED = SimpleNamespace(source="downloaded", commit="0123456789abcdef0123456789abcdef01234567", date="2026-12-20T23:30:00-05:00", reason="")
+  REFUSED = SimpleNamespace(source="built-in", commit="", date="", reason="the downloaded database can't be read: bad")
+
+  def setup_method(self):
+    self.params = Params()
+    self.params.remove(support.SUPPORT_PARAM)
+    self.params.remove(support.NOTICE_ALERT)
+    self.params.put_bool(support.FIRMWARE_SETTING, True, block=True)
+    from openpilot.bluepilot.system import database_update
+    folder = tempfile.TemporaryDirectory()
+    self.addCleanup(folder.cleanup)
+    self.kept = Path(folder.name) / "database.json"
+    self.kept.write_text("{}")
+    patch = mock.patch.object(database_update, "PATH", self.kept)
+    patch.start()
+    self.addCleanup(patch.stop)
+
+  def _start(self, database=None, parts=F150) -> dict:
+    CI = _ci(parts=parts)
+    if database is not None:
+      CI.CC.bp.match = SimpleNamespace(database=database)
+    support.record_start(CI, self.params)
+    return self.params.get(support.SUPPORT_PARAM)
+
+  def test_a_downloaded_database_is_recorded(self):
+    stored = self._start(self.DOWNLOADED)
+    self.assertEqual(stored["database"], {"source": "downloaded", "commit": "0123456789abcdef0123456789abcdef01234567", "date": "2026-12-20T23:30:00-05:00",
+                                          "reason": ""})
+    self.assertEqual(support.database_row(stored)[0], "Downloaded 2026-12-20 (0123456)")
+    self.assertTrue(self.kept.exists())  # used: kept
+
+  def test_a_library_without_downloads_is_the_built_in_database(self):
+    stored = self._start()
+    self.assertEqual(stored["database"]["source"], "built-in")
+    self.assertEqual(support.database_row(stored)[0], "Built in")
+
+  def test_a_refused_file_is_logged_with_its_reason_and_removed(self):
+    with mock.patch.object(support.cloudlog, "warning") as warning:
+      stored = self._start(self.REFUSED)
+    value, text = support.database_row(stored)
+    self.assertEqual(value, "Built in")
+    self.assertIn("The downloaded database was not used: the downloaded database can't be read: bad.", text)
+    self.assertTrue(any("can't be read: bad" in str(c) for c in warning.call_args_list), warning.call_args_list)
+    self.assertFalse(self.kept.exists())
+
+  def test_a_file_that_cannot_be_removed_does_not_stop_car_start(self):
+    with mock.patch.object(Path, "unlink", side_effect=PermissionError()):
+      stored = self._start(self.REFUSED)
+    self.assertEqual(stored["database"]["reason"], self.REFUSED.reason)  # recorded all the same
+
+  @unittest.skipIf(_database_module() is None, "this build's lateral library has no downloaded database (bluepilot-lateral#68)")
+  def test_a_kept_file_the_build_has_caught_up_with_is_not_a_fault(self):
+    """After a BluePilot update the build's own database can be as new as the file kept: the build's is used, as
+    designed, so it is noted, not warned, and the file is removed."""
+    caught_up = SimpleNamespace(source="built-in", commit="", date="", reason=_database_module().NOT_NEWER)
+    with mock.patch.object(support.cloudlog, "warning") as warning, mock.patch.object(support.cloudlog, "info") as info:
+      stored = self._start(caught_up)
+    warning.assert_not_called()
+    self.assertTrue(any(caught_up.reason in str(c) for c in info.call_args_list), info.call_args_list)
+    self.assertEqual(support.database_row(stored)[0], "Built in")
+    self.assertFalse(self.kept.exists())
+
+  def test_a_module_not_in_the_database_is_told_to_report_then_update(self):
+    value, text = support.database_row(self._start(parts=UNKNOWN))
+    self.assertEqual(value, "Not in the database yet: report, then update")
+    self.assertIn("built into this BluePilot version", text)  # which database it ran is still said
+    self.assertIn("not in the database yet", text)
+    self.assertIn("Report Firmware Status", text)
+    self.assertIn("Update Database", text)
+    self.assertNotIn("not in the database yet", support.database_row(self._start(parts=F150))[1])
+
+  def test_before_the_first_start(self):
+    self.assertEqual(support.database_row(None)[0], "Not read yet")
+
+  @unittest.skipIf(_database_module() is None, "this build's lateral library has no downloaded database (bluepilot-lateral#68)")
+  def test_car_init_uses_the_database_kept(self):
+    """A downloaded database without the F-150's row, newer than the build: the next start reads it, so the F-150 is
+    on the fallback, and the record says which database was used."""
+    database = _database_module()
+    built_in = database.BUILT_IN_DATABASE
+    f150 = strategy.match_car(_ci(parts=F150).CP).row
+    assert f150 is not None
+    rows = tuple(r for r in built_in.rows if r.vehicle != f150.vehicle)
+    with tempfile.TemporaryDirectory() as out:
+      database.export(out, "0123456789abcdef0123456789abcdef01234567", "2026-12-20T23:30:00-05:00", [built_in.hash], rows)
+      kept = str(Path(out) / database.file_name())
+      support.record_start(_real_ci(harness.F150_2021, FIRMWARE + [{"FordDatabasePath": kept}]), self.params)
+    stored = self.params.get(support.SUPPORT_PARAM)
+    self.assertEqual((stored["level"], stored["database"]["source"]), (SupportLevel.fallback, "downloaded"))
+    support.record_start(_real_ci(harness.F150_2021), self.params)  # none kept: the build's own again
+    stored = self.params.get(support.SUPPORT_PARAM)
+    self.assertEqual((stored["level"], stored["database"]["source"]), (SupportLevel.full, "built-in"))
+
+  @unittest.skipIf(_database_module() is None, "this build's lateral library has no downloaded database (bluepilot-lateral#68)")
+  def test_car_init_uses_a_row_only_the_database_kept_has(self):
+    """A downloaded database that adds a row for software the build has none for: that module matches at the next
+    start, at the row's level."""
+    database = _database_module()
+    built_in = database.BUILT_IN_DATABASE
+    self.assertEqual(strategy.match_car(_real_ci(harness.UNKNOWN).CP).level, SupportLevel.fallback)  # the build: no row
+    f150 = next(r for r in built_in.rows if harness.F150_2021 in r.pairs)
+    added = replace(f150, vehicle="A module added by download", pairs=(harness.UNKNOWN,))
+    with tempfile.TemporaryDirectory() as out:
+      database.export(out, "0123456789abcdef0123456789abcdef01234567", "2026-12-20T23:30:00-05:00", [built_in.hash],
+                      (*built_in.rows, added))
+      kept = str(Path(out) / database.file_name())
+      support.record_start(_real_ci(harness.UNKNOWN, FIRMWARE + [{"FordDatabasePath": kept}]), self.params)
+    stored = self.params.get(support.SUPPORT_PARAM)
+    self.assertEqual((stored["level"], stored["controller"], stored["database"]["source"]),
+                     (SupportLevel[f150.level], LateralController.firmware, database.DOWNLOADED))
+    _real_ci(harness.F150_2021)  # leave the build's own for the tests after this one

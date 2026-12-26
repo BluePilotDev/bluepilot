@@ -57,7 +57,8 @@ class TestTiciWhoSteers(_Case):
     for key, attr in self.ATTRS.items():
       with self.subTest(key=key):
         item = getattr(layout, attr)
-        self.assertTrue(item in getattr(layout, self.HEADER)._managed_items)
+        header = getattr(layout, self.HEADER)  # Database Tuning sits in its own sub-section of it (#807)
+        self.assertTrue(item in header._managed_items + [i for nested in header._nested_headers for i in nested._managed_items])
         self.assertEqual(item.title, LABELS[key])
 
   def _tap(self, item):

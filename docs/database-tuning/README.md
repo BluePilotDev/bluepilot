@@ -11,6 +11,8 @@ turn it off at any time with the car off. It has been driven on a 2021-23 F-150 
 - [What it is](#what-it-is)
 - [Coming from BluePilot 7.1](#coming-from-bluepilot-71)
 - [Turning it off or on](#turning-it-off-or-on)
+- [The Database Tuning heading](#the-database-tuning-heading): which database the car runs, and its three controls
+- [Update Database](#update-database): a newer database without a BluePilot update
 - [Reading Steering Support](#reading-steering-support)
 - [Supported vehicles](#supported-vehicles)
 - [What has been driven](#what-has-been-driven)
@@ -60,8 +62,8 @@ by default then. It stays off until you turn it on.
 
 | Where | Path |
 |---|---|
-| comma 3X | Settings → BluePilot → Lateral Tuning → **Database Tuning** |
-| comma four | Settings → bluepilot → lat. tuning → **Database Tuning** |
+| comma 3X | Settings → BluePilot → Lateral Tuning → Database Tuning → **Database Tuning** |
+| comma four | Settings → bluepilot → lat. tuning → **Database Tuning**, under the **database tuning** heading |
 | sunnylink | Vehicle page → **[Lateral Tuning] Database Tuning** |
 
 **Offroad only: change it with the car off. It applies at the next start.** With the car on, the setting is locked.
@@ -71,9 +73,52 @@ car starts.
 With Database Tuning off, BluePilot's own lateral steers every car with your tuning, as on 7.1. Your BluePilot lateral
 tuning is kept while Database Tuning is on.
 
+## The Database Tuning heading
+
+In the lateral settings on both devices, one **Database Tuning** heading holds three controls:
+
+1. **Database Tuning**: the setting above, on by default.
+2. **Update Database**: downloads the newest database for your BluePilot version ([Update Database](#update-database)).
+3. **Report Firmware Status**: sends your steering module's part numbers to the BluePilot developers
+   ([Report Firmware Status](#report-firmware-status-how-a-steering-module-gets-added)). It is the same button as the
+   one in the Vehicle settings, which stays there too.
+
+On the comma 3X the heading is a section inside Lateral Tuning: tap it to open it. On the comma four it is the
+**database tuning** row on the lat. tuning page, with the three controls right after it; tap it for the full text.
+
+The heading shows which database the car ran at its last start:
+
+| Value | What it means |
+|---|---|
+| **Built in** | The database that came with this BluePilot version. |
+| **Downloaded** with a date and a short commit | The database Update Database downloaded. |
+| **Not in the database yet: report, then update** | Your steering module's software is not in the database. Send Report Firmware Status, then use Update Database once it has been added. |
+| **Not read yet** | The car hasn't been started since this software was installed. |
+
+## Update Database
+
+A steering module added to the database reaches your car without a BluePilot update: press **Update Database**.
+Nothing downloads by itself, and a car that already works never needs it.
+
+- **Only while the car is off.** With the car on, the button is locked. The new database applies at the next start,
+  never during a drive.
+- It downloads the database published for your BluePilot version over HTTPS and checks it against its published
+  checksum. BluePilot then checks it again before keeping it.
+- The file is kept outside the BluePilot install folder, so a BluePilot update does not remove it. At each start the
+  car uses whichever is newer, the database that came with BluePilot or the downloaded one. A downloaded file the car
+  can't use (after a BluePilot update, for example) is removed at that start, and the next start uses the database
+  that came with BluePilot.
+- On the comma 3X press **UPDATE**. On the comma four press it, then slide to update.
+
+| Result | What it means |
+|---|---|
+| **Updated** with a date | The new database applies at the next start. |
+| **Already up to date** | Nothing newer has been published for your BluePilot version. |
+| **Not updated** with a reason | No internet, a download that didn't match its checksum, or a file BluePilot refused. The car keeps the database it had. Try again later. |
+
 ## Reading Steering Support
 
-**Steering Support** sits directly above Database Tuning. It shows what BluePilot found at the last
+**Steering Support** sits directly above the Database Tuning heading. It shows what BluePilot found at the last
 start. Tap it for the full text, which ends with your steering module's part numbers and how the car was recognized.
 
 | Value | What it means |
@@ -167,11 +212,12 @@ what is on the road.
 
 1. **Start the car.** The report uses the answers the modules gave at this start. Ignition on is enough.
 2. **Make sure the device is online** (Wi-Fi or its own connection).
-3. **Open the Vehicle settings.**
-   - comma 3X: Settings → BluePilot → Vehicle → **Report Firmware Status**, the last item. Press **REPORT**, then
-     **Send**.
-   - comma four: Settings → bluepilot → vehicle → **Report Firmware Status**, the last item. Press it, then slide to
-     send. Hold the button to see what is sent.
+3. **Open Report Firmware Status.** It is in two places, and both send the same report:
+   - comma 3X: Settings → BluePilot → Vehicle → **Report Firmware Status**, the last item, or Settings → BluePilot →
+     Lateral Tuning → Database Tuning → **Report Firmware Status**. Press **REPORT**, then **Send**.
+   - comma four: Settings → bluepilot → vehicle → **Report Firmware Status**, the last item, or Settings → bluepilot →
+     lat. tuning → **Report Firmware Status**, under the **database tuning** heading. Press it, then slide to send.
+     Hold the button to see what is sent.
 4. **Read the result.**
 
    | Message | What to do |
@@ -188,9 +234,10 @@ what is on the road.
 fingerprint, the first 12 characters of the VIN (not the serial number) and this device's dongle ID. It goes to the
 BluePilot developers. Nothing is sent to the car.
 
-**What happens next:** a report is not a promise that your software will be added. New software arrives with a later
-BluePilot release. After you update, Steering Support shows it: the value changes from **Fallback** to **Full** or
-**Curvature** with Database Tuning on.
+**What happens next:** a report is not a promise that your software will be added. Once it has been added, press
+[Update Database](#update-database) with the car off; it also arrives with a later BluePilot release. After the next
+start, Steering Support shows it: the value changes from **Fallback** to **Full** or **Curvature** with Database Tuning
+on.
 
 ## Reporting a problem
 
