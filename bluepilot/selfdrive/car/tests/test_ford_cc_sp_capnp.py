@@ -113,6 +113,8 @@ class _Drive:
                                                    "VehRollYaw_No_Cnt": self.counter % 256}),
       self.packer.make_can_msg("Lane_Assist_Data3_FD1", 0, {"LatCtlSte_D_Stat": 2, "LatCtlCpblty_D_Stat": 1}),
       self.packer.make_can_msg("BrakeSnData_3", 0, {"VehYawComp_W_Actl": math.degrees(-0.04)}),
+      # the PCM's cruise engaged: the car code sends an ICBM press only while it is (ford-op/opendbc#80)
+      self.packer.make_can_msg("EngBrakeData", 0, {"CcStat_D_Actl": 5}),
     ]
     self.counter += 1
     self.CI.update([(t, [CanData(a, d, b) for a, d, b in msgs])])
