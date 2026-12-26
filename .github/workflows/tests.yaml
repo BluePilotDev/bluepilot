@@ -26,7 +26,7 @@ env:
 
 jobs:
   bluepilot_pr_scope:
-    # Only the two optional jobs consume these outputs.
+    # Only one optional job consumes this output.
     name: Classify BluePilot PR files
     if: github.repository == 'BluePilotDev/bluepilot' && github.event_name == 'pull_request'
     runs-on: ubuntu-slim
@@ -34,14 +34,13 @@ jobs:
     permissions:
       pull-requests: read
     outputs:
-      macos: ${{ steps.files.outputs.macos }}
       docs_only: ${{ steps.files.outputs.docs_only }}
     steps:
     - uses: actions/github-script@v9
       id: files
       with:
         script: |
-          const keepOptionalJobs = () => core.warning("Could not verify the PR file list. Running the optional jobs.");
+          const keepOptionalJobs = () => core.warning("Could not verify the PR file list. Running the optional job.");
           const pr = context.payload.pull_request;
           if (!pr) {
             return keepOptionalJobs();
@@ -78,10 +77,7 @@ jobs:
           ]);
           const isDoc = path => rootDocs.has(path) || /^\.cursor\/rules\/.+\.mdc$/.test(path)
             || /^docs\/.+\.(md|rst|txt|svg|png|jpe?g|gif|webp|ico)$/i.test(path);
-          // The portal and the upstream hook allowlist are separate from the macOS build.
-          const affectsMacos = path => !isDoc(path) && path !== '.github/bluepilot-hooks.txt' && !/^bluepilot\/(backend|web)\//.test(path);
           core.setOutput('docs_only', paths.every(isDoc));
-          core.setOutput('macos', paths.some(affectsMacos));
 
   build_release:
     name: build release
@@ -146,8 +142,8 @@ jobs:
 
   build_mac:
     name: build macOS
-    needs: bluepilot_pr_scope
-    if: ${{ !cancelled() && needs.bluepilot_pr_scope.outputs.macos != 'false' }}
+    # TODO-SP: re-enable macOS when GitHub has enough macOS runners for the fork
+    if: github.repository == 'commaai/openpilot'
     runs-on: ${{ ((github.repository == 'commaai/openpilot') && ((github.event_name != 'pull_request') || (github.event.pull_request.head.repo.full_name == 'commaai/openpilot'))) && 'namespace-profile-macos-8x14' || 'macos-latest' }}
     steps:
     - uses: actions/checkout@v7
