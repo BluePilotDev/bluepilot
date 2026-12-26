@@ -60,6 +60,7 @@ from openpilot.sunnypilot.selfdrive.controls.lib.relc import RoadEdgeLaneChangeC
 # BluePilot: JetLink, the big driving model on a computer on the USB-C port
 from openpilot.bluepilot import jetlink_adapter
 from openpilot.bluepilot.jetlink_adapter import telemetry as jetlink_telemetry
+from openpilot.bluepilot.jetlink_adapter.action_t import build_model_action_t
 # End BluePilot
 
 PROCESS_NAME = "openpilot.selfdrive.modeld.modeld_tinygrad"
@@ -521,8 +522,10 @@ def main(demo=False):
 
     # BluePilot: JetLink hands a lagging big model back on the share of dropped camera frames
     model.frame_drop_ratio = frame_drop_ratio  # ty: ignore[invalid-assignment]  # read by JetLink's joined model
-    # the big model reads action_t whatever the small model takes; the small model's run skips keys it has no input for
-    inputs.setdefault('action_t', np.array([lat_action_t, long_action_t], dtype=np.float32))
+    # the big model reads action_t whatever the small model takes; the small model's run skips keys it has no input for.
+    # Cap neural lateral action_t at 0.400 s before runner dispatch for local/JetLink parity while keeping raw
+    # lat_action_t/long_action_t unchanged for downstream plan interpolation.
+    inputs['action_t'] = build_model_action_t(lat_action_t, long_action_t)
     # End BluePilot
     if 'speed_limit' in model.numpy_inputs:
       inputs['speed_limit'] = np.zeros(1, dtype=np.float32)

@@ -82,12 +82,28 @@ class TestModelDataV2BP(unittest.TestCase):
         self.assertIn('pub_socks += [jetlink_telemetry.SERVICE]', source)
         self.assertEqual(len(re.findall(r'pm\.send\(jetlink_telemetry\.SERVICE, jetlink_telemetry\.message\(HOOKS, model,', source)), 1)
 
-  def test_modeld_v2_always_gives_action_t(self):
-    # the big model reads inputs['action_t'] whatever the small model takes (WMI V12 has no action_t input)
-    source = (Path(BASEDIR) / MODELDS[1]).read_text()
-    given = source.find("inputs.setdefault('action_t', np.array([lat_action_t, long_action_t], dtype=np.float32))")
-    self.assertNotEqual(given, -1)
-    self.assertLess(given, source.find('model_output = model.run(bufs, transforms, inputs'))
+  def test_modeld_v2_always_gives_clamped_action_t(self):
+    # Both modeld and modeld_v2 construct inputs['action_t'] via build_model_action_t(lat_action_t, long_action_t)
+    # before model.run so JetLink (which copies inputs['action_t'] directly) matches the 0.400 s neural lateral cap,
+    # even when the small model has no 'action_t' input (e.g. WMI V12), while raw plan timing stays untouched.
+    import numpy as np
+    from openpilot.bluepilot.jetlink_adapter.action_t import MODEL_LAT_ACTION_T_MAX, build_model_action_t
+
+    for lat_in, expected_lat in ((0.399, 0.399), (0.400, 0.400), (0.435, 0.400), (0.495, 0.400)):
+      with self.subTest(lat_in=lat_in):
+        out = build_model_action_t(lat_in, 0.460)
+        self.assertEqual(out.dtype, np.float32)
+        self.assertAlmostEqual(float(out[0]), expected_lat, places=5)
+        self.assertAlmostEqual(float(out[1]), 0.460, places=5)
+    self.assertAlmostEqual(MODEL_LAT_ACTION_T_MAX, 0.4)
+
+    for modeld in MODELDS:
+      with self.subTest(modeld=modeld):
+        source = (Path(BASEDIR) / modeld).read_text()
+        built = source.find("inputs['action_t'] = build_model_action_t(lat_action_t, long_action_t)")
+        self.assertNotEqual(built, -1)
+        self.assertLess(built, source.find('model_output = model.run(bufs, transforms, inputs'))
+        self.assertIn("get_action_from_model(model_output, prev_action, lat_action_t, long_action_t, v_ego", source)
 
 
 if __name__ == '__main__':
