@@ -38,6 +38,13 @@ class IntelligentCruiseButtonManagement:
     self.cruise_button = SendButtonState.none
     self.state = State.inactive
     self.pre_active_timer = 0
+    # BluePilot: Ford-only hardened ICBM (0.5-unit hysteresis, settle reload, 230 ms cadence)
+    from openpilot.common.bluepilot import is_bluepilot
+    self._bp_icbm = None
+    if is_bluepilot():
+      from openpilot.bluepilot.selfdrive.car.icbm_bp import make_ford_icbm
+      self._bp_icbm = make_ford_icbm(CP)
+    # End BluePilot
 
     self.is_ready = False
     self.is_ready_prev = False
@@ -54,7 +61,10 @@ class IntelligentCruiseButtonManagement:
     speed_conv = CV.MS_TO_KPH if self.is_metric else CV.MS_TO_MPH
     ms_conv = CV.KPH_TO_MS if self.is_metric else CV.MPH_TO_MS
 
-    self.v_target_ms_last = apply_hysteresis(LP_SP.vTarget, self.v_target_ms_last, HYST_GAP * ms_conv)
+    # BluePilot: Ford-only 0.5-unit boundary hysteresis (+/-0.25 half-gap)
+    hyst_gap = self._bp_icbm.HYST_HALF_GAP if self._bp_icbm is not None else HYST_GAP
+    # End BluePilot
+    self.v_target_ms_last = apply_hysteresis(LP_SP.vTarget, self.v_target_ms_last, hyst_gap * ms_conv)
 
     self.v_target = round(self.v_target_ms_last * speed_conv)
     self.v_cruise_min = get_minimum_set_speed(self.is_metric)
@@ -108,6 +118,10 @@ class IntelligentCruiseButtonManagement:
         self.state = State.preActive
 
     send_button = SEND_BUTTONS.get(self.state, SendButtonState.none)
+    # BluePilot: reload settle timer on holding -> preActive and pace pulses at 230 ms
+    if self._bp_icbm is not None:
+      send_button = self._bp_icbm.post_state_machine(self, send_button)
+    # End BluePilot
 
     return send_button
 
