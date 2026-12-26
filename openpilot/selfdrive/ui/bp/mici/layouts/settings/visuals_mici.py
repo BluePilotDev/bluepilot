@@ -44,6 +44,8 @@ class VisualsLayoutMici(NavScroller):
       "Lower Right Display", "mici_complication",
       ["off", "lead car speed", "speed", "lead car distance", "time to lead car"],
     )
+    self.complication_engaged_only = BigParamControlBP("Lower Right Only When Engaged", "BPComplicationEngagedOnly")
+    self.complication_engaged_only.set_enabled(lambda: self.show_lead_vehicle.value != "off")
     self.show_radar_tracks = BigParamControlBP("Show Radar Tracks", "BPShowRadarTracks")
     self.rainbow_mode = BigParamControlBP("Rainbow Mode", "RainbowMode")
     self._model_path_color = BigButtonBP(
@@ -106,6 +108,7 @@ class VisualsLayoutMici(NavScroller):
 
     self._scroller.add_widgets([
       self.show_lead_vehicle,
+      self.complication_engaged_only,
       self.show_radar_tracks,
       self._model_path_color,
       self.rainbow_mode,
@@ -132,6 +135,7 @@ class VisualsLayoutMici(NavScroller):
     ])
 
     self._refresh_toggles = (
+      ("BPComplicationEngagedOnly", self.complication_engaged_only),
       ("BPShowRadarTracks", self.show_radar_tracks),
       ("RainbowMode", self.rainbow_mode),
       ("mici_hide_onroad_fade", self.hide_fade),

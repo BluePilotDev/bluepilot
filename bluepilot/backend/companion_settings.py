@@ -204,6 +204,8 @@ BP_ITEMS: tuple[tuple[str, str, str, tuple[dict, ...]], ...] = (
         "Choose which driving statistic appears in the lower-right corner.",
         options=((0, "Off"), (1, "Lead car speed"), (2, "Speed"), (3, "Lead car distance"), (4, "Time to lead car")),
         visibility=[C4_ONLY]),
+    _bp("BPComplicationEngagedOnly", "toggle", "Lower-right readout only when engaged",
+        "Hide the lower-right readout while openpilot is disengaged.", visibility=[C4_ONLY]),
     _bp("BpShowLateralControl", "toggle", "Steering mode readout", "Show which lateral control mode is in use."),
     _bp("BPShowSteerAtLimit", "toggle", "Steering at limit note",
         "Show a silent note when the steering module is at its limit in a curve the car still makes."),
