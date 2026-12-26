@@ -788,7 +788,10 @@ class SelfdriveD:
 
 
 def main():
-  config_realtime_process(4, Priority.CTRL_HIGH)
+  # BluePilot: core 6, not 4. At comma's 1.69 GHz cap, card, selfdrived and controlsd fill core 4; core 6 (camerad,
+  # plannerd, radard) has the room (#811).
+  config_realtime_process(6, Priority.CTRL_HIGH)
+  # End BluePilot
   s = SelfdriveD()
   s.run()
 

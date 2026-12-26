@@ -22,7 +22,6 @@ openpilot/cereal/custom.capnp                                                   
 openpilot/cereal/log.capnp                                                             # controllerStateBP, carStateBP in customReserved13/14; YOLO and Texas personalities (#572); dcChargeBP in customReserved18
 openpilot/cereal/messaging/tests/test_messaging.py                                     # test forks its subprocess, so it runs on macOS
 openpilot/cereal/services.py                                                           # controllerStateBP, carStateBP services; dcChargeBP
-openpilot/common/hardware/comma/hardware.py                                            # no core frequency cap; lifts the boot cap out of power save (thermal framework throttles)
 openpilot/common/params.cc                                                             # a non-blocking write can't be lost or abort the process when the object is freed (#743)
 openpilot/common/params.h                                                              # a non-blocking write can't be lost or abort the process when the object is freed (#743)
 openpilot/common/params_keys.h                                                         # BluePilot params
@@ -40,7 +39,7 @@ openpilot/selfdrive/pandad/pandad.cc                                            
 openpilot/selfdrive/pandad/pandad.py                                                   # reports the existing Panda firmware comparison to Companion diagnostics
 openpilot/selfdrive/selfdrived/alerts_offroad.json                                     # JetLink's offroad alert; the Ford lateral support notice; the excessive actuation and car not recognized texts name BluePilot and its Discord
 openpilot/selfdrive/selfdrived/events.py                                               # personality alert shows YOLO in capitals (#572)
-openpilot/selfdrive/selfdrived/selfdrived.py                                           # commIssue debounce; steerSaturated when the Ford steering module is at its limit and the car runs wide; distance button cycles five personalities (#572)
+openpilot/selfdrive/selfdrived/selfdrived.py                                           # core 6, not 4 (#811); commIssue debounce; steerSaturated when the Ford steering module is at its limit and the car runs wide; distance button cycles five personalities (#572)
 openpilot/selfdrive/test/process_replay/test_processes.py                              # a replay difference fails the step, not only an error
 openpilot/selfdrive/ui/layouts/main.py                                                 # BluePilot sidebar (debug, network, BluePilot settings buttons), home, onroad view, debug panel; Driving Models card opens Models; Companion terminal and Wi-Fi approval prompts and BP view bookmarks; DC charge screen
 openpilot/selfdrive/ui/layouts/settings/developer.py                                   # Enable ADB locked off while JetLink holds the USB port (#584)
