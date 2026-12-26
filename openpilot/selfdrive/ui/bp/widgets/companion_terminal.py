@@ -8,7 +8,7 @@ import raylib_nb as rl
 
 from openpilot.bluepilot.system.bluetooth import terminal
 from openpilot.selfdrive.ui.ui_state import ui_state
-from openpilot.system.ui.lib.application import FontWeight, gui_app
+from openpilot.system.ui.lib.application import SCREEN_TOUCH, FontWeight, gui_app
 from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.widgets import Widget
 from openpilot.system.ui.widgets.button import Button
@@ -16,12 +16,20 @@ from openpilot.system.ui.widgets.label import Label
 
 
 class TerminalApproval(Widget):
-  def __init__(self, token):
+  def __init__(self, token, writable):
     super().__init__()
     self.token = token
     scale = min(gui_app.width / 536, gui_app.height / 240)
     # With more than one phone paired, the driver sees which one asks
     phone = terminal.requesting_phone()
+    if writable:
+      self.title = Label(tr("Full shell for {}?").format(phone or tr("paired phone")), round(20 * scale), FontWeight.BOLD, elide_right=True)
+      self.buttons = [
+        Label(tr("Commands can delete files or break BluePilot."), round(15 * scale)),
+        Button(tr("Deny"), lambda: self._answer("deny"), font_size=round(16 * scale)),
+        Button(tr("Accept risk and allow once"), lambda: self._answer("write_once"), font_size=round(16 * scale)),
+      ]
+      return
     title = tr("Allow {} a Bluetooth terminal?").format(phone) if phone else tr("Allow Bluetooth terminal?")
     self.title = Label(title, round(22 * scale), FontWeight.BOLD)
     self.buttons = [
@@ -53,7 +61,7 @@ class TerminalApproval(Widget):
       button.render(rl.Rectangle(x, rect.y + rect.height * (0.29 + index * 0.21), width, rect.height * 0.17))
 
 
-def _mici_approval(token):
+def _mici_approval(token, writable):
   from openpilot.selfdrive.ui.mici.widgets.button import BigButton, GreyBigButton
   from openpilot.system.ui.widgets.scroller import NavScroller
 
@@ -65,6 +73,13 @@ def _mici_approval(token):
       # Swiping the screen down closes it: the phone is denied.
       self.set_back_callback(lambda: self._save("deny"))
       phone = terminal.requesting_phone()
+      if writable:
+        self._scroller.add_widgets([
+          GreyBigButton(tr("full shell once"), phone or tr("paired phone"), gui_app.texture("icons_mici/settings/developer/ssh.png", 56, 64)),
+          self._button(tr("deny"), "", "icons_mici/setup/cancel.png", "deny"),
+          self._button(tr("accept risk"), tr("can erase files"), "icons_mici/setup/driver_monitoring/dm_check.png", "write_once"),
+        ])
+        return
       self._scroller.add_widgets([
         GreyBigButton(tr("bluetooth terminal"), tr("allow {} a shell?").format(phone) if phone else tr("allow your phone a shell?"),
                       gui_app.texture("icons_mici/settings/developer/ssh.png", 56, 64)),
@@ -110,8 +125,18 @@ def register_terminal_prompt():
       if token != dialog.token and gui_app.get_active_widget() is dialog:
         gui_app.pop_widget()
       return
+    if dialog is not None:
+      dialog = None
+      if SCREEN_TOUCH is not None:
+        SCREEN_TOUCH.local_only = False
     if token is not None:
-      dialog = TerminalApproval(token) if gui_app.big_ui() else _mici_approval(token)
+      writable = terminal.requests_writes(token)
+      if writable:
+        # Mirror events for this frame were already read before the navigation tick.
+        gui_app.mouse_events.clear()
+        if SCREEN_TOUCH is not None:
+          SCREEN_TOUCH.local_only = True
+      dialog = TerminalApproval(token, writable) if gui_app.big_ui() else _mici_approval(token, writable)
       gui_app.push_widget(dialog)
 
   gui_app.add_nav_stack_tick(tick)

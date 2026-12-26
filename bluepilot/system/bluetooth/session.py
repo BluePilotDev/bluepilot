@@ -147,6 +147,7 @@ MODEL_SIZES_CAPABILITY = 64  # third byte, local parked catalog size lookup
 CAN_DEFINITIONS_CAPABILITY = 128  # local parked lookup by address and length
 MAP_TILES_CAPABILITY = 1  # fourth capability byte, on the local Wi-Fi session only
 STEERING_DATABASE_CAPABILITY = 2  # fourth byte, on every session: STEERING_DATABASE
+WRITABLE_TERMINAL_CAPABILITY = 4  # fourth byte, nearby paired sessions only, terminal.OPEN_WRITABLE
 MORE_CAPABILITIES = (WIFI_CAPABILITY | MOUNT_LEVEL_CAPABILITY | TAILNET_CAPABILITY | HISTORY_CAPABILITY |
                      PINNED_FILES_CAPABILITY | SOFTWARE_TOOLS_CAPABILITY | MODEL_SIZES_CAPABILITY | CAN_DEFINITIONS_CAPABILITY)
 EXTENDED_CAPABILITIES = (MAPS_CAPABILITY | REPAIRS_CAPABILITY | SCREEN_CAPABILITY | PARKED_CAMERAS_CAPABILITY |
@@ -345,8 +346,9 @@ class Session:
       return self.reply(self.settings() + bytes([PHONE_NAME_CAPABILITY, RETIRE_CAPABILITY]))
     capabilities = PARKED_CAPABILITIES | (TERMINAL_CAPABILITY | TERMINAL_PTY_CAPABILITY if terminal.available() else 0)
     map_tiles = MAP_TILES_CAPABILITY if self.over_wifi and self.tailnet_host is None and self._trusted is not None else 0
+    writable = WRITABLE_TERMINAL_CAPABILITY if capabilities & TERMINAL_PTY_CAPABILITY and self._trusted is not None and self.tailnet_host is None else 0
     return self.reply(self.settings() + bytes([capabilities, EXTENDED_CAPABILITIES, MORE_CAPABILITIES,
-                                                STEERING_DATABASE_CAPABILITY | map_tiles]))
+                                                STEERING_DATABASE_CAPABILITY | map_tiles | writable]))
 
   def _display_preferences(self, update=None):
     from bluepilot.backend.companion import display_settings, set_display_setting

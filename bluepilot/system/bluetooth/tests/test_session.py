@@ -76,6 +76,30 @@ class TestBluetoothSession(unittest.TestCase):
     self.assertEqual(len(body), size)
     return sequence + 1, json.loads(body)
 
+  def test_writable_terminal_is_limited_to_a_paired_offroad_local_session(self):
+    from bluepilot.system.bluetooth import terminal
+
+    self.enterContext(patch.object(terminal, "available", return_value=True))
+    self.enterContext(patch.object(bond, "trusted", return_value=True))
+    self.assertEqual((terminal.OPEN_WRITABLE, session.WRITABLE_TERMINAL_CAPABILITY), (135, 4))
+    request = self.request(1, 135, terminal.PTY_MODE | 24 << 12 | 80)
+    self.assertFalse(self.decode(0, self.connection.hello())[4] & 4)
+    with self.assertRaises(PermissionError):
+      self.connection.command(request)
+    self.connection._trusted = SimpleNamespace(id="demo")
+    self.connection.tailnet_host = "remote"
+    self.assertFalse(self.decode(0, self.connection.hello())[4] & 4)
+    with self.assertRaises(PermissionError):
+      self.connection.command(request)
+    self.connection.tailnet_host = None
+    with patch.object(self.params, "get_bool", return_value=False), self.assertRaises(PermissionError):
+      self.connection.command(request)
+    self.assertTrue(self.decode(0, self.connection.hello())[4] & 4)
+    with patch.object(terminal, "Terminal") as service:
+      service.return_value.command.return_value = bytes([terminal.WAITING])
+      self.assertEqual(self.decode(1, self.connection.command(request)), bytes([terminal.WAITING]))
+      service.return_value.command.assert_called_once_with(135, terminal.PTY_MODE | 24 << 12 | 80, b"")
+
   def test_map_copy_requires_local_parked_wifi_before_and_after_each_read(self):
     from bluepilot.system.bluetooth import map_tiles
 
