@@ -73,6 +73,17 @@ requests are spaced at least a second apart, and names are cached by the rounded
 
 ## Media
 
+A foreground low-bandwidth request can include `X-BluePilot-Prepare-Road: 1`. After redeeming the grant the
+parked service can prepare that minute's Road preview while the phone plays Low bandwidth. Only one speculative
+encode runs, with a 12-second encoder timeout. A seek replaces any pending minute, and changing cameras
+gives the foreground encode priority. Serving Road still requires its own valid grant
+and a matching recording digest. An older service ignores the hint.
+
+The 3X and comma four run the parked encoder in a separate 96 MiB scope. Preview cache entries are read-only
+mappings of unlinked temporary MP4 files, evicted at 24 MiB or on ignition. Video delivery encrypts 128 KiB at
+a time using the existing authenticated format. The phone verifies the whole response before playback.
+The radio service serializes local qlog reads and retains up to eight parsed minutes.
+
 The Bluetooth service serves previews, downloads and exports from its own listener, opened for an authenticated
 Companion session: on shared Wi-Fi at a random port, on the comma's hotspot at `172.29.165.1:8089`, or for a remote
 access session on loopback at a random port, which the phone reaches at the comma's tailnet address.

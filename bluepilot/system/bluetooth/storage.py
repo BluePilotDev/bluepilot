@@ -3,6 +3,7 @@ import shutil
 
 from bluepilot.backend.companion_download import DOWNLOAD_SLOT
 from bluepilot.backend.companion_exports import ready_storage
+from bluepilot.backend.companion_preview import ROAD
 from bluepilot.backend.companion_preview_cache import PREVIEWS
 from bluepilot.system.bluetooth import bond, pairing, setup
 
@@ -28,6 +29,7 @@ def report(identity, *, clear_previews=False):
         try:
           if not pairing.parked():
             raise PermissionError("Park the comma before clearing previews")
+          ROAD.finish()
           result["cleared"] = PREVIEWS.clear()
         finally:
           DOWNLOAD_SLOT.release()
