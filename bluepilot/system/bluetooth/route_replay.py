@@ -15,6 +15,7 @@ FPS = 20
 MINUTE = 60 * FPS
 RATES = (.5, 1., 2.)
 START_FRAMES = 12  # 600 ms of video at 1x, before the rest of the minute finishes decoding
+MAX_SEGMENT_BYTES = 16 << 20
 COUNT = struct.Struct("!I")
 HEADER = struct.Struct("!II?")
 ROOT = Path(__file__).resolve().parents[3]
@@ -41,7 +42,7 @@ async def unpack(reader, segment):
     for index in range(count):
       size, length, key = HEADER.unpack(await reader.readexactly(HEADER.size))
       used += size + length
-      if not size or used > 16 << 20:
+      if not size or used > MAX_SEGMENT_BYTES:
         raise ValueError("Invalid playback segment")
       if index == 0 and not key:
         raise ValueError("Missing first keyframe")
