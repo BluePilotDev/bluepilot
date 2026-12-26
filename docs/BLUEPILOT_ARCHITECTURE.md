@@ -180,6 +180,11 @@ by scanning a one-time code, and then connects over Bluetooth.
   The radio is AGNOS's own: sunnypilot's AGNOS (20.8-sunnypilot.1 and later) ships the Bluetooth kernel and BlueZ, and
   `setup.py` starts its `btattach` and `bluetooth` units while the service runs. dbus-next is vendored in
   `bluepilot/vendor/`.
+- **Console** defaults to a restricted shell. A paired local phone can request a full login shell while parked
+  (operation 135, fourth capability byte mask `0x04`). After accepting the risk on the phone, the user has
+  45 seconds to confirm on the comma itself. Screen mirror taps and remembered approvals cannot confirm it.
+  The one-time session uses the device's normal `comma` account, home directory and login shell. The pairing
+  directory remains hidden. Leaving park, losing the connection or reaching the 10-minute limit ends the shell.
 - **Wi-Fi power** is managed by the hardware state thread in `hardwared`. It requests power save off throughout
   a drive while Companion Bluetooth is on and a phone is paired, and during parked camera or route activity. A drive
   without a paired phone leaves power save as NetworkManager set it. It repeats the request every two seconds to
