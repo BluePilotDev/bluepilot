@@ -32,6 +32,35 @@ and `pandaStatus.firmwareMatchesBuild`, the result of pandad's existing comparis
 the running build. A match requires fresh telemetry from the verified connection. Unavailable values are `null`.
 The Logs catalog supplies `swaglog:pandad` when the device has Panda logs.
 
+## Steering database
+
+Command 134 (`STEERING_DATABASE`), with argument zero, returns what the comma 3X's Steering Database card shows as a
+JSON document, so the phone can show the same page. Value 2 in the fourth capability byte advertises it. A comma with
+this command sends that byte on every parked session (Bluetooth, local Wi-Fi and remote access), and the map tile bit
+in it stays for local Wi-Fi only.
+
+`bluepilot/system/bluetooth/steering_database.py` builds the document from the `FordLateralSupport` record that car
+start wrote, the saved **Database Tuning** and unit settings and the card's own view
+(`openpilot/selfdrive/ui/bp/lib/steering_database.py`), so the phone and the comma's screen agree:
+
+| Field | Holds |
+|---|---|
+| `revision` | 1 |
+| `recorded`, `tuning` | Whether a start has been recorded with this software, and **Database Tuning** as saved now |
+| `level`, `levelTone` | The module's place in the database |
+| `steers`, `steersTone` | Who steered at the last start |
+| `vehicle`, `module` | The card's line under its title: the database's vehicle name and the module's strategy part number |
+| `note` | That line when it says something else (`text`, `tone`), otherwise `null` |
+| `steps` | The three checks, each a `label` and a `state` (`done`, `fail`, `wait`, `todo`) |
+| `tiles` | The four numbers, each a `label`, a `value` and a `tone` |
+| `moduleLimit`, `noRowLimit` | The turning limit by speed for this module (`null` without one) and for a module without a row: `speedsKph` and `latAccel` in m/s² |
+| `chartMaxKph`, `metric` | The speed the card's chart runs to, and whether the comma shows km/h |
+| `detected`, `detectedCar` | For software the database has no row for: each `read`, its `value`, what the `database` knows of it and a `tone`, with the car's fingerprint |
+
+The command requires a paired phone. It reads three params and writes nothing, and it asks nothing of the car. The
+record's VIN is not in the document. A remote access session may read it, as it reads Device health. Like every parked
+command it is refused once the comma drives, and the live profile does not offer it.
+
 ## Drive place names
 
 `bp_route_places` runs only after someone enables **Drive place names** in Companion on the comma. This is off by

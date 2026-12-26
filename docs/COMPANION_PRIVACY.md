@@ -1,6 +1,6 @@
 # BluePilot Companion privacy policy
 
-Updated 22 December 2026.
+Updated 24 December 2026.
 
 BluePilot Companion is the phone app for a comma device running BluePilot. This policy covers the app on iOS and
 Android.
@@ -92,6 +92,27 @@ The Android app never reads your location. Android 12 and earlier require the lo
 for your comma over Bluetooth (Android 11 and earlier) and to join the comma's Wi-Fi hotspot (Android 10 to 12), and
 the app asks for it only for that.
 
+## Notifications
+
+Every notification is off until you turn it on in App settings › Notifications. The phone asks for your permission the
+first time you turn one on. The phone posts them itself: no server sends them, and nothing leaves the phone to make
+one. The app can tell you that a transfer finished or failed, that transfers are waiting (iPhone and iPad), that a
+BluePilot update is ready, that your comma's storage is nearly full, and that a drive ended with alerts. The app
+reads your comma only while it is running, so a notification says only what the app itself learned.
+
+A lock screen shows a notification to anyone holding the phone. The text names no drive, place, vehicle or network.
+The phone keeps your choices and which update and storage reminders it has already posted. They are not copied to
+iCloud.
+
+## Unlock before changing settings
+
+**Unlock to change comma settings** is off until you turn it on in App settings › Privacy. With it on, the phone asks
+for Face ID, Touch ID or your passcode (on Android, your fingerprint, face or screen lock) before the app changes a
+setting on your parked comma: once each time you open the app, and again to turn the lock on or off. The phone does
+the check itself. The app learns only whether it passed. It never receives your face, fingerprint or passcode, and it
+sends nothing about the check to your comma or anywhere else. The phone keeps only whether the lock is on. That choice
+is not copied to iCloud.
+
 ## Services the app contacts for you
 
 Some features ask another company's server for data. These requests go straight from your phone to that service, and
@@ -131,6 +152,9 @@ Like any internet request, these requests show the service your phone's IP addre
 - **Photos (add only):** to save a video from your comma when you choose to.
 - **Paste (iPhone):** BP view can tell that you copied an address without reading it, and reads it only when you tap
   it. iOS may ask you to allow the paste.
+- **Notifications:** to post the notifications you turn on, as described above.
+- **Face ID (iPhone and iPad):** for the unlock before the app changes a setting on your comma, if you turn that on.
+  Android shows no permission question for its unlock.
 
 You can turn any of these off in the phone's settings. Only the feature that needs it stops working.
 
