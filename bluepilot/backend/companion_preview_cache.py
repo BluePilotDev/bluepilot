@@ -1,5 +1,6 @@
 """Recent camera previews held by the parked Companion process."""
 from collections import OrderedDict
+from mmap import mmap
 from threading import Lock
 
 PreviewKey = tuple[str, str, bytes]
@@ -7,19 +8,19 @@ PreviewKey = tuple[str, str, bytes]
 
 class PreviewCache:
   def __init__(self, byte_limit=24 * 1024 * 1024):
-    self._files: OrderedDict[PreviewKey, bytes] = OrderedDict()
+    self._files: OrderedDict[PreviewKey, bytes | mmap] = OrderedDict()
     self._bytes = 0
     self._limit = byte_limit
     self._lock = Lock()
 
-  def get(self, key: PreviewKey) -> bytes | None:
+  def get(self, key: PreviewKey) -> bytes | mmap | None:
     with self._lock:
       data = self._files.get(key)
       if data is not None:
         self._files.move_to_end(key)
       return data
 
-  def put(self, key: PreviewKey, data: bytes) -> None:
+  def put(self, key: PreviewKey, data: bytes | mmap) -> None:
     if len(data) > self._limit:
       return
     with self._lock:
