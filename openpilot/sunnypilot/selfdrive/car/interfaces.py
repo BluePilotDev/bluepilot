@@ -8,6 +8,7 @@ from typing import Any
 
 from opendbc.car import structs
 from opendbc.car.interfaces import CarInterfaceBase
+from openpilot.common.bluepilot import is_bluepilot  # BluePilot
 from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
 from openpilot.sunnypilot.selfdrive.controls.lib.nnlc.helpers import get_nn_model_path
@@ -118,6 +119,11 @@ def initialize_params(params) -> list[dict[str, Any]]:
     "BPLongRegenBlend",  # BluePilot: apply_regen_safety_param asks the panda for the deeper regen floor on a BEV with a pack limit
     "FordPrefCanFdRadarLeads",  # BluePilot: init_canfd_radar reads the CAN FD front radar in place of 0x3D7
   ])
+
+  # BluePilot: apply Ford ACC tuning only when the sender is also opted in at startup.
+  if is_bluepilot():
+    keys.extend(["ford_firmware_long", "disable_BP_long_UI"])
+  # End BluePilot
 
   # hyundai
   keys.extend([
