@@ -98,7 +98,7 @@ sections:
     - key: AcbmLeadPrebrake
       widget: toggle
       title: Lead Pre-Brake
-      description: Eases off early with Set- steps when closing on a slower lead vehicle.
+      description: Lowers your set speed early when you close in on a slower car, so stock ACC can slow down gently instead of braking late and hard. ACBM never applies the brakes itself.
       enablement:
       - $ref: '#/macros/not_engaged'
       - type: param
@@ -107,7 +107,7 @@ sections:
     - key: AcbmPrebrakeFeel
       widget: multiple_button
       title: Lead Pre-Brake Feel
-      description: Controls how early and briskly ACBM steps down when closing on a slower lead while keeping recovery hysteresis matched.
+      description: How soon ACBM starts slowing for a car ahead, and how quickly it steps down. Early starts sooner and steps down faster. Gentle waits longer and steps down slower.
       options:
       - value: 0
         label: Gentle
@@ -179,7 +179,7 @@ sections:
     - key: AcbmAutoResume
       widget: toggle
       title: Standstill Auto-Resume
-      description: Presses Res+ automatically when the lead vehicle pulls away from a stop.
+      description: Presses Res+ automatically when the lead vehicle pulls away from a stop. Watches the car ahead, not traffic lights. Be ready to brake.
       enablement:
       - $ref: '#/macros/not_engaged'
       - type: param
