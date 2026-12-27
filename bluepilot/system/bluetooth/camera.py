@@ -290,6 +290,7 @@ class OnroadSender:
     self._display_seq = 0
     self._receipts = deque(maxlen=FRAMES_KEPT)
     self._shown_at = None
+    self._radar_until = 0.
     self._waiting = None  # (camera time, give up at) of a model frame waiting for its video frame
 
   def fresh(self, now):
@@ -305,6 +306,7 @@ class OnroadSender:
     if not self.fresh(now):
       self._receipts.clear()
       self._shown_at = None
+      self._radar_until = 0.
       return False
     try:
       for _ in range(4):
@@ -314,6 +316,10 @@ class OnroadSender:
         if reply == "hidden":
           self._receipts.clear()
           self._shown_at = None
+          self._radar_until = 0.
+        elif reply == "radar:all":
+          # Read-only interest in the existing stream. This never acknowledges a displayed frame.
+          self._radar_until = now + DISPLAY_SECONDS
         elif isinstance(reply, str) and len(reply) <= 16:
           for index, (expected, sent_at) in enumerate(self._receipts):
             if reply == expected:
@@ -367,7 +373,10 @@ class OnroadSender:
       if sent is None or sent is WAITING:
         sent = video.rtp(camera_time, video.camera), video.camera
       rtp, camera = sent
-      message = self.source.message(rtp, camera) if video.cameras else self.source.message(rtp)
+      if now < self._radar_until:
+        message = self.source.message(rtp, camera if video.cameras else None, radar_debug=True)
+      else:
+        message = self.source.message(rtp, camera) if video.cameras else self.source.message(rtp)
       if message is None:
         return
       self._display_seq += 1
