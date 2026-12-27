@@ -67,12 +67,17 @@ ROOM_MARGIN_EDGE = 0.45
 # Something standing beside the road on the side the car would move to (a concrete barrier on the line, barrels): the
 # radar sees it, and the room ends WALL_MARGIN short of it. The model can't be asked: next to a barrier 1.6 m from the
 # car's centerline it read the road edge 0.6-1.0 m further out, and was sure of it. A barrier gives a return on 40-80%
-# of frames with gaps to 2.5 s, so the nearest of the last WALL_HOLD_S counts
+# of frames with gaps to 2.5 s, so the last WALL_HOLD_S count. One thing standing alone is not a wall: a single track
+# 1.3 m to the left, in the open lane beside the car, held the room at zero for 5 s. A barrier is a row of tracks
+# (3-4 at a time, replaced as the car passes them), so it takes WALL_TRACKS tracks to start one. Once started it is
+# the nearest track, and it stays while any track is left: counting the second nearest, or dropping the wall where the
+# returns thin out to one track, opened the room beside a barrier on the line for up to 3 s at a time
 WALL_V = 2.0        # m/s over the ground, at most
 WALL_D = 25.0       # m ahead
 WALL_LAT = (1.0, 4.5)  # m from the car's path: nearer is in the car's way (a bridge, a sign overhead), further is no limit
 WALL_MARGIN = 0.6   # m between the body and it
 WALL_HOLD_S = 5.0
+WALL_TRACKS = 2
 SPEED_BP, SPEED_V = (20.1, 22.4), (0.0, 1.0)
 CURVE_BP, CURVE_V = (1.6, 2.2), (1.0, 0.0)  # m/s^2; fades only near the PSCM ceiling
 RATE_UP, RATE_DOWN = 0.10, 0.07
@@ -225,7 +230,8 @@ class LaneNudge:
   peak: float = 0.0
   offset: float = 0.0
   steer_t: float = -1e9
-  walls: dict = field(default_factory=lambda: {Side.LEFT: [], Side.RIGHT: []})  # (t, m) of the last WALL_HOLD_S
+  walls: dict = field(default_factory=lambda: {Side.LEFT: [], Side.RIGHT: []})  # (t, m, trackId) of the last WALL_HOLD_S
+  wall_on: dict = field(default_factory=lambda: {Side.LEFT: False, Side.RIGHT: False})
   out: Output = field(default_factory=Output)
 
   @staticmethod
@@ -299,18 +305,23 @@ class LaneNudge:
     return per_side, occupied
 
   def _walls(self, inp: Inputs, t: float) -> dict:
-    """Nearest standing return beside the car's path on each side, over the last WALL_HOLD_S -> {side: m} (99: none)."""
+    """Nearest standing return beside the car's path on each side over the last WALL_HOLD_S, once WALL_TRACKS tracks
+    have made a wall of it -> {side: m} (99: none)."""
     for tr in inp.tracks:
       if abs(inp.v_ego + tr.vRel) > WALL_V or not (0.0 <= tr.dRel <= WALL_D):
         continue
       x = tr.dRel + RADAR_TO_CAMERA
       lat = to_model_y(tr.yNear) - inp.desired_curvature * x ** 2 / 2
       if WALL_LAT[0] <= abs(lat) <= WALL_LAT[1]:
-        self.walls[Side.RIGHT if lat > 0 else Side.LEFT].append((t, abs(lat)))
+        self.walls[Side.RIGHT if lat > 0 else Side.LEFT].append((t, abs(lat), tr.trackId))
     out = {}
     for side in SIDES:
       self.walls[side] = [w for w in self.walls[side] if t - w[0] < WALL_HOLD_S]
-      out[side] = min((w[1] for w in self.walls[side]), default=99.0)
+      nearest: dict = {}
+      for _, m, tid in self.walls[side]:
+        nearest[tid] = min(m, nearest.get(tid, 99.0))
+      self.wall_on[side] = len(nearest) >= WALL_TRACKS or (self.wall_on[side] and len(nearest) > 0)
+      out[side] = min(nearest.values()) if self.wall_on[side] else 99.0
     return out
 
   def update(self, inp: Inputs) -> Output:

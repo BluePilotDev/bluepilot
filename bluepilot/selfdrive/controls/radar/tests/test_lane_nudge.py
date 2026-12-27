@@ -203,9 +203,25 @@ class TestLaneNudge(unittest.TestCase):
 
   def test_a_barrier_counts_through_a_gap_in_its_returns(self):
     p = LaneNudge()
-    run(p, 1.0, tracks=[SideTrack(900, 10.0, 1.6, -V, 1.6, 0.0, 50)])
+    run(p, 1.0, tracks=[SideTrack(900 + i, 10.0 + 8.0 * i, 1.6, -V, 1.6, 0.0, 50) for i in range(2)])
     assert run(p, 4.0, tracks=truck('right', gap=0.3))[-1].offset == 0.0  # seen within the last 5 s
     assert run(p, 6.0, tracks=truck('right', gap=0.3))[-1].offset > 0.2
+
+  def test_one_thing_standing_alone_is_not_a_barrier(self):
+    def left(tracks):
+      return run(LaneNudge(), 8.0, tracks=truck('right', gap=0.3) + tracks)[-1]
+    free = run(LaneNudge(), 8.0, tracks=truck('right', gap=0.3))[-1].offset
+    alone = [SideTrack(900, 10.0, 1.3, -V, 1.3, 0.0, 50)]
+    assert left(alone).offset == free and left(alone).wall_left == 99.0
+    # as part of a barrier it counts: the nearest track of the row is the limit
+    out = left(alone + [SideTrack(901 + i, 5.0 + 8.0 * i, 1.8, -V, 1.8, 0.0, 50) for i in range(3)])
+    assert abs(out.wall_left - 1.3) < 1e-6 and out.offset == 0.0
+
+  def test_a_barrier_stays_while_one_track_of_it_is_left(self):
+    p = LaneNudge()
+    run(p, 1.0, tracks=[SideTrack(900 + i, 10.0 + 8.0 * i, 1.6, -V, 1.6, 0.0, 50) for i in range(2)])
+    out = run(p, 12.0, tracks=truck('right', gap=0.3) + [SideTrack(950, 10.0, 1.6, -V, 1.6, 0.0, 50)])[-1]
+    assert out.offset == 0.0 and abs(out.wall_left - 1.6) < 1e-6
 
   def test_model_shift_does_not_reduce_the_nudge(self):
     p = LaneNudge()
