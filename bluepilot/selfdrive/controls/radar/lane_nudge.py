@@ -40,6 +40,10 @@ TRIGGER_LARGE = 2.2
 # 0.3 m is a car about half a metre nearer than that
 TRIGGER_CAR = 0.3
 MIN_CENTER_GAP = 0.4  # m past our line; keeps a lead in our own lane, seen at its corner, from counting
+# m. A vehicle that was in the next lane still counts with its center nearer our line than MIN_CENTER_GAP only this
+# close: alongside, the radar sees just its corner. Further ahead it is a vehicle crossing the line (cutting in, or a
+# lead moving over), which is not one to move away from
+ALONGSIDE_D = 6.0
 RELEASE_MARGIN = 0.3
 ON_FRAMES = 20
 RELEASE_S = 1.0
@@ -60,6 +64,15 @@ BODY_WIDTH = 2.03
 REF_LANE_W = 3.6
 ROOM_MARGIN = 0.30
 ROOM_MARGIN_EDGE = 0.45
+# Something standing beside the road on the side the car would move to (a concrete barrier on the line, barrels): the
+# radar sees it, and the room ends WALL_MARGIN short of it. The model can't be asked: next to a barrier 1.6 m from the
+# car's centerline it read the road edge 0.6-1.0 m further out, and was sure of it. A barrier gives a return on 40-80%
+# of frames with gaps to 2.5 s, so the nearest of the last WALL_HOLD_S counts
+WALL_V = 2.0        # m/s over the ground, at most
+WALL_D = 25.0       # m ahead
+WALL_LAT = (1.0, 4.5)  # m from the car's path: nearer is in the car's way (a bridge, a sign overhead), further is no limit
+WALL_MARGIN = 0.6   # m between the body and it
+WALL_HOLD_S = 5.0
 SPEED_BP, SPEED_V = (20.1, 22.4), (0.0, 1.0)
 CURVE_BP, CURVE_V = (1.6, 2.2), (1.0, 0.0)  # m/s^2; fades only near the PSCM ceiling
 RATE_UP, RATE_DOWN = 0.10, 0.07
@@ -67,7 +80,9 @@ DT = 0.05
 
 MIN_LINE_PROB = 0.5
 MIN_TRUST = 0.5
-LANE_W_RANGE = (2.8, 4.5)
+# m. No lower limit: the large models read a highway lane up to 0.8 m narrower than it is, and a floor at 2.8 m shut the
+# nudge off for a quarter of the time a truck was alongside. A lane that is narrow leaves no room (see room below)
+LANE_W_MAX = 4.5
 STEER_HOLDOFF_S = 2.0
 
 
@@ -196,6 +211,8 @@ class Output:
   large_left: bool = False
   large_right: bool = False
   room: float = 0.0
+  wall_left: float = 99.0   # m from the car's path to the nearest standing thing on that side (99 = none); not published
+  wall_right: float = 99.0
 
 
 @dataclass
@@ -208,6 +225,7 @@ class LaneNudge:
   peak: float = 0.0
   offset: float = 0.0
   steer_t: float = -1e9
+  walls: dict = field(default_factory=lambda: {Side.LEFT: [], Side.RIGHT: []})  # (t, m) of the last WALL_HOLD_S
   out: Output = field(default_factory=Output)
 
   @staticmethod
@@ -272,13 +290,28 @@ class LaneNudge:
         if max(p[1] for p in c) >= MIN_CENTER_GAP:
           for i in ids:
             adjacent_ids[i] = t
-        elif not any(i in adjacent_ids for i in ids):
+        elif d_min > ALONGSIDE_D or not any(i in adjacent_ids for i in ids):
           continue
         near = [p[2] for p in c if p[0] <= NEAR_D]
         gap = min(near) if near else 99.0
         v_rel = float(np.median([p[4] for p in c]))
         per_side[side].append((gap, large, d_min, v_rel))
     return per_side, occupied
+
+  def _walls(self, inp: Inputs, t: float) -> dict:
+    """Nearest standing return beside the car's path on each side, over the last WALL_HOLD_S -> {side: m} (99: none)."""
+    for tr in inp.tracks:
+      if abs(inp.v_ego + tr.vRel) > WALL_V or not (0.0 <= tr.dRel <= WALL_D):
+        continue
+      x = tr.dRel + RADAR_TO_CAMERA
+      lat = to_model_y(tr.yNear) - inp.desired_curvature * x ** 2 / 2
+      if WALL_LAT[0] <= abs(lat) <= WALL_LAT[1]:
+        self.walls[Side.RIGHT if lat > 0 else Side.LEFT].append((t, abs(lat)))
+    out = {}
+    for side in SIDES:
+      self.walls[side] = [w for w in self.walls[side] if t - w[0] < WALL_HOLD_S]
+      out[side] = min((w[1] for w in self.walls[side]), default=99.0)
+    return out
 
   def update(self, inp: Inputs) -> Output:
     self.t += DT
@@ -295,6 +328,9 @@ class LaneNudge:
     occupied = dict.fromkeys(SIDES, False)
     if have_model:
       per_side, occupied = self._vehicles(inp, self.large_ids, self.adjacent_ids, t, self.offset)
+
+    walls = self._walls(inp, t)
+    o.wall_left, o.wall_right = walls[Side.LEFT], walls[Side.RIGHT]
 
     for side in SIDES:
       s = self.sides[side]
@@ -331,7 +367,7 @@ class LaneNudge:
       gate = Gate.BLINKER
     elif t - self.steer_t < STEER_HOLDOFF_S:
       gate = Gate.DRIVER
-    elif min(inp.line_probs) < MIN_LINE_PROB or inp.blendful_trust < MIN_TRUST or not (LANE_W_RANGE[0] <= lw0 <= LANE_W_RANGE[1]):
+    elif min(inp.line_probs) < MIN_LINE_PROB or inp.blendful_trust < MIN_TRUST or lw0 > LANE_W_MAX:
       gate = Gate.LINES
     elif lat_accel >= CURVE_BP[1]:
       gate = Gate.CURVE
@@ -377,6 +413,7 @@ class LaneNudge:
           far_gap = float(inp.right_edge[0] - inp.right_line[0])
         margin = ROOM_MARGIN_EDGE if far_gap < 1.0 else ROOM_MARGIN
         room = max(0.0, (lw0 - CAR_WIDTH) / 2 - margin)
+        room = min(room, max(0.0, walls[other] - BODY_WIDTH / 2 - WALL_MARGIN))
         o.room = room
         amount = float(np.clip(amount, 0.0, room))
         if side != self.active_side and abs(self.offset) > 1e-3:

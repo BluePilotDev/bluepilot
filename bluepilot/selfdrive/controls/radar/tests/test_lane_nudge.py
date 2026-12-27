@@ -169,6 +169,44 @@ class TestLaneNudge(unittest.TestCase):
     room = (lane_w - CAR_WIDTH) / 2 - ROOM_MARGIN
     assert abs(out[-1].offset - min(room, CAP_LARGE)) < 1e-3
 
+  def test_a_lane_read_narrower_than_2_8_m_still_nudges(self):
+    """The large models read a highway lane as 2.7 m. That is no reason to stop: the room limit keeps the move small."""
+    out = run(LaneNudge(), 6.0, tracks=truck('right', gap=0.3, lane_w=2.7), lane_w=2.7)[-1]
+    assert out.gate == Gate.OK and 0.05 < out.offset < 0.15
+
+  def test_a_car_cutting_in_ahead_does_not_nudge(self):
+    """A car from the next lane crossing our line 20 m ahead: its center is on the line. One alongside, seen at its
+    corner, still counts."""
+    def cut_in(d):
+      p = LaneNudge()
+      run(p, 3.0, tracks=car('right', d=d, gap=0.85))  # in the next lane first, so its tracks are known
+      on_line = [SideTrack(500 + i, d + 3.0 * i, -1.9, -2.0, -1.0, 0.0, 50) for i in range(2)]
+      return run(p, 4.0, tracks=on_line)[-1]
+    assert cut_in(20.0).offset == 0.0 and cut_in(20.0).gap_right == 99.0
+    assert cut_in(2.0).offset > 0.1
+
+  def test_a_barrier_beside_the_road_limits_the_move_toward_it(self):
+    """Standing returns on the left (the side a truck on the right moves us to), M from our centerline."""
+    def barrier(m, v_rel=-V):
+      return [SideTrack(900 + i, 5.0 + 8.0 * i, m, v_rel, m, 0.0, 50) for i in range(3)]
+    def left(m, **kw):
+      return run(LaneNudge(), 8.0, tracks=truck('right', gap=0.3) + barrier(m, **kw))[-1]
+    free = run(LaneNudge(), 8.0, tracks=truck('right', gap=0.3))[-1].offset
+    assert left(1.6).offset == 0.0 and abs(left(1.6).wall_left - 1.6) < 1e-6  # on the line: no move
+    assert abs(left(1.8).offset - (1.8 - BODY_WIDTH / 2 - 0.6)) < 1e-3        # 0.6 m is kept to it
+    assert left(3.0).offset == free                                           # a guardrail past the shoulder
+    assert left(0.5).offset == free                                           # in our path: a bridge, not a wall
+    assert left(1.6, v_rel=-V + 5.0).offset == free                           # moving: a vehicle, not a wall
+    # a barrier on the right does not limit a move to the left
+    assert run(LaneNudge(), 8.0, tracks=truck('right', gap=1.2) + barrier(-1.6))[-1].offset == \
+           run(LaneNudge(), 8.0, tracks=truck('right', gap=1.2))[-1].offset
+
+  def test_a_barrier_counts_through_a_gap_in_its_returns(self):
+    p = LaneNudge()
+    run(p, 1.0, tracks=[SideTrack(900, 10.0, 1.6, -V, 1.6, 0.0, 50)])
+    assert run(p, 4.0, tracks=truck('right', gap=0.3))[-1].offset == 0.0  # seen within the last 5 s
+    assert run(p, 6.0, tracks=truck('right', gap=0.3))[-1].offset > 0.2
+
   def test_model_shift_does_not_reduce_the_nudge(self):
     p = LaneNudge()
     run(p, 3.0)
