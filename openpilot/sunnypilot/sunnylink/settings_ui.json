@@ -3005,6 +3005,18 @@
           "description": "At night the screen follows the dash lights and the dimmer wheel. By day it uses its own light sensor."
         },
         {
+          "key": "send_wheel_vibration_alerts",
+          "widget": "toggle",
+          "title": "[Vehicle] Shake Wheel for Alerts",
+          "description": "Shake the steering wheel for BluePilot's main warnings while it steers, such as a turn it can't make or your eyes off the road, harder when a warning sound comes with it. On Fords that lose Ford's own lane warning, also for drifting out of the lane while BluePilot isn't steering, if Lane Departure Warnings are on. Not on the 2024-26 F-150 and the other Fords with its newer messages. Still being road-tested, so it can't be your only warning."
+        },
+        {
+          "key": "send_cluster_alert_chime",
+          "widget": "toggle",
+          "title": "[Vehicle] Dash Chime for Alerts",
+          "description": "Play the dash's own hands-on-wheel chime for BluePilot's most serious warnings, the ones with a warning sound, such as TAKE CONTROL IMMEDIATELY. It plays along with BluePilot's own sound. Not on the 2024-26 F-150 and the other Fords with its newer messages."
+        },
+        {
           "key": "BPDcChargeMode",
           "widget": "multiple_button",
           "title": "[Vehicle] DC Charge Screen",
