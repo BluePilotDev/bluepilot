@@ -22,7 +22,6 @@ openpilot/cereal/custom.capnp                                                   
 openpilot/cereal/log.capnp                                                             # controllerStateBP, carStateBP in customReserved13/14; YOLO and Texas personalities (#572); dcChargeBP in customReserved18
 openpilot/cereal/messaging/tests/test_messaging.py                                     # test forks its subprocess, so it runs on macOS
 openpilot/cereal/services.py                                                           # controllerStateBP, carStateBP services; dcChargeBP
-openpilot/common/hardware/comma/hardware.py                                            # no core frequency cap; lifts the boot cap out of power save (thermal framework throttles)
 openpilot/common/params.cc                                                             # a non-blocking write can't be lost or abort the process when the object is freed (#743)
 openpilot/common/params.h                                                              # a non-blocking write can't be lost or abort the process when the object is freed (#743)
 openpilot/common/params_keys.h                                                         # BluePilot params
@@ -38,9 +37,9 @@ openpilot/selfdrive/controls/tests/test_following_distance.py                   
 openpilot/selfdrive/modeld/modeld.py                                                   # JetLink: the big model on a USB host
 openpilot/selfdrive/pandad/pandad.cc                                                   # ELM327 with OBD multiplexing (the OBD-II port) while a DC charge OBD session (dcChargeBP) holds the device offroad
 openpilot/selfdrive/pandad/pandad.py                                                   # reports the existing Panda firmware comparison to Companion diagnostics
-openpilot/selfdrive/selfdrived/alerts_offroad.json                                     # JetLink's offroad alert; the Ford lateral support notice
+openpilot/selfdrive/selfdrived/alerts_offroad.json                                     # JetLink's offroad alert; the Ford lateral support notice; the excessive actuation and car not recognized texts name BluePilot and its Discord
 openpilot/selfdrive/selfdrived/events.py                                               # personality alert shows YOLO in capitals (#572)
-openpilot/selfdrive/selfdrived/selfdrived.py                                           # commIssue debounce; steerSaturated when the Ford steering module is at its limit and the car runs wide; distance button cycles five personalities (#572)
+openpilot/selfdrive/selfdrived/selfdrived.py                                           # core 6, not 4 (#811); commIssue debounce; steerSaturated when the Ford steering module is at its limit and the car runs wide; distance button cycles five personalities (#572)
 openpilot/selfdrive/test/process_replay/test_processes.py                              # a replay difference fails the step, not only an error
 openpilot/selfdrive/ui/layouts/main.py                                                 # BluePilot sidebar (debug, network, BluePilot settings buttons), home, onroad view, debug panel; Driving Models card opens Models; Companion terminal and Wi-Fi approval prompts and BP view bookmarks; DC charge screen
 openpilot/selfdrive/ui/layouts/settings/developer.py                                   # Enable ADB locked off while JetLink holds the USB port (#584)
@@ -100,6 +99,7 @@ openpilot/system/ui/lib/networkmanager.py                                       
 openpilot/system/ui/lib/wifi_manager.py                                                # WPA2/WPA3 networks
 openpilot/system/ui/spinner.py                                                         # loads BluePilot's spinner logo (#255)
 openpilot/system/ui/sunnypilot/widgets/screen_saver.py                                 # screensaver text is BluePilot (#255); BluePilot's "bp" logo in place of the text
+openpilot/system/ui/widgets/list_view.py                                               # a row hidden while it measures keeps its height when shown again (#586)
 panda                                                                                  # points at BluePilotDev/bluepilot-panda bp-panda: sunnypilot's panda plus the 16-byte F-150's CAN-only ignition
 pyproject.toml                                                                         # lint and spelling skip bluepilot/vendor
 scripts/lint/lint.sh                                                                   # ruff also lints bluepilot/ (#306); sunnylink settings_ui.json checked at 256 KB, not 120

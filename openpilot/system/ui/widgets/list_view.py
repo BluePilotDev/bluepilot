@@ -404,8 +404,9 @@ class ListItem[A: ItemAction | None](Widget):
     return _resolve_value(self._description, "")
 
   def get_item_height(self, font: rl.Font, max_width: int) -> float:
-    if not self.is_visible:
-      return 0
+    # BluePilot: no early return of 0 for a hidden row; a row measured while hidden kept height 0 when shown again
+    # and the next row was drawn over it (#586). The scrollers skip hidden rows themselves.
+    # End BluePilot
 
     height = float(ITEM_BASE_HEIGHT)
     if self.description_visible:

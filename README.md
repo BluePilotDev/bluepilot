@@ -341,7 +341,6 @@ Many settings can only be changed while the vehicle is off (or in `Always Offroa
 | Preferred WiFi Network | selector: saved networks | Automatically connect to this network when available — e.g. always prefer home WiFi over a hotspot. |
 | Clear Crashed Model | button | Clears the model runner cache and reboots. Fixes "Communication Issue" when modeld fails to start. |
 | UI Debug Logging | toggle | Log UI state transitions for diagnosing rendering issues. |
-| Reset Menu Layout (C3X) | button | Collapse all sections to fix overlapping items if the menu looks broken. |
 
 ### Vehicle
 
@@ -590,8 +589,6 @@ Common questions, known quirks, and their fixes.
 
 **MADS doesn't engage with the main cruise button anymore.** Check `Steering` ▶️ `Customize MADS` ▶️ `Toggle with Main Cruise` — updates have been known to flip it off; toggle it off and on if it seems stuck.
 
-**The menu looks broken / items overlap (C3X).** `Settings` ▶️ `BluePilot` ▶️ `System` ▶️ `Reset Menu Layout`.
-
 #### Driving behavior & tuning
 
 **Ping-pong on the highway.** In angle mode: the curve adjustment factors do **not** affect straight roads — use the **High Speed Low Curve Adjustment Factor** (raise it for slow wander, lower it for fast ping-pong). In curvature mode: raise the Predicted Curvature Blend Ratios per the [Tuning Guide](#-tuning-guide) and [recommended settings](#-recommended-settings). Also check the physical basics: the device must be mounted centered on the windshield (a couple of inches off causes ping-pong), and a worn cable will not cause it.
@@ -616,7 +613,7 @@ Common questions, known quirks, and their fixes.
 
 **"Communication Issue" / modeld fails to start.** `Settings` ▶️ `BluePilot` ▶️ `System` ▶️ `Clear Crashed Model`. A "speed error: nan m/s" on engagement is usually fixed by re-downloading the driving model.
 
-**Overheating.** The comma 3X runs hot on the new upstream base (the live tuning screen is the worst offender); bp-7.0's AGNOS thermal framework mitigates but doesn't eliminate it. Near the thermal limit the device stops working, including as a dashcam.
+**Overheating.** The comma 3X runs hot on the new upstream base (the live tuning screen is the worst offender); since BluePilot 8.0 the CPU clock is capped while driving, as on comma's own software, which helps but doesn't eliminate it. Near the thermal limit the device stops working, including as a dashcam.
 
 **Lightning shows errors at startup.** Some startup errors are normal on the Lightning and clear after ~30 seconds. Persistent errors: rotate the long USB-C cable, and check the coupler orientation — comma-symbol side toward the device cable, lightning-bolt side toward the truck. The coupler only powers from the car's 12V circuit, so a bench 5V USB supply won't light the device — that's normal.
 

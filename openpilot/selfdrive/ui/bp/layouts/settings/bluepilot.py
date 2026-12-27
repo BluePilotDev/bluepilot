@@ -1033,16 +1033,6 @@ class BluePilotLayout(Widget):
       callback=self._report_fw_status
     )
 
-    # BluePilot: reset menu layout — collapses all sections, fixing overlap glitch without reboot.
-    self._reset_menu_btn = button_item(
-      lambda: tr("Reset Menu Layout"),
-      lambda: tr("RESET"),
-      lambda: tr("Collapse all sections to fix overlapping items. Use this if the menu looks broken."),
-      callback=lambda: self._scroller.show_event()
-    )
-    self._reset_menu_btn.set_icon(bp_list_icon("reset_layout"))
-    # End BluePilot
-
     # BluePilot: collapsible section groups — all start collapsed when the menu opens, and one is open
     # at a time (opening one closes the others and scrolls it to the top).
     sp_icons = "../../sunnypilot/selfdrive/assets/offroad/"
@@ -1128,7 +1118,6 @@ class BluePilotLayout(Widget):
         self._ui_debug_log,
         self._connect_backend_btn,
         self._restore_dongle_btn,
-        self._reset_menu_btn,
       ]) +
       vehicle_section +
       _section(tr("BlueCruise Emulation"), tr("Cluster display, blinker hold, one-tap lane changes"), bp_icon("cluster"), [
