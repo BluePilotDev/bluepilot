@@ -2064,7 +2064,7 @@ class TestPrebrakeFeel(unittest.TestCase):
         self.assertLessEqual(dec.target_mph, 39)  # ~10 mph in under a second at a_req ~4.7
 
     def test_glide_restarts_from_the_saved_speed_after_a_gap(self) -> None:
-        """Demand ending resets the glide, so a second closure again starts one press below saved."""
+        """Demand ending resets the glide, so a second closure at the saved speed starts one press below it."""
         arb = d.TargetArbitrator(d.DaemonConfig(enable_lead_prebrake=True))
         arb.compute(self._snap(1.0, 43.7, 66.0, 33.0), saved_mph=48)
         arb.compute(self._snap(1.3, 43.7, 66.0, 33.0), saved_mph=48)
@@ -2073,6 +2073,48 @@ class TestPrebrakeFeel(unittest.TestCase):
         dec = arb.compute(self._snap(2.3, 43.7, 66.0, 33.0), saved_mph=48)
         self.assertEqual(dec.source, "leadPrebrake")
         self.assertEqual(dec.target_mph, 47)
+
+    @staticmethod
+    def _lowered_snap(now: float, cluster_mph: int, lead_mph: float = 49.0) -> "d.VehicleSnapshot":
+        """2026-12-21 drive: 54.9 mph, saved 75, set speed already 64, lead 35 m ahead at 49 mph."""
+        return make_snap(now=now, v_mph=54.9, cluster_mph=cluster_mph, lead_status=True,
+                         lead_d_rel_m=35.0, lead_v_ms=lead_mph * d.MPH_TO_MS)
+
+    def test_glide_starts_from_a_set_speed_already_below_saved(self) -> None:
+        """Starting at saved - 1 = 74 left Set- waiting 2.6 s for the ramp to fall past the 64 mph set speed."""
+        arb = d.TargetArbitrator(d.DaemonConfig(enable_lead_prebrake=True))
+        arb.compute(self._lowered_snap(1.0, 64), saved_mph=75)
+        dec = arb.compute(self._lowered_snap(1.3, 64), saved_mph=75)
+        self.assertEqual(dec.source, "leadPrebrake")
+        self.assertEqual(dec.target_mph, 63)  # one press below the set speed, still not a step to 49
+
+    def test_glide_from_a_lowered_set_speed_keeps_its_rate_and_floor(self) -> None:
+        arb = d.TargetArbitrator(d.DaemonConfig(enable_lead_prebrake=True))
+        arb.compute(self._lowered_snap(1.0, 64), saved_mph=75)
+        t, targets = 1.2, []
+        for _ in range(120):  # 6 s at 50 ms
+            t = round(t + 0.05, 3)
+            targets.append(arb.compute(self._lowered_snap(t, 64), saved_mph=75).target_mph)
+        self.assertEqual(targets[0], 63)
+        self.assertTrue(all(0 <= a - b <= 1 for a, b in zip(targets, targets[1:])))
+        self.assertGreaterEqual(targets[20], 56)  # after 1 s: ~6 mph trimmed at most
+        self.assertEqual(targets[-1], 49)  # settles at the lead's speed, never below it
+
+    def test_glide_start_ignores_a_set_speed_above_saved_or_unknown(self) -> None:
+        for cluster in (78, 0):
+            with self.subTest(cluster=cluster):
+                arb = d.TargetArbitrator(d.DaemonConfig(enable_lead_prebrake=True))
+                arb.compute(self._lowered_snap(1.0, cluster), saved_mph=75)
+                self.assertEqual(arb.compute(self._lowered_snap(1.3, cluster), saved_mph=75).target_mph, 74)
+
+    def test_lowered_set_speed_starts_at_once_in_every_feel_preset(self) -> None:
+        for idx in d.ACBM_PREBRAKE_FEELS:
+            with self.subTest(feel=idx):
+                cfg = d.DaemonConfig(enable_lead_prebrake=True)
+                d.apply_acbm_preset(cfg, d.ACBM_PREBRAKE_FEEL_PARAM, str(idx).encode())
+                arb = d.TargetArbitrator(cfg)
+                arb.compute(self._lowered_snap(1.0, 64), saved_mph=75)
+                self.assertEqual(arb.compute(self._lowered_snap(1.3, 64), saved_mph=75).target_mph, 63)
 
 
 class TestRuntimeControlAndLiveState(unittest.TestCase):

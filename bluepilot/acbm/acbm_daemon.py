@@ -703,16 +703,16 @@ class TargetArbitrator:
         self._a_lead_prev_track_id = snap.lead_track_id
         return self._a_lead_ema
 
-    def _prebrake_glide(self, tgt: int, saved_mph: int, a_req: float, now: float) -> int:
+    def _prebrake_glide(self, tgt: int, start_mph: int, a_req: float, now: float) -> int:
         """Rate-limit the pre-brake target so a gentle closure trims the set speed instead of taking a bite.
 
-        Starting from the set speed, the presented target falls no faster than lead_prebrake_max_drop_mph_s scaled
-        by max(1, a_req / lead_prebrake_a_req_thresh): at the threshold the set speed trims ~2.5 mph/s, and by
-        a_req 1.9 it is back at the 5 mph/s press pace the old step to v_safe hit at once. The first tick always
-        offers one press (saved - 1) so the ramp starts immediately.
+        Starting from start_mph (the current set speed), the presented target falls no faster than
+        lead_prebrake_max_drop_mph_s scaled by max(1, a_req / lead_prebrake_a_req_thresh): at the threshold the set
+        speed trims ~2.5 mph/s, and by a_req 1.9 it is back at the 5 mph/s press pace the old step to v_safe hit at
+        once. The first tick always offers one press (start_mph - 1) so the ramp starts immediately.
         """
         if self._pb_target_mph is None:
-            self._pb_target_mph = max(float(tgt), float(saved_mph) - 1.0)
+            self._pb_target_mph = max(float(tgt), float(start_mph) - 1.0)
             self._pb_last_t = now
             return int(self._pb_target_mph)
         dt = min(max(now - self._pb_last_t, 0.0), 0.5)
@@ -853,7 +853,10 @@ class TargetArbitrator:
                     if v_safe_mph <= v_ego_mph + 1.0:
                         tgt = max(lead_floor_mph, int(math.floor(v_safe_mph)))
                         if tgt < saved_mph:
-                            tgt = self._prebrake_glide(tgt, saved_mph, a_req, snap.now)
+                            # An earlier slowdown can leave the set speed well below saved: ramping from saved
+                            # would hold every Set- back until the ramp fell past the set speed.
+                            start_mph = min(saved_mph, snap.cluster_mph) if snap.cluster_mph > 0 else saved_mph
+                            tgt = self._prebrake_glide(tgt, start_mph, a_req, snap.now)
                             if tgt < saved_mph:
                                 candidates.append((tgt, "leadPrebrake", f"d={snap.lead_d_rel_m:.0f}m a_req={a_req:.2f}"))
             else:

@@ -126,9 +126,9 @@ Idle frame is `00e0000002980000`, 10.0 Hz, 100 ms median period.
    the daemon's last `Set−` (the anti-surge ramp is exempt: its own rate limit meters the climb). When `--lead-prebrake` is enabled, recovery is also held while a lead is limiting
    or closing inside 30 s TTC (pre-braking starts at 22 s, so the two never meet), for 3 s after the last
    closing-lead reading inside 30 s TTC, and capped at a closing lead's speed + 3 mph. None of this ever
-   delays a `Set−`. The pre-brake target itself is rate-limited: it starts one press below the saved speed
-   and falls at most `lead_prebrake_max_drop_mph_s` (2.5 mph/s) scaled by `max(1, a_req / a_req_thresh)`,
-   so a gentle closure trims and a hard one (`a_req` ≥ 1.9) still falls at the 5 mph/s press pace.
+   delays a `Set−`. The pre-brake target itself is rate-limited: it starts one press below the current set
+   speed (never above the saved speed) and falls at most `lead_prebrake_max_drop_mph_s` (2.5 mph/s) scaled
+   by `max(1, a_req / a_req_thresh)`, so a gentle closure trims and a hard one (`a_req` ≥ 1.9) still falls at the 5 mph/s press pace.
 5. Every physical steering-wheel button press seen on the bus wins instantly: TX is yielded for 2 s.
 
 ## Transport: why a click is not just a frame
