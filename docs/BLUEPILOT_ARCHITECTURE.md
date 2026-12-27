@@ -77,6 +77,14 @@ reject scans more than 250 ms from the model. The optional BP view field `frame.
 of metres forward and right for live and recorded frames. It stays separate from `leads` so older displays
 keep their existing lead markers, path length and warnings.
 
+BP view can request a diagnostic scan on its existing overlay channel with `radar:all`. This read-only
+request expires after 1.5 seconds. It never acknowledges a displayed picture or changes the comma screen.
+The optional `frame.radarScan` reports all published track positions in metres forward and right, including
+selected leads. It uses the same clock and fault checks as the normal overlay. An empty scan is distinct
+from missing data. Omit the entire field for malformed scans, more than 1,024 points or coordinates
+beyond 1,000 m on either axis. Parked replay can include the same field from the recording. The reader
+omits it when the overlay exceeds the frame's share of the 16 MiB segment budget after video.
+
 Each piece of the screen is a class. sunnypilot extends openpilot's class, and BluePilot extends sunnypilot's (or
 openpilot's, where sunnypilot has none). BluePilot's classes end in `BP`, sunnypilot's in `SP`:
 
@@ -172,6 +180,11 @@ by scanning a one-time code, and then connects over Bluetooth.
   The radio is AGNOS's own: sunnypilot's AGNOS (20.8-sunnypilot.1 and later) ships the Bluetooth kernel and BlueZ, and
   `setup.py` starts its `btattach` and `bluetooth` units while the service runs. dbus-next is vendored in
   `bluepilot/vendor/`.
+- **Console** defaults to a restricted shell. A paired local phone can request a full login shell while parked
+  (operation 135, fourth capability byte mask `0x04`). After accepting the risk on the phone, the user has
+  45 seconds to confirm on the comma itself. Screen mirror taps and remembered approvals cannot confirm it.
+  The one-time session uses the device's normal `comma` account, home directory and login shell. The pairing
+  directory remains hidden. Leaving park, losing the connection or reaching the 10-minute limit ends the shell.
 - **Wi-Fi power** is managed by the hardware state thread in `hardwared`. It requests power save off throughout
   a drive while Companion Bluetooth is on and a phone is paired, and during parked camera or route activity. A drive
   without a paired phone leaves power save as NetworkManager set it. It repeats the request every two seconds to

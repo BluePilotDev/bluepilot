@@ -42,6 +42,7 @@ class TestTerminal(unittest.TestCase):
   def test_request_needs_current_approval_before_any_input(self):
     self.assertEqual(self.command(68), bytes([terminal.WAITING]))
     self.start.assert_not_called()
+    self.assertFalse(terminal.answer(terminal.pending_request(), "write_once"))
     with self.assertRaises(ValueError):
       self.command(70, 1)
     self.assertFalse(terminal.answer("wrong", "always"))
@@ -59,6 +60,81 @@ class TestTerminal(unittest.TestCase):
     self.command(71)
     self.shell.close.assert_called_once()
     self.assertEqual(self.command(68), bytes([terminal.WAITING]))
+
+  def test_writable_request_never_uses_or_changes_a_remembered_approval(self):
+    size = terminal.PTY_MODE | 24 << 12 | 80
+    self.command(68, size)
+    self.approve("always")
+    self.command(69)
+    with self.assertRaises(PermissionError):
+      self.command(terminal.OPEN_WRITABLE, size)
+    self.command(71)
+    self.start.reset_mock()
+    remembered = bond.terminal_approval_path(self.bond).read_bytes()
+    for bad in (0, 24 << 12 | 80, terminal.PTY_MODE | 1 << 12 | 80):
+      with self.assertRaises(ValueError):
+        self.command(terminal.OPEN_WRITABLE, bad)
+    self.assertEqual(self.command(terminal.OPEN_WRITABLE, size), bytes([terminal.WAITING]))
+    token = terminal.pending_request()
+    self.assertTrue(terminal.requests_writes(token))
+    for decision in ("once", "always"):
+      self.assertFalse(terminal.answer(token, decision))
+    self.assertEqual(self.command(69), bytes([terminal.WAITING]))
+    self.start.assert_not_called()
+    self.approve("write_once")
+    self.assertEqual(self.command(69), bytes([terminal.RUNNING]))
+    self.start.assert_called_once_with((24, 80), writable=True)
+    with self.assertRaises(PermissionError):
+      self.command(68, size)
+    self.command(71)
+    self.assertEqual(self.command(terminal.OPEN_WRITABLE, size), bytes([terminal.WAITING]))
+    self.assertFalse(terminal.answer(token, "write_once"))
+    self.approve("deny")
+    self.assertEqual(self.command(69), bytes([terminal.DENIED]))
+    self.assertEqual(bond.terminal_approval_path(self.bond).read_bytes(), remembered)
+    self.assertEqual(self.command(68, size), bytes([terminal.RUNNING]))
+    self.start.assert_called_with((24, 80))
+
+  def test_writable_approval_rejects_a_generic_answer_and_expires_or_ends_when_leaving_park(self):
+    size = terminal.PTY_MODE | 22 << 12 | 80
+    self.command(terminal.OPEN_WRITABLE, size)
+    setup.put(terminal._path("answer"), f"{terminal.pending_request()}:always")
+    self.assertEqual(self.command(69), bytes([terminal.DENIED]))
+    self.assertFalse(bond.terminal_approval_path(self.bond).exists())
+    self.command(terminal.OPEN_WRITABLE, size)
+    self.approve("write_once")
+    self.backend.until = time.monotonic() - 1
+    self.assertEqual(self.command(69), bytes([terminal.DENIED]))
+    self.start.assert_not_called()
+    self.command(terminal.OPEN_WRITABLE, size)
+    self.approve("write_once")
+    self.command(69)
+    self.parked.return_value = False
+    self.backend.maintain()
+    self.shell.close.assert_called_once()
+    self.assertEqual(self.backend.state, terminal.CLOSED)
+    self.assertFalse(bond.terminal_approval_path(self.bond).exists())
+
+  def test_writable_shell_uses_the_device_login_and_protects_pairing_data(self):
+    user = Mock(pw_uid=1000, pw_shell="/bin/bash", pw_dir="/home/comma")
+    with (patch.object(terminal.subprocess, "run") as run, patch.object(terminal, "_stop_unit"),
+          patch.object(terminal.pwd, "getpwnam", return_value=user) as lookup):
+      shell = terminal.Shell((24, 80), writable=True)
+      command = run.call_args.args[0]
+      shell.close()
+      lookup.assert_called_once_with("comma")
+    self.assertEqual(command[-3:], ["--", "/bin/bash", "-il"])
+    self.assertFalse(any("ProtectSystem=" in option or "PrivateTmp=" in option or "PS1=" in option for option in command))
+    for part in ("--uid=comma", "--working-directory=/home/comma", "--setenv=HOME=/home/comma", "--setenv=SHELL=/bin/bash",
+                 f"--property=InaccessiblePaths={setup.STATE}", "--property=RuntimeMaxSec=600"):
+      self.assertIn(part, command)
+
+  def test_missing_or_root_account_cannot_open_a_login_shell(self):
+    with patch.object(terminal.pwd, "getpwnam", side_effect=[KeyError, Mock(pw_uid=0)]), patch.object(terminal.subprocess, "run") as run:
+      for size in (None, (24, 80), (24, 80)):
+        with self.assertRaises(PermissionError):
+          terminal.Shell(size, writable=True)
+      run.assert_not_called()
 
   def test_remembered_approval_is_removed_when_phone_is_forgotten(self):
     self.command(68)

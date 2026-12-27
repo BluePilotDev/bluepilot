@@ -29,6 +29,12 @@ class TestRouteReplay(TestCase):
       with self.assertRaises(ValueError):
         asyncio.run(read(broken))
 
+  def test_optional_scan_yields_to_the_normal_replay_overlay(self):
+    from bluepilot.system.bluetooth.replay_segment import overlay_bytes
+    data = {"frame": {"radarTracks": [[10, 2]], "radarScan": [[10, 2], [20, 15]]}}
+    self.assertIn(b'"radarScan"', overlay_bytes(data, 512))
+    self.assertEqual(overlay_bytes(data, 40), b'{"frame":{"radarTracks":[[10,2]]}}')
+
   def test_worker_emits_a_matched_prefix_before_decoding_the_tail(self):
     from bluepilot.system.bluetooth import replay_segment as worker
     from openpilot.cereal import log
@@ -59,6 +65,7 @@ class TestRouteReplay(TestCase):
         self.assertLess(render.call_count, 3)
         self.assertTrue(next(stream).endswith(b'def{"f":401}'))
         self.assertTrue(next(stream).endswith(b'ghi{"f":402}'))
+        self.assertTrue(all(call.kwargs["radar_debug"] for call in render.call_args_list))
         carry = next(stream)
         self.assertEqual(replay.COUNT.unpack_from(carry)[0], len(carry) - replay.COUNT.size)
         self.assertEqual(list(stream), [])

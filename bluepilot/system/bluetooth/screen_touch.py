@@ -97,6 +97,7 @@ class TouchReader:
   REOPEN_SECONDS = 0.5
 
   def __init__(self, path=None, root_uid=0):
+    self.local_only = False
     self._path = path or QUEUE
     self._root_uid = root_uid
     self._fd = None
@@ -151,6 +152,9 @@ class TouchReader:
       self._seen = 0
     first = max(self._seen, count - RING)
     self._seen = count
+    if self.local_only:
+      # Consume mirrored input during physical confirmations so it cannot replay after the prompt closes.
+      return []
     events = []
     for index in range(first, count):
       stamp, x, y, kind = TOUCH.unpack(os.pread(self._fd, TOUCH.size, HEADER.size + (index % RING) * TOUCH.size))

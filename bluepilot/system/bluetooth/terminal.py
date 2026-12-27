@@ -26,7 +26,8 @@ PTY_MODE = 1 << 23
 PTY_INPUT_LIMIT = 480
 PTY_OUTPUT_LIMIT = 495
 RESIZE = 77
-COMMANDS = (68, 69, 70, 71, RESIZE)
+OPEN_WRITABLE = 135  # A fresh phone risk acknowledgement, followed by an explicit local decision.
+COMMANDS = (68, 69, 70, 71, RESIZE, OPEN_WRITABLE)
 DECISIONS = ("deny", "once", "always")
 SHELL_USER = "comma"
 
@@ -44,7 +45,7 @@ def _read_request():
     data = json.loads(setup.read(_path("request")))
     if (data["boot"] == setup.read(setup.BOOT_ID) and isinstance(data["until"], (int, float))
         and isinstance(data["token"], str) and len(data["token"]) == 32):
-      return data["token"], data["until"]
+      return data["token"], data["until"], data.get("writable") is True
   except (ValueError, KeyError, TypeError):
     pass
   return None
@@ -53,6 +54,11 @@ def _read_request():
 def pending_request():
   request = _read_request() if pairing.parked() else None
   return request[0] if request is not None and time.monotonic() < request[1] else None
+
+
+def requests_writes(token: str) -> bool:
+  request = _read_request()
+  return request is not None and request[0] == token and request[2]
 
 
 def requesting_phone() -> str:
@@ -68,10 +74,10 @@ def requesting_phone() -> str:
 
 
 def answer(token, decision):
-  if decision not in DECISIONS:
-    return False
   with pairing.pairing_lock():
     if not token or pending_request() != token:
+      return False
+    if decision not in (("deny", "write_once") if requests_writes(token) else DECISIONS):
       return False
     setup.put(_path("answer"), f"{token}:{decision}")
     _path("request").unlink(missing_ok=True)
@@ -103,11 +109,29 @@ def _stop_unit(unit):
     subprocess.run(["systemctl", "stop", unit], capture_output=True, timeout=2, check=False)
 
 
+def _login_shell():
+  """Use the device's comma login, home and profile. No account or command comes from the phone."""
+  try:
+    user = pwd.getpwnam(SHELL_USER)
+  except KeyError as error:
+    raise PermissionError("Device login unavailable") from error
+  if user.pw_uid == 0 or not os.path.isabs(user.pw_dir) or not os.path.isabs(user.pw_shell):
+    raise PermissionError("Device login unavailable")
+  return [f"--working-directory={user.pw_dir}", f"--setenv=HOME={user.pw_dir}", f"--setenv=SHELL={user.pw_shell}"], [user.pw_shell, "-il"]
+
+
 class Shell:
   input_limit = INPUT_LIMIT
   output_limit = OUTPUT_LIMIT
 
-  def __init__(self, size=None):
+  def __init__(self, size=None, *, writable=False):
+    if writable:
+      if size is None:
+        raise PermissionError("A device login needs an interactive terminal")
+      options, shell = _login_shell()
+    else:
+      options = ["--property=NoNewPrivileges=yes", "--property=ProtectSystem=strict", "--property=PrivateTmp=yes"]
+      shell = ["/bin/bash", "--noprofile", "--norc", "-i"]
     self.unit = f"bluepilot-terminal-{secrets.token_hex(12)}.service"
     master, slave = pty.openpty()
     self.master = master
@@ -117,24 +141,24 @@ class Shell:
     if size is None:
       environment = ["--setenv=TERM=dumb", "--setenv=PS1=comma$ "]
     else:
-      environment = ["--setenv=TERM=xterm-256color", "--setenv=COLORTERM=truecolor", "--setenv=LANG=C.UTF-8",
-                     "--setenv=PS1=\\[\\e[1;34m\\]comma\\[\\e[0m\\]:\\[\\e[36m\\]\\w\\[\\e[0m\\]$ "]
-      if (tmux := _tmux_directory()) is not None:
-        environment.append(f"--property=BindPaths=-{tmux}")
+      environment = ["--setenv=TERM=xterm-256color", "--setenv=COLORTERM=truecolor", "--setenv=LANG=C.UTF-8"]
+      if not writable:
+        environment.append("--setenv=PS1=\\[\\e[1;34m\\]comma\\[\\e[0m\\]:\\[\\e[36m\\]\\w\\[\\e[0m\\]$ ")
+        if (tmux := _tmux_directory()) is not None:
+          environment.append(f"--property=BindPaths=-{tmux}")
     try:
       os.set_blocking(master, False)
       if size is not None:
         _set_window(master, *size)
       subprocess.run([
         "systemd-run", "--quiet", "--collect", "--unit", self.unit, "--service-type=exec",
-        "--uid=comma", "--property=NoNewPrivileges=yes", "--property=KillMode=control-group",
-        "--property=ProtectSystem=strict", "--property=PrivateTmp=yes", "--property=ProtectControlGroups=yes",
+        f"--uid={SHELL_USER}", *options, "--property=KillMode=control-group", "--property=ProtectControlGroups=yes",
         f"--property=InaccessiblePaths={setup.STATE}",
         "--property=KillSignal=SIGKILL", "--property=RuntimeMaxSec=600", "--property=TimeoutStartSec=3",
         f"--property=BindsTo={setup.COMPANION_UNIT}", f"--property=After={setup.COMPANION_UNIT}",
         "--property=StandardInput=tty-fail", "--property=StandardOutput=inherit", "--property=StandardError=inherit",
         f"--property=TTYPath={os.ttyname(slave)}", *environment,
-        "/bin/bash", "--noprofile", "--norc", "-i",
+        "--", *shell,
       ], capture_output=True, timeout=4, check=True)
     except (OSError, subprocess.SubprocessError):
       self.close()
@@ -186,15 +210,17 @@ class Terminal:
     self.state = CLOSED
     self.last_poll = 0.0
     self.size = None
+    self.request_writes = False
 
   def maintain(self):
     now = time.monotonic()
-    if self.state == WAITING and now >= self.until:
+    if self.state == WAITING and (now >= self.until or not self.authorized()):
       self.close(DENIED)
     elif self.state == RUNNING and (not self.authorized() or now - self.last_poll > POLL_GRACE_SECONDS):
       self.close()
 
   def close(self, state=CLOSED):
+    self.request_writes = False
     token, self.token = self.token, None
     shell, self.shell = self.shell, None
     self.state = state
@@ -210,12 +236,16 @@ class Terminal:
       if shell is not None:
         shell.close()
 
-  def _open_shell(self):
+  def _open_shell(self, *, writable=False):
     if not self.authorized():
       self.close()
       return
     try:
-      self.shell = self.start_shell() if self.size is None else self.start_shell(self.size)
+      if writable:
+        self.shell = self.start_shell(self.size, writable=True)
+        self.request_writes = True
+      else:
+        self.shell = self.start_shell() if self.size is None else self.start_shell(self.size)
     except (OSError, subprocess.SubprocessError):
       self.close(FAILED)
       return
@@ -225,21 +255,24 @@ class Terminal:
     else:
       self.close()
 
-  def begin(self, size=None):
+  def begin(self, size=None, *, writable=False):
     if self.state in (WAITING, RUNNING):
+      if writable or self.request_writes:
+        raise PermissionError("Close the current terminal first")
       return
     self.size = size
     with pairing.pairing_lock():
       if not self.authorized():
         raise PermissionError("Park and pair before opening the terminal")
       approval = bond.terminal_approval_path(self.identity)
-      remembered = setup.read(approval) == str(bond.generation(self.identity, initialize=True))
+      remembered = not writable and setup.read(approval) == str(bond.generation(self.identity, initialize=True))
       if not remembered:
+        self.request_writes = writable
         self.token = secrets.token_hex(16)
         self.until = time.monotonic() + APPROVAL_SECONDS
         _path("answer").unlink(missing_ok=True)
         setup.put(_path("request"), json.dumps({"token": self.token, "until": self.until, "boot": setup.read(setup.BOOT_ID),
-                                                "phone": getattr(self.identity, "id", "")}))
+                                                "phone": getattr(self.identity, "id", ""), "writable": writable}))
         self.state = WAITING
         return
     self._open_shell()
@@ -253,11 +286,14 @@ class Terminal:
       with pairing.pairing_lock():
         token, _, decision = setup.read(_path("answer")).partition(":")
         accepted = self.authorized() and token == self.token and time.monotonic() < self.until
-        if accepted and decision == "always":
+        writable = self.request_writes
+        if accepted and not writable and decision == "always":
           setup.put(bond.terminal_approval_path(self.identity), str(bond.generation(self.identity, initialize=True)))
       if accepted:
         self.close(DENIED)
-        if decision in ("once", "always"):
+        if writable and decision == "write_once":
+          self._open_shell(writable=True)
+        elif not writable and decision in ("once", "always"):
           self._open_shell()
       elif time.monotonic() >= self.until:
         self.close(DENIED)
@@ -274,7 +310,9 @@ class Terminal:
       raise PermissionError("Terminal session unavailable")
     output = b""
     pty_session = self.size is not None
-    if operation == 68 and (argument == 0 or PTY_MODE <= argument < PTY_MODE << 1):
+    if operation == OPEN_WRITABLE and not fragment and PTY_MODE <= argument < PTY_MODE << 1:
+      self.begin(window_size(argument), writable=True)
+    elif operation == 68 and (argument == 0 or PTY_MODE <= argument < PTY_MODE << 1):
       self.begin(window_size(argument) if argument & PTY_MODE else None)
     elif operation == 69 and argument == 0:
       output = self.poll()
