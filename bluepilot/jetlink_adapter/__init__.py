@@ -2,10 +2,11 @@
 JetLink on BluePilot: the adapter JetLink runs over, and the hooks manager, both modelds, selfdrived, hardwared and
 the BluePilot settings call.
 
-JetLink (the jetlink_repo submodule, https://github.com/zoompilot/jetlink, MIT, Copyright (c) 2026- Zeph Leggett)
-runs openpilot's large driving model on a computer on the comma's USB-C port: a Jetson, a Mac, a PC or a phone. Its
-stock adapter (jetlink.openpilot.stock) knows stock openpilot's paths; Adapter below is that with sunnypilot's model
-manager slots, BluePilot's modeld_v2 action path (Blendful) and MADS. The contract is JetLink's docs/porting.md.
+JetLink (https://github.com/zoompilot/jetlink, MIT, Copyright (c) 2026- Zeph Leggett; the jetlink_repo submodule takes
+it from BluePilot's fork, BluePilotDev/jetlink bp-jetlink) runs openpilot's large driving model on a computer on the
+comma's USB-C port: a Jetson, a Mac, a PC or a phone. Its stock adapter (jetlink.openpilot.stock) knows stock
+openpilot's paths; Adapter below is that with sunnypilot's model manager slots, BluePilot's modeld_v2 action path
+(Blendful) and MADS. The contract is JetLink's docs/porting.md.
 
 Adapted from zoompilot's openpilot/sunnypilot/jetlink_adapter/__init__.py (https://github.com/zoompilot/zoompilot,
 MIT, Copyright (c) 2026- Zeph Leggett): the guard (_guard, _Off), the hooks by name, link_on() and the Adapter
@@ -120,6 +121,17 @@ def with_blendful(get_action_from_model, lat_smooth_seconds: float, min_lat_cont
         blendful(action.desiredCurvature)
     return action
   return action_from_model
+
+
+def clear_turn_desire(*models) -> None:
+  """modeld_v2's end-of-turn clear (sunnypilot #2205) on each model that has one. JetLink's large model has none
+  (its desire history lives on the host), and the joined model forwards the name to whichever drives, so upstream's
+  call raised on the frame loop with the large model driving (#741). None, or a model without it, is skipped; an
+  error inside a model's own clear still raises."""
+  for model in models:
+    clear = getattr(model, 'clear_turn_desire', None)
+    if clear is not None:
+      clear()
 
 
 @functools.cache

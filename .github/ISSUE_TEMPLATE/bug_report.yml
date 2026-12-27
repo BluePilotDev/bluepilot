@@ -68,6 +68,16 @@ body:
     validations:
       required: true
 
+  - type: dropdown
+    id: lateral_mode
+    attributes:
+      label: Lateral mode
+      description: Primary Control Variable in the BluePilot settings (under Lateral Tuning on a comma 3X).
+      options:
+        - Curvature
+        - Angle
+        - Not sure
+
   - type: input
     id: route
     attributes:

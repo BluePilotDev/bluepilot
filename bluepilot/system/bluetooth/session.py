@@ -14,7 +14,9 @@ from typing import TYPE_CHECKING, Any
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from bluepilot.system.bluetooth import bond, diagnostic_tools, history, links, mount_level, pairing, repairs, route_power, setup, software_tools, terminal
+from bluepilot.system.bluetooth import (bond, dbc_brand, dbc_lookup, diagnostic_tools, history, links, mount_level, pairing, repairs, route_power, setup,
+                                      software_tools, terminal)
+from bluepilot.system.bluetooth import first_boot
 from bluepilot.system.companion_tailnet import tailnet
 
 if TYPE_CHECKING:
@@ -82,6 +84,9 @@ PINNED_FILES, PINNED_FILE = 124, 125
 # Each grant selects a segment ordinal (12 bits), file slot (4 bits) and 4 MiB part (8 bits).
 ROUTE_FILES, ROUTE_PART = 129, 130
 MODEL_SIZES = 131
+CAN_DEFINITIONS = 132
+MAP_TILES = 133
+STEERING_DATABASE = 134  # the Steering Database card's view, read only (steering_database.py)
 PARKED_CAMERAS = ("road", "wide", "driver")
 # What a remote access session (Session.tailnet_host) may send: reading the comma, its drives, clips, exports and logs,
 # and managing which drives it keeps. Everything else needs the phone beside the car, and a command added later stays
@@ -95,6 +100,7 @@ REMOTE_COMMANDS = frozenset({
   43, 44, 45, 46, 56,                                   # the export list, export downloads and receipts
   17, 61,                                               # the settings catalog and values, read only
   19, 21, 22, 52, 53, MAPS, SUBMODULES, history.HISTORY,  # software, model, accelerator, support, map, submodule status, history
+  STEERING_DATABASE,                                    # how the car was steered at its last start, read only
   28, 33, 72, 48, 49, 62, 63, 64, 65,                   # thumbnails, timing, search, logs and storage of a drive
   ROUTE_FILES, ROUTE_PART,                               # original camera files and logs
   50, 51, 66, 67,                                       # keeping drives, and removing one through its review
@@ -138,8 +144,12 @@ HISTORY_CAPABILITY = 8  # Software History: history.HISTORY to history.HISTORY_C
 PINNED_FILES_CAPABILITY = 16  # PINNED_FILES and PINNED_FILE: pinned recordings' raw files, for the phone's iCloud copy
 SOFTWARE_TOOLS_CAPABILITY = 32  # third byte, commands 126-128
 MODEL_SIZES_CAPABILITY = 64  # third byte, local parked catalog size lookup
+CAN_DEFINITIONS_CAPABILITY = 128  # local parked lookup by address and length
+MAP_TILES_CAPABILITY = 1  # fourth capability byte, on the local Wi-Fi session only
+STEERING_DATABASE_CAPABILITY = 2  # fourth byte, on every session: STEERING_DATABASE
+WRITABLE_TERMINAL_CAPABILITY = 4  # fourth byte, nearby paired sessions only, terminal.OPEN_WRITABLE
 MORE_CAPABILITIES = (WIFI_CAPABILITY | MOUNT_LEVEL_CAPABILITY | TAILNET_CAPABILITY | HISTORY_CAPABILITY |
-                     PINNED_FILES_CAPABILITY | SOFTWARE_TOOLS_CAPABILITY | MODEL_SIZES_CAPABILITY)
+                     PINNED_FILES_CAPABILITY | SOFTWARE_TOOLS_CAPABILITY | MODEL_SIZES_CAPABILITY | CAN_DEFINITIONS_CAPABILITY)
 EXTENDED_CAPABILITIES = (MAPS_CAPABILITY | REPAIRS_CAPABILITY | SCREEN_CAPABILITY | PARKED_CAMERAS_CAPABILITY |
                          LIVE_CAMERAS_CAPABILITY | RETIRE_CAPABILITY | PHONE_HOTSPOT_CAPABILITY)
 PARKED_CAPABILITIES = (HOTSPOT_POLL_CAPABILITY | STORAGE_CAPABILITY | ROUTE_REFRESH_CAPABILITY | DIAGNOSTICS_CAPABILITY |
@@ -158,7 +168,7 @@ SETTINGS_WRITES = (SETTINGS_WRITE, SETTINGS_RESTORE, SETTINGS_COLOR, SETTINGS_TE
 # (tailnet.REMOTE_SETTINGS): the display settings, the display preferences, and the settings catalog's armed writes.
 REMOTE_SETTINGS_COMMANDS = frozenset({*range(1, len(SETTINGS) + 1), 13, 60, *SETTINGS_WRITES})
 FRAGMENT_OPERATIONS = (6, 48, 49, 70, PHONE_NAME, MAPS_SELECT, *SETTINGS_WRITES, PHONE_HOTSPOT_SAVE, PHONE_HOTSPOT_MORE, WIFI_CHANGE,
-                       WIFI_MORE, history.HISTORY_ARM)
+                       WIFI_MORE, history.HISTORY_ARM, CAN_DEFINITIONS)
 CAMERAS = ("lq", "front", "wide", "driver")
 SPAN_CAMERAS = {34: "lq", 37: "front", 38: "wide", 39: "driver"}
 # Do not wake for background polls of ready exports (43) or pinned file listings (124).
@@ -222,7 +232,7 @@ def authenticate(grant, request, *, code_key=None):
   with pairing.pairing_lock():
     if pairing.active_grant() != grant:
       raise PermissionError("Pairing code is no longer available")
-    connection = Session(secret, nonce, ServiceParams(), enrollment=grant.service)
+    connection = Session(secret, nonce, ServiceParams(), enrollment=grant.service, early_enrollment=grant.first_boot)
     reply = connection.hello()
     pairing.PAIRING.unlink()
     return connection, reply
@@ -236,7 +246,7 @@ def is_session_proof(grant, request):
   return hmac.compare_digest(expected, tag)
 
 
-def reconnect(candidates, challenge, request):
+def reconnect(candidates, challenge, request, *, over_wifi=False, tailnet_host=None):
   """A session for the saved phone whose secret made the proof. candidates is every saved phone (or one of them)."""
   if len(request) != 20 or not pairing.parked():
     raise PermissionError("Invalid reconnect proof")
@@ -248,6 +258,8 @@ def reconnect(candidates, challenge, request):
   from bluepilot.system.bluetooth.service_params import ServiceParams
 
   connection = Session(value.secret, transcript, ServiceParams(), trusted=value)
+  connection.over_wifi = over_wifi
+  connection.tailnet_host = tailnet_host
   return connection, connection.hello()
 
 
@@ -265,7 +277,7 @@ class Session:
   # tailscaled's userspace mode hands the phone's connections, and they get neither hotspot nor live cameras.
   tailnet_host: str | None = None
 
-  def __init__(self, secret, nonce, params, enrollment=None, trusted=None):
+  def __init__(self, secret, nonce, params, enrollment=None, trusted=None, *, early_enrollment=False):
     self._params = params
     self._command_key = hmac.digest(secret, COMMAND_KEY + nonce, "sha256")
     self._cipher = AESGCM(hmac.digest(secret, RESPONSE_KEY + nonce, "sha256"))
@@ -276,6 +288,7 @@ class Session:
     self._wifi_request = None
     self._sequence = 0
     self._closed = False
+    self._map_copy = None
     self._routes = None
     self._pinned_files = None
     self._route_search = None
@@ -304,6 +317,7 @@ class Session:
     self._level = mount_level.MountLevel()
     self._parked_cameras: dict[str, Any] = {}
     self._model_refresh: dict[str, float] = {}
+    self._can_definitions = dbc_lookup.Lookup()
     self._active_clips = {}
     self._active_route = None
     self._opened_external_volume = None
@@ -315,6 +329,7 @@ class Session:
     self._document = b""
     self._route_document = False
     self._enrollment = enrollment
+    self._early_enrollment = early_enrollment
     self._nonce = nonce
     self._trusted = trusted
     self._revoked = False
@@ -327,8 +342,13 @@ class Session:
     return bytes([sum(int(values[key]) << index for index, key in enumerate(SETTINGS))])
 
   def hello(self):
+    if first_boot.restricted(self._params):
+      return self.reply(self.settings() + bytes([PHONE_NAME_CAPABILITY, RETIRE_CAPABILITY]))
     capabilities = PARKED_CAPABILITIES | (TERMINAL_CAPABILITY | TERMINAL_PTY_CAPABILITY if terminal.available() else 0)
-    return self.reply(self.settings() + bytes([capabilities, EXTENDED_CAPABILITIES, MORE_CAPABILITIES]))
+    map_tiles = MAP_TILES_CAPABILITY if self.over_wifi and self.tailnet_host is None and self._trusted is not None else 0
+    writable = WRITABLE_TERMINAL_CAPABILITY if capabilities & TERMINAL_PTY_CAPABILITY and self._trusted is not None and self.tailnet_host is None else 0
+    return self.reply(self.settings() + bytes([capabilities, EXTENDED_CAPABILITIES, MORE_CAPABILITIES,
+                                                STEERING_DATABASE_CAPABILITY | map_tiles | writable]))
 
   def _display_preferences(self, update=None):
     from bluepilot.backend.companion import display_settings, set_display_setting
@@ -354,8 +374,8 @@ class Session:
   def credential_valid(self):
     return self._trusted is None or self._revoked or bond.trusted(self._trusted)
 
-  def reply(self, data):
-    if len(data) > MAX_PAYLOAD:
+  def reply(self, data, *, limit=MAX_PAYLOAD):
+    if len(data) > limit:
       raise ValueError("Response is too large for Bluetooth")
     return self._cipher.encrypt(self._sequence.to_bytes(12, "big"), data, RESPONSE_AAD)
 
@@ -936,6 +956,7 @@ class Session:
 
   def close(self):
     self._closed = True
+    self._map_copy = None
     links.drop(id(self))
     self.close_terminal()
     if self._diagnostics is not None:
@@ -1257,12 +1278,15 @@ class Session:
     if not hmac.compare_digest(tag, expected) or sequence <= self._sequence:
       raise PermissionError("Invalid Bluetooth command")
     argument = int.from_bytes(body[5:8], "big")
+    if first_boot.restricted(self._params) and (self.over_wifi or operation not in (0, 6, 7, PHONE_NAME)):
+      raise PermissionError("Finish setup on the comma")
     if self.tailnet_host is not None and not self._remote_allowed(operation, argument):
       raise PermissionError("Only with the phone near the comma")
     fragment = body[8:]
     if fragment and operation not in FRAGMENT_OPERATIONS:
       raise ValueError("Unexpected Bluetooth command data")
 
+    reply_limit = MAX_PAYLOAD
     previous_document = self._document
     route_work = self._trusted is not None and operation in ROUTE_WORK
     if route_work:
@@ -1277,6 +1301,16 @@ class Session:
         raise PermissionError("Park the comma before editing display settings")
       set_display_setting(self._params, SETTINGS[operation - 1], bool(argument))
       result = self.settings()
+    elif operation == CAN_DEFINITIONS:
+      if self._trusted is None or not self._params.get_bool("IsOffroad") or self.tailnet_host is not None:
+        raise PermissionError("Pair locally and park before reading definitions")
+      if not 6 <= len(fragment) <= 21:
+        raise ValueError("Invalid CAN query")
+      address, length = struct.unpack(">IB", fragment[:5])
+      brand = dbc_brand.normalize(fragment[5:].decode("ascii"))
+      if not brand or address > 0x1fffffff or not 1 <= length <= 64:
+        raise ValueError("Invalid CAN query")
+      result = self._can_definitions.page(address, argument, brand, frozenset({(address, length)}))
     elif operation == 4:
       result = self._route_page(argument)
     elif operation == 6 and len(fragment) == (16 if argument == 1 else 0) and argument in (0, 1) and self._enrollment is not None:
@@ -1285,7 +1319,7 @@ class Session:
         if argument == 1:
           def retire(saved):
             return bond.prover(saved, lambda secret: hmac.digest(secret, RETIRE_REQUEST + self._nonce, "sha256")[:16], fragment)
-        self._trusted = bond.enroll(self._enrollment, retire=retire)
+        self._trusted = bond.enroll(self._enrollment, retire=retire, during_first_boot=self._early_enrollment)
       result = json.dumps(self._trusted.payload()).encode()
     elif operation == 7 and argument == 0 and self._trusted is not None:
       bond.forget(self._trusted)
@@ -1429,6 +1463,21 @@ class Session:
         raise PermissionError("Pair before naming the phone")
       bond.set_phone_name(self._trusted, fragment)
       result = b""
+    elif operation == MAP_TILES:
+      from bluepilot.system.bluetooth import map_tiles
+
+      if (not self.over_wifi or self.tailnet_host is not None or self._closed or
+          not self._media_authorized() or not self._params.get_bool("IsOffroad")):
+        raise PermissionError("Pair locally and park before reading maps")
+      if argument == 0:
+        self._map_copy = map_tiles.Copy(self._params)
+      result = self._map_copy.read(argument) if self._map_copy is not None else b""
+      if len(result) <= 1:
+        self._map_copy = None
+      if self._closed or not self._media_authorized() or not self._params.get_bool("IsOffroad"):
+        self._map_copy = None
+        raise PermissionError("Map copy stopped")
+      reply_limit = map_tiles.MAX_REPLY
     elif operation == MAPS and argument == 0:
       from bluepilot.system.bluetooth.maps import snapshot
 
@@ -1462,6 +1511,12 @@ class Session:
       if self._trusted is None:
         raise PermissionError("Pair before reading accelerator diagnostics")
       result = self._start_document(snapshot(self._params))
+    elif operation == STEERING_DATABASE and argument == 0:
+      from bluepilot.system.bluetooth import steering_database
+
+      if self._trusted is None:
+        raise PermissionError("Pair before reading the steering database")
+      result = self._start_document(steering_database.snapshot(self._params))
     elif operation in MODEL_COMMANDS:
       result = self._model_command(operation, argument)
     elif operation == 26 and argument in (0, 1):
@@ -1606,7 +1661,7 @@ class Session:
     self.expires = time.monotonic() + (3 if operation == 7 else IDLE_SECONDS)
     if isinstance(phone := getattr(self._trusted, "id", None), str) and phone and not self._revoked and not self._closed:
       links.note(id(self), phone, links.TAILSCALE if self.tailnet_host else links.WIFI if self.over_wifi else links.BLUETOOTH)
-    return self.reply(result)
+    return self.reply(result, limit=reply_limit)
 
   def _remote_allowed(self, operation, argument):
     if remote_allowed(operation, argument):

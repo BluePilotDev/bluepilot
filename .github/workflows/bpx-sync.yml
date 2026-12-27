@@ -1,6 +1,6 @@
 # BluePilot: the BPx sync job (spec: #225; the flow every BluePilot sync follows: #699, this part #706, described in
 # docs/contributing/syncs.md). Two steps, each with one sync PR:
-#   step 1, in ford-op/opendbc: the job's pointer branch `sync/bp-sunnypilot-pin` (bp-sunnypilot's opendbc pin) into `bp-full`.
+#   step 1, in BluePilotDev/opendbc: the job's pointer branch `sync/bp-sunnypilot-pin` (bp-sunnypilot's opendbc pin) into `bp-full`.
 #   step 2, here: the `bp-sunnypilot` mirror into full BluePilot's work branch, with opendbc_repo at the `bp-full` commit
 #   that has bp-sunnypilot's opendbc pin and panda at the BluePilotDev/bluepilot-panda `bp-panda` commit that has its panda pin.
 # Step 2 starts once `bp-full` has the pin: after the job merges step 1 it starts a new run for step 2. When only the pins
@@ -8,14 +8,15 @@
 # who pushes a resolve to that branch: the job never rebuilds or merges a branch that carries someone's commits. The job merges
 # a sync PR or its own resolve PR (a merge commit) on green unless the review's first line is "Do not merge", or the review is
 # missing and files overlap; a failed required check holds the PR too (`sync-hold`, until a person merges it or a later run
-# finds the cause gone). The one issue it still opens: bp-sunnypilot pins a panda commit `bp-panda` doesn't have yet.
-# The logic is in .github/bpx_sync.py. Full BluePilot only: this file doesn't exist in ford-op/bp-sunnypilot.
+# finds the cause gone). It opens no issues: while bp-sunnypilot pins a panda commit `bp-panda` doesn't have yet, it waits
+# and prints a notice on the run that links the panda sync PR (BluePilotDev/bluepilot-panda's own sync job brings the commit in).
+# The logic is in .github/bpx_sync.py. Full BluePilot only: this file doesn't exist in BluePilotDev/bp-sunnypilot.
 #
 # The review model gets no tools: bpx_sync.py hands it every diff it reads.
 # A comment `@bluepilot-sync review` on a sync or resolve PR, from someone with write access, posts a fresh review of the
 # PR as it stands, and a hand resolve PR gets one review when it is opened. Neither ever merges, and neither checks out or
 # runs the PR's code: a comment runs the default branch's copy of this file, an opened PR its base branch's copy, which the
-# gate below limits to the default branch; both check out that branch's .github only. Step 1's PRs are in ford-op/opendbc,
+# gate below limits to the default branch; both check out that branch's .github only. Step 1's PRs are in BluePilotDev/opendbc,
 # whose events never reach this repo: its upstream sync job forwards the comment or the opened resolve PR as a
 # `bpx-sync-review` dispatch that names only the comment or the PR number, and bpx_sync.py checks everything again here.
 # Three jobs, so the review (a model reading upstream diffs) never shares a runner with the App's write tokens:
@@ -26,8 +27,9 @@ name: bpx sync
 
 on:
   repository_dispatch:
-    # bpx-sync: sent by ford-op/bp-sunnypilot's public-sync after it publishes the mirror, and by this job after step 1.
-    # bpx-sync-review: a review request or an opened hand resolve PR on step 1, forwarded by ford-op/opendbc's upstream sync job.
+    # bpx-sync: sent by BluePilotDev/bp-sunnypilot's public-sync after it publishes the mirror, by this job after step 1, and by
+    # BluePilotDev/bluepilot-panda's upstream sync job after a panda sync merges.
+    # bpx-sync-review: a review request or an opened hand resolve PR on step 1, forwarded by BluePilotDev/opendbc's upstream sync job.
     types: [bpx-sync, bpx-sync-review]
   workflow_dispatch:
     inputs:
@@ -94,7 +96,7 @@ jobs:
     # a target a dispatch may not name fails the run before any App token exists
     - name: Check the target
       run: python3 .github/bpx_sync.py target
-    # GITHUB_TOKEN can't be used: pushes and PRs made with it don't start CI. One App token per org.
+    # GITHUB_TOKEN can't be used: pushes and PRs made with it don't start CI. One App token per repo.
     - uses: actions/create-github-app-token@v2
       id: bp
       with:
@@ -107,7 +109,7 @@ jobs:
       with:
         app-id: ${{ secrets.SYNC_APP_ID }}
         private-key: ${{ secrets.SYNC_APP_PRIVATE_KEY }}
-        owner: ford-op
+        owner: BluePilotDev
         repositories: opendbc
     - name: Sync
       id: run
@@ -140,7 +142,7 @@ jobs:
         sparse-checkout: .github
         persist-credentials: false
     # the whole input is built here, before the token is in the environment: the diffs and commits of each file, capped in
-    # size (a blobless clone fetches the file contents it needs; step 1's commits come from a clone of ford-op/opendbc)
+    # size (a blobless clone fetches the file contents it needs; step 1's commits come from a clone of BluePilotDev/opendbc)
     - name: Build the review prompt
       env:
         REVIEW: ${{ needs.sync.outputs.review }}
@@ -190,7 +192,7 @@ jobs:
       with:
         app-id: ${{ secrets.SYNC_APP_ID }}
         private-key: ${{ secrets.SYNC_APP_PRIVATE_KEY }}
-        owner: ford-op
+        owner: BluePilotDev
         repositories: opendbc
     - uses: actions/checkout@v7
       with:

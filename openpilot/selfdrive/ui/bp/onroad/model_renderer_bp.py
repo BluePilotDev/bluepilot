@@ -14,6 +14,7 @@ from openpilot.bluepilot.ui.lib.bp_shaders import draw_rainbow_polygon
 from openpilot.selfdrive.ui.bp.lib.ui_debug_logger import bp_ui_log
 # BluePilot: seasonal theme packs (colors.json overrides for road colors)
 from openpilot.selfdrive.ui.bp.lib import theme_pack
+from openpilot.selfdrive.ui.bp.onroad.radar_tracks_bp import draw_tracks
 from openpilot.selfdrive.ui.bp.lib.model_path_color_bp import (
   PARAM_KEY as MODEL_PATH_COLOR_PARAM,
   model_path_color_rgb,
@@ -94,6 +95,7 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
 
     # BluePilot: Cache params to avoid per-frame disk I/O (refreshed in existing 60-frame block)
     self.ford_overlay_enabled = self._bp_params.get_bool("FordPrefShowRadarLeadOverlay")
+    self._show_radar_tracks = self._bp_params.get_bool("BPShowRadarTracks")
     self._overlay_tag = self._read_overlay_tag()
     self._disable_lane_line_status_color = self._bp_params.get_bool("BPDisableLaneLineStatusColor")
     self._hide_camera_view = self._bp_params.get_bool("BPHideCameraView")
@@ -155,6 +157,7 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
     self._rad_racer = rad_racer
 
     self.ford_overlay_enabled = self._bp_params.get_bool("FordPrefShowRadarLeadOverlay")
+    self._show_radar_tracks = self._bp_params.get_bool("BPShowRadarTracks")
     self._overlay_tag = self._read_overlay_tag()
     self._disable_lane_line_status_color = self._bp_params.get_bool("BPDisableLaneLineStatusColor")
     self._rainbow_lane_lines = self._bp_params.get_bool("BPRainbowLines")
@@ -304,6 +307,10 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
       if lane_change_shapes:  # the curve over the path
         self._draw_lane_change([s for s in lane_change_shapes if s.over_path])
       self.blendful.draw(self._rect)  # sunnypilot's lane-center line, as upstream's _render draws it
+
+    if self._show_radar_tracks and not self._rad_racer:
+      draw_tracks(self, ui_state, world=self._rendered_world if rendered_world else None,
+                  hide_close_second=not rendered_world and self.ford_overlay_enabled and not self.overlay_tag_active)
 
     # BluePilot: In Rad Racer theme, leads are drawn as sprites by RadRacerTheme
     if render_lead_indicator and radar_state and not self._rad_racer:
@@ -506,32 +513,25 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
     return LeadVehicle(glow=glow, chevron=chevron, fill_alpha=int(fill_alpha))
 
   def _update_model(self, lead, path_x_array):
-    """Update model with doubled lane line width and path smoothing."""
-    super()._update_model(lead, path_x_array)
+    """Project the lines and path with BluePilot's widths, then smooth the path."""
+    # BluePilot: the rendered world projects its own road, so the camera's would never be drawn. What carries over from
+    # one update to the next is dropped, so the camera view doesn't come back with an old path or Blendful line.
+    if self.rendered_world_active:
+      self._previous_path_projected_points = self.blendful._center_points = np.empty((0, 2), dtype=np.float32)
+      return
 
-    # BluePilot: Redo lane lines and road edges with enhanced widths.
-    max_distance = np.clip(path_x_array[-1], MIN_DRAW_DISTANCE, MAX_DRAW_DISTANCE)
-    max_idx = self._get_path_length_idx(self._lane_lines[0].raw_points[:, 0], max_distance)
-
-    for i, lane_line in enumerate(self._lane_lines):
-      is_current_lane = (i == 1 or i == 2)
-      lane_line_width = LANE_LINE_WIDTH
-      if self._hide_camera_view or self._rad_racer or self._theme_pack is not None:
-        lane_line_width = MINIMAL_VIEW_LANE_LINE_WIDTH if is_current_lane else MINIMAL_VIEW_OUTER_LANE_LINE_WIDTH
-      lane_line.projected_points = self._map_line_to_polygon(
-        lane_line.raw_points, lane_line_width * self._lane_line_probs[i], 0.0, max_idx, max_distance
-      )
-
+    # BluePilot: the widths upstream's _update_model projects with
+    wide = self._hide_camera_view or self._rad_racer or self._theme_pack is not None
+    outer = MINIMAL_VIEW_OUTER_LANE_LINE_WIDTH if wide else LANE_LINE_WIDTH
+    current = MINIMAL_VIEW_LANE_LINE_WIDTH if wide else LANE_LINE_WIDTH
+    self.LANE_LINE_WIDTHS = (outer, current, current, outer)
     # BluePilot: Rad Racer solid outer lines are thicker than minimal view
     if self._rad_racer:
-      road_edge_width = RAD_RACER_ROAD_EDGE_WIDTH
-    elif self._hide_camera_view or self._theme_pack is not None:
-      road_edge_width = MINIMAL_VIEW_ROAD_EDGE_WIDTH
+      self.ROAD_EDGE_WIDTH = RAD_RACER_ROAD_EDGE_WIDTH
     else:
-      road_edge_width = ROAD_EDGE_WIDTH
-    for road_edge in self._road_edges:
-      road_edge.projected_points = self._map_line_to_polygon(road_edge.raw_points, road_edge_width, 0.0, max_idx, max_distance)
+      self.ROAD_EDGE_WIDTH = MINIMAL_VIEW_ROAD_EDGE_WIDTH if wide else ROAD_EDGE_WIDTH
 
+    super()._update_model(lead, path_x_array)
     self._apply_smooth_path()
 
   # Pre-computed Gaussian kernel weights for spatial smoothing (exp(-0.5 * j^2) for j=-2..2)

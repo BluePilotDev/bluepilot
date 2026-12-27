@@ -165,6 +165,8 @@ def onroad_cases(family: str, theme_packs: list[str]) -> list[tuple[str, dict, d
       ("dashboard, not started", {"BPThemePack": "dashboard"}, {"started": False}, ["!DashboardMici._draw_long"]),
     ]
   cases += [
+    ("additional radar tracks", {"BPShowRadarTracks": True}, {"tracks": True}, model + hud + ["camera_points"]),
+    ("radar tracks off", {}, {"tracks": True}, model + hud + ["!camera_points"]),
     ("rad racer", {"BPThemePack": "rad_racer"}, {},
      ["RadRacerTheme.render_background", "RadRacerTheme.render_foreground"] +
      (["!torque bar drawn"] if family == "mici" else [])),

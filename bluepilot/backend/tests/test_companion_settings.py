@@ -26,6 +26,25 @@ class TestCompanionSettingsCatalog(unittest.TestCase):
     capabilities = {**FORD_CAPABILITIES, "device_type": cs.DEVICE_TYPES[model], **caps}
     return params, cs.build(params, model, source=self.schema, caps=capabilities)
 
+  def test_radar_track_display_is_optional_and_independent_of_ford_acc(self):
+    for model in (cs.THREE_X, cs.FOUR):
+      _, catalog = self.build({"FordPrefShowRadarLeadOverlay": False}, model=model)
+      matches = [item for item in catalog.items.values() if item.key == "BPShowRadarTracks"]
+      self.assertEqual(len(matches), 1)
+      item = items_of(catalog, cs.VEHICLE_PANEL)[1]["BPShowRadarTracks"]
+      self.assertFalse(item["default"])
+      self.assertFalse(item["disabledReason"])
+      self.assertFalse(item.get("driving"))
+
+  def test_ford_radar_source_requires_can_fd_and_a_restart(self):
+    for supported in (False, True):
+      _, catalog = self.build(bp_canfd_radar=supported)
+      item = items_of(catalog, cs.VEHICLE_PANEL)[1]["FordPrefCanFdRadarLeads"]
+      self.assertEqual(bool(item["disabledReason"]), not supported)
+      self.assertTrue(item["driving"] and item["restart"])
+      self.assertFalse(item.get("onroad"))
+      self.assertFalse(item["default"])
+
   def test_phone_settings_have_help_on_both_devices(self):
     for model in (cs.THREE_X, cs.FOUR):
       with self.subTest(model=model):
@@ -228,7 +247,7 @@ class TestCompanionSettingsCatalog(unittest.TestCase):
 
   def test_database_tuning_and_device_only_items(self):
     _, public = self.build()
-    self.assertIn(cs.handle_for("FordPrefFirmwareLateral"), public.items)  # Database Tuning (Alpha) on any build
+    self.assertIn(cs.handle_for("FordPrefFirmwareLateral"), public.items)  # Database Tuning on any build
     _, four = self.build(model=cs.FOUR)
     self.assertIn(cs.handle_for("mici_hide_onroad_fade"), four.items)
     self.assertNotIn(cs.handle_for("mici_hide_onroad_fade"), public.items)
@@ -494,7 +513,7 @@ class TestCompanionSettingsWrites(unittest.TestCase):
     with self.assertRaisesRegex(PermissionError, "unavailable"):
       self.write(params, "NotASetting", 1)
     tuning = SettingsParams()
-    self.write(tuning, "FordPrefFirmwareLateral", 1)  # Database Tuning (Alpha): on any build
+    self.write(tuning, "FordPrefFirmwareLateral", 1)  # Database Tuning: on any build
     self.assertEqual(tuning.writes, [("FordPrefFirmwareLateral", True)])
     with self.assertRaisesRegex(PermissionError, "on the comma"):
       self.write(params, "SshEnabled", 1)

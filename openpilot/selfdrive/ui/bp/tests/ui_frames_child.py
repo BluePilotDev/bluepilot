@@ -43,7 +43,7 @@ from openpilot.selfdrive.ui.bp.tests.ui_frames_cases import onroad_cases
 from openpilot.selfdrive.ui.bp.tests.ui_frames_charge import draw_dc_charge_screen
 from openpilot.selfdrive.ui.bp.tests.ui_frames_fan import draw_fan_control
 from openpilot.selfdrive.ui.bp.tests.ui_frames_update_sheet import draw_update_sheet
-from openpilot.selfdrive.ui.bp.tests.ui_frames_companion_pairing import check_pairing_qr, draw_companion_pairing, draw_companion_phones
+from openpilot.selfdrive.ui.bp.tests.ui_frames_companion_pairing import check_pairing_qr, draw_companion_pairing, draw_companion_phones, draw_first_boot_pairing
 from openpilot.selfdrive.ui.bp.tests.ui_frames_companion_wifi import draw_companion_wifi_approval
 from openpilot.selfdrive.ui.bp.tests.ui_frames_repairs import draw_mici_repairs, draw_tici_repairs
 from openpilot.selfdrive.ui.bp.tests.ui_frames_remote_support import draw_mici_remote_support
@@ -146,7 +146,7 @@ TORQUE_BAR_DRAWS = {
 }
 
 # The display params the cases touch; reset to their defaults before every case.
-DISPLAY_PARAMS = ("FordPrefShowRadarLeadOverlay", "FordPrefRadarOverlayStyle", "BPThemePack", "BPThemeAutoSeasonal", "mici_complication",
+DISPLAY_PARAMS = ("BPShowRadarTracks", "FordPrefShowRadarLeadOverlay", "FordPrefRadarOverlayStyle", "BPThemePack", "BPThemeAutoSeasonal", "mici_complication",
                   "BPSteeringWheelIconStyle", "BPAnimateSteeringWheel", "BpShowLateralControl", "BlindSpot",
                   "ShowBlindspotOverlay", "ShowBrakeStatus", "BPRainbowLines", "BPHideCameraView", "BPHideOnroadBorder",
                   "mici_hide_onroad_fade", "FordPrefHybridBatteryStatus", "FordPrefHybridPowerFlow", "FordPrefGaugeStyle", "RainbowMode",
@@ -245,6 +245,11 @@ def build_messages(opts: dict) -> dict:
   cal.rpyCalib = [0.0, 0.0, 0.0]
   cal.height = [1.22]
 
+  scan = msg("radarTracks")
+  if opts.get("tracks"):
+    points = scan.init("points", 3)
+    for i, (d, y) in enumerate(((30., 3.6), (40., -3.6), (60., -3.6))):
+      points[i].trackId, points[i].dRel, points[i].yRel = i, d, y
   rs = msg("radarState")
   for lead, d in ((rs.leadOne, 30.0), (rs.leadTwo, 60.0)):
     lead.present = True
@@ -438,6 +443,7 @@ def main() -> None:
     print("onroad view", view_cls.__module__, view_cls.__name__)
 
     # COUNTED wraps go on after the main layout exists, so module-level draw_polygon imports are all loaded
+    wrap("openpilot.selfdrive.ui.bp.onroad.radar_tracks_bp", None, "camera_points")
     for spec in COUNTED[FAMILY]:
       wrap(*spec)
     for modname, clsname, meth, label, draw_modname, draw_names in TORQUE_BAR_DRAWS[FAMILY]:
@@ -756,6 +762,7 @@ def main() -> None:
     else:
       draw_mici_software_panel(layout, draw, attempt, lambda name: save_png(PNG_DIR, name) if PNG_DIR else None)
     draw_companion_bluetooth(layout, draw, attempt, lambda name: save_png(PNG_DIR, name) if PNG_DIR else None)
+    draw_first_boot_pairing(layout, draw, attempt)
     draw_companion_pairing(FAMILY, layout, draw, attempt, lambda name: save_png(PNG_DIR, name) if PNG_DIR else None)
     draw_companion_phones(FAMILY, layout, draw, attempt, lambda name: save_png(PNG_DIR, name) if PNG_DIR else None)
     if FAMILY == "mici":

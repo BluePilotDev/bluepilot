@@ -3,11 +3,11 @@
 BluePilot sync follows (#699, this part #706; described in docs/contributing/syncs.md).
 
 T = this repo's bp-sunnypilot branch (the mirror public-sync publishes), P = the opendbc commit T pins,
-Q = the ford-op/opendbc bp-full commit with P that the target's opendbc_repo points at.
+Q = the BluePilotDev/opendbc bp-full commit with P that the target's opendbc_repo points at.
 U = the sunnypilot panda commit T pins, R = the BluePilotDev/bluepilot-panda bp-panda commit with U that the target's panda
 points at (only on a target whose .gitmodules takes panda from bluepilot-panda; elsewhere panda merges like any file).
 
-Step 1, in ford-op/opendbc: the sync PR is the job's pointer branch POINTER (always at P) into bp-full.
+Step 1, in BluePilotDev/opendbc: the sync PR is the job's pointer branch POINTER (always at P) into bp-full.
 Step 2, here (after step 1): the sync PR is the bp-sunnypilot mirror into the target. When only the pins conflict (or the
 plain merge leaves them anywhere but Q and R), the job builds that merge on sync/resolve-<target> and opens a resolve PR.
 A real conflict waits for a maintainer, who pushes a resolve to sync/resolve-<target> (sync/resolve-bp-full for step 1).
@@ -15,7 +15,7 @@ The job never rebuilds or merges a branch that carries someone's commits, and me
 the merge it computes in that run. A PR the job may merge merges on green unless the review says "Do not merge" (or the
 review is missing and files overlap); a failed required check holds it too.
 usage: bpx_sync.py target | sync | request | review-prompt <prompt file> <incomplete.json> | post <review file> | merge   (env: see bpx-sync.yml)
-`request` serves both a review request comment and a resolve PR being opened (step 1's forwarded by ford-op/opendbc); `target` only checks the target."""
+`request` serves both a review request comment and a resolve PR being opened (step 1's forwarded by BluePilotDev/opendbc); `target` only checks the target."""
 import json
 import os
 import re
@@ -30,13 +30,15 @@ from pathlib import Path
 from bluepilot_hooks import listed_hooks
 
 REPO = os.environ.get("GITHUB_REPOSITORY", "BluePilotDev/bluepilot")
-ODBC = "ford-op/opendbc"
+ODBC = "BluePilotDev/opendbc"
 PANDA, PANDA_BRANCH, PANDA_UPSTREAM = "BluePilotDev/bluepilot-panda", "bp-panda", "sunnypilot/panda"
 PANDA_URL = f"https://github.com/{PANDA}.git"
+PANDA_POINTER, PANDA_RESOLVE = "sync/sunnypilot-pin", "sync/resolve-bp-panda"  # the fork's sync PR heads
 MIRROR = "bp-sunnypilot"  # step 2's sync PR head
-POINTER = "sync/bp-sunnypilot-pin"  # step 1's sync PR head in ford-op/opendbc: only this job moves it
+POINTER = "sync/bp-sunnypilot-pin"  # step 1's sync PR head in BluePilotDev/opendbc: only this job moves it
 BP_FULL = "bp-full"
 PINS = ("opendbc_repo", "panda")  # step 2's pins: the job's to set, never reviewed
+NOT_OVERLAP = ("uv.lock",)  # hook-listed, never reviewed as overlap (#621); a real conflict in it still stops the sync
 # required checks, mirrored from the rulesets (the App can't read them; keep in sync if a list changes)
 REQUIRED = ("build release", "static analysis", "unit tests", "process replay", "install smoke", "bluepilot-hooks")
 BP_DEV_REQUIRED = ("submodule pins",)  # required on bp-dev only, not on the version branches
@@ -104,7 +106,7 @@ def pick_q(odbc: Git, p: str, pin: str, bp_full: str) -> str:
 
 def pick_r(panda: Git, u: str, pin: str, bp_panda: str) -> str | None:
   """Like pick_q: the current pin when it already has U, else bp-panda's tip when that has it. None when bp-panda doesn't
-  have U yet: sunnypilot's panda commit has to be merged into bp-panda first, by a person (a PR in bluepilot-panda)."""
+  have U yet: the fork's own sync job (a sync PR in bluepilot-panda) has to bring it into bp-panda first."""
   if panda.is_ancestor(u, pin):
     return pin
   return bp_panda if panda.is_ancestor(u, bp_panda) else None
@@ -181,9 +183,10 @@ def plan(git: Git, integration: str, up: str, pins: dict[str, str], branch: str 
 
 
 def overlap(git: Git, base: str, t: str, hooks_text: str) -> list[str]:
-  """Step 2: files on the hook list that bp-sunnypilot changed since the merge base (the pins are the job's to set)."""
+  """Step 2: files on the hook list that bp-sunnypilot changed since the merge base (the pins are the job's to set; NOT_OVERLAP
+  is left out too)."""
   changed = git("diff", "--no-renames", "--name-only", base, t).splitlines()
-  return sorted(set(changed) & (listed_hooks(hooks_text) - set(PINS)))
+  return sorted(set(changed) & (listed_hooks(hooks_text) - set(PINS) - set(NOT_OVERLAP)))
 
 
 def both_changed(git: Git, base: str, up: str, bp: str) -> list[str]:
@@ -290,7 +293,7 @@ def pr_body(s: Summary) -> str:
   """Step 2's sync PR (and the job's resolve PR) body."""
   st = step_two(s.target)
   pins = {"opendbc_repo": s.q, **({"panda": s.panda_new} if s.panda_new else {})}
-  rows = [f"| ✅ | opendbc | ford-op/opendbc `bp-full` contains bp-sunnypilot's pin {commit_link(ODBC, s.p)}; "
+  rows = [f"| ✅ | opendbc | {ODBC} `bp-full` contains bp-sunnypilot's pin {commit_link(ODBC, s.p)}; "
           + f"`opendbc_repo` → {commit_link(ODBC, s.q)} |"]
   if s.real:
     rows.append(f"| ❌ | Conflicts | {count(len(s.real))}, listed below: resolve them by hand on `{st.resolve}` (how: below) |")
@@ -342,7 +345,7 @@ def pr_body(s: Summary) -> str:
 
 def bp_full_body(*, t: str, p: str, real: list[str], both: list[str], resolve_pr: str = "", branch: bool = False, hand: bool = False,
                  behind: int = 0, merge: bool = False) -> str:
-  """Step 1's sync PR body (in ford-op/opendbc)."""
+  """Step 1's sync PR body (in BluePilotDev/opendbc)."""
   st = step_one()
   rows = [f"| ❌ | Conflicts | {count(len(real))}, listed below: resolve them by hand on `{st.resolve}` (how: below) |" if real
           else "| ✅ | Conflicts | none |",
@@ -353,7 +356,7 @@ def bp_full_body(*, t: str, p: str, real: list[str], both: list[str], resolve_pr
     + "commits out of `bp-full`.",
     "",
     *notes(st, resolve_pr, hand, behind, merge),
-    f"Merges {commit_link(ODBC, p)}, the ford-op/opendbc commit that bp-sunnypilot {commit_link(REPO, t)} pins, into `bp-full`. "
+    f"Merges {commit_link(ODBC, p)}, the {ODBC} commit that bp-sunnypilot {commit_link(REPO, t)} pins, into `bp-full`. "
     + f"`{POINTER}` belongs to the BPx sync job (BluePilotDev/bluepilot#225): it points at that commit, and nobody else pushes to it.",
     "",
     "| | Check | Result |",
@@ -369,32 +372,6 @@ def bp_full_body(*, t: str, p: str, real: list[str], both: list[str], resolve_pr
     "",
     "## Validation",
     *[f"- [ ] {c}" for c in st.required],
-    "",
-  ])
-
-
-def panda_issue_body(*, target: str, t: str, u: str, pin: str) -> str:
-  """The one issue the job still opens: bp-sunnypilot moved panda to a sunnypilot commit bp-panda doesn't have yet, so there
-  is no pin to give a PR."""
-  branch = f"sync/panda-{u[:8]}"
-  commands = [
-    f"git clone https://github.com/{PANDA}.git && cd {PANDA.split('/')[1]}",
-    f"git fetch https://github.com/{PANDA_UPSTREAM}.git {u}",
-    f"git checkout -b {branch} origin/{PANDA_BRANCH}",
-    f"git merge --no-ff {u}",
-    "# resolve any conflicts with BluePilot's panda changes and git add them, then git commit, and:",
-    f"git push origin {branch}",
-    f"gh pr create -R {PANDA} --base {PANDA_BRANCH} --head {branch}",
-  ]
-  return "\n".join([
-    f"The BPx sync job (#225) can't finish on its own. The sync into `{target}` is waiting: bp-sunnypilot {commit_link(REPO, t)} moves "
-    + f"`panda` to {PANDA_UPSTREAM} {commit_link(PANDA_UPSTREAM, u)}, and `{PANDA_BRANCH}` doesn't contain it yet.", "",
-    f"- `{target}` pins {PANDA} {commit_link(PANDA, pin)}",
-    f"- Merge exactly {commit_link(PANDA_UPSTREAM, u)} (the commit bp-sunnypilot pins, not {PANDA_UPSTREAM}'s `master` tip) "
-    + f"into `{PANDA_BRANCH}` with a PR, and merge that PR once its checks pass:", "",
-    "```sh", *commands, "```",
-    f"The next sync run then pins the `{PANDA_BRANCH}` commit that has it. Run it again (Actions → bpx sync → Run workflow, target "
-    + f"`{target}`), or wait for the next bp-sunnypilot publish: it closes this issue once `{PANDA_BRANCH}` has the commit.",
     "",
   ])
 
@@ -484,7 +461,7 @@ def review_prompt(git: Git, prompt: str, r: dict, max_lines: int = 600, max_byte
   odd_conflicts = len(r["conflicts"]) - len(conflicts)
   lines = [prompt, "", "## Inputs", f"- BASE: {r['base']}", f"- UPSTREAM: {r['up']}", f"- INTEGRATION: {bp}"]
   if r["repo"] == ODBC:
-    lines.append("- Step 1, in ford-op/opendbc: UPSTREAM is the bp-opendbc commit bp-sunnypilot pins, INTEGRATION is `bp-full`.")
+    lines.append(f"- Step 1, in {ODBC}: UPSTREAM is the bp-opendbc commit bp-sunnypilot pins, INTEGRATION is `bp-full`.")
   if r["resolved"]:
     lines.append(f"- RESOLVED: {r['resolved']} (this PR is a resolve: review the resolved result)")
   if r["ahead"]:
@@ -546,7 +523,10 @@ def checks_mark(head: str, integration: str, since: str) -> str:
 
 
 def checks_record(body: str) -> tuple[str, str, str] | None:
-  m = CHECKS.search(body)
+  """The record upsert_pr() writes as the body's last line, and only there: the body also carries upstream's commit subjects and
+  file names, which could hold a forged one."""
+  lines = body.rstrip().splitlines()
+  m = CHECKS.fullmatch(lines[-1]) if lines else None
   return (m[1], m[2], "" if m[3] == "-" else m[3]) if m else None
 
 
@@ -624,7 +604,7 @@ def ensure(git: Git, sha: str) -> None:
 
 
 def opendbc() -> Git:
-  """ford-op/opendbc's history without file contents; merge-tree fetches the few blobs it needs."""
+  """BluePilotDev/opendbc's history without file contents; merge-tree fetches the few blobs it needs."""
   path = Path(os.environ.get("RUNNER_TEMP", tempfile.gettempdir())) / "bpx-opendbc"
   if not path.exists():
     subprocess.run(["git", "clone", "-q", "--filter=blob:none", "--no-checkout", f"https://github.com/{ODBC}.git", str(path)], check=True)
@@ -692,6 +672,8 @@ def upsert_pr(token: str, repo: str, head_ref: str, base: str, title: str, body:
   pr = open_pr(token, repo, head_ref, base)
   old = gh(token, "pr", "view", pr, "-R", repo, "--json", "body", "-q", ".body") if pr else ""
   since, rerun = checks_since(old, head, integration, now())
+  if pr and not checks_record(old):  # an open PR's record was edited away: which base its runs saw is unknown, so run again
+    since, rerun = now(), True
   body = f"{body.rstrip()}\n\n{checks_mark(head, integration, since)}\n"
   if not pr:
     return gh(token, "pr", "create", "-R", repo, "--head", head_ref, "--base", base, "--title", title, "--body", body).rsplit("/", 1)[-1]
@@ -767,28 +749,19 @@ def find_issue(token: str, target: str) -> str:
             "-q", f"map(select(.title == {json.dumps(title)})) | .[0].number // empty")
 
 
-def report(token: str, target: str, body: str) -> tuple[str, bool]:
-  """Write the panda issue; (its number, whether this is news). The same stuck state is left as it is."""
-  num = find_issue(token, target)
-  if not num:
-    return gh(token, "issue", "create", "-R", REPO, "--title", issue_title(target), "--body", body).rsplit("/", 1)[-1], True
-  if gh(token, "issue", "view", num, "-R", REPO, "--json", "body", "-q", ".body").strip() == body.strip():
-    return num, False
-  gh(token, "issue", "edit", num, "-R", REPO, "--body", body)
-  return num, True
-
-
-def stuck(token: str, target: str, body: str, what: str) -> int:
-  """Record the panda wait. The run fails only when the state is new or changed: public-sync starts a run every few hours."""
-  num, news = report(token, target, body)
-  if news:
-    print(f"::error::{what}; see #{num}")
-    return 1
-  print(f"::notice::still waiting, as #{num} already says: {what}")
-  return 0
+def panda_sync_pr(token: str) -> str:
+  """Where U is on its way into bp-panda: the fork's open sync or resolve PR."""
+  for head in (PANDA_POINTER, PANDA_RESOLVE):
+    try:
+      if pr := open_pr(token, PANDA, head, PANDA_BRANCH):
+        return f"The panda sync PR: https://github.com/{PANDA}/pull/{pr}"
+    except subprocess.CalledProcessError:
+      return f"The panda sync PRs couldn't be read: https://github.com/{PANDA}/pulls"
+  return f"No panda sync PR is open yet: {PANDA}'s upstream sync job opens it on its next run."
 
 
 def close_issue(token: str, target: str, why: str) -> None:
+  """The panda issue the job opened before the fork had its own sync: closed once bp-panda has U."""
   num = find_issue(token, target)
   if num:
     gh(token, "issue", "close", num, "-R", REPO, "--comment", why)
@@ -920,9 +893,10 @@ def prepare(bp: Git, odbc: Git, target: str, t: str, p: str) -> int:
     for sha in (u, panda_pin):
       ensure_panda(pd, sha)
     r = pick_r(pd, u, panda_pin, pd("rev-parse", f"origin/{PANDA_BRANCH}"))
-    if r is None:  # no pin to give a PR: the one case that still opens an issue
-      return stuck(token, target, panda_issue_body(target=target, t=t, u=u, pin=panda_pin),
-                   f"bp-sunnypilot moved panda to {u[:8]}, which {PANDA_BRANCH} doesn't have yet")
+    if r is None:  # no pin to give a PR: wait, as for bp-full, while the fork's own sync brings U into bp-panda
+      print(f"::notice::{target} waits: bp-sunnypilot moved panda to {u[:8]}, which {PANDA_BRANCH} doesn't have yet. "
+            + panda_sync_pr(token))
+      return 0
     pins["panda"] = r
   close_issue(token, target, f"`{PANDA_BRANCH}` has bp-sunnypilot's panda commit now.")
   if bp.is_ancestor(t, target_sha) and all(bp("rev-parse", f"{target_sha}:{path}") == sha for path, sha in pins.items()):
@@ -965,7 +939,7 @@ def request(target: str) -> int:
   """A fresh review of a sync or resolve PR as it stands now (its head merged with the current base), for `@bluepilot-sync review`
   on it from someone with write access, or for a hand resolve PR being opened. Never merges anything. A comment from anyone
   else, or on another PR, does nothing. Reads only the event and git: the PR's code is never checked out or run.
-  Step 2's PRs send their events here. Step 1's are in ford-op/opendbc, whose sync job forwards them as a repository_dispatch
+  Step 2's PRs send their events here. Step 1's are in BluePilotDev/opendbc, whose sync job forwards them as a repository_dispatch
   that names only the comment or the PR: everything is checked again here, on what GitHub says."""
   st = step_two(target)
   event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())

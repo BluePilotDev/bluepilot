@@ -8,12 +8,13 @@ import math
 import os
 import time
 
+from bluepilot.ui.radar_tracks import MAX_AGE_NS, diagnostic_scan, extra_tracks
 from bluepilot.system.bluetooth import egpu_share
 from bluepilot.system.bluetooth.camera import queue_path
 
 # Read only. Each is subscribed once its publisher has made the queue: the Companion service runs as root, and a root
 # subscriber that made the queue first would leave the comma-user publisher unable to publish.
-SERVICES = ("modelV2", "carState", "selfdriveState", "radarState", "controlsState", "extrinsicsCalibration",
+SERVICES = ("modelV2", "carState", "selfdriveState", "radarState", "radarTracks", "controlsState", "extrinsicsCalibration",
             "narrowRoadCameraState", "deviceState", "driverStateV2", "driverMonitoringState", "longitudinalPlan",
             "carOutput", "controllerStateBP", "carStateBP", "longitudinalPlanSP", "liveMapDataSP", "carControl",
             "selfdriveStateSP", "onroadEvents", "pandaStates", "navInstruction", "chestnutState")
@@ -382,7 +383,12 @@ def build_frame(msgs, settings=None, held=None):
   road_name = map_data.roadName if map_data is not None and map_data.roadName else None
   ui_status = _ui_status(selfdrive, msgs.get("selfdriveStateSP"), msgs.get("onroadEvents"))
 
+  tracks = []
+  if held is not None and held.scan_current():
+    tracks = extra_tracks(msgs.get("radarTracks"), radar, hide_close_second=True)
+
   return {
+    **({"radarTracks": tracks} if tracks else {}),
     "frameId": int(model.frameId),
     "path": _xyz(model.position),
     "pathAccel": _nums(model.acceleration.x),
@@ -464,6 +470,7 @@ class Held:
   raises it, so one missed message doesn't lose it."""
 
   def __init__(self):
+    self._scan_ns = self._model_ns = None
     self.standstill_seconds = 0.
     self._stopped_at = None
     self._alert = None
@@ -473,6 +480,18 @@ class Held:
     self.egpu = None  # the external GPU badge (egpu_badge_bp), or None
     self.egpu_style = "badge"  # how the comma draws it: "badge", or "icon" (egpu_watts_icon)
     self.egpu_icon = None  # the eGPU icon's view in the icon style (egpu_share.read_icon), or None
+
+  def remember(self, latest, event):
+    """Compare the scan and model in the same clock, including across replay segment boundaries."""
+    name = event.which()
+    if name == "radarTracks":
+      self._scan_ns = event.logMonoTime if event.valid else None
+    elif name == "modelV2":
+      self._model_ns = event.logMonoTime if event.valid else None
+    latest[name] = getattr(event, name)
+
+  def scan_current(self):
+    return self._scan_ns is not None and self._model_ns is not None and abs(self._model_ns - self._scan_ns) <= MAX_AGE_NS
 
   def car(self, mono_ns, standstill):
     self._now = max(self._now, mono_ns)
@@ -494,12 +513,16 @@ class Held:
     return self._alert if self._now < self._alert_until else None
 
 
-def message(msgs, trip, rtp=None, settings=None, held=None, video=None):
+def message(msgs, trip, rtp=None, settings=None, held=None, video=None, *, radar_debug=False):
   """The whole message for one model frame, or None. video: the camera of the video frame at rtp, "road" or "wide",
   where the video can be either; the message then carries the wide camera's focal length and its calibration too."""
   frame = build_frame(msgs, settings, held)
   if frame is None:
     return None
+  if radar_debug and held is not None and held.scan_current():
+    scan = diagnostic_scan(msgs.get("radarTracks"))
+    if scan is not None:
+      frame["radarScan"] = scan
   calibration = msgs.get("extrinsicsCalibration")
   rpy = _nums(calibration.rpyCalib) if calibration is not None and len(calibration.rpyCalib) == 3 else [0., 0., 0.]
   height = calibration.height[0] if calibration is not None and len(calibration.height) else FALLBACK_HEIGHT_M
@@ -567,6 +590,7 @@ class OnroadSource:
     self._settings_at = -SETTINGS_SECONDS
     self._model_frame = None
     self._next_metrics = 0.
+    self._scan_at = None
     self._device_at = None
     self._panda_at = None
     self._navigation_at = None
@@ -601,8 +625,10 @@ class OnroadSource:
       msg = self._messaging.recv_one_or_none(sock)
       if msg is None:
         continue
-      self.latest[service] = getattr(msg, service)
-      if service == "deviceState":
+      self.held.remember(self.latest, msg)
+      if service == "radarTracks":
+        self._scan_at = now
+      elif service == "deviceState":
         self._device_at = now
       elif service == "pandaStates":
         self._panda_at = now
@@ -633,8 +659,11 @@ class OnroadSource:
     car = self.latest.get("carState")
     return car is not None and wide_road(wide, car.vEgo, bool(self.settings.get("longitudinal")))
 
-  def message(self, rtp=None, video=None):
-    result = message(self.latest, self.trip, rtp, self.settings, self.held, video)
+  def message(self, rtp=None, video=None, *, radar_debug=False):
+    if self._scan_at is not None and time.monotonic() - self._scan_at > MAX_AGE_NS / 1e9:
+      self.latest.pop("radarTracks", None)
+      self._scan_at = None
+    result = message(self.latest, self.trip, rtp, self.settings, self.held, video, radar_debug=radar_debug)
     # Piggyback on one model frame per second at most. A stopped deviceState publisher must expire on the phone.
     if result is not None and self._device_at is not None:
       now = time.monotonic()

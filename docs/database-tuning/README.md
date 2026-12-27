@@ -1,17 +1,21 @@
-# Database Tuning (Alpha)
+# Database Tuning
 
 Database Tuning steers your Ford with tuning chosen for the software in its steering module, in place of the
 BluePilot lateral tuning you adjust by hand.
 
-**It is Alpha and off by default.** It has been driven on a 2021-23 F-150 only. Read
-[What has been driven](#what-has-been-driven) before you turn it on.
+**It is on by default.** When your steering module is in BluePilot's database, the car steers with the database's
+tuning from the first start. When it is not, nothing changes: BluePilot's own lateral steers with your tuning. You can
+turn it off at any time with the car off. It has been driven on a 2021-23 F-150 only: see
+[What has been driven](#what-has-been-driven).
 
 - [What it is](#what-it-is)
-- [Turning it on](#turning-it-on)
+- [Coming from BluePilot 7.1](#coming-from-bluepilot-71)
+- [Turning it off or on](#turning-it-off-or-on)
 - [Reading Steering Support](#reading-steering-support)
 - [Supported vehicles](#supported-vehicles)
 - [What has been driven](#what-has-been-driven)
 - [Your first drives](#your-first-drives)
+- [If the steering feels wrong](#if-the-steering-feels-wrong)
 - [Messages from the steering module](#messages-from-the-steering-module)
 - [Report Firmware Status](#report-firmware-status-how-a-steering-module-gets-added): how a steering module gets added
 - [Reporting a problem](#reporting-a-problem)
@@ -35,19 +39,37 @@ does not steer that vehicle at all.
 The part numbers are read at every start whether Database Tuning is on or off, so
 [Steering Support](#reading-steering-support) always shows what your car has.
 
-## Turning it on
+## Coming from BluePilot 7.1
+
+BluePilot 7.1 had no Database Tuning: the car always steered with BluePilot's own lateral and your tuning. After the
+update to 8.0, Database Tuning is on:
+
+- **If your steering module is in the database,** the car steers with the database's tuning, not yours, and the
+  BluePilot lateral tuning settings are grayed out. Your tuning is kept, unchanged, for when you turn Database Tuning
+  off. Steering Support shows **Full** or **Curvature**.
+- **If it is not in the database, or the module didn't answer,** the car steers as it did on 7.1, with your tuning.
+  Steering Support shows **Fallback** and says why.
+
+Expect the steering to feel different on the first drive if your module is in the database. Read
+[Your first drives](#your-first-drives).
+
+**A device that already ran a `bp-dev` build before this change** has the setting stored as off, because it was off
+by default then. It stays off until you turn it on.
+
+## Turning it off or on
 
 | Where | Path |
 |---|---|
-| comma 3X | Settings → BluePilot → Lateral Tuning → **Database Tuning (Alpha)** |
-| comma four | Settings → bluepilot → lat. tuning → **Database Tuning (Alpha)** |
-| sunnylink | Vehicle page → **[Lateral Tuning] Database Tuning (Alpha)** |
+| comma 3X | Settings → BluePilot → Lateral Tuning → **Database Tuning** |
+| comma four | Settings → bluepilot → lat. tuning → **Database Tuning** |
+| sunnylink | Vehicle page → **[Lateral Tuning] Database Tuning** |
 
-**Offroad only: change it before the car is started. It applies at the next start.** With the car on, the setting is
-locked. The same is true of **Disable BP Lateral Control** and **Use Pinion Yaw Sensor**: all three are read once, when
-the car starts.
+**Offroad only: change it with the car off. It applies at the next start.** With the car on, the setting is locked.
+The same is true of **Disable BP Lateral Control** and **Use Pinion Yaw Sensor**: all three are read once, when the
+car starts.
 
-To go back, turn it off the same way. Your BluePilot lateral tuning is kept while Database Tuning is on.
+With Database Tuning off, BluePilot's own lateral steers every car with your tuning, as on 7.1. Your BluePilot lateral
+tuning is kept while Database Tuning is on.
 
 ## Reading Steering Support
 
@@ -57,7 +79,7 @@ start. Tap it for the full text, which ends with your steering module's part num
 | Value | What it means |
 |---|---|
 | **Not read yet** | The car hasn't been started since this software was installed. |
-| **BluePilot lateral** | Database Tuning is off: BluePilot's own lateral steers, with your tuning. If the text also says "BluePilot's database has this steering module", Database Tuning can steer this car when you turn it on. |
+| **BluePilot lateral** | Database Tuning is off: BluePilot's own lateral steers, with your tuning. If the text also says "BluePilot's database has this steering module", Database Tuning can steer this car when you turn it back on. |
 | **Full** or **Curvature** | Database Tuning is on and steers this car. The text says whether it steers by curvature and path angle, or by curvature alone. |
 | **Fallback** | Database Tuning is on but can't steer this car, so BluePilot's own lateral does, with your tuning. The text says why. |
 | **Off** | BluePilot lateral control is disabled: openpilot's stock Ford command steers. |
@@ -104,8 +126,8 @@ the answer.**
 Database Tuning has been driven on one vehicle: a 2021-23 F-150, for a few hundred miles of city and highway driving.
 
 Every other vehicle on the list is undriven. The tuning for each comes from that vehicle's own steering software, but
-nobody has driven it with Database Tuning on. If you turn it on in one of those vehicles, you are the first. That is
-why it says Alpha.
+nobody has driven it with Database Tuning on. If you drive one of those vehicles with Database Tuning on, you may be
+the first. Drive it with care, and [report](#reporting-a-problem) what you find, good or bad.
 
 ## Your first drives
 
@@ -113,8 +135,16 @@ why it says Alpha.
 - Expect the steering to feel different from BluePilot's own lateral.
 - Changing the BluePilot lateral tuning does nothing while Database Tuning steers. On the comma four, a tap on the
   lateral-mode badge on the driving view is ignored for the same reason.
-- If anything feels wrong, take over. Turn Database Tuning off once you are parked with the car off, and
-  [report it](#reporting-a-problem).
+- If anything feels wrong, take over and read [If the steering feels wrong](#if-the-steering-feels-wrong).
+
+## If the steering feels wrong
+
+1. Take over. Steer yourself until you can park.
+2. Park and turn the car off.
+3. Turn **Database Tuning** off ([where](#turning-it-off-or-on)). It is locked while the car is on.
+4. Start the car. From this start BluePilot's own lateral steers with your tuning, and Steering Support shows
+   **BluePilot lateral**.
+5. [Report it](#reporting-a-problem), with the route of the drive where the steering felt wrong.
 
 ## Messages from the steering module
 
