@@ -25,6 +25,12 @@ from opendbc.bluepilot_lateral.layer.health import NOT_CONFIGURED_REASON
 from opendbc.bluepilot_lateral.core.strategy import NO_ANSWER, PscmIdentity, UNKNOWN_DATA_FILE, UNKNOWN_STRATEGY
 from opendbc.bluepilot_lateral.host_types import LateralController, SupportLevel
 from opendbc.bluepilot_lateral.params.manifest import SETTINGS, STARTUP_KEYS
+from openpilot.bluepilot.system.database_update import day, remove_kept
+try:
+  # NOT_NEWER: a kept file the build has caught up with (after a BluePilot update): the build's own is used, as designed
+  from opendbc.bluepilot_lateral.core.database import BUILT_IN, DOWNLOADED, NOT_NEWER
+except ImportError:  # a library that downloads nothing
+  BUILT_IN, DOWNLOADED, NOT_NEWER = "built-in", "downloaded", None
 
 SUPPORT_PARAM = "FordLateralSupport"
 FIRMWARE_SETTING = "FordPrefFirmwareLateral"
@@ -39,6 +45,14 @@ MATCHED_BY = {"can": "CAN messages", "fw": "module software", "fixed": "your sel
 FALLBACK_NOTICE_STARTS = 3  # starts on which one fallback notice is shown
 READ_AGAIN_HINT = "The steering module is read again at the next start"
 
+# the database car start read (the library's match.database, bluepilot_lateral core/database.py): "built-in" or
+# "downloaded", a downloaded one's library commit and date, and why a downloaded file was refused
+DATABASE_FIELDS = ("source", "commit", "date", "reason")
+BUILT_IN_DATABASE = {"source": BUILT_IN, "commit": "", "date": "", "reason": ""}  # a library that downloads nothing
+NOT_IN_DATABASE_VALUE = "Not in the database yet: report, then update"
+NOT_IN_DATABASE = ("This steering module is not in the database yet: report it with Report Firmware Status, then use " +
+                   "Update Database once it has been added. The new database applies at the next car start.")
+
 _stored: dict | None = None  # this start's record as record_start stored it, for record_degraded
 
 
@@ -52,9 +66,9 @@ def _parts(record: dict) -> str:
   return " / ".join(named)
 
 
-def start_record(CP, status, firmware_setting: bool = False) -> dict:
+def start_record(CP, status, firmware_setting: bool = False, database=None) -> dict:
   """This start, from CarParams and the library's status (BluePilotLateral.status()). firmware_setting: "Firmware
-  Lateral Control" was on at car init."""
+  Lateral Control" was on at car init. database: the library's match.database (None: a library without it)."""
   identity = PscmIdentity.from_car_fw(CP.carFw)
   return {
     "vin": str(CP.carVin),
@@ -79,6 +93,7 @@ def start_record(CP, status, firmware_setting: bool = False) -> dict:
     # as a dashcam (CP.dashcamOnly, set by the car interface) or when openpilot isn't enabled, before record_start
     "dashcamOnly": bool(CP.dashcamOnly),
     "passive": bool(CP.passive),
+    "database": BUILT_IN_DATABASE if database is None else {k: str(getattr(database, k)) for k in DATABASE_FIELDS},
   }
 
 
@@ -129,7 +144,11 @@ def record_start(CI, params: Params) -> None:
   bp = getattr(getattr(CI, "CC", None), "bp", None)
   if bp is None or not hasattr(bp, "status"):
     return
-  record = start_record(CI.CP, bp.status(), bool(params.get_bool(FIRMWARE_SETTING)))
+  record = start_record(CI.CP, bp.status(), bool(params.get_bool(FIRMWARE_SETTING)), getattr(getattr(bp, "match", None), "database", None))
+  if refused := record["database"]["reason"]:
+    # car start refused the file kept: say why once, and remove it (never raises), so the next start is the build's own
+    (cloudlog.info if refused == NOT_NEWER else cloudlog.warning)(f"BluePilot: the downloaded database was not used: {refused}")
+    remove_kept()
   params.put_bool(FIRMWARE_ACTIVE_PARAM, record["controller"] == LateralController.firmware, block=True)
   last = params.get(SUPPORT_PARAM)
   stored, notice = compare_with_last(record, last)
@@ -192,6 +211,26 @@ def restart_notice(key: str, started: bool) -> tuple[str, str] | None:
             f"The change to {label} applies the next time the car starts. Until then the car keeps steering the way it " +
             "started: park, turn the car off, then start it again.")
   return "Applies at the next start", f"The change to {label} applies the next time you start the car."
+
+
+def database_row(record: dict | None) -> tuple[str, str]:
+  """The Database Tuning heading: (which database the car ran at its last start, what to know about it). A steering
+  module the database has no row for is told to report, then update."""
+  if not record:
+    return "Not read yet", "Shown after the car has been started once with this software."
+  database = record.get("database") or BUILT_IN_DATABASE
+  if database["source"] == DOWNLOADED:
+    value = f"Downloaded {day(database['date'])} ({database['commit'][:7]})"
+    lines = [f"The car runs the database downloaded with Update Database, of {day(database['date'])}."]
+  else:
+    value = "Built in"
+    lines = ["The car runs the database built into this BluePilot version."]
+  if database["reason"]:  # at that start only: the file was removed then
+    lines.append(f"The downloaded database was not used: {database['reason']}.")
+  if record.get("reason") in (UNKNOWN_STRATEGY, UNKNOWN_DATA_FILE):
+    value = NOT_IN_DATABASE_VALUE
+    lines.append(NOT_IN_DATABASE)
+  return value, " ".join(lines)
 
 
 def support_row(record: dict | None) -> tuple[str, str]:

@@ -6,16 +6,19 @@ database has no row for, what the module answered instead, read by read, and whi
 knows.
 
 From the FordLateralSupport record that card writes at each start (bluepilot/selfdrive/car/ford_lateral_support.py)
-and the database row for the part numbers in it (the lateral library's match_strategy). Pure, for the tests.
+and the database row for the part numbers in it (the lateral library's match_strategy), looked up in the database that
+start used: the UI process never runs car init, so view() points the library at it (_follow; the UI process only).
 
 The UI fonts carry ASCII and a few symbols (application.EXTRA_FONT_CHARS): no middle dot, superscript or ellipsis.
 """
 from dataclasses import dataclass
 
 from opendbc.bluepilot_lateral.core import module_tables
-from opendbc.bluepilot_lateral.core.strategy import ANY_DATA_FILE, NO_ANSWER, STRATEGY_TABLE, SUPERSEDED, PscmIdentity, \
-  StrategyRow, match_strategy
+from opendbc.bluepilot_lateral.core.database import DOWNLOADED
+from opendbc.bluepilot_lateral.core.strategy import ANY_DATA_FILE, NO_ANSWER, STRATEGY_TABLE, PscmIdentity, StrategyRow, \
+  match_strategy, use_database
 from opendbc.bluepilot_lateral.host_types import LateralController, SupportLevel
+from openpilot.bluepilot.system import database_update
 
 NO_VALUE = "–"
 NOT_ANSWERED = "No answer"
@@ -76,6 +79,21 @@ class View:
   no_row_limit: Limit             # what the planner uses for a module without a row
   detected: tuple[Part, ...] = ()  # the module's answers, for software without a row; empty: no table
   detected_car: str = ""          # the car's fingerprint, over that table
+
+
+_followed: tuple | None = None  # the database this process looks rows up in: (downloaded, commit) of the record's
+
+
+def _follow(record: dict | None) -> None:
+  """The UI process never runs car init: look rows up in the database the record says car start used (the file kept,
+  for a downloaded one), as card's process did."""
+  global _followed
+  database = (record or {}).get("database") or {}
+  key = (database.get("source") == DOWNLOADED, database.get("commit"))
+  if key != _followed:
+    _followed = key
+    # ponytail: after Update Database and before the next start, the file kept is newer than the one that start read
+    use_database(database_update.kept_path() if key[0] else None)
 
 
 def _row(record: dict) -> StrategyRow | None:
@@ -172,13 +190,14 @@ def _detected(record: dict | None, row: StrategyRow | None) -> tuple[Part, ...]:
     return ()
   strategy, data_file, calibration = (str(record.get(k) or "") for k in ("strategy", "dataFile", "calibration"))
   ota_counter = str(record.get("otaCounter") or "").upper()
+  # ponytail: the build's own table, a downloaded database's when it lacks the module too: Known / Unknown can differ
   with_strategy = [r for r in STRATEGY_TABLE if strategy and strategy in r.strategies]
   with_pair = [r for r in with_strategy if data_file and ((strategy, data_file) in r.modules or (strategy, ANY_DATA_FILE) in r.modules)]
   listed = [c for r in with_pair for c in r.calibrations]
 
   if not strategy:
     strategy_part = Part("Strategy (F188)", NOT_ANSWERED, NO_VALUE)
-  elif strategy in SUPERSEDED:
+  elif strategy in {s for s, _, _ in match_strategy(PscmIdentity(strategy=strategy)).database.superseded}:
     strategy_part = Part("Strategy (F188)", strategy, "Older level", WARN)
   else:
     strategy_part = Part("Strategy (F188)", strategy, *(("Known", GOOD) if with_strategy else ("Unknown", WARN)))
@@ -200,8 +219,10 @@ def _detected(record: dict | None, row: StrategyRow | None) -> tuple[Part, ...]:
 
 def view(record: dict | None, setting_on: bool) -> View:
   """record: the FordLateralSupport param (None before the first start with this software). setting_on: "Database
-  Tuning" as saved now, which can differ from the record's until the next start."""
+  Tuning" as saved now, which can differ from the record's until the next start. Not pure: it points this process's
+  library at the database the record says that start used (_follow)."""
   record = record if isinstance(record, dict) and record else None
+  _follow(record)
   row = _row(record) if record is not None else None
   level, level_tone = _level(record, row)
   subline, subline_tone = _subline(record, row, setting_on)

@@ -1,5 +1,6 @@
 """Report Firmware Status in BluePilot's Vehicle section: shown for Fords only; confirm, send off the UI thread, then
-a dialog with the outcome. No window: fonts and textures are stubbed, and nothing is sent."""
+a dialog with the outcome. A second button under the Database Tuning heading runs the same report (#807). No window:
+fonts and textures are stubbed, and nothing is sent."""
 from unittest import mock
 
 import raylib_nb as rl
@@ -72,6 +73,14 @@ class TestFwStatusButton(OpenpilotTestCase):
     self.assertIsNone(layout._fw_report_thread)
     report_now.assert_not_called()
 
+  def test_the_database_tuning_button_runs_the_same_report(self):
+    for brand, shown in (("ford", True), ("toyota", False)):
+      layout = self._layout(brand)
+      with self.subTest(brand=brand):
+        self.assertTrue(layout._fw_report_db_btn in layout._database_header._managed_items)
+        self.assertEqual(layout._database_header._item_visible.get(id(layout._fw_report_db_btn), True), shown)
+        self.assertEqual(layout._fw_report_db_btn.callback, layout._report_fw_status)  # the one call site
+
 
 class TestFwStatusButtonMici(TestFwStatusButton):
   """The comma 4 twin in its Vehicle panel: a big button, a slide-to-confirm, then a dialog."""
@@ -132,3 +141,23 @@ class TestFwStatusButtonMici(TestFwStatusButton):
       self.pushed.pop()  # backed out of the slider: its callback never runs
     self.assertIsNone(layout._fw_report_thread)
     report_now.assert_not_called()
+
+  def test_the_database_tuning_button_runs_the_same_report(self):
+    """The Lateral page's button runs the Vehicle page's report: one send at a time, whichever page it was tapped on."""
+    from openpilot.selfdrive.ui.bp.mici.layouts.settings.lateral_mici import LateralLayoutMici
+    vehicle = self._layout("ford")
+    lateral = LateralLayoutMici(fw_report=vehicle)
+    self.assertTrue(lateral.fw_report_btn.is_visible)
+    with mock.patch("openpilot.bluepilot.system.fw_status.report.report_now", return_value=(True, "Sent. Thank you!")) as report_now:
+      tap = lateral.fw_report_btn._click_callback
+      assert tap is not None
+      tap()  # tapped on the Lateral page
+      self.pushed.pop()._confirm_callback()
+      self.assertFalse(lateral.fw_report_btn.enabled)  # busy on both pages
+      self.assertFalse(vehicle.fw_report_btn.enabled)
+      vehicle._report_fw_status()  # tapped on the Vehicle page while it sends: nothing more starts
+      self.assertEqual(self.pushed, [])
+      vehicle._fw_report_thread.join(5)
+      vehicle._check_fw_report_done()
+    report_now.assert_called_once()
+    self.assertTrue(lateral.fw_report_btn.enabled)
