@@ -23,10 +23,12 @@ is also broken. Because the gain wanders BETWEEN drives and occasionally passes 
 three different routes: a ratio that moves is itself the fault signature.
 
 It also reports the sensor's zero offset: what the RCM yaw rate reads with the car standing still, a constant few
-thousandths of a rad/s that differs from vehicle to vehicle. Classic steering keeps its command within 0.002 1/m of
-the curvature measured from this signal, and the offset moves that whole window by offset / speed, so at 20-30 mph
-one turn direction gets less room to lead into a turn than the other. A healthy sensor has it too: it does not change
-the verdict. With Database Tuning the window is measured on the brake module's compensated yaw rate, which has none.
+thousandths of a rad/s that differs from vehicle to vehicle. Above 20 mph classic steering keeps its command within
+0.002 1/m of the curvature measured from this signal, and the offset moves that whole window by offset / speed, so
+at 25-30 mph one turn direction gets less room to lead into a turn than the other. The shares printed are computed
+from the offset, not measured, and hold for classic steering on this signal (not with "Use Pinion Yaw Sensor" on). A
+healthy sensor has the offset too: it does not change the verdict. With Database Tuning the window is measured on the
+brake module's compensated yaw rate, which has none.
 
 Usage:
   tools/ford_yaw_health_check.py '<dongleid>|<route>'
@@ -48,16 +50,17 @@ BROKEN_CORR = 0.5
 HEALTHY_RATIO = (0.85, 1.2)
 BROKEN_RATIO = (0.65, 1.5)
 STANDSTILL_SPEED = 0.02   # m/s; the car is standing still
-MIN_OFFSET_SAMPLES = 200  # carState samples: 2 s
-CURVATURE_WINDOW = 0.002  # 1/m; classic steering's window around the measured curvature
-OFFSET_SPEEDS_MPH = (20, 25, 30, 40, 65)
+MIN_OFFSET_S = 2.0        # standing still for this long in all, whatever the log's sample rate
+CURVATURE_WINDOW = 0.002  # 1/m; classic steering's window around the measured curvature, kept above 9 m/s (20.1 mph)
+OFFSET_SPEEDS_MPH = (25, 30, 40, 50, 65)
 MPH_TO_MS = 0.44704
 
 
-def zero_offset(v, yaw_can):
-  """The RCM yaw rate's zero offset in rad/s: its mean while the car stands still. nan without 2 s of standing still."""
+def zero_offset(v, yaw_can, dt):
+  """The RCM yaw rate's zero offset in rad/s: its mean while the car stands still. nan without 2 s of standing still.
+  dt: seconds between samples (0.01 in an rlog, 0.1 in a qlog)."""
   stopped = (v < STANDSTILL_SPEED) & np.isfinite(yaw_can)
-  return float(np.mean(yaw_can[stopped])) if stopped.sum() >= MIN_OFFSET_SAMPLES else float('nan')
+  return float(np.mean(yaw_can[stopped])) if stopped.sum() * dt >= MIN_OFFSET_S else float('nan')
 
 
 def window_shift(offset, v):
@@ -72,7 +75,8 @@ def offset_report(offset):
   # to the right of the car's true curvature and a left turn-in has less of it
   side = 'left' if offset < 0 else 'right'
   lines = [f'zero offset of the RCM yaw rate:   {offset:+.4f} rad/s   (standing still)',
-           f'  classic steering, share of its {CURVATURE_WINDOW} 1/m window that {side} turn-ins lose to it:']
+           f'  computed for classic steering on this signal: share of its {CURVATURE_WINDOW} 1/m window that {side} turn-ins lose',
+           '  (the window is kept above 20 mph; not with "Use Pinion Yaw Sensor" on):']
   lines += [f'    {mph:2d} mph: {100.0 * window_shift(offset, mph * MPH_TO_MS):3.0f}%' for mph in OFFSET_SPEEDS_MPH]
   return lines
 
@@ -81,6 +85,7 @@ def run(identifier):
   CP = None
   angle_offset_deg = 0.0
   rows = []               # v, steering_angle_deg, yaw_can, yaw_imu
+  times = []              # carState log times, ns
   yaw_imu = float('nan')
 
   for m in LogReader(identifier):
@@ -94,6 +99,7 @@ def run(identifier):
     elif w == 'carState':
       cs = m.carState
       rows.append((cs.vEgo, cs.steeringAngleDeg - angle_offset_deg, cs.yawRate, yaw_imu))
+      times.append(m.logMonoTime)
 
   if CP is None or not rows:
     print('no carParams/carState in logs -- is this a full route identifier?')
@@ -138,7 +144,8 @@ def run(identifier):
   print(f'corr(IMU yaw, steering geometry):  {c_imu:+.3f}   (sanity reference; should be > +0.9)')
   print(f'sign disagreement while turning:   {100.0 * sign_disagree:.1f}%')
   print(f'median yaw_can / yaw_geo ratio:    {median_ratio:+.2f}   (healthy ~ +1.0)')
-  print('\n'.join(offset_report(zero_offset(v, yaw_can))))
+  dt = float(np.median(np.diff(times))) * 1e-9 if len(times) > 1 else 0.01
+  print('\n'.join(offset_report(zero_offset(v, yaw_can, dt))))
 
   if not np.isnan(c_imu) and c_imu < HEALTHY_CORR:
     print('\nVERDICT: INCONCLUSIVE -- the IMU itself disagrees with steering geometry;')
