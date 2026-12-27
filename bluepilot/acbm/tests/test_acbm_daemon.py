@@ -177,7 +177,8 @@ class TestBoundedButtonTransport(unittest.TestCase):
         self.assertEqual(tr.pending_inc, 0)
 
     def test_15_mph_floor_and_30pct_curve_drop_cap(self) -> None:
-        cfg = d.DaemonConfig(floor_mph=15, curve_max_drop_frac=0.30, enable_mtsc=True, enable_lead_prebrake=True)
+        cfg = d.DaemonConfig(floor_mph=15, curve_max_drop_frac=0.30, enable_mtsc=True, enable_lead_prebrake=True,
+                             curve_below_limit_mph=99, curve_below_current_mph=99)
         arb = d.TargetArbitrator(cfg)
         # Neighborhood 20 mph curve -> allowed all the way down to 15 mph floor after 0.35 s persistence
         arb.compute(make_snap(
@@ -843,7 +844,9 @@ class TestB4SavedRestore(unittest.TestCase):
 
     @staticmethod
     def _cfg(**kw) -> "d.DaemonConfig":
-        base = dict(enable_mtsc=True, enable_saved_restore=True)
+        # Stock curve feel: MTSC here is only the setup that steps the cluster down (no curve floor/pace).
+        base = dict(enable_mtsc=True, enable_saved_restore=True,
+                    curve_below_limit_mph=99, curve_below_current_mph=99, curve_set_minus_interval_s=0.20)
         base.update(kw)
         return d.DaemonConfig(**base)
 
@@ -1179,7 +1182,8 @@ class TestB1AuditFixes(unittest.TestCase):
 
     def test_sustained_dip_after_long_hold_still_latches(self) -> None:
         """The fix must not stop a real second step from latching."""
-        cfg = d.DaemonConfig(enable_mtsc=True, max_burst=99, set_minus_interval_s=0.05)
+        cfg = d.DaemonConfig(enable_mtsc=True, max_burst=99, set_minus_interval_s=0.05,
+                             curve_below_limit_mph=99, curve_below_current_mph=99)
         tr = d.BoundedButtonTransport(cfg)
         tr.step(self._mtsc(0.0, None))
         t = 0.0
@@ -1934,7 +1938,8 @@ class TestAuditHardening(unittest.TestCase):
         self.assertIsNone(d.resolve_dashcam_param(False, "OpenpilotEnabledToggle", dry_run=False, resolver=boom))
 
     def test_tx_rollback_preserves_prior_timestamps_and_abort_runs_full_physical_rx(self):
-        cfg = d.DaemonConfig(enable_mtsc=True, enable_saved_restore=True, enable_dynamic_gap=True)
+        cfg = d.DaemonConfig(enable_mtsc=True, enable_saved_restore=True, enable_dynamic_gap=True,
+                             curve_set_minus_interval_s=0.20)
         tr = d.BoundedButtonTransport(cfg)
         tr.step(make_snap(now=1.0, v_mph=45, cluster_mph=45))
         # First real Set- establishes a valid _last_auto_dec_t = 1.25
@@ -3100,6 +3105,7 @@ class TestAcbmParamsAndTuning(unittest.TestCase):
             d.ACBM_GAP_PROFILE_PARAM,
             d.ACBM_PREBRAKE_FEEL_PARAM,
             d.ACBM_ANTISURGE_PACE_PARAM,
+            d.ACBM_CURVE_FEEL_PARAM,
             d.ACBM_GAP_RAIN_PARAM,
             *d.ACBM_GAP_BAND_PARAMS,
             *d.ACBM_FEATURE_PARAMS.values(),
@@ -3111,6 +3117,7 @@ class TestAcbmParamsAndTuning(unittest.TestCase):
             d.ACBM_GAP_PROFILE_PARAM,
             d.ACBM_PREBRAKE_FEEL_PARAM,
             d.ACBM_ANTISURGE_PACE_PARAM,
+            d.ACBM_CURVE_FEEL_PARAM,
             d.ACBM_GAP_RAIN_PARAM,
             *d.ACBM_GAP_BAND_PARAMS,
         }
@@ -3139,6 +3146,8 @@ class TestAcbmParamsAndTuning(unittest.TestCase):
         self.assertIn(f'{{"{d.ACBM_GAP_RAIN_PARAM}", {{PERSISTENT | BACKUP, INT, "1"}}}}', hdr)
         self.assertEqual([o["value"] for o in by_key[d.ACBM_PREBRAKE_FEEL_PARAM]["options"]], sorted(d.ACBM_PREBRAKE_FEELS))
         self.assertEqual([o["value"] for o in by_key[d.ACBM_ANTISURGE_PACE_PARAM]["options"]], sorted(d.ACBM_ANTISURGE_PACES))
+        self.assertEqual([o["value"] for o in by_key[d.ACBM_CURVE_FEEL_PARAM]["options"]], sorted(d.ACBM_CURVE_FEELS))
+        self.assertIn(f'{{"{d.ACBM_CURVE_FEEL_PARAM}", {{PERSISTENT | BACKUP, INT, "1"}}}}', hdr)
 
     def test_audit_hardening_strict_bool_oserror_cancel_pending_symlink_and_debug_floor(self) -> None:
         from unittest import mock
@@ -3230,6 +3239,7 @@ class TestAcbmParamsAndTuning(unittest.TestCase):
         self._put("AcbmGapProfile", "2")      # Relaxed (2/3/4)
         self._put("AcbmPrebrakeFeel", "2")    # Early (26/34 s)
         self._put("AcbmAntiSurgePace", "0")   # Gentle (2.0..3.0 mph/s)
+        self._put("AcbmCurveFeel", "0")       # Gentle (limit floor 0, 0.40 s/press)
         cfg = d.DaemonConfig(enable_dynamic_gap=True, enable_lead_prebrake=True, enable_antisurge=True)
         ps = d.AcbmParamsSync(cfg, params_dir=str(self.params_dir))
         applied = ps.load_initial()
@@ -3239,9 +3249,12 @@ class TestAcbmParamsAndTuning(unittest.TestCase):
         self.assertEqual(cfg.lead_prebrake_comfort_decel, 0.80)
         self.assertEqual(cfg.antisurge_ramp_base_mph_s, 2.0)
         self.assertEqual(cfg.antisurge_ramp_max_mph_s, 3.0)
+        self.assertEqual((cfg.curve_below_limit_mph, cfg.curve_below_current_mph, cfg.curve_set_minus_interval_s),
+                         (0, 8, 0.40))
         self.assertIn("gapProfile=2(2/3/4)", applied)
         self.assertIn("prebrakeFeel=2", applied)
         self.assertIn("antiSurgePace=0", applied)
+        self.assertIn("curveFeel=0", applied)
 
         # Explicit tuning JSON overrides a preset field while leaving other preset fields intact
         self.tuning_path.write_text(json.dumps({"gap_band_bars": [1, 3, 3]}), encoding="utf-8")
@@ -3256,17 +3269,22 @@ class TestAcbmParamsAndTuning(unittest.TestCase):
         self._put("AcbmGapProfile", "1")      # Balanced (1/2/3)
         self._put("AcbmPrebrakeFeel", "0")    # Gentle (18/26 s)
         self._put("AcbmAntiSurgePace", "2")   # Brisk (3.5..4.5 mph/s)
+        self._put("AcbmCurveFeel", "2")       # Stock (no floor, 0.20 s/press)
         evs = rc.poll(make_snap(now=1.0, v_mph=65, cluster_mph=65, cruise_enabled=True))
         self.assertEqual(cfg.gap_band_bars, (1, 2, 3))
         self.assertEqual(cfg.lead_prebrake_max_ttc_s, 18.0)
         self.assertEqual(cfg.recovery_hold_lead_ttc_s, 26.0)
         self.assertEqual(cfg.antisurge_ramp_base_mph_s, 3.5)
         self.assertEqual(cfg.antisurge_ramp_max_mph_s, 4.5)
+        self.assertEqual((cfg.curve_below_limit_mph, cfg.curve_below_current_mph, cfg.curve_set_minus_interval_s),
+                         (99, 99, 0.20))
         self.assertTrue(any(e.get("event") == "acbm_params" for e in evs))
 
         self._put("AcbmGapProfile", "99")
+        self._put("AcbmCurveFeel", "9")
         rc.poll(make_snap(now=3.0, v_mph=65, cluster_mph=65, cruise_enabled=True))
         self.assertEqual(cfg.gap_band_bars, (1, 2, 3))  # unchanged on invalid index
+        self.assertEqual(cfg.curve_below_limit_mph, 99)  # unchanged on invalid index
 
     def _gap_rig(self) -> tuple:
         cfg = d.DaemonConfig(enable_dynamic_gap=True)
@@ -3939,6 +3957,116 @@ class TestCardAcbmWiring(unittest.TestCase):
             run_tick(c_sw, cc_enabled=True, cruise_enabled=True, brake=True)
             with log.Event.from_bytes(pm_sw.sent[-1][1]) as evt:
                 self.assertEqual(list(evt.sendcan), [])
+
+
+class TestCurveFeel(unittest.TestCase):
+    """Watchlist #7: curve target floor (posted limit / current speed) and slower curve Set- pace."""
+
+    @staticmethod
+    def _preset_cfg(feel: int | None, **kw) -> "d.DaemonConfig":
+        cfg = d.DaemonConfig(**kw)
+        if feel is not None:
+            lbl = d.apply_acbm_preset(cfg, d.ACBM_CURVE_FEEL_PARAM, str(feel).encode())
+            assert lbl == f"curveFeel={feel}", lbl
+        return cfg
+
+    @staticmethod
+    def _curve_decision(cfg, *, saved: int, v_mph: float, limit_mph: int | None, v_target_mph: float) -> "d.TargetDecision":
+        arb = d.TargetArbitrator(cfg)
+        kw = dict(v_mph=v_mph, cluster_mph=saved,
+                  scc_vision_enabled=True, scc_vision_active=True,
+                  scc_vision_v_target_ms=v_target_mph * d.MPH_TO_MS)
+        if limit_mph is not None:
+            kw.update(speed_limit_valid=True, speed_limit_mph=limit_mph, speed_limit_source="map")
+        arb.compute(make_snap(now=1.0, **kw), saved_mph=saved)
+        return arb.compute(make_snap(now=1.4, **kw), saved_mph=saved)
+
+    def test_owner_77_to_68_episode_clamps_by_preset(self) -> None:
+        # 2026-12-27 t=8158.9: saved 77, v 76, limit 70, VTSC target 62 (today's build went to 66)
+        for feel, want in ((None, 68), (0, 70), (1, 68), (2, 62)):
+            dec = self._curve_decision(self._preset_cfg(feel), saved=77, v_mph=76.0, limit_mph=70,
+                                       v_target_mph=62.0)
+            self.assertEqual(dec.source, "sccVision", f"feel={feel}")
+            self.assertEqual(dec.target_mph, want, f"feel={feel}")
+            self.assertEqual(dec.reason, f"vtsc={want}mph", f"feel={feel}")
+
+    def test_55_road_curve_stops_at_limit_minus_two_not_46(self) -> None:
+        # 2026-12-27 t=7834.0: saved 60, v 59.2, limit 55, VTSC target 42 (today's build went to 46)
+        dec = self._curve_decision(self._preset_cfg(1), saved=60, v_mph=59.2, limit_mph=55, v_target_mph=42.0)
+        self.assertEqual(dec.target_mph, 53)
+        dec_g = self._curve_decision(self._preset_cfg(0), saved=60, v_mph=59.2, limit_mph=55, v_target_mph=42.0)
+        self.assertEqual(dec_g.target_mph, 55)
+
+    def test_floor_falls_back_to_current_speed_when_the_limit_is_invalid(self) -> None:
+        dec_b = self._curve_decision(self._preset_cfg(1), saved=77, v_mph=76.0, limit_mph=None, v_target_mph=50.0)
+        self.assertEqual(dec_b.target_mph, 66)   # 76 - 10
+        dec_g = self._curve_decision(self._preset_cfg(0), saved=77, v_mph=76.0, limit_mph=None, v_target_mph=50.0)
+        self.assertEqual(dec_g.target_mph, 68)   # 76 - 8
+
+    def test_gentle_never_slows_for_a_curve_when_at_the_limit(self) -> None:
+        # At the limit the Gentle floor (limit - 0) equals saved -> no curve candidate at all
+        dec = self._curve_decision(self._preset_cfg(0), saved=70, v_mph=70.0, limit_mph=70, v_target_mph=55.0)
+        self.assertEqual((dec.target_mph, dec.source), (70, "cruise"))
+
+    def test_mtsc_curve_gets_the_same_floor(self) -> None:
+        cfg = self._preset_cfg(1, enable_mtsc=True)
+        arb = d.TargetArbitrator(cfg)
+        kw = dict(v_mph=76.0, cluster_mph=77, scc_map_enabled=True, scc_map_active=True,
+                  scc_map_v_target_ms=62.0 * d.MPH_TO_MS, speed_limit_valid=True, speed_limit_mph=70)
+        arb.compute(make_snap(now=1.0, **kw), saved_mph=77)
+        dec = arb.compute(make_snap(now=1.4, **kw), saved_mph=77)
+        self.assertEqual((dec.target_mph, dec.source), (68, "sccMap"))
+
+    def test_preset_labels_and_invalid_index(self) -> None:
+        cfg = d.DaemonConfig()
+        self.assertEqual(d.apply_acbm_preset(cfg, d.ACBM_CURVE_FEEL_PARAM, b"0"), "curveFeel=0")
+        self.assertEqual((cfg.curve_below_limit_mph, cfg.curve_below_current_mph, cfg.curve_set_minus_interval_s),
+                         (0, 8, 0.40))
+        self.assertIsNone(d.apply_acbm_preset(cfg, d.ACBM_CURVE_FEEL_PARAM, b"9"))
+        self.assertEqual(cfg.curve_below_limit_mph, 0)  # invalid index leaves cfg untouched
+
+    @staticmethod
+    def _run_curve(cfg, saved: int, v_mph: float, limit: int, v_target: float) -> tuple[list, int]:
+        """Engage at `saved`, hold a VTSC demand, emulate a 0.25 s cluster ACK per Set- press."""
+        tr = d.BoundedButtonTransport(cfg)
+        cluster, t, acks, presses = saved, 0.0, [], []
+        tr.step(make_snap(now=t, v_mph=v_mph, cluster_mph=cluster))
+        kw = dict(v_mph=v_mph, scc_vision_enabled=True, scc_vision_active=True,
+                  scc_vision_v_target_ms=v_target * d.MPH_TO_MS,
+                  speed_limit_valid=True, speed_limit_mph=limit)
+        while t < 10.0:
+            t = round(t + 0.05, 2)
+            for a in [a for a in acks if a[0] <= t]:
+                cluster += a[1]
+                acks.remove(a)
+            cmd = tr.step(make_snap(now=t, cluster_mph=cluster, **kw))
+            if cmd.button == "set_dec":
+                presses.append(t)
+                acks.append((t + 0.25, -1))
+        return presses, cluster
+
+    def test_curve_set_minus_pace_balanced_vs_stock(self) -> None:
+        for feel, min_gap, want_presses, want_end in ((1, 0.30, 9, 68), (2, 0.20, 15, 62)):
+            presses, cluster = self._run_curve(self._preset_cfg(feel), 77, 76.0, 70, 62.0)
+            self.assertEqual(len(presses), want_presses, f"feel={feel}")
+            self.assertEqual(cluster, want_end, f"feel={feel}")
+            gaps = [round(b - a, 2) for a, b in zip(presses, presses[1:])]
+            self.assertTrue(all(g >= min_gap - 0.001 for g in gaps), (feel, gaps))
+
+    def test_curve_floor_tuning_json_and_bounds(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            path = pathlib.Path(td) / "acbm_tuning.json"
+            cfg = d.DaemonConfig()
+            path.write_text(json.dumps({"curve_below_limit_mph": 4, "curve_below_current_mph": 12,
+                                        "curve_set_minus_interval_s": 0.35}), encoding="utf-8")
+            applied, warnings = d.load_acbm_tuning(cfg, str(path))
+            self.assertEqual(warnings, [])
+            self.assertEqual((cfg.curve_below_limit_mph, cfg.curve_below_current_mph,
+                              cfg.curve_set_minus_interval_s), (4, 12, 0.35))
+            path.write_text(json.dumps({"curve_below_limit_mph": 120}), encoding="utf-8")
+            _, warnings = d.load_acbm_tuning(cfg, str(path))
+            self.assertEqual(len(warnings), 1)
+            self.assertEqual(cfg.curve_below_limit_mph, 4)
 
 
 if __name__ == "__main__":

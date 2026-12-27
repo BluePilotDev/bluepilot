@@ -110,6 +110,7 @@ ACBM_GAP_BAND_PARAMS = ("AcbmGapCity", "AcbmGapSuburban", "AcbmGapHighway")  # b
 ACBM_GAP_RAIN_PARAM = "AcbmGapRain"
 ACBM_PREBRAKE_FEEL_PARAM = "AcbmPrebrakeFeel"
 ACBM_ANTISURGE_PACE_PARAM = "AcbmAntiSurgePace"
+ACBM_CURVE_FEEL_PARAM = "AcbmCurveFeel"
 ACBM_HYSTERESIS_MIN_GAP_S = 4.0
 LIVE_STATE_RECENT = 8
 CRUISE_MPH_MIN = 20
@@ -480,6 +481,13 @@ class DaemonConfig:
     curve_min_drop_mph: int = 2
     curve_entry_persist_s: float = 0.15
     curve_entry_gap_tol_s: float = 0.25
+    # Curve target floor + descent pace (preset AcbmCurveFeel; 99 = floor off, i.e. Stock behaviour).
+    # The VTSC/MTSC target may not fall below speed_limit_mph - curve_below_limit_mph, nor more than
+    # curve_below_current_mph below current speed, and curve Set- presses are paced at
+    # curve_set_minus_interval_s rather than the global set_minus_interval_s.
+    curve_below_limit_mph: int = 2
+    curve_below_current_mph: int = 10
+    curve_set_minus_interval_s: float = 0.30
     max_burst: int = 3
     set_minus_interval_s: float = 0.20
     set_plus_interval_s: float = 0.20
@@ -750,15 +758,23 @@ class TargetArbitrator:
 
         # 1. Curve slowdowns (MTSC / VTSC): 15 mph floor, 30% max drop cap, min drop + persistence entry
         curve_min_mph = max(self.cfg.floor_mph, int(round(saved_mph * (1.0 - self.cfg.curve_max_drop_frac))))
+        # Watchlist #7 floor: the curve target may not go below the posted limit minus
+        # curve_below_limit_mph (when the limit is valid) nor more than curve_below_current_mph below
+        # the current speed. 99 disables a floor (Stock preset = legacy behaviour).
+        curve_floor_mph = curve_min_mph
+        if self.cfg.curve_below_limit_mph < 99 and snap.speed_limit_valid and snap.speed_limit_mph > 0:
+            curve_floor_mph = max(curve_floor_mph, snap.speed_limit_mph - self.cfg.curve_below_limit_mph)
+        if self.cfg.curve_below_current_mph < 99:
+            curve_floor_mph = max(curve_floor_mph, int(round(v_ego_mph - self.cfg.curve_below_current_mph)))
         curve_raw: list[tuple[int, str, str]] = []
 
         if self.cfg.enable_mtsc and snap.scc_map_enabled and snap.scc_map_v_target_ms < V_UNSET_MS:
-            tgt = max(curve_min_mph, int(round(snap.scc_map_v_target_ms * MS_TO_MPH)))
+            tgt = max(curve_floor_mph, int(round(snap.scc_map_v_target_ms * MS_TO_MPH)))
             if tgt < saved_mph:
                 curve_raw.append((tgt, "sccMap", f"mtsc={tgt}mph"))
 
         if self.cfg.enable_vtsc and snap.scc_vision_enabled and snap.scc_vision_v_target_ms < V_UNSET_MS:
-            tgt = max(curve_min_mph, int(round(snap.scc_vision_v_target_ms * MS_TO_MPH)))
+            tgt = max(curve_floor_mph, int(round(snap.scc_vision_v_target_ms * MS_TO_MPH)))
             if tgt < saved_mph:
                 curve_raw.append((tgt, "sccVision", f"vtsc={tgt}mph"))
 
@@ -1728,7 +1744,11 @@ class BoundedButtonTransport:
                     saved_mph=self.v_cruise_saved_mph, source=decision.source,
                     pending_dec=self.pending_dec, pending_inc=self.pending_inc,
                 )
-            if (snap.now - self.last_tx_t) < self.cfg.set_minus_interval_s:
+            if (snap.now - self.last_tx_t) < (
+                self.cfg.curve_set_minus_interval_s
+                if decision.source in ("sccVision", "sccMap")
+                else self.cfg.set_minus_interval_s
+            ):
                 return ActionCommand(
                     button=None, reason="dec_pacing", target_mph=effective_target,
                     saved_mph=self.v_cruise_saved_mph, source=decision.source,
@@ -2250,6 +2270,25 @@ ACBM_ANTISURGE_PACES: dict[int, dict[str, float]] = {
     1: {"antisurge_ramp_base_mph_s": 3.0, "antisurge_ramp_max_mph_s": 4.0},  # Normal (default)
     2: {"antisurge_ramp_base_mph_s": 3.5, "antisurge_ramp_max_mph_s": 4.5},  # Brisk
 }
+# Watchlist #7 curve slowdowns: floor the curve target relative to the posted limit and the current
+# speed, and pace curve Set- presses slower than the global 0.20 s (5 mph/s) cadence.
+ACBM_CURVE_FEELS: dict[int, dict[str, float]] = {
+    0: {  # Gentle: never below the posted limit, 0.40 s/press (2.5 mph/s)
+        "curve_below_limit_mph": 0,
+        "curve_below_current_mph": 8,
+        "curve_set_minus_interval_s": 0.40,
+    },
+    1: {  # Balanced (default): limit - 2, 0.30 s/press (3.3 mph/s)
+        "curve_below_limit_mph": 2,
+        "curve_below_current_mph": 10,
+        "curve_set_minus_interval_s": 0.30,
+    },
+    2: {  # Stock: legacy behaviour, no floor (99) and the 0.20 s press pace
+        "curve_below_limit_mph": 99,
+        "curve_below_current_mph": 99,
+        "curve_set_minus_interval_s": 0.20,
+    },
+}
 
 
 def _parse_param_int(raw: bytes | object, lo: int, hi: int) -> int | None:
@@ -2296,6 +2335,13 @@ def apply_acbm_preset(cfg: DaemonConfig, param_key: str, raw: bytes) -> str | No
         for k, v in vals.items():
             setattr(cfg, k, v)
         return f"antiSurgePace={idx}"
+    if param_key == ACBM_CURVE_FEEL_PARAM:
+        vals = ACBM_CURVE_FEELS.get(idx)
+        if vals is None:
+            return None
+        for k, v in vals.items():
+            setattr(cfg, k, v)
+        return f"curveFeel={idx}"
     return None
 
 
@@ -2305,6 +2351,9 @@ ACBM_TUNING_SCALARS: dict[str, tuple[type, float, float]] = {
     "curve_max_drop_frac": (float, 0.10, 0.50),
     "curve_min_drop_mph": (int, 1, 10),
     "curve_entry_persist_s": (float, 0.05, 2.0),
+    "curve_below_limit_mph": (int, 0, 99),
+    "curve_below_current_mph": (int, 0, 99),
+    "curve_set_minus_interval_s": (float, 0.10, 1.00),
     "recovery_max_lat_accel_ms2": (float, 0.25, 2.0),
     "recovery_hold_lead_ttc_s": (float, 10.0, 60.0),
     "recovery_dwell_s": (float, 0.5, 10.0),
@@ -2603,7 +2652,7 @@ class AcbmParamsSync:
                 applied.append(f"debug={self.debug}")
 
         applied.extend(self._sync_gap_params(pdir))
-        for pkey in (ACBM_PREBRAKE_FEEL_PARAM, ACBM_ANTISURGE_PACE_PARAM):
+        for pkey in (ACBM_PREBRAKE_FEEL_PARAM, ACBM_ANTISURGE_PACE_PARAM, ACBM_CURVE_FEEL_PARAM):
             raw_p = _read_param_raw(pdir, pkey)
             if raw_p is _PARAM_ERROR:
                 self.errors += 1
@@ -2809,7 +2858,7 @@ class AcbmParamsSync:
                     rt_ctrl.gap_ctrl._presses_in_transition = 0
                     rt_ctrl.gap_ctrl._active_target_bar = None
                 applied.extend(gap_applied)
-            for pkey in (ACBM_PREBRAKE_FEEL_PARAM, ACBM_ANTISURGE_PACE_PARAM):
+            for pkey in (ACBM_PREBRAKE_FEEL_PARAM, ACBM_ANTISURGE_PACE_PARAM, ACBM_CURVE_FEEL_PARAM):
                 raw_p = _read_param_raw(pdir, pkey)
                 if raw_p is _PARAM_ERROR:
                     self.errors += 1

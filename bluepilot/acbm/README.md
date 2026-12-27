@@ -81,6 +81,7 @@ When `IntelligentCruiseButtonManagement` is enabled, sunnylink's **Cruise** page
 | `AcbmTransport` | `0` | button transport: `0` Hardware (USB CAN), `1` Software (Panda — untested on-road, requires `ShowAdvancedControls`) |
 | `AcbmLeadPrebrake` | `1` | lead pre-braking (`--lead-prebrake`) |
 | `AcbmPrebrakeFeel` | `1` | pre-brake preset: `0` Gentle, `1` Balanced, `2` Early |
+| `AcbmCurveFeel` | `1` | curve slowdown feel: `0` Gentle (never below the posted limit, 0.40 s steps), `1` Balanced (limit − 2, current speed − 10, 0.30 s steps), `2` Stock (no floor, 0.20 s steps) |
 | `AcbmAntiSurge` | `1` | anti-surge (`--antisurge`) |
 | `AcbmAntiSurgePace` | `1` | anti-surge recovery pace: `0` Gentle, `1` Normal, `2` Brisk |
 | `AcbmDynamicGap` | `1` | dynamic follow gap (`--dynamic-gap`) |
@@ -121,7 +122,10 @@ Idle frame is `00e0000002980000`, 10.0 Hz, 100 ms median period.
 ## Decision pipeline
 
 1. `Set+`/`Set−` are the only speed actuators; target = `min(saved speed, active vTarget)`, floored at 15 mph.
-2. Curve slowdowns are capped to a 30% drop of the saved speed, so noise cannot command 15 mph.
+2. Curve slowdowns are capped to a 30% drop of the saved speed, so noise cannot command 15 mph, and floored by
+   `AcbmCurveFeel`: Balanced keeps the target at or above the posted limit − 2 and no more than 10 mph under the
+   current speed, and paces curve `Set−` at 0.30 s (3.3 mph/s) instead of the global 0.20 s. Stock restores the
+   old behaviour (no floor, 0.20 s).
 3. A curve entry must exceed a minimum drop (2 mph), persist (0.15 s), and tolerate a short flicker gap (0.25 s);
    a debounced downward ratchet (0.5 s) keeps one speed through the bend.
 4. Recovery is blocked while lateral acceleration is above `0.75 m/s²`, at standstill, and for 3 s after

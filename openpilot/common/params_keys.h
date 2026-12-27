@@ -400,6 +400,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"AcbmPrebrakeFeel", {PERSISTENT | BACKUP, INT, "1"}},
     {"AcbmAntiSurge", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"AcbmAntiSurgePace", {PERSISTENT | BACKUP, INT, "1"}},
+    {"AcbmCurveFeel", {PERSISTENT | BACKUP, INT, "1"}},
     {"AcbmDynamicGap", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"AcbmGapProfile", {PERSISTENT | BACKUP, INT, "0"}},
     {"AcbmGapCity", {PERSISTENT | BACKUP, INT, "1"}},

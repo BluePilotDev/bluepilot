@@ -765,6 +765,33 @@
                   ]
                 },
                 {
+                  "key": "AcbmCurveFeel",
+                  "widget": "multiple_button",
+                  "title": "Curve Slowdown Feel",
+                  "description": "How far and how fast ACBM lets a Vision curve slowdown lower your set speed. Gentle never goes below the posted speed limit and steps down slowly. Balanced goes up to 2 mph below the limit. Stock is the old behaviour, with no limit floor and the fastest steps.",
+                  "options": [
+                    {
+                      "value": 0,
+                      "label": "Gentle"
+                    },
+                    {
+                      "value": 1,
+                      "label": "Balanced"
+                    },
+                    {
+                      "value": 2,
+                      "label": "Stock"
+                    }
+                  ],
+                  "enablement": [
+                    {
+                      "type": "param",
+                      "key": "AcbmEnabled",
+                      "equals": true
+                    }
+                  ]
+                },
+                {
                   "key": "AcbmAntiSurge",
                   "widget": "toggle",
                   "title": "Anti-Surge",
