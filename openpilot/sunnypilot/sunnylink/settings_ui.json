@@ -845,6 +845,176 @@
                     {
                       "value": 2,
                       "label": "Relaxed (2/3/4)"
+                    },
+                    {
+                      "value": 3,
+                      "label": "Custom"
+                    }
+                  ],
+                  "enablement": [
+                    {
+                      "type": "param",
+                      "key": "AcbmEnabled",
+                      "equals": true
+                    },
+                    {
+                      "type": "param",
+                      "key": "AcbmDynamicGap",
+                      "equals": true
+                    }
+                  ]
+                },
+                {
+                  "key": "AcbmGapCity",
+                  "widget": "multiple_button",
+                  "title": "City Gap",
+                  "description": "Follow distance below about 35 mph.",
+                  "options": [
+                    {
+                      "value": 1,
+                      "label": "1 bar"
+                    },
+                    {
+                      "value": 2,
+                      "label": "2 bars"
+                    },
+                    {
+                      "value": 3,
+                      "label": "3 bars"
+                    },
+                    {
+                      "value": 4,
+                      "label": "4 bars"
+                    }
+                  ],
+                  "visibility": [
+                    {
+                      "type": "param",
+                      "key": "AcbmGapProfile",
+                      "equals": 3
+                    }
+                  ],
+                  "enablement": [
+                    {
+                      "type": "param",
+                      "key": "AcbmEnabled",
+                      "equals": true
+                    },
+                    {
+                      "type": "param",
+                      "key": "AcbmDynamicGap",
+                      "equals": true
+                    }
+                  ]
+                },
+                {
+                  "key": "AcbmGapSuburban",
+                  "widget": "multiple_button",
+                  "title": "Suburban Gap",
+                  "description": "Follow distance from about 35 to 55 mph.",
+                  "options": [
+                    {
+                      "value": 1,
+                      "label": "1 bar"
+                    },
+                    {
+                      "value": 2,
+                      "label": "2 bars"
+                    },
+                    {
+                      "value": 3,
+                      "label": "3 bars"
+                    },
+                    {
+                      "value": 4,
+                      "label": "4 bars"
+                    }
+                  ],
+                  "visibility": [
+                    {
+                      "type": "param",
+                      "key": "AcbmGapProfile",
+                      "equals": 3
+                    }
+                  ],
+                  "enablement": [
+                    {
+                      "type": "param",
+                      "key": "AcbmEnabled",
+                      "equals": true
+                    },
+                    {
+                      "type": "param",
+                      "key": "AcbmDynamicGap",
+                      "equals": true
+                    }
+                  ]
+                },
+                {
+                  "key": "AcbmGapHighway",
+                  "widget": "multiple_button",
+                  "title": "Highway Gap",
+                  "description": "Follow distance above about 55 mph.",
+                  "options": [
+                    {
+                      "value": 1,
+                      "label": "1 bar"
+                    },
+                    {
+                      "value": 2,
+                      "label": "2 bars"
+                    },
+                    {
+                      "value": 3,
+                      "label": "3 bars"
+                    },
+                    {
+                      "value": 4,
+                      "label": "4 bars"
+                    }
+                  ],
+                  "visibility": [
+                    {
+                      "type": "param",
+                      "key": "AcbmGapProfile",
+                      "equals": 3
+                    }
+                  ],
+                  "enablement": [
+                    {
+                      "type": "param",
+                      "key": "AcbmEnabled",
+                      "equals": true
+                    },
+                    {
+                      "type": "param",
+                      "key": "AcbmDynamicGap",
+                      "equals": true
+                    }
+                  ]
+                },
+                {
+                  "key": "AcbmGapRain",
+                  "widget": "multiple_button",
+                  "title": "Rain and Snow Gap",
+                  "description": "Adds follow distance while your wipers are running. It goes by the wipers, so it can't tell if the road is wet or snowy.",
+                  "details": "Stays on for 45 seconds after the last wipe. Washer spray and a single mist wipe don't count. While the wipers are running, ACBM never drops to 1 bar for highway cut-ins, even when this is Off.",
+                  "options": [
+                    {
+                      "value": 0,
+                      "label": "Off"
+                    },
+                    {
+                      "value": 1,
+                      "label": "+1 bar"
+                    },
+                    {
+                      "value": 2,
+                      "label": "+2 bars"
+                    },
+                    {
+                      "value": 3,
+                      "label": "Always 4 bars"
                     }
                   ],
                   "enablement": [

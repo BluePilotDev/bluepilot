@@ -804,6 +804,35 @@ class TestB3HighwayDefault(unittest.TestCase):
         gc.step(make_snap(now=1.0, v_mph=65, cluster_mph=65, gap_bars=3, wiper_stat=5))
         self.assertEqual(gc.desired_bar, 3)
 
+    def test_rain_gap_setting_adds_zero_to_three_bars_capped_at_four(self) -> None:
+        speeds = (25, 45, 65)
+        for extra, want in ((0, (1, 2, 2)), (1, (2, 3, 3)), (2, (3, 4, 4)), (3, (4, 4, 4))):
+            for v_mph, dry, wet in zip(speeds, (1, 2, 2), want):
+                with self.subTest(extra=extra, v_mph=v_mph):
+                    cfg = d.DaemonConfig(enable_dynamic_gap=True, gap_rain_extra_bars=extra)
+                    gc = d.DynamicGapController(cfg)
+                    gc.step(make_snap(now=1.0, v_mph=v_mph, cluster_mph=v_mph, gap_bars=dry))
+                    self.assertEqual(gc.desired_bar, dry)  # dry gap never depends on the rain setting
+                    gc.step(make_snap(now=2.0, v_mph=v_mph, cluster_mph=v_mph, gap_bars=dry, wiper_stat=5))
+                    self.assertEqual(gc.desired_bar, wet)
+
+    def test_rain_gap_off_presses_nothing_but_keeps_the_cutin_guard(self) -> None:
+        """Off adds no distance; it must not start tailgating cut-ins on a wet highway."""
+        gc = d.DynamicGapController(d.DaemonConfig(enable_dynamic_gap=True, gap_rain_extra_bars=0))
+        for i in range(10):
+            cmd = gc.step(make_snap(
+                now=5.0 + i * 0.1, v_mph=65, cluster_mph=65, gap_bars=2, wiper_stat=5,
+                lead_status=True, lead_d_rel_m=20.0, lead_v_ms=65.0 * d.MPH_TO_MS,
+            ))
+            self.assertIsNone(cmd)
+        self.assertEqual(gc.desired_bar, 2)
+
+    def test_rain_gap_off_labels_presses_by_band_not_rain(self) -> None:
+        gc = d.DynamicGapController(d.DaemonConfig(enable_dynamic_gap=True, gap_rain_extra_bars=0))
+        cmd = gc.step(make_snap(now=1.0, v_mph=65, cluster_mph=65, gap_bars=3, wiper_stat=5))
+        self.assertEqual(cmd.reason, "gap_3_to_2:band_3_bar_2")
+
+
 class TestB4SavedRestore(unittest.TestCase):
     """B4 (narrowed 2026-12-13): Res after a brake during a daemon slowdown restores the pre-slowdown speed.
 
@@ -3071,6 +3100,8 @@ class TestAcbmParamsAndTuning(unittest.TestCase):
             d.ACBM_GAP_PROFILE_PARAM,
             d.ACBM_PREBRAKE_FEEL_PARAM,
             d.ACBM_ANTISURGE_PACE_PARAM,
+            d.ACBM_GAP_RAIN_PARAM,
+            *d.ACBM_GAP_BAND_PARAMS,
             *d.ACBM_FEATURE_PARAMS.values(),
         }
         self.assertEqual(ui_keys, expected)
@@ -3080,6 +3111,8 @@ class TestAcbmParamsAndTuning(unittest.TestCase):
             d.ACBM_GAP_PROFILE_PARAM,
             d.ACBM_PREBRAKE_FEEL_PARAM,
             d.ACBM_ANTISURGE_PACE_PARAM,
+            d.ACBM_GAP_RAIN_PARAM,
+            *d.ACBM_GAP_BAND_PARAMS,
         }
         for k in expected:
             want_type = "INT" if k in int_keys else "BOOL"
@@ -3094,7 +3127,16 @@ class TestAcbmParamsAndTuning(unittest.TestCase):
             panda_opt.get("enablement"),
             [{"type": "param", "key": "ShowAdvancedControls", "equals": True}],
         )
-        self.assertEqual([o["value"] for o in by_key[d.ACBM_GAP_PROFILE_PARAM]["options"]], sorted(d.ACBM_GAP_PROFILES))
+        self.assertEqual([o["value"] for o in by_key[d.ACBM_GAP_PROFILE_PARAM]["options"]],
+                         [*sorted(d.ACBM_GAP_PROFILES), d.ACBM_GAP_CUSTOM])
+        # Custom rows show only while Custom is picked, and start at the daemon's own per-band defaults.
+        for k, dflt in zip(d.ACBM_GAP_BAND_PARAMS, d.DaemonConfig().gap_band_bars):
+            self.assertEqual([o["value"] for o in by_key[k]["options"]], [1, 2, 3, 4])
+            self.assertEqual(by_key[k]["visibility"],
+                             [{"type": "param", "key": d.ACBM_GAP_PROFILE_PARAM, "equals": d.ACBM_GAP_CUSTOM}])
+            self.assertIn(f'{{"{k}", {{PERSISTENT | BACKUP, INT, "{dflt}"}}}}', hdr)
+        self.assertEqual([o["value"] for o in by_key[d.ACBM_GAP_RAIN_PARAM]["options"]], [0, 1, 2, 3])
+        self.assertIn(f'{{"{d.ACBM_GAP_RAIN_PARAM}", {{PERSISTENT | BACKUP, INT, "1"}}}}', hdr)
         self.assertEqual([o["value"] for o in by_key[d.ACBM_PREBRAKE_FEEL_PARAM]["options"]], sorted(d.ACBM_PREBRAKE_FEELS))
         self.assertEqual([o["value"] for o in by_key[d.ACBM_ANTISURGE_PACE_PARAM]["options"]], sorted(d.ACBM_ANTISURGE_PACES))
 
@@ -3225,6 +3267,79 @@ class TestAcbmParamsAndTuning(unittest.TestCase):
         self._put("AcbmGapProfile", "99")
         rc.poll(make_snap(now=3.0, v_mph=65, cluster_mph=65, cruise_enabled=True))
         self.assertEqual(cfg.gap_band_bars, (1, 2, 3))  # unchanged on invalid index
+
+    def _gap_rig(self) -> tuple:
+        cfg = d.DaemonConfig(enable_dynamic_gap=True)
+        ps = d.AcbmParamsSync(cfg, params_dir=str(self.params_dir))
+        applied = ps.load_initial()
+        gc = d.DynamicGapController(cfg)
+        rc = d.RuntimeControl(cfg, d.BoundedButtonTransport(cfg), gap_ctrl=gc, path=str(self.ctrl_path),
+                              params_sync=ps, can_subscribed=True)
+        return cfg, applied, gc, rc
+
+    def test_gap_settings_default_to_todays_behaviour(self) -> None:
+        cfg, _, _, _ = self._gap_rig()
+        self.assertEqual((cfg.gap_band_bars, cfg.gap_rain_extra_bars), ((1, 2, 2), 1))
+
+    def test_custom_gap_profile_and_rain_gap_load_at_boot(self) -> None:
+        for key, val in (("AcbmGapProfile", "3"), ("AcbmGapCity", "2"), ("AcbmGapSuburban", "4"),
+                         ("AcbmGapHighway", "1"), ("AcbmGapRain", "3")):
+            self._put(key, val)
+        cfg, applied, _, _ = self._gap_rig()
+        self.assertEqual(cfg.gap_band_bars, (2, 4, 1))
+        self.assertEqual(cfg.gap_rain_extra_bars, 3)
+        self.assertIn("gapProfile=3(2/4/1)", applied)
+        self.assertIn("gapRain=+3", applied)
+
+    def test_custom_gap_missing_or_bad_values_fall_back_per_band(self) -> None:
+        self._put("AcbmGapProfile", "3")
+        self._put("AcbmGapCity", "9")
+        self._put("AcbmGapHighway", "4")  # suburban missing
+        cfg, _, _, _ = self._gap_rig()
+        self.assertEqual(cfg.gap_band_bars, (1, 2, 4))
+
+    def test_custom_gap_live_edits_apply_only_in_custom(self) -> None:
+        cfg, _, gc, rc = self._gap_rig()
+        now = 1.0
+
+        def poll() -> list:
+            nonlocal now
+            now += 1.5
+            return rc.poll(make_snap(now=now, v_mph=65, cluster_mph=65, cruise_enabled=True))
+
+        self._put("AcbmGapHighway", "4")
+        self.assertEqual(poll(), [])
+        self.assertEqual(cfg.gap_band_bars, (1, 2, 2))  # still on Close
+        self._put("AcbmGapProfile", "3")
+        poll()
+        self.assertEqual(cfg.gap_band_bars, (1, 2, 4))
+        gc._presses_in_transition, gc._active_target_bar = 4, 4
+        self._put("AcbmGapHighway", "3")
+        poll()
+        self.assertEqual(cfg.gap_band_bars, (1, 2, 3))
+        self.assertEqual((gc._presses_in_transition, gc._active_target_bar), (0, None))
+        self._put("AcbmGapProfile", "0")
+        poll()
+        self.assertEqual(cfg.gap_band_bars, (1, 2, 2))
+
+    def test_rain_gap_live_edit_and_invalid_value(self) -> None:
+        cfg, _, gc, rc = self._gap_rig()
+        gc._presses_in_transition, gc._active_target_bar = 4, 3
+        self._put("AcbmGapRain", "0")
+        rc.poll(make_snap(now=2.0, v_mph=65, cluster_mph=65, cruise_enabled=True))
+        self.assertEqual(cfg.gap_rain_extra_bars, 0)
+        self.assertEqual((gc._presses_in_transition, gc._active_target_bar), (0, None))
+        for i, bad in enumerate(("4", "-1", "", "x")):
+            self._put("AcbmGapRain", bad)
+            rc.poll(make_snap(now=4.0 + 2.0 * i, v_mph=65, cluster_mph=65, cruise_enabled=True))
+            self.assertEqual(cfg.gap_rain_extra_bars, 0)
+
+    def test_unrelated_poll_keeps_a_tuning_file_gap_override(self) -> None:
+        cfg, _, _, rc = self._gap_rig()
+        cfg.gap_band_bars = (1, 3, 3)  # as load_acbm_tuning applies it after boot
+        self._put("AcbmGapRain", "2")
+        rc.poll(make_snap(now=2.0, v_mph=65, cluster_mph=65, cruise_enabled=True))
+        self.assertEqual(cfg.gap_band_bars, (1, 3, 3))
 
     def test_run_daemon_loads_params_and_tuning_and_enables_dynamic_gap_live(self) -> None:
         import io

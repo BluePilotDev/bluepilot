@@ -106,6 +106,8 @@ ACBM_ADVANCED_PARAM = "ShowAdvancedControls"
 ACBM_OFFSET_PARAM = "AcbmAutospeedOffset"
 ACBM_DEBUG_PARAM = "AcbmDebug"
 ACBM_GAP_PROFILE_PARAM = "AcbmGapProfile"
+ACBM_GAP_BAND_PARAMS = ("AcbmGapCity", "AcbmGapSuburban", "AcbmGapHighway")  # bars 1..4, used by the Custom profile
+ACBM_GAP_RAIN_PARAM = "AcbmGapRain"
 ACBM_PREBRAKE_FEEL_PARAM = "AcbmPrebrakeFeel"
 ACBM_ANTISURGE_PACE_PARAM = "AcbmAntiSurgePace"
 ACBM_HYSTERESIS_MIN_GAP_S = 4.0
@@ -582,6 +584,7 @@ class DaemonConfig:
     gap_max_presses_per_change: int = 6
     gap_fail_cooldown_s: float = 30.0
     gap_driver_yield_s: float = 60.0
+    gap_rain_extra_bars: int = 1  # added while the wipers run, capped at bar 4 (0 = off, 3 = always bar 4)
     gap_rain_hold_s: float = 45.0
     gap_cutin_min_v_mph: float = 50.0
     gap_cutin_max_thw_s: float = 1.00
@@ -1865,7 +1868,7 @@ class DynamicGapController:
 
     - Three speed bands split at `gap_band_edges_mph` (default 35 / 55 mph), each mapped to a bar by
       `gap_band_bars` (default city 1, suburban 2, highway 2) with +-5 mph hysteresis and 8 s persistence.
-    - Rain (active front wipers): +1 bar (capped at Bar 4), held for 45 s between wipes.
+    - Rain (active front wipers): +`gap_rain_extra_bars` (default 1, capped at Bar 4), held for 45 s between wipes.
     - Highway same-speed cut-in (>=50 mph, |vEgo-vLead|<=3.5 mph, dry only, 0.20 s persist):
       triggers on tight headway (<1.00 s) or sudden cut-in (<1.25 s after >=8 m drop in 2 s),
       temporarily dropping to Bar 1 for 8 s to avoid gap-rebuilding brake checks.
@@ -2007,7 +2010,7 @@ class DynamicGapController:
             return None
 
         band_bar = self.cfg.gap_band_bars[band - 1]
-        base_target = min(4, band_bar + (1 if rain_active else 0))
+        base_target = min(4, band_bar + (self.cfg.gap_rain_extra_bars if rain_active else 0))
 
         while self._lead_d_hist and (snap.now - self._lead_d_hist[0][0]) > self.cfg.gap_cutin_jump_window_s:
             self._lead_d_hist.popleft()
@@ -2081,7 +2084,8 @@ class DynamicGapController:
 
         self._last_press_t = snap.now
         self._presses_in_transition += 1
-        why = "cutin_drop" if cutin_active else ("rain_boost" if rain_active else f"band_{band}_bar_{band_bar}")
+        rain_boost = rain_active and self.cfg.gap_rain_extra_bars > 0
+        why = "cutin_drop" if cutin_active else ("rain_boost" if rain_boost else f"band_{band}_bar_{band_bar}")
         return ActionCommand(
             button="gap_toggle",
             reason=f"gap_{snap.gap_bars}_to_{desired}:{why}",
@@ -2216,6 +2220,8 @@ ACBM_GAP_PROFILES: dict[int, tuple[int, int, int]] = {
     1: (1, 2, 3),  # Balanced
     2: (2, 3, 4),  # Relaxed
 }
+ACBM_GAP_CUSTOM = 3  # AcbmGapProfile value that takes its bars from ACBM_GAP_BAND_PARAMS
+ACBM_GAP_RAIN_MAX = 3
 ACBM_PREBRAKE_FEELS: dict[int, dict[str, float]] = {
     0: {  # Gentle
         "lead_prebrake_max_ttc_s": 18.0,
@@ -2246,18 +2252,36 @@ ACBM_ANTISURGE_PACES: dict[int, dict[str, float]] = {
 }
 
 
+def _parse_param_int(raw: bytes | object, lo: int, hi: int) -> int | None:
+    """Openpilot INT param within [lo, hi]; anything else (missing, empty, corrupt, out of range) -> None."""
+    if not isinstance(raw, bytes):
+        return None
+    try:
+        val = int(raw.decode("ascii"))
+    except (ValueError, UnicodeDecodeError):
+        return None
+    return val if lo <= val <= hi else None
+
+
+def resolve_gap_bars(profile_raw: bytes | object, band_raws: tuple[bytes | object, ...]) -> tuple[int, tuple[int, int, int]] | None:
+    """(profile index, bars) for a valid AcbmGapProfile, else None. A bad Custom row falls back to its default bar."""
+    idx = _parse_param_int(profile_raw, 0, ACBM_GAP_CUSTOM)
+    if idx is None:
+        return None
+    if idx != ACBM_GAP_CUSTOM:
+        return idx, ACBM_GAP_PROFILES[idx]
+    city, suburban, highway = (
+        _parse_param_int(raw, 1, 4) or dflt for raw, dflt in zip(band_raws, DaemonConfig.gap_band_bars)
+    )
+    return idx, (city, suburban, highway)
+
+
 def apply_acbm_preset(cfg: DaemonConfig, param_key: str, raw: bytes) -> str | None:
     """Apply a Tier-1 ACBM preset param to `cfg`. Returns a log label if valid, else None."""
     try:
         idx = int(raw.decode("ascii"))
     except (ValueError, UnicodeDecodeError):
         return None
-    if param_key == ACBM_GAP_PROFILE_PARAM:
-        bars = ACBM_GAP_PROFILES.get(idx)
-        if bars is None:
-            return None
-        cfg.gap_band_bars = bars
-        return f"gapProfile={idx}({bars[0]}/{bars[1]}/{bars[2]})"
     if param_key == ACBM_PREBRAKE_FEEL_PARAM:
         vals = ACBM_PREBRAKE_FEELS.get(idx)
         if vals is None:
@@ -2578,7 +2602,8 @@ class AcbmParamsSync:
                 self._param_debug = parsed_dbg
                 applied.append(f"debug={self.debug}")
 
-        for pkey in (ACBM_GAP_PROFILE_PARAM, ACBM_PREBRAKE_FEEL_PARAM, ACBM_ANTISURGE_PACE_PARAM):
+        applied.extend(self._sync_gap_params(pdir))
+        for pkey in (ACBM_PREBRAKE_FEEL_PARAM, ACBM_ANTISURGE_PACE_PARAM):
             raw_p = _read_param_raw(pdir, pkey)
             if raw_p is _PARAM_ERROR:
                 self.errors += 1
@@ -2598,6 +2623,35 @@ class AcbmParamsSync:
             self._last_raw[ACBM_ADVANCED_PARAM] = raw_adv
             self._startup_transport_eff = read_transport_param(pdir)
 
+        return applied
+
+    def _sync_gap_params(self, pdir: str) -> list[str]:
+        """Apply gap settings that changed since the last read. Unchanged params never undo a tuning-file override."""
+        applied: list[str] = []
+        profile_raw = _read_param_raw(pdir, ACBM_GAP_PROFILE_PARAM)
+        band_raws = tuple(_read_param_raw(pdir, k) for k in ACBM_GAP_BAND_PARAMS)
+        if profile_raw is _PARAM_ERROR or any(r is _PARAM_ERROR for r in band_raws):
+            self.errors += 1
+        else:
+            profile_changed = profile_raw != self._last_raw.get(ACBM_GAP_PROFILE_PARAM)
+            bands_changed = band_raws != tuple(self._last_raw.get(k) for k in ACBM_GAP_BAND_PARAMS)
+            self._last_raw[ACBM_GAP_PROFILE_PARAM] = profile_raw
+            self._last_raw.update(zip(ACBM_GAP_BAND_PARAMS, band_raws))
+            resolved = resolve_gap_bars(profile_raw, band_raws)
+            if resolved is not None and (profile_changed or (bands_changed and resolved[0] == ACBM_GAP_CUSTOM)):
+                idx, bars = resolved
+                self.cfg.gap_band_bars = bars
+                applied.append(f"gapProfile={idx}({bars[0]}/{bars[1]}/{bars[2]})")
+
+        rain_raw = _read_param_raw(pdir, ACBM_GAP_RAIN_PARAM)
+        if rain_raw is _PARAM_ERROR:
+            self.errors += 1
+        elif rain_raw != self._last_raw.get(ACBM_GAP_RAIN_PARAM):
+            self._last_raw[ACBM_GAP_RAIN_PARAM] = rain_raw
+            extra = _parse_param_int(rain_raw, 0, ACBM_GAP_RAIN_MAX)
+            if extra is not None:
+                self.cfg.gap_rain_extra_bars = extra
+                applied.append(f"gapRain=+{extra}")
         return applied
 
     def persist_feature(self, name: str, on: bool) -> bool:
@@ -2748,8 +2802,14 @@ class AcbmParamsSync:
                     if self.debug != prev_eff:
                         applied.append(f"debug:{'on' if self.debug else 'off'}")
 
-            # 5. Tier-1 presets (gap profile, pre-brake feel, anti-surge recovery pace)
-            for pkey in (ACBM_GAP_PROFILE_PARAM, ACBM_PREBRAKE_FEEL_PARAM, ACBM_ANTISURGE_PACE_PARAM):
+            # 5. Tier-1 presets (gap profile / custom bars / rain gap, pre-brake feel, anti-surge recovery pace)
+            gap_applied = self._sync_gap_params(pdir)
+            if gap_applied:
+                if rt_ctrl.gap_ctrl is not None:
+                    rt_ctrl.gap_ctrl._presses_in_transition = 0
+                    rt_ctrl.gap_ctrl._active_target_bar = None
+                applied.extend(gap_applied)
+            for pkey in (ACBM_PREBRAKE_FEEL_PARAM, ACBM_ANTISURGE_PACE_PARAM):
                 raw_p = _read_param_raw(pdir, pkey)
                 if raw_p is _PARAM_ERROR:
                     self.errors += 1
@@ -2759,9 +2819,6 @@ class AcbmParamsSync:
                     if isinstance(raw_p, bytes):
                         lbl = apply_acbm_preset(self.cfg, pkey, raw_p)
                         if lbl is not None:
-                            if pkey == ACBM_GAP_PROFILE_PARAM and rt_ctrl.gap_ctrl is not None:
-                                rt_ctrl.gap_ctrl._presses_in_transition = 0
-                                rt_ctrl.gap_ctrl._active_target_bar = None
                             applied.append(lbl)
 
             # 6. Transport mode / ShowAdvancedControls gate change -> defer while driving/engaged, restart cleanly once safe

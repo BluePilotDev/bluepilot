@@ -24,7 +24,7 @@ Every driving feature has its own `--<feature>` / `--no-<feature>` CLI toggle:
 | Anti-surge | `--antisurge` / `--no-antisurge` (default: off) | on turn-signal while moving (v ≥ 30 mph; a blinker at a crawl/stop is a turn, not a lane-change trim) and set speed is ≥ 3.5 mph above current speed, lead or no lead; or after a slower limiting lead clears: drops set speed to current speed rounded up to the next mph (a cap below v made Ford ACC brake; 69.4 mph -> 70), holds while signalling (tracking down if traffic slows), then ramps back to saved: 3 mph/s at ≤ 45 mph, +0.04 mph/s per mph above (4 mph/s at 70, cap 4); Set+ paced at 0.20 s (5 mph/s) so the ramp can run, anti-surge takes the hold latch over and skips the 3 s recovery dwell; the tx reason carries `trg=blinker\|lead_left` |
 | Standstill auto-resume | `--auto-resume` / `--no-auto-resume` (default: off) | forwards `carControl.cruiseControl.resume` or lead departure at standstill onto the `Res+` button (`dual_hold`) |
 | Saved-speed restore after brake | `--saved-restore` / `--no-saved-restore` (default: off) | if you brake while the daemon has lowered the set speed, a `Res` within 180 s climbs back to your pre-slowdown speed (`Set+` engage still sets current speed) |
-| Dynamic follow gap | `--dynamic-gap` / `--no-dynamic-gap` (default: off) | cycles `Gap` from 3 speed bands (`--gap-band-edges` `35,55`, `--gap-band-bars` `1,2,2`) + rain wiper `+1` bar + highway same-speed close cut-in drop to Bar 1; no presses below 15 mph |
+| Dynamic follow gap | `--dynamic-gap` / `--no-dynamic-gap` (default: off) | cycles `Gap` from 3 speed bands (`--gap-band-edges` `35,55`, `--gap-band-bars` `1,2,2`) + rain wiper bars (`AcbmGapRain`, default `+1`) + highway same-speed close cut-in drop to Bar 1; no presses below 15 mph |
 | Dashcam lock | `--dashcam-lock` / `--no-dashcam-lock` (default: on) | polls BluePilot's `OpenpilotEnabledToggle` switch once/s; sends nothing while off (changes apply only with cruise off or at standstill) |
 | Enhanced logging | `--debug` / `--no-debug` (default: off) | logs state transitions, cluster ACK deltas, physical RX buttons, dynamic-gap state changes, and pre-brake candidate probes |
 
@@ -84,7 +84,9 @@ When `IntelligentCruiseButtonManagement` is enabled, sunnylink's **Cruise** page
 | `AcbmAntiSurge` | `1` | anti-surge (`--antisurge`) |
 | `AcbmAntiSurgePace` | `1` | anti-surge recovery pace: `0` Gentle, `1` Normal, `2` Brisk |
 | `AcbmDynamicGap` | `1` | dynamic follow gap (`--dynamic-gap`) |
-| `AcbmGapProfile` | `0` | follow-gap bars preset: `0` Close (1/2/2), `1` Balanced (1/2/3), `2` Relaxed (2/3/4) |
+| `AcbmGapProfile` | `0` | follow-gap bars preset: `0` Close (1/2/2), `1` Balanced (1/2/3), `2` Relaxed (2/3/4), `3` Custom |
+| `AcbmGapCity` / `AcbmGapSuburban` / `AcbmGapHighway` | `1` / `2` / `2` | bars (`1`..`4`) per speed band, used only by the Custom gap profile |
+| `AcbmGapRain` | `1` | bars added while the wipers run, capped at 4: `0` Off, `1` +1, `2` +2, `3` always 4 (the wet cut-in guard stays on at `0`) |
 | `AcbmAutoResume` | `1` | standstill auto-resume (`--auto-resume`) |
 | `AcbmSavedRestore` | `1` | saved-speed restore after brake (`--saved-restore`) |
 | `AcbmAutospeed` | `0` | Auto Speed (`--autospeed`) |
