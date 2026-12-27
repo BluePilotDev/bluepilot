@@ -377,12 +377,13 @@ sections:
     - type: param
       key: send_hands_free_cluster_msg
       equals: true
-  # BluePilot: bluepilot/selfdrive/controls/bp_desire_helper.py BPLaneChangeHold, 2025-26 F-150 (TRON) only
+  # BluePilot: bluepilot/selfdrive/controls/bp_desire_helper.py BPLaneChangeHold, 2025-26 F-150 (TRON) and F-150 Lightning
   - key: BPLaneChangeBlinkerHold
     widget: toggle
     title: '[BlueCruise Emulation] Hold Blinker Through Lane Change'
     description: One tap of the turn signal keeps the blinker on through the whole lane change, the way BlueCruise
-      does, instead of 3 flashes. Brake, signal the other way or steer against it to cancel. 2025-26 F-150.
+      does, instead of 3 flashes. Brake, signal the other way or steer against it to cancel. 2025-26 F-150 and F-150
+      Lightning.
   - key: BPLaneChangeOnTap
     widget: toggle
     title: '[BlueCruise Emulation] Change Lanes After One Tap'
