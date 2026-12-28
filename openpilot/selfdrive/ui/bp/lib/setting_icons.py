@@ -92,6 +92,7 @@ _BP = {
 # openpilot's own glyphs (selfdrive/assets/icons), as the 3X uses for the first two
 _STOCK = {
   "BPShowBatteryTemp": "icons/warning.png",
+  "BPShowLiveDelayIndicator": "icons/warning.png",
   "BPDMStylingChoice": "icons/monitoring.png",
   "BPViewWarningsOnly": "icons/warning.png",
 }
