@@ -552,6 +552,10 @@ sections:
     widget: toggle
     title: '[Visuals] Show Battery Temp'
     description: 'Show the battery temperature icon.'
+  - key: BPShowLiveDelayIndicator
+    widget: toggle
+    title: '[Visuals] Show Steering Delay Icon'
+    description: 'Show an icon while driving until the steering delay has been calculated.'
   - key: ShowBrakeStatus
     widget: toggle
     title: '[Visuals] Show Brake Status'
