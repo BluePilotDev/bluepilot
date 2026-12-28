@@ -136,6 +136,7 @@ class BluePilotLayout(Widget):
       ("BPHideOnroadBorder", self._hide_onroad_border),
       ("BPShowConfidenceBall", self._show_confidence_ball),
       ("BPShowBatteryTemp", self._show_battery_temp),
+      ("BPShowLiveDelayIndicator", self._show_live_delay),
       ("BPShowMadsBeam", self._show_mads_beam),
       ("BPAnimateSteeringWheel", self._animate_steering_wheel),
       ("BPShowWheelHand", self._show_wheel_hand),
@@ -429,6 +430,14 @@ class BluePilotLayout(Widget):
       lambda: tr("Show the HV battery temperature icon with the coolant heating or cooling arrow."),
       initial_state=self._safe_get_bool(self._params, "BPShowBatteryTemp"),
       callback=lambda state: self._toggle_callback(state, "BPShowBatteryTemp"),
+      icon="warning.png"
+    )
+
+    self._show_live_delay = toggle_item(
+      lambda: tr("Show Steering Delay Icon"),
+      lambda: tr("Show an icon while driving until the steering delay has been calculated."),
+      initial_state=self._safe_get_bool(self._params, "BPShowLiveDelayIndicator"),
+      callback=lambda state: self._toggle_callback(state, "BPShowLiveDelayIndicator"),
       icon="warning.png"
     )
 
@@ -1124,6 +1133,7 @@ class BluePilotLayout(Widget):
         self._show_confidence_ball,
         self._show_mads_beam,
         self._show_battery_temp,
+        self._show_live_delay,
         self._animate_steering_wheel,
         self._show_wheel_hand,
         self._wheel_icon_style_btn,

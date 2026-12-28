@@ -18,6 +18,7 @@ from openpilot.selfdrive.ui.bp.mici.onroad.hud_renderer_bp import MiciHudRendere
 from openpilot.selfdrive.ui.bp.onroad.driver_state_bp import DriverStateRendererBP
 from openpilot.selfdrive.ui.bp.lib.dm_icon_style import DMIconStyle
 from openpilot.selfdrive.ui.bp.mici.onroad.complication import MiciComplication, ComplicationType, FONT_SIZE as COMPLICATION_FONT_SIZE
+from openpilot.selfdrive.ui.bp.lib.live_delay_indicator import LiveDelayIndicator
 from openpilot.selfdrive.ui.bp.onroad.egpu_badge_bp import EgpuBadgeBP, MICI_SCALE as EGPU_BADGE_SCALE
 from openpilot.selfdrive.ui.bp.mici.onroad.egpu_watts_icon import EgpuWattsIcon
 from openpilot.selfdrive.ui.bp.mici.onroad.alert_renderer_bp import MiciAlertRendererBP
@@ -145,6 +146,8 @@ class MiciAugmentedRoadViewBP(MiciCameraViewBP, AugmentedRoadView, BlindspotRend
     self._egpu_badge = EgpuBadgeBP(EGPU_BADGE_SCALE)
     self._egpu_icon = EgpuWattsIcon()
     self._alert_renderer = MiciAlertRendererBP()
+    # BluePilot: steering delay not calculated yet, top center; alerts take that space
+    self._live_delay = LiveDelayIndicator(width=44)
 
     self._model_renderer = ModelRendererBP()
     self._lat_debug: LateralDebugMici | None = None
@@ -393,6 +396,8 @@ class MiciAugmentedRoadViewBP(MiciCameraViewBP, AugmentedRoadView, BlindspotRend
     self._render_egpu_icon()
     self._alert_renderer.render(self._content_rect)
     self._hud_renderer.render(self._content_rect)
+    if alert_to_render is None:
+      self._live_delay.render(self._content_rect.x + (self._content_rect.width - self._live_delay.width) / 2, self._content_rect.y + 12)
 
     bp_ui_log.scissor("MiciAugRoadView", "end")
     rl.end_scissor_mode()
