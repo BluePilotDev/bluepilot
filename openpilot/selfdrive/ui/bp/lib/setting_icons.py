@@ -53,6 +53,7 @@ _BP = {
   # Longitudinal
   "disable_BP_long_UI": "bypass",
   "disable_downhill_comp_UI": "downhill_off",
+  "BPLongRegenBlend": "power_flow",
   # Lateral
   "FordPrefLateralControl": "control_choice",
   "FordPrefFirmwareLateral": "database",

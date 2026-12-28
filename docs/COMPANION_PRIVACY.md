@@ -1,6 +1,6 @@
 # BluePilot Companion privacy policy
 
-Updated 22 December 2026.
+Updated 24 December 2026.
 
 BluePilot Companion is the phone app for a comma device running BluePilot. This policy covers the app on iOS and
 Android.
@@ -23,8 +23,22 @@ Apple Maps and the online region list are described below.
 
 **CAN discovery** is optional. While the vehicle is stationary in Park, the comma compares received vehicle
 messages with actions you take during the guide. It sends the paired phone prompts, capture status and matching
-signal details over Bluetooth. Discovery keeps this data in memory, sends no raw vehicle messages to the phone
-and makes no additional recording. It does not change the comma's normal drive logging.
+signal details over Bluetooth. Compatible devices also send the timing of unique signal changes and a
+vehicle identifier derived by hashing the current vehicle's VIN, manufacturer, platform and configuration.
+This identifier can link captures of the same vehicle. The original VIN and raw messages stay off the
+discovery link. The comma keeps these results in memory and its normal drive logging is unchanged.
+If you choose Save capture, the phone stores the named signal and its metadata. Playback runs on the phone
+and requires a current vehicle and message check. The comma continues checking reception of the required
+messages during playback. Delete a capture in Saved captures.
+
+With discovery enabled, the iPhone makes capture names and record IDs available to the Shortcuts picker.
+Companion excludes its local picker index from backups. Choose a name you are comfortable showing in
+Shortcuts and Siri. The picker receives no vehicle identifier, CAN fields or timing. Running the action
+opens the phone app and sends the saved bus, message ID and payload length to the paired comma over
+Bluetooth. The app checks the vehicle identifier and the comma checks reception in Park. For event-driven
+captures, the app and comma also exchange three reference IDs and their lengths. You can allow playback
+on this phone while the event ID is silent if those three messages are arriving. This choice stays on
+the phone. The passive check does not read button values or send a command to the vehicle.
 
 For automatic signal descriptions, your comma checks its installed definitions for the vehicle manufacturer.
 During discovery it already has the matching message IDs. For a downloaded drive, the app sends the recorded
@@ -46,6 +60,10 @@ the setup guide or App settings › iCloud, and the choice applies to that phone
   the screen mirroring choice.
 - **Network settings:** Auto-connect to hotspots and Wi-Fi for parked controls.
 - **Comma settings backups:** the backups of your comma's settings that you save in the app.
+- **CAN captures** includes your capture names, dates, hashed vehicle identifier, signal positions, timing
+  and match details, including the reference IDs and lengths for event-driven captures. You can also opt
+  in when naming a capture. Deleting a synced item replaces it with a
+  small file containing its random ID, format version and deletion flag to notify other devices.
 - **Pinned routes:** every file of each drive you pin on your comma: the videos from its road cameras, the video from
   its driver-facing camera if your comma records one (it shows the people in the front seats), and the drive's logs,
   which include GPS positions and data from your car. The app copies them from your parked comma over its hotspot or
@@ -73,6 +91,27 @@ listed under Apple below. Your last few destinations are kept on the phone.
 The Android app never reads your location. Android 12 and earlier require the location permission for the app to look
 for your comma over Bluetooth (Android 11 and earlier) and to join the comma's Wi-Fi hotspot (Android 10 to 12), and
 the app asks for it only for that.
+
+## Notifications
+
+Every notification is off until you turn it on in App settings › Notifications. The phone asks for your permission the
+first time you turn one on. The phone posts them itself: no server sends them, and nothing leaves the phone to make
+one. The app can tell you that a transfer finished or failed, that transfers are waiting (iPhone and iPad), that a
+BluePilot update is ready, that your comma's storage is nearly full, and that a drive ended with alerts. The app
+reads your comma only while it is running, so a notification says only what the app itself learned.
+
+A lock screen shows a notification to anyone holding the phone. The text names no drive, place, vehicle or network.
+The phone keeps your choices and which update and storage reminders it has already posted. They are not copied to
+iCloud.
+
+## Unlock before changing settings
+
+**Unlock to change comma settings** is off until you turn it on in App settings › Privacy. With it on, the phone asks
+for Face ID, Touch ID or your passcode (on Android, your fingerprint, face or screen lock) before the app changes a
+setting on your parked comma: once each time you open the app, and again to turn the lock on or off. The phone does
+the check itself. The app learns only whether it passed. It never receives your face, fingerprint or passcode, and it
+sends nothing about the check to your comma or anywhere else. The phone keeps only whether the lock is on. That choice
+is not copied to iCloud.
 
 ## Services the app contacts for you
 
@@ -113,6 +152,9 @@ Like any internet request, these requests show the service your phone's IP addre
 - **Photos (add only):** to save a video from your comma when you choose to.
 - **Paste (iPhone):** BP view can tell that you copied an address without reading it, and reads it only when you tap
   it. iOS may ask you to allow the paste.
+- **Notifications:** to post the notifications you turn on, as described above.
+- **Face ID (iPhone and iPad):** for the unlock before the app changes a setting on your comma, if you turn that on.
+  Android shows no permission question for its unlock.
 
 You can turn any of these off in the phone's settings. Only the feature that needs it stops working.
 

@@ -4,11 +4,14 @@ import json
 import threading
 import time
 
-from bluepilot.system.bluetooth import dbc_brand, dbc_lookup
+from bluepilot.system.bluetooth import can_capture, dbc_brand, dbc_lookup
 from bluepilot.system.bluetooth.can_signals import Matcher
 
 PREPARE, POLL, STOP, BEGIN, DEFINITIONS = 13, 14, 15, 16, 17
-OPERATIONS = (PREPARE, POLL, STOP, BEGIN, DEFINITIONS)
+TRACE, VERIFY = 18, 19
+PASSIVE, RECHECK = 20, 21
+PREPARE_EVENTS, PASSIVE_EVENT = 22, 23
+OPERATIONS = (PREPARE, POLL, STOP, BEGIN, DEFINITIONS, TRACE, VERIFY, PASSIVE, RECHECK, PREPARE_EVENTS, PASSIVE_EVENT)
 STATE = ["carState", "selfdriveState", "selfdriveStateSP", "carControl"]
 LEASE = 1.5
 MAX_SECONDS = 120
@@ -34,10 +37,18 @@ def refusal(sm, now_ns: int) -> str | None:
 
 
 class Capture:
-  def __init__(self, identifier: int, authorized: Callable[[], bool]):
+  def __init__(self, identifier: int, authorized: Callable[[], bool], header: tuple[int, int, int] | None = None,
+               events: bool = False, references: can_capture.References = ()):
     self.identifier = identifier
+    self.events = events
+    self.references = references
+    self.header = header
+    self.passive: can_capture.PassiveReplay | None = None
     self.definitions = dbc_lookup.Lookup()
     self.brand: str | None = None
+    self.vehicle: str | None = None
+    self.traces: dict = {}
+    self.replay: can_capture.ReplayWindow | None = None
     self.authorized = authorized
     self.stop = threading.Event()
     self.toggle: bool | None = None
@@ -93,12 +104,16 @@ class Capture:
     result = None
     while not self.stop.is_set():
       now = time.monotonic()
-      if now >= self.deadline or now - opened >= MAX_SECONDS:
+      expires = self.replay.expires if self.replay else opened + MAX_SECONDS
+      if now >= self.deadline or (not self.header and now >= expires):
         self._publish({"error": "expired"})
         return
       if now >= next_auth:
         if not self.authorized():
           self._publish({"error": "disabled"})
+          return
+        if self.vehicle and self.vehicle != can_capture.current_vehicle():
+          self._publish({"error": "stale"})
           return
         next_auth = now + .2
 
@@ -112,7 +127,42 @@ class Capture:
         self._publish({"error": reason})
         return
       ready = True
-      if result is not None:
+      if self.header:
+        if self.passive is None or source is None:
+          self.vehicle = can_capture.current_vehicle()
+          if not self.vehicle:
+            self._publish({"error": "vehicle"})
+            return
+          source = messaging.sub_sock("can", conflate=False)
+          self.passive = can_capture.PassiveReplay(self.header, time.monotonic_ns(), self.references)
+        for _ in range(32):
+          batch = messaging.recv_one_or_none(source)
+          if batch is None:
+            break
+          error = self.passive.observe(batch, time.monotonic_ns())
+          del batch
+          if error:
+            self._publish({"error": error})
+            return
+        error = self.passive.failure(time.monotonic_ns())
+        if error:
+          self._publish({"error": error})
+          return
+        evidence = {"references": self.references, "eventSeen": self.passive.event_seen} if self.references else {}
+        self._publish({"phase": "matched" if self.passive.window else "observing", "header": self.header, "vehicle": self.vehicle,
+                       **evidence})
+      elif result is not None:
+        if self.replay and source is not None:
+          for _ in range(32):
+            batch = messaging.recv_one_or_none(source)
+            if batch is None:
+              break
+            self.replay.observe(batch, time.monotonic_ns())
+            del batch
+          selected = self.replay.selected
+          if selected and not self.replay.current(selected, time.monotonic_ns()):
+            self._publish({"error": "signal_lost"})
+            return
         self._publish(result)
       elif self.toggle is None:
         if now - opened >= PREPARE_SECONDS:
@@ -121,8 +171,9 @@ class Capture:
         self._publish({"phase": "ready"})
       else:
         if matcher is None or source is None:
+          self.vehicle = can_capture.current_vehicle()
           source = messaging.sub_sock("can", conflate=False)
-          matcher = Matcher(self.toggle, time.monotonic_ns())
+          matcher = Matcher(self.toggle, time.monotonic_ns(), events=self.events)
         # A bounded drain cannot starve the vehicle and session checks, even on a backed-up socket.
         for _ in range(32):
           batch = messaging.recv_one_or_none(source)
@@ -133,7 +184,13 @@ class Capture:
           if matcher.ingest(batch):
             del batch
             result = matcher.result()
-            matcher = source = None
+            if self.vehicle:
+              self.traces = can_capture.traces(matcher, result)
+            matcher = None
+            if self.traces:
+              self.replay = can_capture.ReplayWindow(self.traces, time.monotonic())
+            else:
+              source = None
             break
         if matcher is not None:
           now_ns = time.monotonic_ns()
@@ -155,9 +212,42 @@ class Discovery:
       self.capture.stop.set()
       self.capture = None
 
-  def command(self, operation: int, argument: int) -> bytes:
-    identifier = argument >> 1 if operation == BEGIN else argument
-    state = self._handle(operation, identifier, bool(argument & 1))
+  def command(self, operation: int, argument: int, data: bytes = b"") -> bytes:
+    identifier = argument >> 1 if operation in (BEGIN, VERIFY) else argument
+    if operation == RECHECK:
+      capture = self.capture
+      state = self._handle(POLL, identifier, False)
+      if capture and capture.passive and state.get("phase") == "matched":
+        if not capture.vehicle or capture.vehicle != can_capture.current_vehicle():
+          self.close()
+          state = {"error": "vehicle"}
+        else:
+          error = capture.passive.verify(time.monotonic_ns())
+          if error or capture.stop.is_set():
+            state = {"error": error or "expired"}
+          else:
+            state = {**state, "phase": "verified"}
+      elif "error" not in state:
+        state = {"error": "not_ready"}
+    elif operation in (TRACE, VERIFY):
+      # Phone supplies only the run ID. No arbitrary bus, address or bit reads.
+      capture = self.capture
+      state = self._handle(POLL, identifier, False)
+      if capture is not None and state.get("phase") == "done":
+        if not capture.traces or not capture.vehicle or capture.vehicle != can_capture.current_vehicle():
+          state = {"vehicle": None}
+        elif operation == TRACE:
+          state = {"vehicle": capture.vehicle, **capture.traces}
+        else:
+          kind = "pulses" if argument & 1 else "matches"
+          error = capture.replay.verify(kind, time.monotonic_ns()) if capture.replay else "no_match"
+          state = {"error": error} if error else {"vehicle": capture.vehicle, "kind": kind, "row": capture.traces[kind][:5]}
+          if not error and len(capture.traces[kind]) == 7:
+            state["references"] = capture.traces[kind][6]
+      elif "error" not in state:
+        state = {"error": "not_ready"}
+    else:
+      state = self._handle(operation, identifier, bool(argument & 1), data)
     return json.dumps({"v": 1, "id": identifier, **state}, separators=(",", ":")).encode()
 
   def definitions(self, identifier: int, offset: int) -> bytes:
@@ -171,7 +261,7 @@ class Discovery:
       capture.brand = dbc_brand.current()
     return capture.definitions.page(identifier, offset, capture.brand, targets)
 
-  def _handle(self, operation: int, identifier: int, toggle: bool) -> dict:
+  def _handle(self, operation: int, identifier: int, toggle: bool, data: bytes = b"") -> dict:
     if not 0 < identifier <= 0x7fffff:
       return {"error": "invalid"}
     if operation == STOP:
@@ -181,10 +271,14 @@ class Discovery:
     if not self.authorized():
       self.close()
       return {"error": "disabled"}
-    if operation == PREPARE:
+    if operation in (PREPARE, PREPARE_EVENTS, PASSIVE, PASSIVE_EVENT):
       if self.capture is not None and not self.capture.stop.is_set():
         return {"error": "busy"}
-      self.capture = Capture(identifier, self.authorized)
+      header = can_capture.passive_header(data[:6]) if operation in (PASSIVE, PASSIVE_EVENT) else None
+      references = can_capture.event_references(data) if operation == PASSIVE_EVENT else ()
+      if (operation == PASSIVE and (not header or len(data) != 6)) or (operation == PASSIVE_EVENT and not references):
+        return {"error": "invalid"}
+      self.capture = Capture(identifier, self.authorized, header, operation == PREPARE_EVENTS, references)
       self.capture.thread.start()
       return {"phase": "checking"}
     if self.capture is None or identifier != self.capture.identifier or operation not in (BEGIN, POLL):

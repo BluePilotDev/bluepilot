@@ -147,7 +147,7 @@ Compatibility varies by year, model, and trim — even between similar vehicles.
 
 Known limits:
 
-* **2025–26 Maverick, Bronco Sport and Mustang Mach-E, 2024–26 Mustang:** when openpilot cancels (for example on a driver monitoring timeout), steering stops but the car's adaptive cruise stays engaged. Cancel it with the brake or the cruise button ([ford-op/opendbc#105](https://github.com/ford-op/opendbc/issues/105)).
+* **2025–26 Maverick, Bronco Sport and Mustang Mach-E, 2024–26 Mustang:** when openpilot cancels (for example on a driver monitoring timeout), steering stops but the car's adaptive cruise stays engaged. Cancel it with the brake or the cruise button ([BluePilotDev/opendbc#105](https://github.com/BluePilotDev/opendbc/issues/105)).
 
 | Vehicle | No TRON | TRON, steered from BluePilot 8.0 | TRON, not supported |
 |---|---|---|---|
@@ -341,7 +341,6 @@ Many settings can only be changed while the vehicle is off (or in `Always Offroa
 | Preferred WiFi Network | selector: saved networks | Automatically connect to this network when available — e.g. always prefer home WiFi over a hotspot. |
 | Clear Crashed Model | button | Clears the model runner cache and reboots. Fixes "Communication Issue" when modeld fails to start. |
 | UI Debug Logging | toggle | Log UI state transitions for diagnosing rendering issues. |
-| Reset Menu Layout (C3X) | button | Collapse all sections to fix overlapping items if the menu looks broken. |
 
 ### Vehicle
 
@@ -400,7 +399,7 @@ Top-level items (always available):
 | Setting | Type | Description |
 |---|---|---|
 | Steering Support | read-only | What BluePilot found in the steering module at the last start, and who steers. Tap for the part numbers. |
-| Database Tuning (Alpha) | toggle | At each start, read the steering module's software and, when it is in BluePilot's database, steer with the tuning the database holds for it. Off by default. Offroad only; applies at the next start. See [docs/database-tuning](docs/database-tuning/README.md). |
+| Database Tuning | toggle | At each start, read the steering module's software and, when it is in BluePilot's database, steer with the tuning the database holds for it. On by default. Offroad only; applies at the next start. See [docs/database-tuning](docs/database-tuning/README.md). |
 | Primary Control Variable | selector: Angle / Curvature | Angle drives path_angle directly, sidestepping the PSCM's internal filter; Curvature is the proven 4-signal strategy and the current default. Switchable at any time; each scheme keeps its own tuning. The unselected scheme's controls grey out on the comma 3X and are hidden on the comma 4 (where this selector sits on the BluePilot menu's top level). |
 | Disable Lane Change Under Speed | toggle | Pause lateral control when the blinker is on below the minimum speed (prevents lane-changing into the median when signaling a turn). |
 | Minimum Speed to Pause Lane Change | value: 5–50 | The speed threshold for the above. |
@@ -590,8 +589,6 @@ Common questions, known quirks, and their fixes.
 
 **MADS doesn't engage with the main cruise button anymore.** Check `Steering` ▶️ `Customize MADS` ▶️ `Toggle with Main Cruise` — updates have been known to flip it off; toggle it off and on if it seems stuck.
 
-**The menu looks broken / items overlap (C3X).** `Settings` ▶️ `BluePilot` ▶️ `System` ▶️ `Reset Menu Layout`.
-
 #### Driving behavior & tuning
 
 **Ping-pong on the highway.** In angle mode: the curve adjustment factors do **not** affect straight roads — use the **High Speed Low Curve Adjustment Factor** (raise it for slow wander, lower it for fast ping-pong). In curvature mode: raise the Predicted Curvature Blend Ratios per the [Tuning Guide](#-tuning-guide) and [recommended settings](#-recommended-settings). Also check the physical basics: the device must be mounted centered on the windshield (a couple of inches off causes ping-pong), and a worn cable will not cause it.
@@ -616,7 +613,7 @@ Common questions, known quirks, and their fixes.
 
 **"Communication Issue" / modeld fails to start.** `Settings` ▶️ `BluePilot` ▶️ `System` ▶️ `Clear Crashed Model`. A "speed error: nan m/s" on engagement is usually fixed by re-downloading the driving model.
 
-**Overheating.** The comma 3X runs hot on the new upstream base (the live tuning screen is the worst offender); bp-7.0's AGNOS thermal framework mitigates but doesn't eliminate it. Near the thermal limit the device stops working, including as a dashcam.
+**Overheating.** The comma 3X runs hot on the new upstream base (the live tuning screen is the worst offender); since BluePilot 8.0 the CPU clock is capped while driving, as on comma's own software, which helps but doesn't eliminate it. Near the thermal limit the device stops working, including as a dashcam.
 
 **Lightning shows errors at startup.** Some startup errors are normal on the Lightning and clear after ~30 seconds. Persistent errors: rotate the long USB-C cable, and check the coupler orientation — comma-symbol side toward the device cable, lightning-bolt side toward the truck. The coupler only powers from the car's 12V circuit, so a bench 5V USB supply won't light the device — that's normal.
 

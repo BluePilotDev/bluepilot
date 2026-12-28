@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import struct
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 from uuid import uuid4
@@ -20,6 +21,9 @@ class Messages(dict):
   def __init__(self, **messages):
     super().__init__(messages)
     self.seen = dict.fromkeys(device_health.SERVICES, False) | dict.fromkeys(messages, True)
+    self.alive = self.seen.copy()
+    self.valid = self.seen.copy()
+    self.logMonoTime = dict.fromkeys(device_health.SERVICES, 0)
 
   def update(self, timeout=0):
     pass
@@ -123,6 +127,53 @@ class TestDiagnosticTools(unittest.TestCase):
     self.assertEqual(rows[0]["restarts"], 0)
     rows = reader._processes(Mock(processes=[_Process("ui", True, 31, 0)]))
     self.assertEqual(rows[0]["restarts"], 1)
+
+  def test_panda_status_keeps_last_seen_and_marks_old_telemetry_unavailable(self):
+    from bluepilot.system.hardware import panda_status
+
+    panda = SimpleNamespace(pandaType="tres", faults=[], voltage=12500, current=300)
+    manager = Mock(processes=[_Process("pandad", True, 42, 0)])
+    messages = Messages(pandaStates=[panda], managerState=manager)
+    messages.logMonoTime["pandaStates"] = 99_750_000_000
+    firmware_path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "firmware"
+    self.enterContext(patch.object(panda_status, "FIRMWARE_STATUS", firmware_path))
+    self.enterContext(patch.object(device_health.HealthReader, "_streams", return_value=messages))
+    boot_clock = self.enterContext(patch.object(panda_status, "boot_time", return_value=100))
+    wall_clock = self.enterContext(patch.object(device_health.time, "clock_gettime", return_value=2_000))
+
+    firmware_path.write_text("42 99.5 1\n")
+    matched = self.document(diagnostic_tools.HEALTH)
+    self.assertEqual(matched["pandaStatus"], {"lastSeen": 1999.75, "firmwareMatchesBuild": True})
+    self.assertEqual(matched["pandas"][0]["type"], "tres")
+
+    boot_clock.return_value = 110
+    wall_clock.return_value = 2_010
+    stale = self.document(diagnostic_tools.HEALTH)
+    self.assertEqual(stale["pandaStatus"], {"lastSeen": 1999.75, "firmwareMatchesBuild": None})
+    self.assertEqual(stale["pandas"], [])
+
+    firmware_path.write_text("42 109.8 0\n")
+    self.assertIs(self.document(diagnostic_tools.HEALTH)["pandaStatus"]["firmwareMatchesBuild"], False)
+    manager.processes[0].pid = 43
+    self.assertIsNone(self.document(diagnostic_tools.HEALTH)["pandaStatus"]["firmwareMatchesBuild"])
+    self.params.put.assert_not_called()
+
+  def test_panda_firmware_result_round_trips_without_board_io(self):
+    from bluepilot.system.hardware import panda_status
+
+    status_path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "firmware"
+    self.enterContext(patch.object(panda_status, "FIRMWARE_STATUS", status_path))
+    self.enterContext(patch.object(panda_status.os, "getpid", return_value=42))
+    self.enterContext(patch.object(panda_status, "boot_time", return_value=100))
+    panda_status.record_firmware_match(False)
+    self.assertEqual(panda_status.firmware_check(42), (100, False))
+    panda_status.record_firmware_match(True)
+    self.assertEqual(panda_status.firmware_check(42), (100, True))
+    panda_status.record_firmware_match(None)
+    self.assertIsNone(panda_status.firmware_check(42))
+    with patch.object(panda_status, "atomic_write", side_effect=OSError):
+      panda_status.record_firmware_match(True)
+    self.assertIsNone(panda_status.firmware_check(42))
 
   def test_logs_over_wifi_need_the_token_and_are_sealed(self):
     with patch("bluepilot.backend.network.utils.get_wifi_ip", return_value="127.0.0.1"):

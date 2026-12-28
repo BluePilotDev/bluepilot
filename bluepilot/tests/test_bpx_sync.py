@@ -334,7 +334,7 @@ class TestPlanStepTwoPanda(unittest.TestCase):
 
 
 class OdbcRepo(unittest.TestCase):
-  """Step 1 in ford-op/opendbc: bp-full (main) and bp-opendbc, where P lives."""
+  """Step 1 in BluePilotDev/opendbc: bp-full (main) and bp-opendbc, where P lives."""
   def setUp(self):
     self.r = Repo(self)
     self.r.commit("root", {"car.py": "x = 1\n", "ford.py": "f = 1\n"})
@@ -1215,7 +1215,7 @@ class TestRequestJob(unittest.TestCase):
 
 
 class TestForwardedRequest(unittest.TestCase):
-  """request() for a step 1 PR in ford-op/opendbc: its sync job forwards only an ID (a repository_dispatch), and everything
+  """request() for a step 1 PR in BluePilotDev/opendbc: its sync job forwards only an ID (a repository_dispatch), and everything
   is checked again here, on what GitHub says."""
   VIEW = {"baseRefName": "bp-full", "headRefName": bpx.POINTER, "isCrossRepository": False, "state": "OPEN"}
   COMMENT = f"repos/{bpx.ODBC}/issues/comments/77"
@@ -1242,7 +1242,7 @@ class TestForwardedRequest(unittest.TestCase):
     fake, asked, branches = FakeGh(view=view or self.VIEW, api=api or {}), [], []
     self.review_inputs = mock.Mock(return_value={"files": []})
 
-    self.odbc = mock.Mock(return_value=self.MERGED)  # the clone of ford-op/opendbc; called for the merge base
+    self.odbc = mock.Mock(return_value=self.MERGED)  # the clone of BluePilotDev/opendbc; called for the merge base
 
     def remote_branch(git, b):
       branches.append(b)
@@ -1261,7 +1261,7 @@ class TestForwardedRequest(unittest.TestCase):
     self.assertTrue(fake.did("pr", "view", "140", "-R", bpx.ODBC))
     self.assertTrue(fake.did("api", "-X", "POST", f"{self.COMMENT}/reactions", "-f", "content=eyes"))
     self.assertEqual(json.loads(out["review"])["on"], "140")
-    # read from the clone of ford-op/opendbc: the pointer's head against bp-full
+    # read from the clone of BluePilotDev/opendbc: the pointer's head against bp-full
     self.assertEqual(self.review_inputs.call_args.args, (self.odbc, bpx.ODBC, "f" * 40, "c" * 40))
     self.assertEqual(self.review_inputs.call_args.kwargs, {"resolved": ""})
     self.assertEqual(json.loads(out["review"])["head"], "c" * 40)
@@ -1362,7 +1362,7 @@ class TestReviewPrompt(unittest.TestCase):
     self.assertRegex(text, r"the resolve against BluePilot[^\n]*\n(.*\n)*-bluepilot edit")
 
   def test_step_one_says_so(self):
-    self.assertRegex(bpx.review_prompt(self.r.git, "P", self.inputs(repo=bpx.ODBC, files=["a.py"]))[0], "Step 1, in ford-op/opendbc")
+    self.assertRegex(bpx.review_prompt(self.r.git, "P", self.inputs(repo=bpx.ODBC, files=["a.py"]))[0], f"Step 1, in {re.escape(bpx.ODBC)}:")
 
   def test_an_oversized_diff_is_truncated_with_a_notice(self):
     text, partial = bpx.review_prompt(self.r.git, "P", self.inputs(files=["big.py"]), max_lines=20)
@@ -1568,6 +1568,14 @@ class TestWorkflowWiring(unittest.TestCase):
     self.assertIn(review + " && format('review-{0}-{1}', github.event.client_payload.comment, github.event.client_payload.pr) ||", group)
     self.assertLess(group.index("review-"), group.index("'sync'"))
 
+  def test_the_opendbc_tokens_are_minted_for_bluepilotdev(self):
+    # #816: opendbc is BluePilotDev/opendbc; an App token is minted per owner, so a redirect doesn't cover it
+    tokens = [s for job in self.jobs.values() for s in job["steps"] if s.get("id") == "odbc"]
+    self.assertEqual(len(tokens), 2)
+    for s in tokens:
+      self.assertEqual((s["with"]["owner"], s["with"]["repositories"]), ("BluePilotDev", "opendbc"))
+    self.assertNotIn("ford-op", (GITHUB_DIR / "workflows" / "bpx-sync.yml").read_text())
+
   def test_comment_and_opened_events_never_check_out_the_pr(self):
     on = self.wf[True]  # yaml reads the bare key `on` as True
     self.assertEqual((on["issue_comment"], on["pull_request_target"]), ({"types": ["created"]}, {"types": ["opened"]}))
@@ -1576,6 +1584,28 @@ class TestWorkflowWiring(unittest.TestCase):
         if "checkout" in s.get("uses", ""):
           self.assertNotIn("ref", s.get("with", {}))
           self.assertFalse(s["with"]["persist-credentials"])
+
+
+class TestOpendbcOwner(unittest.TestCase):
+  """opendbc moved from ford-op to BluePilotDev (#816). A redirect doesn't cover the full_name the API reports for a PR's head
+  repo, so the job names the repo where it is."""
+  def test_step_one_is_in_bluepilotdev(self):
+    st = bpx.step_one()
+    self.assertEqual(st.repo, "BluePilotDev/opendbc")
+    pr = {"head": {"ref": st.resolve, "repo": {"full_name": "BluePilotDev/opendbc"}}, "base": {"ref": st.integration},
+          "user": {"login": "a-maintainer"}}
+    self.assertTrue(bpx.opened_allowed(pr, st))
+    with mock.patch.dict(os.environ, {"OPENDBC_OWNER": "ford-op"}):  # the old repository variable no longer counts
+      self.assertEqual(load_script().ODBC, "BluePilotDev/opendbc")
+
+  def test_the_pr_bodies_name_bluepilotdev(self):
+    body = bpx.bp_full_body(t=PIN_UP, p=PIN_UP, real=[], both=[])
+    self.assertIn("the BluePilotDev/opendbc commit", body)
+    text = bpx.pr_body(bpx.Summary(target="main", t=PIN_UP, p=PIN_UP, q=Q, commits=[], total=0, conflicts=[], real=[], overlap=[],
+                                   firmware=[], lib_old="", lib_new=""))
+    self.assertIn("| ✅ | opendbc | BluePilotDev/opendbc `bp-full`", text)
+    for t in (body, text):
+      self.assertNotIn("ford-op", t)
 
 
 class TestRemoteBranch(unittest.TestCase):

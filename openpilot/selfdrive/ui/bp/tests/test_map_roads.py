@@ -2,14 +2,15 @@ import unittest
 from unittest import mock
 
 import numpy as np
+import raylib_nb as rl
 
 from openpilot.cereal import messaging
 from openpilot.selfdrive.ui.bp.onroad import map_roads_bp
 from openpilot.selfdrive.ui.bp.onroad.rendered_world import (
-  MAP_BEND_STEP, MAP_MAX_TURN, NEAR_X, SIDE_ROAD_BEHIND, SIDE_ROAD_BEHIND_FADE, SIDE_ROAD_REACH_FADE, SIDE_ROAD_TURN_FIT,
-  XS, MapRoad,
+  MAP_BEND_STEP, MAP_MAX_TURN, NEAR_X, RENDERED, SIDE_ROAD_BEHIND, SIDE_ROAD_BEHIND_FADE, SIDE_ROAD_REACH_FADE, SIDE_ROAD_TURN_FIT,
+  XS, MapRoad, RenderedWorld,
   SceneModel, SceneSideRoad, SceneSmoother, SideRoadPath, _offset_line,
-  align_map_road, map_road_y, path_leaves_road, side_road_paths, visible_runs,
+  align_map_road, clear_of_side_roads, map_road_y, path_leaves_road, side_road_paths, visible_runs,
 )
 
 
@@ -114,6 +115,47 @@ class TestSideRoadPaths(unittest.TestCase):
     self.assertFalse(bool(path.covers(40.0, 20.0, 1.0)))
     self.assertFalse(bool(path.covers(30.0, 0.5, 1.0)))   # on your road, where it starts: not its own
     np.testing.assert_array_equal(path.covers(np.array([31.0, 40.0]), np.array([20.0, 20.0]), 1.0), [True, False])
+
+
+class TestSideRoadDrawing(unittest.TestCase):
+  RECT = rl.Rectangle(0, 0, 2160, 1080)
+
+  def test_shoulders_and_roads_in_one_draw(self):
+    # two crossing roads, 4 and 6 pieces long, both nearer than the fog so each layer has one color
+    paths = [SideRoadPath(np.array([[x, 5.0] for x in np.linspace(4.0, 12.0, 5)]), 3.4),
+             SideRoadPath(np.array([[x, x - 4.0] for x in np.linspace(4.0, 12.0, 7)]), 3.4, 0.5)]
+    world, calls = RenderedWorld(), mock.Mock()
+    with mock.patch.object(rl.cpu, "target_raylib"), mock.patch.object(rl.cpu, "triangles", calls.triangles), \
+         mock.patch.object(rl, "draw_line_ex", calls.line):
+      world._draw_side_roads(world.camera(self.RECT), paths, RENDERED)
+    # then a line call per piece of each edge line
+    self.assertEqual([call[0] for call in calls.mock_calls], ["triangles"] + ["line"] * (10 * 2))
+    points, colors = calls.triangles.call_args.args[:2]
+    self.assertEqual(points.shape, (10 * 3 * 6, 2))  # a piece: two shoulders and the road, 6 corners each
+
+    # every road's shoulders, then every road
+    def rgba(color: tuple, alpha: float) -> int:
+      return color[0] | color[1] << 8 | color[2] << 16 | int(255 * alpha) << 24
+    self.assertEqual(colors[::6].tolist(), [rgba(RENDERED.shoulder, 1.0)] * 8 + [rgba(RENDERED.shoulder, 0.5)] * 12 +
+                                           [rgba(RENDERED.road, 1.0)] * 4 + [rgba(RENDERED.road, 0.5)] * 6)
+    lines = [call.args[3] for call in calls.line.call_args_list]
+    self.assertEqual([(c.r, c.g, c.b, c.a) for c in lines], [(*RENDERED.line, 204)] * 8 + [(*RENDERED.line, 102)] * 12)
+    # each ribbon far to near: down the screen
+    self.assertTrue(np.all(np.diff(points[:4 * 6].reshape(4, 6, 2)[:, :, 1].max(axis=1)) > 0))
+
+  def test_nothing_in_view(self):
+    world = RenderedWorld()
+    with mock.patch.object(rl.cpu, "triangles") as triangles:
+      world._draw_side_roads(world.camera(self.RECT), [SideRoadPath(np.array([[-9.0, 5.0], [-2.0, 5.0]]), 3.4)], RENDERED)
+    triangles.assert_not_called()
+
+  def test_posts_and_trees_clear_of_side_roads(self):
+    roads = [SideRoadPath(np.array([[30.0, 0.0], [30.0, 40.0]]), 3.0), SideRoadPath(np.array([[60.0, 0.0], [60.0, -40.0]]), 3.0)]
+    at = [(31.0, 20.0, 1.0), (36.0, 20.0, 1.0), (36.0, 20.0, 4.0), (60.0, -20.0, 1.0), (60.0, 20.0, 1.0)]
+    with mock.patch.object(SideRoadPath, "covers", autospec=True, side_effect=SideRoadPath.covers) as covers:
+      self.assertEqual(clear_of_side_roads(list("abcde"), at, roads), ["b", "e"])
+    self.assertEqual(covers.call_count, len(roads))  # one look-up a road, not one an item
+    self.assertEqual(clear_of_side_roads([], [], roads), [])
 
 
 def arc(radius: float, length: float = 150.0, n: int = 40) -> np.ndarray:
