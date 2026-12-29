@@ -754,6 +754,69 @@ class TestStepTwoJob(SyncRepo):
     self.assertEqual(out["pr"], fake.open["sync/resolve-main"])
     self.assertNotIn("panda_moved", out)
 
+  def jetlink(self, fork="BluePilotDev/jetlink", history="behind"):
+    """The target with the mirror already in and opendbc_repo at Q, taking jetlink_repo from fork; the fork's clone, whose
+    bp-jetlink tip is ahead of the pin, or without it (history="diverged"). Returns target, pin, tip and the clone."""
+    j = Repo(self)
+    root = j.commit("a release", {"jetlink.py": "x = 1\n"})
+    j.branch("bp-jetlink")
+    tip = j.commit("the next release", {"jetlink.py": "x = 2\n"})
+    j.run("update-ref", "refs/remotes/origin/bp-jetlink", tip)
+    j.checkout("main")
+    pin = root if history == "behind" else j.commit("not on bp-jetlink", {"other.py": "x = 1\n"})
+    self.r.run("merge", "-q", "--ff-only", self.plan().commit)
+    self.r.run("update-index", "--add", "--cacheinfo", f"160000,{pin},jetlink_repo")
+    url = f"https://github.com/{fork}.git"
+    target = self.r.commit("jetlink", {".gitmodules": f'[submodule "jetlink_repo"]\n  path = jetlink_repo\n  url = {url}\n'})
+    return target, pin, tip, j.git
+
+  def test_only_bp_jetlink_moving_opens_just_the_resolve_pr_with_the_pin_at_its_tip(self):
+    target, _, tip, clone = self.jetlink()
+    fake = FakeGh()
+    with mock.patch.object(bpx, "jetlink_repo", lambda: clone):
+      _, out = self.prepare(fake, target=target)
+    self.assertEqual((self.pin(self.pushed(), "jetlink_repo"), self.pin(self.pushed())), (tip, Q))
+    self.assertEqual(self.r.run("diff", "--name-only", target, self.pushed()), "jetlink_repo")
+    self.assertNotIn("bp-sunnypilot", fake.open)
+    self.assertEqual((out["pr"], out["head"], out["overlap"]), (fake.open["sync/resolve-main"], self.pushed(), ""))
+    self.assertNotIn("review", out)
+
+  def test_jetlink_from_anywhere_but_the_fork_is_left_alone(self):
+    target, *_ = self.jetlink(fork="zoompilot/jetlink")
+    with mock.patch.object(bpx, "jetlink_repo") as clone:
+      self.assertEqual(self.prepare(FakeGh(), target=target), (0, {}))
+    clone.assert_not_called()
+
+  def test_a_jetlink_pin_bp_jetlink_lacks_is_never_moved_and_a_notice_says_so(self):
+    target, pin, tip, clone = self.jetlink(history="diverged")
+    log, fake = io.StringIO(), FakeGh()
+    with mock.patch.object(bpx, "jetlink_repo", lambda: clone), contextlib.redirect_stdout(log):
+      rc, out = self.prepare(fake, target=target)
+    self.assertEqual((rc, out), (0, {}))
+    self.assertFalse(fake.did("pr", "create"))
+    self.assertRegex(log.getvalue(), rf"::notice::.*jetlink_repo.*{pin[:8]}.*bp-jetlink.*{tip[:8]}")
+
+  def test_a_jetlink_pin_at_the_tip_is_nothing_to_do(self):
+    target, _, _, clone = self.jetlink()
+    with mock.patch.object(bpx, "jetlink_repo", lambda: clone):
+      self.prepare(FakeGh(), target=target)
+      Path(self.out).write_text("")
+      log = io.StringIO()
+      with contextlib.redirect_stdout(log):
+        self.assertEqual(self.prepare(FakeGh(), target=self.pushed()), (0, {}))
+    self.assertNotIn("::notice::", log.getvalue())
+
+  def test_a_mirror_sync_moves_the_jetlink_pin_too_and_says_so(self):
+    target, pin, tip, clone = self.jetlink()
+    self.t = self.upstream("more upstream", {"shared.py": "a = 1\nb = 3\n"})
+    fake = FakeGh()
+    with mock.patch.object(bpx, "jetlink_repo", lambda: clone):
+      self.prepare(fake, target=target)
+    self.assertEqual(self.pin(self.pushed(), "jetlink_repo"), tip)
+    for head in ("bp-sunnypilot", "sync/resolve-main"):
+      with self.subTest(head=head):
+        self.assertIn(f"moves {bpx.commit_link('BluePilotDev/jetlink', pin)} → {bpx.commit_link('BluePilotDev/jetlink', tip)}", fake.body(head))
+
   def test_old_flow_leftovers_are_ignored(self):
     # a bpx-sync/<target> branch or PR from before #706 is neither read nor merged nor closed
     fake = FakeGh(open_prs={"bpx-sync/main": "4"})
@@ -859,6 +922,19 @@ class TestBody(unittest.TestCase):
     self.assertRegex(text, r"\| ⚠️ \| Library \| moves `v0.4.0` → `v0.5.0`")
     self.assertNotRegex(text.lower(), r"\bdrive")  # selfdrive/ paths are fine
     self.assertNotRegex(text, "holds this PR for a maintainer")
+
+  def test_the_jetlink_row_links_both_commits_for_information_only(self):
+    old, tip = "c" * 40, "d" * 40
+    row = next(line for line in bpx.pr_body(self.summary(jetlink_old=old, jetlink_new=tip)).splitlines() if "JetLink pin" in line)
+    for sha in (old, tip):
+      self.assertIn(f"https://github.com/BluePilotDev/jetlink/commit/{sha}", row)
+    self.assertIn("information only: it doesn't hold the merge", row)
+    self.assertNotIn("JetLink pin", bpx.pr_body(self.summary(jetlink_old=tip, jetlink_new=tip)))
+    self.assertNotIn("JetLink pin", bpx.pr_body(self.summary()))
+
+  def test_a_hand_resolve_gets_the_jetlink_pin(self):
+    text = bpx.pr_body(self.summary(conflicts=["a.py"], real=["a.py"], jetlink_old="c" * 40, jetlink_new="d" * 40))
+    self.assertIn(f"git update-index --cacheinfo 160000,{'d' * 40},jetlink_repo", text)
 
   def test_the_sync_pr_points_at_its_resolve(self):
     self.assertRegex(bpx.pr_body(self.summary(resolve_pr="12")), "Resolved in #12")
@@ -1553,7 +1629,7 @@ class TestWorkflowWiring(unittest.TestCase):
         self.assertIn(part, gate)
 
   def test_a_forwarded_step_one_request_runs_request_on_its_own_group(self):
-    self.assertEqual(self.wf[True]["repository_dispatch"], {"types": ["bpx-sync", "bpx-sync-review"]})
+    self.assertEqual(self.wf[True]["repository_dispatch"], {"types": ["bpx-sync", "jetlink-sync", "bpx-sync-review"]})
     review = "github.event_name == 'repository_dispatch' && github.event.action == 'bpx-sync-review'"
     run = next(s for s in self.jobs["sync"]["steps"] if s.get("id") == "run")
     self.assertIn(review, run["run"])
