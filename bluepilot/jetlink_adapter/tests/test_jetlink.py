@@ -3,8 +3,8 @@ JetLink on BluePilot: JetLink's fork kit (jetlink.openpilot.testing) over the ad
 BluePilot's unittest runner (tools/test_runner.py), and BluePilot's own pieces.
 
 Runs with jetlink_repo present (the kit's checks) and absent (the fallback): the kit's tests skip without a checkout,
-and the guard's tests below hide or break JetLink in-process, so both cases run either way. CI runs the module twice,
-with the submodule and without it (.github/workflows/bp-jetlink.yml).
+and the guard's tests below hide or break JetLink in-process, so both cases run either way. CI runs the module twice:
+with the submodule in `unit tests`, and without it in `jetlink (absent)` (.github/workflows/bp-jetlink.yml).
 
 Every test runs under a params store of its own (PARAMS_ROOT), and with JetLink present JetLink's guard records any
 reach for the machine's own params, /dev/shm records, sysfs or sudo.

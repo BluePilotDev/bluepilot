@@ -139,7 +139,8 @@ request, so the difference between the versions stays tracked.
 
 1. Merge the change into `bp-dev`, or open the tracking issue when it does not go there.
 2. Open a pull request into `bp-7.2` that cherry-picks the change, sets `BPVERSION` to `7.2.1` and adds a `7.2.1`
-   entry to `BP_CHANGES.json`. The version branch requires the same six checks as `bp-dev`.
+   entry to `BP_CHANGES.json`. The version branch requires six checks: `bp-dev`'s seven without `submodule pins`, because `bp-7.1`'s
+   workflow doesn't have that job. Add `submodule pins` to the version-branch ruleset when `bp-8.0` is created.
    `process replay` compares the pull request against results the version branch published itself, on the branch
    `process-replay-bp-7.2`. Each push to the version branch publishes them, starting with the push that creates it.
 3. A fix to steering or safety is driven before it is tagged.

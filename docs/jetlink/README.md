@@ -155,7 +155,8 @@ python tools/test_runner.py bluepilot/jetlink_adapter/tests
 ```
 
 These tests include JetLink's own fork kit (adapter, seams, fallback). Without the checkout, every hook answers as the
-link off and the kit's tests skip. `.github/workflows/bp-jetlink.yml` runs both cases.
+link off and the kit's tests skip. CI runs both cases: `unit tests` with the
+checkout, and `jetlink (absent)` (`.github/workflows/bp-jetlink.yml`) without it.
 
 Not tested yet, and needed before JetLink is offered to users:
 
