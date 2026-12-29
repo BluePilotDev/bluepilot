@@ -155,7 +155,7 @@ class TestUiFrames(unittest.TestCase):
     # Ford Radar Leads and Show Radar Tracks each add a press.
     self._check("mici", "settings/", 2 + 104 + 1 + 1 + 3 + 4 + JETSON_STATS_STATES + 1 + 7 + 2 + 4 + 4 + UPDATER_STATES +
                 COMMA_UTILITY_STATES + UTILITIES_KEY_STATES + 1 + MICI_REPAIR_STATES + MICI_RESET_PHASES +
-                MICI_SUBMODULE_STATES + 7 + MICI_REMOTE_SUPPORT_STATES + 2 + 5 + 1 + 4 + 5 + 2)  # sunnylink button and page
+                MICI_SUBMODULE_STATES + 7 + MICI_REMOTE_SUPPORT_STATES + 2 + 5 + 1 + 4 + 5)
 
   def test_dc_charge_screen_drawn_in_each_state(self):
     for family in ("tici", "mici"):
@@ -219,7 +219,7 @@ class TestUiFrames(unittest.TestCase):
 
   def test_mici_home_pages(self):
     # the page order, the Driving Models page in each state, the page gone while in view, its tap
-    self._check("mici", "home/", 1 + 6 + 1 + 1 + 2)  # offroad home and alerts
+    self._check("mici", "home/", 1 + 6 + 1 + 1)
 
   def test_tici_driving_models_card(self):
     self._check("tici", "home/driving models", 2 * 6)

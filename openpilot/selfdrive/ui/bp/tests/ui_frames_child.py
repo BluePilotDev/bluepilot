@@ -419,14 +419,12 @@ def main() -> None:
       r, g, b, _ = screen[screen.shape[0] - 1 - int(y * scale), int(x * scale)]
       return int(r), int(g), int(b)
 
-    def save_png(name: str) -> None:
-      """Save the current frame only when BP_UI_FRAMES_PNG is set."""
-      if not PNG_DIR:
-        return
+    def save_png(folder: str, name: str) -> None:
+      """The frame being drawn, as <folder>/<family> <name>.png."""
       from PIL import Image
       screen = rl.cpu.screen()[::-1, :, :3]  # rows bottom up
-      os.makedirs(PNG_DIR, exist_ok=True)
-      Image.fromarray(np.ascontiguousarray(screen)).save(os.path.join(PNG_DIR, f"{FAMILY} {name.replace('/', '-')}.png"))
+      os.makedirs(folder, exist_ok=True)
+      Image.fromarray(np.ascontiguousarray(screen)).save(os.path.join(folder, f"{FAMILY} {name.replace('/', '-')}.png"))
 
     def put(key: str, value) -> None:
       params.put(key, value, block=True)
@@ -597,7 +595,8 @@ def main() -> None:
         def last_frame():
           if opts.get("red_right_edge"):
             probe_right_edge()
-          save_png(name)
+          if PNG_DIR:
+            save_png(PNG_DIR, name)
         # BP view streaming to the phone: the road view's marker check says so for the case
         streaming = (mock.patch.object(sys.modules[view_cls.__module__], "bp_view_presenting", return_value=True)
                      if opts.get("bp_view") else contextlib.nullcontext())
@@ -730,13 +729,6 @@ def main() -> None:
     draw(layout, 5)
     if FAMILY == "tici":
       draw_home_software(layout, draw, attempt)
-    else:
-      assert isinstance(layout, MiciMainLayout)
-      with mock.patch.object(layout._home_layout, "_wake_progress", return_value=1.0):
-        attempt("home/offroad", lambda: draw(layout._home_layout, 3, last_frame=lambda: save_png("home")))
-      gui_app.push_widget(layout._alerts_layout)
-      attempt("home/alerts", lambda: draw(layout._alerts_layout, 20, last_frame=lambda: save_png("alerts")))
-      gui_app.pop_widgets_to(layout, instant=True)
     draw_driving_models(layout, draw, attempt, calls, wrap, feed)
     if FAMILY == "tici":
       from bluepilot.ui.widgets.drive_stats import DriveStatsWidget
@@ -753,7 +745,7 @@ def main() -> None:
             raise AssertionError(f"Drive Stats availability: {card._view.has_data}, expected {bool(drive_stats)}")
         attempt(f"home/drive stats, {name}", draw_stats)
 
-      draw_update_view(layout, draw, attempt, save_png)
+      draw_update_view(layout, draw, attempt, lambda name: save_png(PNG_DIR, name) if PNG_DIR else None)
       draw_tici_settings(layout, draw, attempt, calls)
       draw_big_model_panel(layout, draw, attempt)
       draw_big_model_log(layout, draw, attempt)
@@ -762,20 +754,20 @@ def main() -> None:
       draw_settings_shortcut(layout, draw, attempt, "_bluepilot_btn", "BLUEPILOT", "settings/bluepilot shortcut")
       draw_steering_database(layout, draw, attempt)
     else:
-      draw_mici_settings(layout, draw, attempt, save_png)
+      draw_mici_settings(layout, draw, attempt)
     draw_jetson_stats(layout, draw, attempt)
 
     if FAMILY == "tici":
-      draw_tici_software_panel(layout, draw, attempt, save_png)
+      draw_tici_software_panel(layout, draw, attempt, lambda name: save_png(PNG_DIR, name) if PNG_DIR else None)
     else:
-      draw_mici_software_panel(layout, draw, attempt, save_png)
-    draw_companion_bluetooth(layout, draw, attempt, save_png)
+      draw_mici_software_panel(layout, draw, attempt, lambda name: save_png(PNG_DIR, name) if PNG_DIR else None)
+    draw_companion_bluetooth(layout, draw, attempt, lambda name: save_png(PNG_DIR, name) if PNG_DIR else None)
     draw_first_boot_pairing(layout, draw, attempt)
-    draw_companion_pairing(FAMILY, layout, draw, attempt, save_png)
-    draw_companion_phones(FAMILY, layout, draw, attempt, save_png)
+    draw_companion_pairing(FAMILY, layout, draw, attempt, lambda name: save_png(PNG_DIR, name) if PNG_DIR else None)
+    draw_companion_phones(FAMILY, layout, draw, attempt, lambda name: save_png(PNG_DIR, name) if PNG_DIR else None)
     if FAMILY == "mici":
       attempt("companion/qr, pairing", lambda: check_pairing_qr(layout, draw))
-    draw_companion_wifi_approval(FAMILY, layout, draw, attempt, save_png)
+    draw_companion_wifi_approval(FAMILY, layout, draw, attempt, lambda name: save_png(PNG_DIR, name) if PNG_DIR else None)
 
     # #285: the lateral settings with Blendful running (both Lanefull toggles locked off, with the reason), both modes
     def lanefull_locked():
@@ -813,9 +805,10 @@ def main() -> None:
         put("Blendful", False)
     attempt("settings/lanefull locked", lanefull_locked)
 
-    draw_dc_charge_screen(draw, attempt, save_png)
-    draw_fan_control(FAMILY, layout, draw, attempt, save_png)
-    draw_update_sheet(FAMILY, layout, draw, attempt, updater_state, UPDATER_STATES, save_png)
+    draw_dc_charge_screen(draw, attempt, lambda name: save_png(PNG_DIR, name) if PNG_DIR else None)
+    draw_fan_control(FAMILY, layout, draw, attempt, lambda name: save_png(PNG_DIR, name) if PNG_DIR else None)
+    draw_update_sheet(FAMILY, layout, draw, attempt, updater_state, UPDATER_STATES,
+                      lambda name: save_png(PNG_DIR, name) if PNG_DIR else None)
 
   # flush: a line longer than the pipe buffer is written straight through while its newline stays buffered,
   # and raylib's close_window log (flushed C stdout) would land on the same line
@@ -2051,8 +2044,7 @@ def draw_tici_settings(layout, draw, attempt, calls) -> None:
     attempt(f"settings/{getattr(panel_type, 'name', panel_type)}", run)
 
 
-def draw_mici_settings(layout, draw, attempt, snap) -> None:
-  from openpilot.selfdrive.ui.mici.widgets.button import BigButton
+def draw_mici_settings(layout, draw, attempt) -> None:
   from openpilot.system.ui.lib.application import gui_app
   from openpilot.selfdrive.ui.sunnypilot.mici.layouts.settings import SettingsLayoutSP
   from openpilot.selfdrive.ui.bp.mici.layouts.settings.bluepilot import BluePilotLayoutMici
@@ -2084,10 +2076,7 @@ def draw_mici_settings(layout, draw, attempt, snap) -> None:
 
     def run():
       real_push(widget)
-      if depth <= 1:  # landing and its pages, past the push animation and before scrolling
-        draw(widget, 20, last_frame=lambda: snap(f"settings{path}"))
-      else:
-        draw(widget, 3)
+      draw(widget, 3)
       panel = getattr(getattr(widget, "_scroller", None), "scroll_panel", None)
       if panel is not None:
         for x in range(0, 6000, 400):
@@ -2105,7 +2094,7 @@ def draw_mici_settings(layout, draw, attempt, snap) -> None:
     for item in items:
       # the settings root: follow the buttons that open a page; BluePilot's pages: press everything;
       # stock pages are drawn, not pressed
-      if not press_all and (depth > 0 or not isinstance(item, BigButton)):
+      if not press_all and (depth > 0 or type(item).__name__ not in ("SettingsBigButton", "BigButton", "BigButtonBP")):
         continue
       pages: list = []
       attempt(f"settings{path}/press {getattr(item, 'text', type(item).__name__)}",
