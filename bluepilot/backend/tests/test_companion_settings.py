@@ -247,7 +247,7 @@ class TestCompanionSettingsCatalog(unittest.TestCase):
 
   def test_database_tuning_and_device_only_items(self):
     _, public = self.build()
-    self.assertIn(cs.handle_for("FordPrefFirmwareLateral"), public.items)  # Database Tuning (Alpha) on any build
+    self.assertIn(cs.handle_for("FordPrefFirmwareLateral"), public.items)  # Database Tuning on any build
     _, four = self.build(model=cs.FOUR)
     self.assertIn(cs.handle_for("mici_hide_onroad_fade"), four.items)
     self.assertNotIn(cs.handle_for("mici_hide_onroad_fade"), public.items)
@@ -513,7 +513,7 @@ class TestCompanionSettingsWrites(unittest.TestCase):
     with self.assertRaisesRegex(PermissionError, "unavailable"):
       self.write(params, "NotASetting", 1)
     tuning = SettingsParams()
-    self.write(tuning, "FordPrefFirmwareLateral", 1)  # Database Tuning (Alpha): on any build
+    self.write(tuning, "FordPrefFirmwareLateral", 1)  # Database Tuning: on any build
     self.assertEqual(tuning.writes, [("FordPrefFirmwareLateral", True)])
     with self.assertRaisesRegex(PermissionError, "on the comma"):
       self.write(params, "SshEnabled", 1)

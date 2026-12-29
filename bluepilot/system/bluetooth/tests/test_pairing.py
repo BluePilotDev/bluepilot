@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import UUID, uuid4
 
-from bluepilot.system.bluetooth import bond, companion_gatt, pair_code, pairing, session, setup
+from bluepilot.system.bluetooth import bond, companion_gatt, first_boot, pair_code, pairing, session, setup
 
 
 class TestCompanionPairing(unittest.TestCase):
@@ -48,6 +48,23 @@ class TestCompanionPairing(unittest.TestCase):
     with self.assertRaises(PermissionError):
       pairing.read_setting(grant, bytes(20))
     self.assertEqual(pairing.active_grant(), grant)
+
+  def test_first_boot_pairing_needs_a_live_parked_lease_through_enrollment(self):
+    self.enterContext(patch.object(first_boot, "PARKED_LEASE", self.root / "first-boot-parked"))
+    with self.assertRaises(PermissionError):
+      pairing.open_window(during_first_boot=True)
+    first_boot.refresh_parked(time.monotonic())
+    grant = pairing.open_window(during_first_boot=True)
+    self.assertEqual(pairing.active_grant(), grant)
+    with patch.object(first_boot.time, "monotonic", return_value=time.monotonic() + first_boot.PARKED_LEASE_SECONDS):
+      self.assertIsNone(pairing.active_grant())
+    first_boot.refresh_parked(time.monotonic())
+    self.assertEqual(pairing.active_grant(), grant)
+    first_boot.clear_parked()
+    self.assertIsNone(pairing.active_grant())
+    with self.assertRaises(PermissionError):
+      bond.enroll(grant.service, during_first_boot=True)
+    self.assertFalse(bond.paired())
 
   def test_expired_window_wrong_boot_and_onroad_are_rejected(self):
     grant = pairing.open_window()

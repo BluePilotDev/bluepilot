@@ -28,17 +28,18 @@ if is_bluepilot():
 # End BluePilot
 ```
 
-## Five repos
+## Six repos
 
 Not all of BluePilot is in this repo. Ford steering is a library, and Ford car code lives in a fork of opendbc; both
 arrive here as git submodules under `opendbc_repo/`. The panda firmware is a fork of sunnypilot's panda, the `panda/`
-submodule.
+submodule. JetLink comes from BluePilot's fork of zoompilot/jetlink, the `jetlink_repo/` submodule.
 
 | What | Where |
 |---|---|
 | Ford steering (lateral control and its safety code) | [BluePilotDev/bluepilot-lateral](https://github.com/BluePilotDev/bluepilot-lateral) |
 | Ford car code (CAN messages, speed control, cluster, hybrid data) | [BluePilotDev/opendbc](https://github.com/BluePilotDev/opendbc), branch `bp-full` |
 | Panda firmware outside the safety code (the board code, such as how the panda decides ignition) | [BluePilotDev/bluepilot-panda](https://github.com/BluePilotDev/bluepilot-panda), branch `bp-panda` |
+| JetLink (runs the big driving model on a computer on the USB-C port) | [BluePilotDev/jetlink](https://github.com/BluePilotDev/jetlink), branch `bp-jetlink` |
 | sunnypilot plus Ford steering only, no BluePilot UI | [BluePilotDev/bp-sunnypilot](https://github.com/BluePilotDev/bp-sunnypilot) |
 | Everything else: UI, the Companion's device side, settings, sounds, crash reporting | this repo, branch `bp-dev` |
 
@@ -75,6 +76,14 @@ leads that `radard` selects. A ring can represent a roadside object.
 reject scans more than 250 ms from the model. The optional BP view field `frame.radarTracks` carries pairs
 of metres forward and right for live and recorded frames. It stays separate from `leads` so older displays
 keep their existing lead markers, path length and warnings.
+
+BP view can request a diagnostic scan on its existing overlay channel with `radar:all`. This read-only
+request expires after 1.5 seconds. It never acknowledges a displayed picture or changes the comma screen.
+The optional `frame.radarScan` reports all published track positions in metres forward and right, including
+selected leads. It uses the same clock and fault checks as the normal overlay. An empty scan is distinct
+from missing data. Omit the entire field for malformed scans, more than 1,024 points or coordinates
+beyond 1,000 m on either axis. Parked replay can include the same field from the recording. The reader
+omits it when the overlay exceeds the frame's share of the 16 MiB segment budget after video.
 
 Each piece of the screen is a class. sunnypilot extends openpilot's class, and BluePilot extends sunnypilot's (or
 openpilot's, where sunnypilot has none). BluePilot's classes end in `BP`, sunnypilot's in `SP`:
@@ -171,6 +180,11 @@ by scanning a one-time code, and then connects over Bluetooth.
   The radio is AGNOS's own: sunnypilot's AGNOS (20.8-sunnypilot.1 and later) ships the Bluetooth kernel and BlueZ, and
   `setup.py` starts its `btattach` and `bluetooth` units while the service runs. dbus-next is vendored in
   `bluepilot/vendor/`.
+- **Console** defaults to a restricted shell. A paired local phone can request a full login shell while parked
+  (operation 135, fourth capability byte mask `0x04`). After accepting the risk on the phone, the user has
+  45 seconds to confirm on the comma itself. Screen mirror taps and remembered approvals cannot confirm it.
+  The one-time session uses the device's normal `comma` account, home directory and login shell. The pairing
+  directory remains hidden. Leaving park, losing the connection or reaching the 10-minute limit ends the shell.
 - **Wi-Fi power** is managed by the hardware state thread in `hardwared`. It requests power save off throughout
   a drive while Companion Bluetooth is on and a phone is paired, and during parked camera or route activity. A drive
   without a paired phone leaves power save as NetworkManager set it. It repeats the request every two seconds to
@@ -204,3 +218,4 @@ by scanning a one-time code, and then connects over Bluetooth.
 | How the Ford steers | not here: [bluepilot-lateral](https://github.com/BluePilotDev/bluepilot-lateral) |
 | Ford speed control, cruise buttons, cluster | not here: [BluePilotDev/opendbc](https://github.com/BluePilotDev/opendbc) `bp-full` |
 | Panda board code (not safety) | not here: [bluepilot-panda](https://github.com/BluePilotDev/bluepilot-panda) `bp-panda` |
+| JetLink itself (not BluePilot's adapter) | not here: [jetlink](https://github.com/BluePilotDev/jetlink) `bp-jetlink` |

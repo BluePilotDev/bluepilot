@@ -65,6 +65,15 @@ class TestScreenTouch(unittest.TestCase):
     self.assertEqual(len(events), screen_touch.RING)
     self.assertAlmostEqual(events[-1][3], (screen_touch.RING + 9) / 100 * 536, places=3)
 
+  def test_physical_prompt_discards_mirrored_taps_without_replaying_them(self):
+    self.reader.local_only = True
+    screen_touch.write([(0, .5, .5, 0), (2, .5, .5, 0)], self.queue)
+    self.assertEqual(self.reader.read(536, 240), [])
+    self.reader.local_only = False
+    self.assertEqual(self.reader.read(536, 240), [])
+    screen_touch.write([(0, .5, .5, 0)], self.queue)
+    self.assertEqual(len(self.reader.read(536, 240)), 1)
+
   def test_only_a_queue_owned_by_root_counts(self):
     screen_touch.write([(0, .5, .5, 0)], self.queue)
     other = screen_touch.TouchReader(self.queue, root_uid=os.getuid() + 1)

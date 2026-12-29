@@ -9,7 +9,7 @@ website is [bluepilot.dev](https://bluepilot.dev).
 
 ## Before you write code
 
-1. **Find the right repo.** BluePilot is five repos, and Ford steering, Ford car code and the panda firmware live outside this one. See
+1. **Find the right repo.** BluePilot is six repos, and Ford steering, Ford car code, the panda firmware and JetLink live outside this one. See
    [Where a change goes](#where-a-change-goes) below.
 2. **Ask first for anything large.** Open an issue or ask on Discord before a new feature, a new process, new
   third-party code or a change to driving behavior. For a small, tested fix, link the issue when opening the PR.
@@ -46,13 +46,14 @@ To run a branch on a comma device, push it to your fork and install it from
 
 ## Where a change goes
 
-The public BluePilot project spans five repositories. Route changes to the repository that owns the code.
+The public BluePilot project spans six repositories. Route changes to the repository that owns the code.
 
 | The change touches | It belongs in | PR against |
 |---|---|---|
 | Ford steering: curvature and angle modes, the lateral CAN messages, lateral safety limits, lateral settings | [BluePilotDev/bluepilot-lateral](https://github.com/BluePilotDev/bluepilot-lateral) (the library) | `main` |
 | Ford car code: longitudinal, cruise buttons, cluster and HUD messages, car state, fingerprints, Ford panda safety | [BluePilotDev/opendbc](https://github.com/BluePilotDev/opendbc), folder `opendbc/sunnypilot/car/ford/bluepilot/` | `bp-full` |
 | Panda firmware outside the safety code: the board code in `panda/`, such as how the panda decides ignition | [BluePilotDev/bluepilot-panda](https://github.com/BluePilotDev/bluepilot-panda) | `bp-panda` |
+| JetLink itself: its link code, server and installer. BluePilot's adapter and settings for it stay in this repo | [BluePilotDev/jetlink](https://github.com/BluePilotDev/jetlink) | `bp-jetlink` |
 | CI workflow files shared with the sunnypilot + BluePilot-lateral build (`tests.yaml`, `bp-tests.yml`, `install-smoke.yml`) | [BluePilotDev/bp-sunnypilot](https://github.com/BluePilotDev/bp-sunnypilot) | `bp-sunnypilot` |
 | Everything else: the BluePilot UI, the Companion's device side, settings, BluePilot processes, the openpilot side of a Ford feature | this repo | `bp-dev` |
 
@@ -61,8 +62,11 @@ pin), which carries the library as its own nested submodule (`opendbc/bluepilot_
 branch). `panda` points at one commit of BluePilotDev/bluepilot-panda `bp-panda`: sunnypilot's panda plus BluePilot's
 board changes, built against the safety code in `opendbc_repo`. That fork has two branches: `master` is an untouched copy
 of sunnypilot/panda that only the sync App updates, and `bp-panda` (its default branch) takes changes by pull request
-only, with the `build` and `./test.sh (ubuntu-latest)` checks required. Sync jobs bring upstream in, as
-[How code reaches each branch](#how-code-reaches-each-branch) describes; leave that to them. A fix for upstream's own behavior goes to sunnypilot or comma, and reaches BluePilot through the sync.
+only, with the `build` and `./test.sh (ubuntu-latest)` checks required. `jetlink_repo` points at one commit of
+BluePilotDev/jetlink `bp-jetlink`, BluePilot's fork of zoompilot/jetlink; no sync job follows zoompilot yet, so a
+maintainer merges its releases into `bp-jetlink` by hand. For the others, sync jobs bring upstream in, as
+[How code reaches each branch](#how-code-reaches-each-branch) describes; leave that to them. A fix for upstream's own
+behavior goes to sunnypilot or comma (to zoompilot for JetLink), and reaches BluePilot through the sync.
 
 Car code in opendbc never imports openpilot. A setting or value the car code needs is published to it from this repo,
 so a Ford feature is often two PRs: see the next section.
@@ -131,7 +135,7 @@ See [Private Ford control work](proposals/private-twin-sync.md).
 
 ## Submodule pins
 
-A pin is the exact commit a submodule points at. Three pins are BluePilot's to move, and each must point at a commit
+A pin is the exact commit a submodule points at. Four pins are BluePilot's to move, and each must point at a commit
 that is **already merged** into the branch below it:
 
 | Pin | Set in | Must be a commit on |
@@ -139,6 +143,7 @@ that is **already merged** into the branch below it:
 | `opendbc_repo` | this repo: `bp-dev` and the `bp-X.Y` version branches | BluePilotDev/opendbc `bp-full` |
 | `opendbc/bluepilot_lateral` (the library, inside opendbc) | BluePilotDev/opendbc: `bp-full` and `bp-opendbc` | BluePilotDev/bluepilot-lateral `main` |
 | `panda` | this repo: `bp-dev` and the `bp-X.Y` version branches | BluePilotDev/bluepilot-panda `bp-panda` |
+| `jetlink_repo` | this repo: `bp-dev` and the `bp-X.Y` version branches | BluePilotDev/jetlink `bp-jetlink` |
 
 "On" means the branch tip or an earlier commit of that branch. The `opendbc_repo` rule covers both levels: the opendbc
 commit you pin must be on `bp-full`, and the library commit inside it must be on the library's `main`.
@@ -173,9 +178,11 @@ git -C opendbc_repo fetch origin bp-full
 git -C opendbc_repo merge-base --is-ancestor HEAD FETCH_HEAD && echo "pin is on bp-full"
 git -C panda fetch https://github.com/BluePilotDev/bluepilot-panda.git bp-panda
 git -C panda merge-base --is-ancestor HEAD FETCH_HEAD && echo "pin is on bp-panda"
+git -C jetlink_repo fetch https://github.com/BluePilotDev/jetlink.git bp-jetlink
+git -C jetlink_repo merge-base --is-ancestor HEAD FETCH_HEAD && echo "pin is on bp-jetlink"
 ```
 
-CI runs the same check on every PR as the `submodule pins` job, for all three pins. Red means a pin is not on its
+CI runs the same check on every PR as the `submodule pins` job, for all four pins. Red means a pin is not on its
 branch yet; the message names the pin and the branch.
 
 ## A Ford feature in two repos

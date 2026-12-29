@@ -10,6 +10,7 @@ from openpilot.selfdrive.ui.bp.onroad.map_roads_bp import draw_map_status
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.selfdrive.ui.bp.lib.ui_debug_logger import bp_ui_log
+from openpilot.selfdrive.ui.bp.lib.live_delay_indicator import LiveDelayIndicator
 from openpilot.selfdrive.ui.bp.lib.lateral_mode_badge import LateralBadge, draw_lateral_mode_badge
 from openpilot.selfdrive.ui.bp.lib.brake_indicator import BrakeKind, brake_color, brake_kind_from_car_state_bp
 
@@ -40,6 +41,7 @@ class HudRendererBP(HudRendererSP):
     # BluePilot: the 3X wheel icon where upstream's removed experimental-mode button was
     self._steering_wheel = SteeringWheelBP(WHEEL_ICON_SIZE)
     self._bp_params = Params()
+    self._live_delay = LiveDelayIndicator(width=120)
     self._brakes_on = False
     self._brake_kind = BrakeKind.NONE
     self.speed_right = 0
@@ -110,6 +112,7 @@ class HudRendererBP(HudRendererSP):
     button_x = rect.x + rect.width - BORDER_SIZE - BUTTON_SIZE
     button_y = rect.y + BORDER_SIZE
     self._steering_wheel.render(rl.Rectangle(button_x, button_y, BUTTON_SIZE, BUTTON_SIZE))
+    self._live_delay.render(button_x - self._live_delay.width - 36, button_y + (BUTTON_SIZE - self._live_delay.height) / 2)
     self._draw_lateral_control_overlay(
       button_x + BUTTON_SIZE / 2,
       button_y + BUTTON_SIZE / 2,

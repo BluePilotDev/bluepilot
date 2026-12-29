@@ -155,7 +155,7 @@ class TestUiFrames(unittest.TestCase):
     # Drive place names adds its switch, the disclosure page and presses on the title, text and Allow lookups.
     # Ford Radar Leads and Show Radar Tracks each add a press.
     # Lower Right Only When Engaged on Visuals adds a press.
-    self._check("mici", "settings/", 2 + 103 + 1 + 1 + 3 + 4 + JETSON_STATS_STATES + 1 + 7 + 2 + 4 + 4 + UPDATER_STATES +
+    self._check("mici", "settings/", 2 + 104 + 1 + 1 + 3 + 4 + JETSON_STATS_STATES + 1 + 7 + 2 + 4 + 4 + UPDATER_STATES +
                 COMMA_UTILITY_STATES + UTILITIES_KEY_STATES + 1 + MICI_REPAIR_STATES + MICI_RESET_PHASES +
                 MICI_SUBMODULE_STATES + 7 + MICI_REMOTE_SUPPORT_STATES + 2 + 5 + 1 + 4 + 5 + 1)
 
@@ -194,6 +194,10 @@ class TestUiFrames(unittest.TestCase):
   def test_companion_bluetooth_drawn_in_each_state(self):
     for family in ("tici", "mici"):
       self._check(family, "companion/bluetooth, ", len(COMPANION_BLUETOOTH_STATES))
+
+  def test_companion_first_boot_on_both_displays(self):
+    for family in ("tici", "mici"):
+      self._check(family, "companion/first boot", 1)
 
   def test_companion_pairing_shows_name_then_code_and_lockout(self):
     for family in ("tici", "mici"):

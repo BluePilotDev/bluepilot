@@ -14,6 +14,12 @@ from openpilot.common.swaglog import cloudlog
 
 from openpilot.sunnypilot.selfdrive.pandad.rivian_long_flasher import flash_rivian_long
 
+# BluePilot: report the existing firmware comparison to Device Health.
+from openpilot.common.bluepilot import is_bluepilot
+if is_bluepilot():
+  from openpilot.bluepilot.system.hardware import panda_status
+# End BluePilot
+
 
 def get_expected_signature() -> bytes:
   fn = os.path.join(FW_PATH, McuType.H7.config.app_fn)
@@ -24,6 +30,10 @@ def flash_panda(panda_serial: str):
 
   # skip flashing if the detected panda is not supported
   if panda.get_type() not in Panda.SUPPORTED_DEVICES:
+    # BluePilot: there is no comparison result for this board.
+    if is_bluepilot():
+      panda_status.record_firmware_match(None)
+    # End BluePilot
     cloudlog.warning(f"Panda {panda_serial} is not supported (hw_type: {panda.get_type()}), skipping flash...")
     panda.close()
     return
@@ -36,6 +46,10 @@ def flash_panda(panda_serial: str):
   cloudlog.warning(f"Panda {panda_serial} connected, version: {panda_version}, signature {panda_signature.hex()[:16]}, expected {fw_signature.hex()[:16]}")
 
   if panda.bootstub or panda_signature != fw_signature:
+    # BluePilot: an observed mismatch is available while the normal updater checks the firmware.
+    if is_bluepilot():
+      panda_status.record_firmware_match(False if panda_signature and fw_signature else None)
+    # End BluePilot
     cloudlog.info("Panda firmware out of date, update required")
     panda.flash()
     cloudlog.info("Done flashing")
@@ -53,6 +67,10 @@ def flash_panda(panda_serial: str):
     raise AssertionError
 
   panda_signature = panda.get_signature()
+  # BluePilot: publish readback after the normal firmware check and any update.
+  if is_bluepilot():
+    panda_status.record_firmware_match(panda_signature == fw_signature if panda_signature and fw_signature else None)
+  # End BluePilot
   if panda_signature != fw_signature:
     cloudlog.info("Version mismatch after flashing, exiting")
     raise AssertionError
@@ -77,6 +95,11 @@ def check_panda_support(panda_serials: list[str]) -> list[str]:
 
 
 def main() -> None:
+  # BluePilot: discard the previous wrapper's result on restart.
+  if is_bluepilot():
+    panda_status.record_firmware_match(None)
+  # End BluePilot
+
   # signal pandad to close the relay and exit
   def signal_handler(signum, frame):
     cloudlog.info(f"Caught signal {signum}, exiting")

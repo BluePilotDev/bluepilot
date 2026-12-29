@@ -3,13 +3,14 @@ import json
 import math
 import os
 import re
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from datetime import datetime
 from functools import lru_cache
 from io import BytesIO
 from itertools import pairwise
 from pathlib import Path
+from threading import Lock
 
 from bluepilot.backend.config import CAMERA_FILES, METRICS_CACHE, THUMBNAIL_CACHE
 from bluepilot.backend.route_clock import parse_route_datetime
@@ -177,19 +178,64 @@ def _thumbnail_jpeg(jpeg):
     return None
 
 
+# Thumbnail, timeline and telemetry requests arrive on different threads. Never expand
+# two qlogs at once in the radio process, and release native arenas after a cache miss.
+_LOG_LOCK = Lock()
+_MAX_EXPANDED_QLOG = 16 * 1024 * 1024
+_MAX_QLOG_EVENTS = 48000
+
+
+@contextmanager
+def _log_read():
+    from bluepilot.system.bluetooth import heap
+
+    with _LOG_LOCK:
+        try:
+            yield
+        finally:
+            heap.release()
+
+
+def _log_messages(path):
+    import bz2
+    from capnp import KjException
+    from zstandard import ZstdDecompressor
+    from openpilot.cereal import log
+
+    # A local, already resolved qlog needs no route discovery or remote log sources.
+    with path.open("rb") as source:
+        prefix = source.peek(4)[:4]
+        if path.suffix == ".zst" or prefix == bytes.fromhex("28b52ffd"):
+            with ZstdDecompressor().stream_reader(source) as reader:
+                data = reader.read(_MAX_EXPANDED_QLOG + 1)
+        elif path.suffix == ".bz2" or prefix.startswith(b"BZh"):
+            with bz2.open(source, "rb") as reader:
+                data = reader.read(_MAX_EXPANDED_QLOG + 1)
+        else:
+            data = source.read(_MAX_EXPANDED_QLOG + 1)
+    if len(data) > _MAX_EXPANDED_QLOG:
+        raise ValueError("Oversized recording timeline")
+    # As with LogReader, a truncated last event leaves preceding complete messages usable.
+    with suppress(KjException):
+        for index, message in enumerate(log.Event.read_multiple_bytes(data)):
+            if index >= _MAX_QLOG_EVENTS:
+                raise ValueError("Too many recording events")
+            yield message
+
+
 @lru_cache(maxsize=96)
 def _log_thumbnail(path, modification_ns, size):
     from capnp import KjException
     from zstandard import ZstdError
-    from openpilot.tools.lib.logreader import LogReader
 
     try:
-        for message in LogReader(str(path)):
-            if message.which() != "thumbnail":
-                continue
-            if preview := _thumbnail_jpeg(message.thumbnail.thumbnail):
-                return preview
-    except (OSError, KjException, ValueError, ZstdError):
+        with _log_read():
+            for message in _log_messages(path):
+                if message.which() != "thumbnail":
+                    continue
+                if preview := _thumbnail_jpeg(message.thumbnail.thumbnail):
+                    return preview
+    except (OSError, EOFError, KjException, ValueError, ZstdError):
         pass
     return None
 
@@ -581,10 +627,13 @@ def _driver_monitoring(state):
             round(yaw) if math.isfinite(yaw) else 0, round(pitch) if math.isfinite(pitch) else 0]
 
 
-@lru_cache(maxsize=256)
+@lru_cache(maxsize=8)
 def _read_clip(path, modification_ns, size):
-    from openpilot.tools.lib.logreader import LogReader
+    with _log_read():
+        return _parse_clip(path)
 
+
+def _parse_clip(path):
     points = {}
     events = []
     previous = set()
@@ -599,7 +648,7 @@ def _read_clip(path, modification_ns, size):
     # Latest wheel angle, set speed (km/h), speed limit (m/s) and driver monitoring (_driver_monitoring)
     hud, readout, next_hud = [], {"steer": None, "cruise": None, "limit": None, "dm": None}, 0
     device = sensor = calibration = None
-    for msg in LogReader(str(path), sort_by_time=True):
+    for msg in sorted(_log_messages(path), key=lambda event: event.logMonoTime):
         kind = msg.which()
         if kind == "initData":
             device = str(msg.initData.deviceType)
@@ -679,7 +728,7 @@ def _read_clip(path, modification_ns, size):
             if msg.valid:
                 lane_changes.model(time, str(meta.laneChangeState), str(meta.laneChangeDirection))
             if msg.valid and (sample := _scene_sample(msg.drivingModelData)) is not None:
-                # Kept encoded: up to 256 clips stay cached, and a string is far smaller than nested lists of ints.
+                # Keep the small playback window encoded instead of caching nested lists of ints.
                 scene.append((time, json.dumps(sample, separators=(",", ":"))))
         elif kind == "longitudinalPlanSP":
             readout["limit"] = _speed_limit(msg.longitudinalPlanSP) if msg.valid else None
@@ -733,7 +782,7 @@ def recorded_clip(directory):
             stat = log.stat()
             if 0 < stat.st_size <= MAX_TIMELINE_LOG_BYTES:
                 return _read_clip(log, stat.st_mtime_ns, stat.st_size)
-    except (OSError, KjException, ValueError, ZstdError):
+    except (OSError, EOFError, KjException, ValueError, ZstdError):
         pass
     return None
 

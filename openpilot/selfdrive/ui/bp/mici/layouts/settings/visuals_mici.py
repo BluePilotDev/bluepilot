@@ -77,6 +77,7 @@ class VisualsLayoutMici(NavScroller):
     self.show_blindspot_ui = BigParamControlBP("Show Blindspot Overlay", "ShowBlindspotOverlay")
     self.show_brake_status = BigParamControlBP("Show Brake Status", "ShowBrakeStatus")
     self.show_battery_temp = BigParamControlBP("Show Battery Temp", "BPShowBatteryTemp")
+    self.show_live_delay = BigParamControlBP("Show Steering Delay Icon", "BPShowLiveDelayIndicator")
     self.animate_steering_wheel = BigParamControlBP("Animate Steering Wheel", "BPAnimateSteeringWheel")
     self.show_wheel_hand = BigParamControlBP("Show Hand While You Steer", "BPShowWheelHand")
     ensure_steering_wheel_icon_style_initialized(Params(), SteeringWheelIconStyle.COMMA_4)
@@ -123,6 +124,7 @@ class VisualsLayoutMici(NavScroller):
       self.show_blindspot_ui,
       self.show_brake_status,
       self.show_battery_temp,
+      self.show_live_delay,
       self.animate_steering_wheel,
       self.show_wheel_hand,
       self.wheel_icon_style,
@@ -148,6 +150,7 @@ class VisualsLayoutMici(NavScroller):
       ("ShowBlindspotOverlay", self.show_blindspot_ui),
       ("ShowBrakeStatus", self.show_brake_status),
       ("BPShowBatteryTemp", self.show_battery_temp),
+      ("BPShowLiveDelayIndicator", self.show_live_delay),
       ("BPAnimateSteeringWheel", self.animate_steering_wheel),
       ("BPShowWheelHand", self.show_wheel_hand),
       ("FordPrefHybridPowerFlow", self.show_hybrid_power_flow),

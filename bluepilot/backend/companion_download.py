@@ -1,9 +1,10 @@
 """One-time, encrypted low-bandwidth clip downloads for a parked Companion."""
 from contextlib import suppress
 from dataclasses import dataclass
-from hashlib import file_digest, sha256
+from hashlib import sha256
 import hmac
 import json
+import mmap
 import os
 from pathlib import Path
 import re
@@ -20,6 +21,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from bluepilot.backend.companion import (QLOG_NAMES, RLOG_NAMES, ROUTE, display_aspect, external_recording_root, full_log, recorded_clip,
                                          recording_directory)
+from bluepilot.backend.companion_preview import ROAD, VideoStream
 from bluepilot.backend.companion_preview_cache import PREVIEWS, PreviewKey
 from bluepilot.backend.config import CAMERA_FILES, FFMPEG_BINARY, FFPROBE_BINARY, ROUTES_DIR
 from bluepilot.system.bluetooth import bond, pairing, route_power, setup
@@ -37,6 +39,9 @@ LOG_NAMES = {"qlog": QLOG_NAMES, "rlog": RLOG_NAMES}
 ORIGINAL_NAMES = ("qcamera.ts", "fcamera.hevc", "ecamera.hevc", "dcamera.hevc", *QLOG_NAMES, *RLOG_NAMES)
 ORIGINAL_CHUNK = 4 * 1024 * 1024
 OVERLAY_RENDER_TIMEOUT = 85
+# A speculative minute normally takes 7 to 8 seconds on a 3X. Never let it
+# monopolize the encoder for the much longer export timeout.
+ROAD_PREPARE_TIMEOUT = 12
 # The onroad screen: about 15 s to read each part's log, then 11 to 13 frames a second, for up to four parts.
 ONROAD_RENDER_TIMEOUT = 300
 # The live UI alone holds about 270 MB, so the render can't run under this service's 128 MB background limit, nor
@@ -409,6 +414,11 @@ def transcode_parked(command, *, worker=False, can_continue=None, timeout=None):
     raise PermissionError("Park before creating a clip")
   # The transient Bluetooth unit runs from / and adds the checkout to its own sys.path.
   cwd = Path(__file__).resolve().parents[2] if worker else None
+  if os.geteuid() == 0 and Path("/TICI").exists() and command[0] in (str(ENCODERD), FFMPEG_BINARY):
+    # Keep the codec's working set out of the 128 MiB radio service. A scope runs
+    # the command in the same process group, preserving parked cancellation.
+    command = ["systemd-run", "--scope", "--quiet", "--collect", "--slice=app.slice", "-p", "MemoryMax=96M",
+               "-p", f"BindsTo={setup.COMPANION_UNIT}", "-p", f"RuntimeMaxSec={timeout}s", "-p", "TimeoutStopSec=1s", "--", *command]
   with subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=worker, cwd=cwd) as process:
     try:
       while can_continue():
@@ -497,6 +507,8 @@ def package_clip(clip, mp4, bounds=None, overlay_units=None, *, can_continue=Non
   def transcode(command, **options):
     if can_continue is not None:
       options["can_continue"] = can_continue
+      if isinstance(bounds, CameraPreview):
+        options["timeout"] = ROAD_PREPARE_TIMEOUT
     transcode_parked(command, **options)
 
   if isinstance(bounds, CameraPreview):
@@ -538,11 +550,12 @@ def package_clip(clip, mp4, bounds=None, overlay_units=None, *, can_continue=Non
 
 
 def _clip_bytes(path):
+  # The private temporary MP4 is unlinked on return from the packager. A read-only mapping
+  # keeps its pages reclaimable under AGNOS's service cap, even while cached for another grant.
   with path.open("rb") as file:
-    data = file.read(MAX_CLIP_BYTES + 1)
-  if not 0 < len(data) <= MAX_CLIP_BYTES or data[4:8] != b"ftyp":
-    raise ValueError("Invalid packaged recording")
-  return data
+    if not 0 < os.fstat(file.fileno()).st_size <= MAX_CLIP_BYTES or file.read(8)[4:8] != b"ftyp":
+      raise ValueError("Invalid packaged recording")
+    return mmap.mmap(file.fileno(), 0, access=mmap.ACCESS_READ)
 
 
 def _seal_bytes(data, key, aad=DOWNLOAD_AAD):
@@ -550,25 +563,51 @@ def _seal_bytes(data, key, aad=DOWNLOAD_AAD):
   return nonce + AESGCM(key).encrypt(nonce, data, aad)
 
 
-def seal_clip(path, key):
-  return _seal_bytes(_clip_bytes(path), key)
-
-
 def _preview_key(clip, camera) -> PreviewKey:
   source = _camera_video(clip, camera)
   # Route data can be replaced with the same size and timestamps on AGNOS.
+  # Larger reads reduce contention with qlog parsing on the service's other
+  # threads. Hash all bytes even when name, length and timestamp match.
+  digest = sha256()
+  buffer = memoryview(bytearray(1024 * 1024))
   with source.open("rb") as file:
-    return clip, camera, file_digest(file, "sha256").digest()
+    while count := file.readinto(buffer):
+      digest.update(buffer[:count])
+  return clip, camera, digest.digest()
 
 
-def encrypted_clip(clip, key, bounds=None, overlay_units=None):
+def _prepare_road(clip, cancelled):
+  def active():
+    return not cancelled.is_set() and pairing.parked()
+
+  if not active() or not full_resolution_available() or not ENCODE_SLOT.acquire(blocking=False):
+    return
+  try:
+    preview_key = _preview_key(clip, "front")
+    if PREVIEWS.get(preview_key) is not None or not active():
+      return
+    with tempfile.TemporaryDirectory(dir=setup.STATE) as directory:
+      mp4 = Path(directory) / "clip.mp4"
+      package_clip(clip, mp4, CameraPreview("front"), None, can_continue=active)
+      if active() and _preview_key(clip, "front") == preview_key and active():
+        PREVIEWS.put(preview_key, _clip_bytes(mp4))
+  finally:
+    ENCODE_SLOT.release()
+
+
+def encrypted_clip(clip, key, bounds=None, overlay_units=None, *, stream=False):
+  def seal(data):
+    return VideoStream(data, key, DOWNLOAD_AAD) if stream else _seal_bytes(data[:], key)
+
   if isinstance(bounds, PreparedClip):
-    return seal_clip(bounds.path, key)
+    return seal(_clip_bytes(bounds.path))
   if isinstance(bounds, (ClipLog, OriginalChunk)):
     return bounds.seal(clip, key)
+  if bounds is not None:
+    ROAD.finish(clip if isinstance(bounds, CameraPreview) and bounds.camera == "front" else None)
   preview_key = _preview_key(clip, bounds.camera) if isinstance(bounds, CameraPreview) else None
   if preview_key is not None and (cached := PREVIEWS.get(preview_key)) is not None:
-    return _seal_bytes(cached, key)
+    return seal(cached)
   if bounds is not None and not ENCODE_SLOT.acquire(blocking=False):
     raise RuntimeError("A clip export is already encoding")
   try:
@@ -581,7 +620,7 @@ def encrypted_clip(clip, key, bounds=None, overlay_units=None):
           raise ValueError("The camera recording changed during preview preparation")
         if pairing.parked():
           PREVIEWS.put(preview_key, data)
-      return _seal_bytes(data, key)
+      return seal(data)
   finally:
     if bounds is not None:
       ENCODE_SLOT.release()
@@ -594,7 +633,7 @@ def send_companion_download(handler):
   try:
     clip, key, bounds, overlay_units = redeem_clip(handler.headers.get("Authorization"))
     route_power.note()
-    payload = encrypted_clip(clip, key, bounds, overlay_units)
+    payload = encrypted_clip(clip, key, bounds, overlay_units, stream=True)
     if not pairing.parked():
       raise PermissionError("Park before downloading recordings")
     route_power.note()
@@ -604,7 +643,13 @@ def send_companion_download(handler):
     handler.send_header("Cache-Control", "no-store")
     handler.end_headers()
     with suppress(BrokenPipeError, ConnectionResetError):
-      handler.wfile.write(payload)
+      if isinstance(payload, VideoStream):
+        if bounds is None and overlay_units is None and handler.headers.get("X-BluePilot-Prepare-Road") == "1":
+          with suppress(RuntimeError):
+            ROAD.start(clip, lambda cancelled: _prepare_road(clip, cancelled))
+        payload.send(handler.wfile, pairing.parked)
+      else:
+        handler.wfile.write(payload)
   except PermissionError:
     handler.send_json_response({"error": "Download authorization unavailable"}, 403)
   except FileNotFoundError:

@@ -396,6 +396,19 @@ class TestOnroadOverrides(OpenpilotTestCase):
     # BluePilot's ball maps [-0.5, 1] onto the bar, so -0.5 is the bottom (upstream rests at 0, a third of the way up)
     self.assertAlmostEqual(ball._confidence_filter.x, -0.5)
 
+  def test_tici_confidence_ball_has_no_strip_behind_it(self):
+    from openpilot.selfdrive.ui.bp.onroad import augmented_road_view_bp as road
+    view = mock.Mock(_on_phone_counter=2, _on_phone=False, _param_counter=0, _show_confidence_ball=True)
+    view._draw_blindspot_screen_edges.side_effect = StopIteration  # drawn right after the ball; the rest needs a real HUD
+    with (mock.patch.object(road, "ui_state", started=True), mock.patch.object(road, "bp_ui_log"),
+          mock.patch.object(road.rl, "begin_scissor_mode"), mock.patch.object(road.CameraViewBP, "_render"),
+          mock.patch.object(road.theme_scene, "active_scene", return_value=None),
+          mock.patch.object(road.rl, "draw_rectangle_gradient_h") as gradient, self.assertRaises(StopIteration)):
+      road.AugmentedRoadViewBP._render(view, RECT)
+    gradient.assert_not_called()
+    (ball,), _ = view._confidence_ball.render.call_args  # still inside the border, at the left edge
+    self.assertEqual((ball.x, ball.width), (45, road.ConfidenceBallTiciBP.BALL_WIDTH + 15))
+
   def test_mici_mads_beam_fills_the_side_panel(self):
     from openpilot.selfdrive.ui.bp.mici.onroad.confidence_ball_bp import ConfidenceBallMiciBP
     from openpilot.selfdrive.ui.mici.onroad import SIDE_PANEL_WIDTH
