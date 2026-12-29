@@ -26,9 +26,10 @@ the job never merges that resolve. After it merges a panda sync, it starts `bpx 
 `bp-panda` commit without waiting for the next publish. bp-sunnypilot itself keeps sunnypilot's own panda: only `bp-dev`
 and its version branches pin `bp-panda`.
 
-The JetLink sync takes releases, not the tip. BluePilotDev/jetlink's `upstream sync` job keeps `main` level with
-zoompilot/jetlink, finds its latest release tag, and points the job-owned `sync/upstream-release` branch at that tag's
-commit. Its sync PR from that branch into `bp-jetlink` merges on green unless held; when `bp-jetlink` already has the
+The JetLink sync takes releases, not the tip. BluePilotDev/jetlink's `upstream sync` job keeps `zoompilot-main`
+level with zoompilot/jetlink's `main`, finds its latest release tag, and points the job-owned `sync/upstream-release`
+branch at that tag's commit. The copy isn't named `main` because zoompilot's release workflow, which comes with it, starts
+on a push to a branch of that name or of a `v*` tag; the job never pushes upstream's tags either. Its sync PR from that branch into `bp-jetlink` merges on green unless held; when `bp-jetlink` already has the
 release, the job opens nothing. A conflict is resolved by hand on `sync/resolve-bp-jetlink`, and the job never merges that
 resolve. A release that changes the link protocol version says so at the top of the PR body (**PROTOCOL CHANGED**): a host
 app and a comma on different versions don't link. That is information and doesn't hold the merge. After it merges, the job
