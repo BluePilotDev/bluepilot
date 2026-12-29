@@ -273,10 +273,11 @@ class UIStateSP:
     # End BluePilot
 
     # Cruise features requiring longitudinal or ICBM
-    if not (has_long or self.has_icbm or self.has_acbm):  # BluePilot: or A-ICBM
+    if not (has_long or self.has_icbm):
       self.params.remove("CustomAccIncrementsEnabled")
-      self.params.remove("SmartCruiseControlVision")
-      self.params.remove("SmartCruiseControlMap")
+      if not self.has_acbm:  # BluePilot
+        self.params.remove("SmartCruiseControlVision")
+        self.params.remove("SmartCruiseControlMap")
 
 
 class DeviceSP:

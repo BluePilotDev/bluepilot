@@ -1455,6 +1455,14 @@
                       "equals": "ford"
                     },
                     {
+                      "type": "not",
+                      "condition": {
+                        "type": "capability",
+                        "field": "has_longitudinal_control",
+                        "equals": true
+                      }
+                    },
+                    {
                       "type": "param",
                       "key": "AcbmEnabled",
                       "equals": true
@@ -1493,6 +1501,14 @@
                           "equals": "ford"
                         },
                         {
+                          "type": "not",
+                          "condition": {
+                            "type": "capability",
+                            "field": "has_longitudinal_control",
+                            "equals": true
+                          }
+                        },
+                        {
                           "type": "param",
                           "key": "AcbmEnabled",
                           "equals": true
@@ -1523,6 +1539,14 @@
                           "type": "capability",
                           "field": "brand",
                           "equals": "ford"
+                        },
+                        {
+                          "type": "not",
+                          "condition": {
+                            "type": "capability",
+                            "field": "has_longitudinal_control",
+                            "equals": true
+                          }
                         },
                         {
                           "type": "param",
@@ -1563,6 +1587,14 @@
                           "equals": "ford"
                         },
                         {
+                          "type": "not",
+                          "condition": {
+                            "type": "capability",
+                            "field": "has_longitudinal_control",
+                            "equals": true
+                          }
+                        },
+                        {
                           "type": "param",
                           "key": "AcbmEnabled",
                           "equals": true
@@ -1593,6 +1625,14 @@
                           "type": "capability",
                           "field": "brand",
                           "equals": "ford"
+                        },
+                        {
+                          "type": "not",
+                          "condition": {
+                            "type": "capability",
+                            "field": "has_longitudinal_control",
+                            "equals": true
+                          }
                         },
                         {
                           "type": "param",

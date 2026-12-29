@@ -8,11 +8,13 @@ from opendbc.car import gen_empty_fingerprint, structs
 from opendbc.car.car_helpers import interfaces
 from opendbc.car.ford.values import CAR, FordSafetyFlags
 from opendbc.safety.tests.libsafety import libsafety_py
-from openpilot.cereal import custom
+from openpilot.cereal import custom, messaging
 from openpilot.common.params import Params
 from openpilot.common.test import OpenpilotTestCase
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.sunnypilot.selfdrive.car.interfaces import setup_interfaces
+from openpilot.sunnypilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPlannerSP
+from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.common import Mode as SpeedLimitMode
 from bluepilot.acbm.acbm_daemon import build_083_tx_payload
 from bluepilot.acbm.panda_bridge import AcbmPandaBridge, write_panda_tx_request
 
@@ -27,8 +29,9 @@ class TestAcbmCarStart(OpenpilotTestCase):
     self.params = Params()
 
   def start(self, platform, acbm: bool, icbm: bool = True, advanced: bool = True):
-    for key in SCC:
+    for key in (*SCC, "CustomAccIncrementsEnabled"):
       self.params.put_bool(key, True, block=True)
+    self.params.put("SpeedLimitMode", int(SpeedLimitMode.assist), block=True)
     self.params.put_bool("ShowAdvancedControls", advanced, block=True)
     self.params.put("AcbmTransport", 1, block=True)  # Software (Panda)
     self.params.put_bool("AcbmEnabled", acbm, block=True)
@@ -42,7 +45,7 @@ class TestAcbmCarStart(OpenpilotTestCase):
     CP.openpilotLongitudinalControl = False
     CI = car_interface(CP, CP_SP)
     setup_interfaces(CI, self.params)
-    return CI, AcbmPandaBridge.from_car(CI.CP, CI.CP_SP, self.params)
+    return CI, AcbmPandaBridge.from_car(CI.CP, CI.CP_SP, self.params, heartbeat_path="")
 
   def presses(self, CI, bridge) -> int:
     """Steering_Data_FD1 frames the car code sends while the controller asks stock ICBM for Set+."""
@@ -60,8 +63,11 @@ class TestAcbmCarStart(OpenpilotTestCase):
   def test_tron_gets_curve_targets_but_no_stock_icbm_presses(self):
     CI, bridge = self.start(TRON, acbm=True)
     self.assertFalse(CI.CP_SP.intelligentCruiseButtonManagementAvailable)
-    self.assertFalse(CI.CP_SP.pcmCruiseSpeed)  # the planner publishes curve targets
-    self.assertTrue(all(self.params.get_bool(k) for k in SCC))
+    self.assertTrue(all(self.params.get_bool(k) for k in SCC))  # all the planner needs to publish curve targets
+    # stock ICBM's other half stays off with it: openpilot's own set speed, its press increments, Speed Limit Assist
+    self.assertTrue(CI.CP_SP.pcmCruiseSpeed)
+    self.assertFalse(self.params.get_bool("CustomAccIncrementsEnabled"))
+    self.assertEqual(self.params.get("SpeedLimitMode"), int(SpeedLimitMode.warning))
     self.assertEqual(self.presses(CI, bridge), 0)
 
   def test_tron_software_transport_presses_only_with_advanced_controls_and_the_panda_allows_it(self):
@@ -102,10 +108,28 @@ class TestAcbmCarStart(OpenpilotTestCase):
     for acbm in (True, False):
       with self.subTest(acbm=acbm):
         CI, _ = self.start(TRON, acbm=acbm)
-        for key in SCC:
+        for key in (*SCC, "CustomAccIncrementsEnabled"):
           self.params.put_bool(key, True, block=True)
         state = copy(ui_state)
         state.params, state.CP, state.CP_SP, state.has_longitudinal_control = self.params, CI.CP, CI.CP_SP, False
         state.has_icbm = False
         state._enforce_constraints()
         self.assertEqual(all(self.params.get_bool(k) for k in SCC), acbm)
+        self.assertFalse(self.params.get_bool("CustomAccIncrementsEnabled"))
+
+  def test_planner_publishes_curve_targets_on_tron_with_acbm(self):
+    for acbm in (True, False):
+      with self.subTest(acbm=acbm):
+        CI, _ = self.start(TRON, acbm=acbm)
+        planner = LongitudinalPlannerSP(CI.CP, CI.CP_SP, None)
+        v_ego = 25.0
+        services = ("carState", "carControl", "carStateSP", "liveMapDataSP", "modelV2", "controlsState", planner.scc.map.gps_location_service)
+        sm = {s: getattr(messaging.new_message(s), s) for s in services}
+        sm["carState"].vCruiseCluster = v_ego * 3.6
+        sm["carControl"].enabled = True  # longActive stays False on stock ACC
+        sm["modelV2"].velocity.x = [v_ego] * 33
+        sm["modelV2"].orientationRate.z = [0.16] * 33  # 4 m/s^2 at this speed: a sharp bend ahead
+        for _ in range(5):
+          planner.update_targets(sm, v_ego, 0.0, v_ego)
+        self.assertEqual(planner.scc.vision.is_active, acbm)
+        self.assertEqual(planner.scc.vision.output_v_target < v_ego, acbm)

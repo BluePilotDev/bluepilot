@@ -401,6 +401,7 @@ class PandaFordLink:
         self.last_wiper_stat = dat[0] & 0x0F
         hits = detect_physical_buttons(dat)
         if hits:
+            clear_panda_tx_request(self.tx_path)  # card yields to the driver on its own; don't leave it a press either
             return hits
         self.last_083 = dat
         self.last_083_time = now

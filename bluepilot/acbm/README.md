@@ -56,7 +56,7 @@ then turn on **Smart Cruise Control → Vision** (and **Map** if you want map cu
 
 | param | value | why |
 |---|---|---|
-| `AcbmEnabled` | `1` | turns A-ICBM on; at the next car start it also sets `pcmCruiseSpeed = False`, which the curve targets need (`availability.py`) |
+| `AcbmEnabled` | `1` | turns A-ICBM on, and keeps the two settings below on Fords where stock ICBM is off (`availability.py`) |
 | `SmartCruiseControlVision` | `1` | camera/VTSC curve targets |
 | `SmartCruiseControlMap` | `1` | optional map-based curve targets (only used with `--mtsc`) |
 
@@ -68,8 +68,9 @@ Also set these once after a fresh install:
   while it is off the daemon sends nothing.
 
 Stock ICBM (`IntelligentCruiseButtonManagement`) is not needed. BP 8 clears that param at every start on the TRON Fords.
-Because `pcmCruiseSpeed = False` would also let stock ICBM press buttons, `card.py` drops its presses wherever stock ICBM
-is unavailable or switched off, whether or not the A-ICBM daemon is running.
+A-ICBM leaves `pcmCruiseSpeed` alone, so stock ICBM, Speed Limit Assist and custom speed intervals stay off there. `card.py`
+also drops any stock ICBM press where stock ICBM is unavailable or switched off. In Software (Panda) mode it sends no presses
+for 2 s after a driver button press or brake.
 
 ### A-ICBM settings in sunnylink
 

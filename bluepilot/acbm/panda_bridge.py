@@ -10,12 +10,11 @@ Safety properties:
   - Never presses unless ALL of: not REPLAY, CP.brand == "ford", not openpilotLongitudinalControl,
     and AcbmEnabled == 1. The TRON cars are allowed (BP 8 keeps stock ICBM off there because panda presses
     are untried on them), but only by the driver's explicit choice below; the USB adapter is recommended.
-  - Keeps stock ICBM from pressing at all where it is unavailable or switched off: A-ICBM clears
-    CP_SP.pcmCruiseSpeed to get curve targets, and that alone would let stock ICBM press.
+  - Drops any stock ICBM press where stock ICBM is unavailable or switched off.
   - Panda TX is additionally gated behind BOTH AcbmTransport == 1 (Software Panda) AND
     ShowAdvancedControls == 1 (zero 100 Hz overhead in `card.py` in default Hardware USB CAN mode).
   - Stock `IcbmExt` suppression activates ONLY when ACBM is enabled AND the daemon's monotonic
-    active-transport heartbeat (`/dev/shm/acbm_active`) is fresh for the configured transport, so
+    heartbeat (`/dev/shm/acbm_active`) is fresh, for whichever transport it is really using, so
     stock ICBM is never silently muted when no USB CAN dongle is attached or the daemon is stopped.
   - Monotonic (session, seq) tracking + strict 250 ms TTL ceiling: a crashed daemon can never
     stick a button pressed, and a restarted daemon resumes immediately on seq=1.
@@ -58,6 +57,11 @@ FORD_STEERING_DATA_FD1_ADDR = 0x083
 ALLOWED_BUSES = (0, 2)
 MAX_TTL_S = 0.25
 DUAL_HOLD_SECOND_PULSE_S = 0.05
+# After the driver's button or brake: no presses for this long. As the daemon's driver_yield_s, and longer than any
+# request already written can live (MAX_TTL_S). CS.buttonEvents only shows a press on the frame it starts or ends.
+DRIVER_YIELD_S = 2.0
+# Stock ICBM stays quiet this long after A-ICBM is switched off: the daemon reads its params once a second.
+HANDOVER_S = 2.0
 
 # Allowed single-button (byte_index, bit_mask) pairs on 0x083 Steering_Data_FD1.
 ALLOWED_BUTTON_BITS: dict[str, tuple[int, int]] = {
@@ -173,15 +177,18 @@ class AcbmPandaBridge:
         self._last_stat_key: tuple[int, int] = (-1, -1)
         self._last_session = 0
         self._last_seq = 0
-        # Optional second pulse for dual_hold (e.g. standstill Res+): (due_mono, exp_mono, button, payload, buses)
+        self._driver_yield_until = -math.inf
+        self._suppress_until = -math.inf
+        # Only card's control loop touches this. Optional second pulse for dual_hold (e.g. standstill Res+): (due_mono, exp_mono, button, payload, buses)
         self._second_pulse: tuple[float, float, str, bytes, tuple[int, ...]] | None = None
 
     @classmethod
-    def from_car(cls, CP: Any, CP_SP: Any, params: Any) -> AcbmPandaBridge:
+    def from_car(cls, CP: Any, CP_SP: Any, params: Any, heartbeat_path: str = ACBM_HEARTBEAT_PATH) -> AcbmPandaBridge:
         """The bridge for this car, after setup_interfaces() has settled CP_SP and the ICBM param."""
         bridge = cls(
             ford_stock_icbm_eligible=acbm_available(CP, CP.openpilotLongitudinalControl),
             block_stock_icbm=not stock_icbm_allowed(CP_SP, params),
+            heartbeat_path=heartbeat_path,
         )
         bridge.update_params(params)
         return bridge
@@ -198,7 +205,8 @@ class AcbmPandaBridge:
         except Exception:
             return 0
 
-    def _heartbeat_fresh(self, expected_transport: str, now_mono: float) -> bool:
+    def _heartbeat_fresh(self, now_mono: float) -> bool:
+        """The daemon is pressing, over either transport: it changes transport only once it is safe to restart."""
         if not self.heartbeat_path:
             return False
         try:
@@ -206,7 +214,7 @@ class AcbmPandaBridge:
                 raw = json.load(fp)
             if not isinstance(raw, dict):
                 return False
-            if raw.get("transport") != expected_transport:
+            if raw.get("transport") not in ("slcan", "panda"):
                 return False
             hb_mono = raw.get("mono")
             if not isinstance(hb_mono, (int, float)) or isinstance(hb_mono, bool) or not math.isfinite(float(hb_mono)):
@@ -222,28 +230,27 @@ class AcbmPandaBridge:
             self.suppress_icbm = False
             self.panda_tx_active = False
             self.acbm_active = False
-            self._second_pulse = None
             return
         try:
             active = bool(params.get_bool(ACBM_ENABLED_PARAM))
             transport = self._read_transport_int(params) if active else 0
             advanced = bool(params.get_bool("ShowAdvancedControls")) if active else False
             use_panda = active and transport == 1 and advanced
-            expected_transport = "panda" if use_panda else "slcan"
             now = time.monotonic() if now_mono is None else now_mono
-            # Where stock ICBM may press, suppress it ONLY while the ACBM daemon is actually alive on the active transport,
-            # so stock ICBM stays functional if the dongle is unplugged or the daemon is stopped.
-            self.suppress_icbm = active and self._heartbeat_fresh(expected_transport, now)
+            # Where stock ICBM may press, suppress it ONLY while the ACBM daemon is actually alive, so stock ICBM
+            # stays functional if the dongle is unplugged or the daemon is stopped.
+            if active and self._heartbeat_fresh(now):
+                self._suppress_until = now + HANDOVER_S
+                self.suppress_icbm = True
+            else:
+                self.suppress_icbm = not active and now < self._suppress_until
             # AcbmTransport == 1 (Software Panda) requires ShowAdvancedControls == 1; default 0 (Hardware USB CAN) skips panda TX polling.
             self.panda_tx_active = use_panda
             self.acbm_active = active
-            if not self.panda_tx_active:
-                self._second_pulse = None
         except Exception:
             self.suppress_icbm = False
             self.panda_tx_active = False
             self.acbm_active = False
-            self._second_pulse = None
 
     def filter_stock_icbm(self, cc_sp: Any) -> Any:
         """CarControlSP for the car, without stock ICBM's press where it must not press (a capnp reader is copied)."""
@@ -321,11 +328,13 @@ class AcbmPandaBridge:
                 self._second_pulse = None
                 return can_sends
 
+            now = time.monotonic() if now_mono is None else now_mono
             if driver_intervened:
+                self._driver_yield_until = now + DRIVER_YIELD_S
+            if now < self._driver_yield_until:
                 self._second_pulse = None
                 return can_sends
 
-            now = time.monotonic() if now_mono is None else now_mono
             has_existing_083 = any(m[0] == FORD_STEERING_DATA_FD1_ADDR for m in can_sends)
 
             # 1. Serve scheduled second pulse of a dual_hold (e.g. standstill Res+)

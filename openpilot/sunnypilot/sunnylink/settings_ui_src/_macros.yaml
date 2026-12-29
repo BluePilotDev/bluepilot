@@ -40,6 +40,8 @@ macros:
     - type: all
       conditions:
         - {type: capability, field: brand, equals: ford}
+        - type: not
+          condition: {type: capability, field: has_longitudinal_control, equals: true}
         - {type: param, key: AcbmEnabled, equals: true}
   # End BluePilot
 

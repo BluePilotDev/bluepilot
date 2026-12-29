@@ -3520,14 +3520,13 @@ class TestAvailability(unittest.TestCase):
     def _params(**on: bool) -> SimpleNamespace:
         return SimpleNamespace(get_bool=lambda k: on.get(k, False), get=lambda k: b"1" if on.get(k) else None)
 
-    def test_curve_targets_only_with_acbm_on_a_stock_acc_ford(self) -> None:
+    def test_enabled_only_with_the_switch_on_a_stock_acc_ford(self) -> None:
         from bluepilot.acbm import availability as av
-        for cp, on, want in ((self.CP, True, False), (self.CP, False, True),
-                             (SimpleNamespace(brand="ford", openpilotLongitudinalControl=True), True, True),
-                             (SimpleNamespace(brand="honda", openpilotLongitudinalControl=False), True, True)):
-            cp_sp = SimpleNamespace(pcmCruiseSpeed=True)
-            av.initialize_acbm(cp, cp_sp, self._params(AcbmEnabled=on))
-            self.assertEqual(cp_sp.pcmCruiseSpeed, want)
+        for brand, has_long, on, want in (("ford", False, True, True), ("ford", False, False, False),
+                                          ("ford", True, True, False), ("honda", False, True, False)):
+            with self.subTest(brand=brand, has_long=has_long, on=on):
+                self.assertEqual(av.acbm_enabled(SimpleNamespace(brand=brand), has_long, self._params(AcbmEnabled=on)), want)
+        self.assertFalse(av.acbm_enabled(None, False, self._params(AcbmEnabled=True)))
 
     def test_tron_panda_transport_needs_the_drivers_choice_and_stock_icbm_stays_blocked(self) -> None:
         from bluepilot.acbm import panda_bridge as pb
@@ -3546,8 +3545,9 @@ class TestAvailability(unittest.TestCase):
         from bluepilot.acbm import panda_bridge as pb
         car_sp = SimpleNamespace(intelligentCruiseButtonManagementAvailable=True)
         for icbm, want in ((True, "increase"), (False, "none")):
-            b = pb.AcbmPandaBridge.from_car(self.CP, car_sp, self._params(AcbmEnabled=True, IntelligentCruiseButtonManagement=icbm))
-            b.suppress_icbm = False  # daemon not running
+            b = pb.AcbmPandaBridge.from_car(self.CP, car_sp, self._params(AcbmEnabled=True, IntelligentCruiseButtonManagement=icbm),
+                                            heartbeat_path="")  # daemon not running
+            self.assertFalse(b.suppress_icbm)
             self.assertEqual(b.filter_stock_icbm(FakeCarControlSP("increase")).intelligentCruiseButtonManagement.sendButton, want)
 
     def test_daemon_starts_as_a_script_without_the_repo_on_the_path(self) -> None:
@@ -3610,11 +3610,11 @@ class TestPandaFordTransport(unittest.TestCase):
         self.assertFalse(b.panda_tx_active)
         self.assertIs(b.filter_stock_icbm(pressing), pressing)
 
-        # Stale heartbeat (> 5 s old) or wrong-transport heartbeat must NOT mute stock ICBM
+        # Stale heartbeat (> 5 s old) or one that names no transport must NOT mute stock ICBM
         self.assertTrue(pb.write_acbm_heartbeat(str(self.hb_path), "slcan", now_mono=40.0))
         b.update_params(FakeParams({"AcbmEnabled": True, "AcbmTransport": b"0"}), now_mono=50.5)
         self.assertFalse(b.suppress_icbm)
-        self.assertTrue(pb.write_acbm_heartbeat(str(self.hb_path), "panda", now_mono=50.0))
+        self.assertTrue(pb.write_acbm_heartbeat(str(self.hb_path), "", now_mono=50.0))
         b.update_params(FakeParams({"AcbmEnabled": True, "AcbmTransport": b"0"}), now_mono=50.5)
         self.assertFalse(b.suppress_icbm)
 
@@ -3633,7 +3633,7 @@ class TestPandaFordTransport(unittest.TestCase):
             "AcbmEnabled": True,
             "AcbmTransport": b"1", "ShowAdvancedControls": False,
         }), now_mono=50.5)
-        self.assertFalse(b.suppress_icbm)  # effective transport is slcan, not panda
+        self.assertTrue(b.suppress_icbm)  # the daemon is alive, so stock ICBM stays quiet whichever transport it uses
         self.assertFalse(b.panda_tx_active)
         b.update_params(FakeParams({
             "AcbmEnabled": True,
@@ -3648,7 +3648,31 @@ class TestPandaFordTransport(unittest.TestCase):
             "AcbmEnabled": True,
             "AcbmTransport": b"1", "ShowAdvancedControls": False,
         }), now_mono=50.6)
+        self.assertEqual(b.extend_can_sends([], controls_allowed=True, cruise_engaged=True, now_mono=51.05), [])
         self.assertIsNone(b._second_pulse)
+
+    def test_stock_icbm_stays_quiet_through_settings_changes_while_the_daemon_presses(self) -> None:
+        from bluepilot.acbm import panda_bridge as pb
+
+        def params(**on: Any) -> SimpleNamespace:
+            return SimpleNamespace(get_bool=lambda k: bool(on.get(k)), get=lambda k: b"1" if on.get(k) else b"0")
+
+        b = pb.AcbmPandaBridge(path=str(self.tx_path), ford_stock_icbm_eligible=True, heartbeat_path=str(self.hb_path))
+        on = {"AcbmEnabled": True, "AcbmTransport": True, "IntelligentCruiseButtonManagement": True}
+        # On USB CAN because Show Advanced Controls is off. Turning it on while engaged leaves the daemon on USB CAN
+        # until it is safe to restart: stock ICBM must not start pressing meanwhile.
+        self.assertTrue(pb.write_acbm_heartbeat(str(self.hb_path), "slcan", now_mono=50.0))
+        for advanced in (False, True, False):
+            b.update_params(params(**on, ShowAdvancedControls=advanced), now_mono=50.1)
+            self.assertTrue(b.suppress_icbm, f"advanced={advanced}")
+        # A-ICBM switched off: the daemon notices within a second, then stock ICBM takes over
+        on["AcbmEnabled"] = False
+        b.update_params(params(**on), now_mono=51.2)
+        self.assertTrue(b.suppress_icbm)
+        self.assertFalse(b.panda_tx_active)
+        b.update_params(params(**on), now_mono=50.1 + pb.HANDOVER_S)
+        self.assertFalse(b.suppress_icbm)
+        self.assertGreater(pb.HANDOVER_S, d.ACBM_PARAMS_POLL_S + 0.5)
 
     def test_bridge_validates_ttl_seq_bits_controls_allowed_collision_and_dual_hold(self) -> None:
         from bluepilot.acbm import panda_bridge as pb
@@ -3723,6 +3747,7 @@ class TestPandaFordTransport(unittest.TestCase):
         self.assertEqual(len(b.extend_can_sends([], controls_allowed=True, cruise_engaged=True, now_mono=106.21)), 2)
         self.assertEqual(b.extend_can_sends([], controls_allowed=True, cruise_engaged=True, now_mono=106.23, driver_intervened=True), [])
         self.assertEqual(b.extend_can_sends([], controls_allowed=True, cruise_engaged=True, now_mono=106.27), [])
+        b._driver_yield_until = -1e9
 
         # Removing the TX file also aborts a scheduled second pulse
         self.assertTrue(pb.write_panda_tx_request(str(self.tx_path), 13, "res", p_res, now_mono=106.4, dual_hold=True))
@@ -3735,6 +3760,39 @@ class TestPandaFordTransport(unittest.TestCase):
         self.assertEqual(len(b.extend_can_sends([], controls_allowed=True, cruise_engaged=True, now_mono=107.01)), 2)
         self.assertTrue(pb.write_panda_tx_request(str(self.tx_path), 99, "set_dec", p_dec, now_mono=107.5, session=1000))
         self.assertEqual(b.extend_can_sends([], controls_allowed=True, cruise_engaged=True, now_mono=107.51), [])
+
+    def test_driver_input_cancels_a_pending_press_and_holds_off_new_ones(self) -> None:
+        from bluepilot.acbm import panda_bridge as pb
+
+        b = pb.AcbmPandaBridge(path=str(self.tx_path), ford_stock_icbm_eligible=True)
+        b.panda_tx_active = True
+        idle = bytes.fromhex("00e0000002980000")
+        for i, button in enumerate(("set_dec", "set_inc", "res", "gap_toggle")):
+            with self.subTest(button=button):
+                t0 = 100.0 + 10 * i
+                payload = d.build_083_tx_payload(idle, button)
+                write = lambda seq, t: pb.write_panda_tx_request(str(self.tx_path), seq, button, payload, t, dual_hold=True)  # noqa: B023, E731
+                tick = lambda t, driver=False: b.extend_can_sends([], True, True, t, driver_intervened=driver)  # noqa: E731
+                self.assertTrue(write(10 * i + 1, t0))
+                # buttonEvents shows the press for one 10 ms frame only; the driver may still be holding the button
+                self.assertEqual(tick(t0 + 0.01, driver=True), [])
+                sent = [t for k in range(2, 195) if tick(t := t0 + k * 0.01)]
+                self.assertEqual(sent, [])
+                # a request the daemon wrote before it saw the driver is held off as well
+                self.assertTrue(write(10 * i + 2, t0 + 1.0))
+                self.assertEqual(tick(t0 + 1.01), [])
+                # and A-ICBM is back after the hold-off
+                self.assertTrue(write(10 * i + 3, t0 + 2.1))
+                self.assertEqual(len(tick(t0 + 2.11)), 2)
+
+    def test_daemon_withdraws_its_request_when_it_sees_the_driver(self) -> None:
+        link = d.PandaFordLink(tx_path=str(self.tx_path), dry_run=False)
+        idle = bytes.fromhex("00e0000002980000")
+        link.ingest_083_frame(idle, 10.0)
+        self.assertTrue(link.send_button("set_dec", 10.1)[0])
+        self.assertTrue(self.tx_path.exists())
+        self.assertEqual(link.ingest_083_frame(d.build_083_tx_payload(idle, "set_inc"), 10.12), ["set_inc"])
+        self.assertFalse(self.tx_path.exists())
 
     def test_panda_ford_link_and_run_daemon_panda_mode_end_to_end(self) -> None:
         import types
@@ -4033,8 +4091,10 @@ class TestCardAcbmWiring(unittest.TestCase):
             # 4. Brake pressed (driver_intervened) blocks TX
             self.assertTrue(pb.write_panda_tx_request(str(tx_path), 3, "set_dec", p_dec, now_mono=time.monotonic(), session=1))
             run_tick(c_sw, cc_enabled=True, cruise_enabled=True, brake=True)
-            with log.Event.from_bytes(pm_sw.sent[-1][1]) as evt:
-                self.assertEqual(list(evt.sendcan), [])
+            run_tick(c_sw, cc_enabled=True, cruise_enabled=True)  # brake released again: still held off
+            for _, msg in pm_sw.sent[-2:]:
+                with log.Event.from_bytes(msg) as evt:
+                    self.assertEqual(list(evt.sendcan), [])
 
 
 class TestCurveFeel(unittest.TestCase):
