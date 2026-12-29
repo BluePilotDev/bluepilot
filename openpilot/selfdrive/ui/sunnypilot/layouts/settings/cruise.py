@@ -25,6 +25,10 @@ ICMB_UNAVAILABLE = tr_noop("Intelligent Cruise Button Management is currently un
 ICMB_UNAVAILABLE_LONG_AVAILABLE = tr_noop("Disable the sunnypilot Longitudinal Control (alpha) toggle to allow Intelligent Cruise Button Management.")
 ICMB_UNAVAILABLE_LONG_UNAVAILABLE = tr_noop("sunnypilot Longitudinal Control is the default longitudinal control for this platform.")
 
+# BluePilot: ICBM and A-ICBM are never on together
+ICBM_OFF_WITH_AICBM = tr_noop("Unavailable while Advanced ICBM (A-ICBM) is on. Turn A-ICBM off in sunnylink to use ICBM.")
+# End BluePilot
+
 ACC_ENABLED_DESCRIPTION = tr_noop("Enable custom Short & Long press increments for cruise speed increase/decrease.")
 ACC_NOLONG_DESCRIPTION = tr_noop("This feature can only be used with sunnypilot longitudinal control enabled.")
 ACC_PCMCRUISE_DISABLED_DESCRIPTION = tr_noop("This feature is not supported on this platform due to vehicle limitations.")
@@ -120,6 +124,12 @@ class CruiseLayout(Widget):
       if ui_state.CP_SP.intelligentCruiseButtonManagementAvailable and not has_long:
         self.icbm_toggle.action_item.set_enabled(ui_state.is_offroad())
         self.icbm_toggle.set_description(tr(ICBM_DESC))
+        # BluePilot: grayed out while A-ICBM is on
+        if ui_state.has_aicbm:
+          self.icbm_toggle.action_item.set_enabled(False)
+          self.icbm_toggle.action_item.set_state(False)
+          self.icbm_toggle.set_description("<b>" + tr(ICBM_OFF_WITH_AICBM) + "</b>\n\n" + tr(ICBM_DESC))
+        # End BluePilot
       else:
         ui_state.params.remove("IntelligentCruiseButtonManagement")
         self.icbm_toggle.action_item.set_enabled(False)

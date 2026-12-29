@@ -5,7 +5,10 @@ presses have not been tried, and clears the Smart Cruise Control params at every
 transport presses them on the steering-column bus through its own USB CAN adapter, so it doesn't need stock ICBM. Its
 panda transport can be tried on those cars too, but only by choosing it with Show Advanced Controls on.
 
-What it does need is the Smart Cruise Control params: the planner publishes the curve targets A-ICBM reads whenever they
+The two are never on together, so they can't fight over the set speed. The settings gray each one out while the other is
+on. If both are on anyway (a restored backup: on BluePilot 7.1 A-ICBM needed ICBM), A-ICBM wins and ICBM is turned off.
+
+What A-ICBM does need is the Smart Cruise Control params: the planner publishes the curve targets A-ICBM reads whenever they
 are on and the car is engaged. So with A-ICBM on they are kept. CP_SP.pcmCruiseSpeed stays as it is: clearing it would
 also turn on stock ICBM, Speed Limit Assist and openpilot's own set speed, which A-ICBM doesn't use.
 """
@@ -24,6 +27,14 @@ def aicbm_available(CP: Any, has_longitudinal_control: bool) -> bool:
 
 def aicbm_enabled(CP: Any, has_longitudinal_control: bool, params: Any) -> bool:
   return aicbm_available(CP, has_longitudinal_control) and params.get_bool(AICBM_ENABLED_PARAM)
+
+
+def turn_off_icbm_if_aicbm(CP: Any, has_longitudinal_control: bool, params: Any) -> bool:
+  """Both can't be on: with A-ICBM on, stock ICBM is switched off. True while A-ICBM is on."""
+  enabled = aicbm_enabled(CP, has_longitudinal_control, params)
+  if enabled and params.get_bool(ICBM_PARAM):
+    params.remove(ICBM_PARAM)
+  return enabled
 
 
 def stock_icbm_allowed(CP_SP: Any, params: Any) -> bool:

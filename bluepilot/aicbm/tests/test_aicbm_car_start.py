@@ -1,8 +1,10 @@
 """A car start with A-ICBM, on the real Ford car code: a TRON Maverick (stock ICBM unavailable) and a 2022-24 one."""
+import json
 import os
 import tempfile
 import time
 from copy import copy
+from pathlib import Path
 
 from opendbc.car import gen_empty_fingerprint, structs
 from opendbc.car.car_helpers import interfaces
@@ -17,10 +19,12 @@ from openpilot.sunnypilot.selfdrive.controls.lib.longitudinal_planner import Lon
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.common import Mode as SpeedLimitMode
 from bluepilot.aicbm.aicbm_daemon import build_083_tx_payload
 from bluepilot.aicbm.panda_bridge import AicbmPandaBridge, write_panda_tx_request
+from bluepilot.backend.companion_settings import Context, passes
 
 TRON = CAR.FORD_MAVERICK_MK1_5
 STOCK_ICBM = CAR.FORD_MAVERICK_MK1
 STEERING_DATA = 0x083
+SETTINGS_UI = Path(__file__).resolve().parents[3] / "openpilot/sunnypilot/sunnylink/settings_ui.json"
 SCC = ("SmartCruiseControlVision", "SmartCruiseControlMap")
 
 
@@ -45,7 +49,7 @@ class TestAicbmCarStart(OpenpilotTestCase):
     CP.openpilotLongitudinalControl = False
     CI = car_interface(CP, CP_SP)
     setup_interfaces(CI, self.params)
-    return CI, AicbmPandaBridge.from_car(CI.CP, CI.CP_SP, self.params, heartbeat_path="")
+    return CI, AicbmPandaBridge.from_car(CI.CP, CI.CP_SP, self.params)
 
   def presses(self, CI, bridge) -> int:
     """Steering_Data_FD1 frames the car code sends while the controller asks stock ICBM for Set+."""
@@ -97,12 +101,48 @@ class TestAicbmCarStart(OpenpilotTestCase):
     self.assertTrue(CI.CP_SP.pcmCruiseSpeed)
     self.assertFalse(any(self.params.get_bool(k) for k in SCC))
 
-  def test_stock_icbm_car_keeps_its_own_switch(self):
+  def test_only_one_of_icbm_and_aicbm_runs(self):
     for icbm in (True, False):
-      with self.subTest(icbm=icbm):
-        CI, bridge = self.start(STOCK_ICBM, aicbm=True, icbm=icbm)
-        self.assertTrue(CI.CP_SP.intelligentCruiseButtonManagementAvailable)
-        self.assertEqual(self.presses(CI, bridge) > 0, icbm)
+      for aicbm in (True, False):
+        with self.subTest(icbm=icbm, aicbm=aicbm):
+          CI, bridge = self.start(STOCK_ICBM, aicbm=aicbm, icbm=icbm)
+          icbm_runs = icbm and not aicbm  # with both on, A-ICBM wins
+          self.assertTrue(CI.CP_SP.intelligentCruiseButtonManagementAvailable)
+          self.assertEqual(self.params.get_bool("IntelligentCruiseButtonManagement"), icbm_runs)
+          self.assertEqual(CI.CP_SP.pcmCruiseSpeed, not icbm_runs)
+          self.assertEqual(bridge.aicbm_active, aicbm)
+          self.assertEqual(self.presses(CI, bridge) > 0, icbm_runs)
+          self.assertEqual(all(self.params.get_bool(k) for k in SCC), icbm or aicbm)
+
+  def test_ui_turns_icbm_off_while_aicbm_is_on(self):
+    for aicbm in (True, False):
+      with self.subTest(aicbm=aicbm):
+        CI, _ = self.start(STOCK_ICBM, aicbm=aicbm)
+        self.params.put_bool("IntelligentCruiseButtonManagement", True, block=True)
+        state = copy(ui_state)
+        state.params, state.CP, state.CP_SP, state.has_longitudinal_control = self.params, CI.CP, CI.CP_SP, False
+        state.has_icbm = True
+        state._enforce_constraints()
+        self.assertEqual((state.has_icbm, state.has_aicbm), (not aicbm, aicbm))
+        self.assertEqual(self.params.get_bool("IntelligentCruiseButtonManagement"), not aicbm)
+
+  def test_settings_gray_each_one_out_while_the_other_is_on(self):
+    cruise = next(p for p in json.loads(SETTINGS_UI.read_text())["panels"] if p["id"] == "cruise")
+    items = {i["key"]: i for i in cruise["sections"][0]["items"]}
+
+    def usable(key, icbm, aicbm, available=True):
+      params = {"IntelligentCruiseButtonManagement": icbm, "AicbmEnabled": aicbm}
+      caps = {"brand": "ford", "has_longitudinal_control": False, "icbm_available": available}
+      ctx = Context(params=None, capabilities=caps, offroad=True, car_seen=True, values=params)
+      return all(passes(r, ctx) for r in items[key]["enablement"])
+
+    for icbm, aicbm, icbm_usable, aicbm_usable in ((False, False, True, True), (True, False, True, False),
+                                                   (False, True, False, True), (True, True, False, True)):
+      with self.subTest(icbm=icbm, aicbm=aicbm):
+        self.assertEqual(usable("IntelligentCruiseButtonManagement", icbm, aicbm), icbm_usable)
+        self.assertEqual(usable("AicbmEnabled", icbm, aicbm), aicbm_usable)
+    # a leftover ICBM param on a TRON Ford, where its toggle is hidden, must not lock A-ICBM
+    self.assertTrue(usable("AicbmEnabled", True, False, available=False))
 
   def test_ui_keeps_the_smart_cruise_settings_on_tron(self):
     for aicbm in (True, False):

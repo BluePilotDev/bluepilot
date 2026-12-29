@@ -483,7 +483,7 @@ class DaemonConfig:
     curve_min_drop_mph: int = 2
     curve_entry_persist_s: float = 0.15
     curve_entry_gap_tol_s: float = 0.25
-    # Curve target floor + descent pace (preset AicbmCurveFeel; 99 = floor off, i.e. Stock behavior).
+    # Curve target floor + descent pace (preset AicbmCurveFeel; 99 = floor off, i.e. Fast).
     # The VTSC/MTSC target may not fall more than curve_below_current_mph below current speed (so it steps
     # down as the car slows and still reaches a sharp curve's speed), and curve Set- presses are paced at
     # curve_set_minus_interval_s rather than the global set_minus_interval_s. curve_below_limit_mph (tuning
@@ -2294,7 +2294,7 @@ AICBM_CURVE_FEELS: dict[int, dict[str, float]] = {
         "curve_below_current_mph": 10,
         "curve_set_minus_interval_s": 0.30,
     },
-    2: {  # Stock: legacy behavior, no floor (99) and the 0.20 s press pace
+    2: {  # Fast: legacy behavior, no floor (99) and the 0.20 s press pace
         "curve_below_limit_mph": 99,
         "curve_below_current_mph": 99,
         "curve_set_minus_interval_s": 0.20,
@@ -4098,7 +4098,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--panda-tx-path", default=PANDA_TX_PATH,
                    help=f"Short-TTL IPC path for Ford panda bridge in card.py (default: {PANDA_TX_PATH})")
     p.add_argument("--heartbeat-path", default=AICBM_HEARTBEAT_PATH,
-                   help=f"Active-transport heartbeat path read by card.py to gate stock ICBM suppression (default: {AICBM_HEARTBEAT_PATH}; empty disables)")
+                   help=f"Heartbeat file: which transport the daemon is running on (default: {AICBM_HEARTBEAT_PATH}; empty disables)")
     p.add_argument("--dry-run", action="store_true", help="Listen-only M1+O (default when --live-tx not set)")
     p.add_argument("--live-tx", action="store_true", help="Enable active HS2 CAN TX (requires --confirm-tx)")
     p.add_argument("--confirm-tx", action="store_true", help="Required safety confirmation with --live-tx")

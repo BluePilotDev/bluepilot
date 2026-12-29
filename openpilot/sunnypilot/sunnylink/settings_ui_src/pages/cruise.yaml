@@ -50,6 +50,13 @@ sections:
         type: capability
         field: has_longitudinal_control
         equals: true
+    # BluePilot: ICBM and A-ICBM are never on together
+    - type: not
+      condition:
+        type: all
+        conditions:
+        - $ref: '#/macros/aicbm_on'
+    # End BluePilot
   # BluePilot: A-ICBM (Advanced ICBM). Its own toggle: it doesn't need stock ICBM, which is
   # unavailable on the TRON Fords
   - key: AicbmEnabled
@@ -57,16 +64,27 @@ sections:
     title: '[BluePilot] Advanced ICBM (A-ICBM) (Alpha)'
     description: 'ALPHA — use at your own risk. Presses the cruise buttons for you to slow for curves and slower cars,
       adjust the follow gap, and more; stock ACC stays in control. Only road-tested on a 2025 Ford Maverick with a USB CAN
-      adapter. Reboot after turning it on. Turning it off stops its button presses immediately.'
-    details: 'A-ICBM has only been road-tested on a 2025 Ford Maverick with an HS2 CAN slcan adapter. The Software (Panda)
-      transport needs no extra hardware but is untested on-road, and needs Developer → Show Advanced Controls. Stock ACC and AEB stay in control of throttle and brakes, and any physical steering-wheel button press
-      immediately takes over. It replaces ICBM button presses while it is running.'
+      adapter. Can not be on together with ICBM: turn one off to use the other. Reboot after turning it on.'
+    details: 'Turning A-ICBM off stops its button presses immediately. It has only been road-tested on a 2025 Ford Maverick
+      with an HS2 CAN slcan adapter. The Software (Panda) transport needs no extra hardware but is untested on-road, and
+      needs Developer → Show Advanced Controls. Stock ACC and AEB stay in control of throttle and brakes, and any physical
+      steering-wheel button press immediately takes over.'
     visibility:
     - {type: capability, field: brand, equals: ford}
     - type: not
       condition: {type: capability, field: has_longitudinal_control, equals: true}
     enablement:
     - $ref: '#/macros/not_engaged'
+    # grayed out while ICBM is on; still works if both are on, so A-ICBM can be turned off
+    - type: any
+      conditions:
+      - {type: param, key: AicbmEnabled, equals: true}
+      - type: not
+        condition:
+          type: all
+          conditions:
+          - {type: capability, field: icbm_available, equals: true}
+          - {type: param, key: IntelligentCruiseButtonManagement, equals: true}
   sub_panels:
   - id: aicbm_settings
     label: '[BluePilot] A-ICBM Settings'
@@ -79,9 +97,8 @@ sections:
     - key: AicbmTransport
       widget: multiple_button
       title: Button Transport
-      description: 'How A-ICBM presses the cruise buttons. Hardware (USB CAN) is recommended, especially on TRON Fords, and
-        does nothing until the adapter is plugged in. No adapter? Software (Panda) needs no extra hardware but is untested
-        on-road (use at your own risk). Turn on Developer → Show Advanced Controls to try it.'
+      description: 'Hardware (USB CAN) is recommended and needs the adapter. No adapter? Turn on Developer → Show Advanced
+        Controls to try Software (Panda), which is untested on-road.'
       details: 'Hardware (USB CAN) uses an HS2 CAN slcan adapter, road-tested on a 2025 Maverick. Software (Panda) sends the
         same button presses through the panda. TRON Fords are the newer ones with 16-byte messages, where stock ICBM is
         unavailable. Software may do nothing on them: on a 2025 Maverick, button presses sent through the panda had no
@@ -128,14 +145,14 @@ sections:
     - key: AicbmCurveFeel
       widget: multiple_button
       title: Curve Slowdown Feel
-      description: How quickly Vision and Map curve slowdowns lower your set speed. Gentle and Balanced step down slower and stay within 8 or 10 mph of your current speed as you slow. Stock drops straight to the curve speed with the fastest steps.
+      description: How quickly Vision and Map curve slowdowns lower your set speed. Gentle and Balanced step down slower and stay within 8 or 10 mph of your current speed as you slow. Fast drops straight to the curve speed.
       options:
       - value: 0
         label: Gentle
       - value: 1
         label: Balanced
       - value: 2
-        label: Stock
+        label: Fast
       enablement:
       - type: param
         key: AicbmEnabled

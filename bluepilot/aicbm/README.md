@@ -46,7 +46,6 @@ A-ICBM supports two interchangeable button transports, selectable in sunnylink u
    - For single-internal-panda Fords on stock ACC, with no hardware mod. Most likely to work where stock ICBM is available.
    - It can be tried on the TRON Fords too, where BP 8 keeps stock ICBM off because panda presses are untried. Expect it may do nothing: on a 2025 Maverick, cancel presses sent through the panda had no effect. If the set speed doesn't change, use the adapter. Stock ICBM itself stays off there.
    - Drains non-conflated `can` `0x083` (`Steering_Data_FD1`) RX frames (`src == 0`, never panda TX echo `>= 128`) and sends short-TTL (`<= 140 ms`) button pulses through `bluepilot/aicbm/panda_bridge.py` hooked into `openpilot/selfdrive/car/card.py` on buses `0` + `2` using existing `ford.h` panda safety rules.
-   - Where stock ICBM is on, `IcbmExt` is suppressed only while `aicbm_daemon.py` has a fresh active-transport heartbeat (`/dev/shm/aicbm_active`), so stock ICBM stays functional if A-ICBM is disabled, stopped, or waiting for an unplugged USB CAN adapter.
    - *Validation status:* **Untested on-road — use at your own risk.** Unit-tested only; awaiting road verification on any Ford.
 
 ## Params required
@@ -67,10 +66,11 @@ Also set these once after a fresh install:
 * **Dashcam lock:** **Settings → Toggles → enable sunnypilot** (`OpenpilotEnabledToggle`, on by default) must stay on;
   while it is off the daemon sends nothing.
 
-Stock ICBM (`IntelligentCruiseButtonManagement`) is not needed. BP 8 clears that param at every start on the TRON Fords.
-A-ICBM leaves `pcmCruiseSpeed` alone, so stock ICBM, Speed Limit Assist and custom speed intervals stay off there. `card.py`
-also drops any stock ICBM press where stock ICBM is unavailable or switched off. In Software (Panda) mode it sends no presses
-for 2 s after a driver button press or brake.
+Stock ICBM (`IntelligentCruiseButtonManagement`) is not needed, and the two are never on together: each is grayed out while
+the other is on. If both are on anyway (a restored 7.1 backup), A-ICBM stays on and ICBM is turned off. With A-ICBM on, `card.py`
+also drops any stock ICBM press until the next car start, so ICBM can't take over in the middle of a drive: if A-ICBM stops, the
+set speed stays where it is. Speed Limit Assist's Assist mode and custom speed intervals need ICBM, so they are off with A-ICBM.
+`pcmCruiseSpeed` is left alone. In Software (Panda) mode A-ICBM sends no presses for 2 s after a driver button press or brake.
 
 ### A-ICBM settings in sunnylink
 
@@ -88,7 +88,7 @@ reveals the **`[BluePilot] A-ICBM Settings`** sub-panel, backed by `PERSISTENT |
 | `AicbmTransport` | `0` | button transport: `0` Hardware (USB CAN), `1` Software (Panda — untested on-road, requires `ShowAdvancedControls`) |
 | `AicbmLeadPrebrake` | `1` | lead pre-braking (`--lead-prebrake`) |
 | `AicbmPrebrakeFeel` | `1` | pre-brake preset: `0` Gentle, `1` Balanced, `2` Early |
-| `AicbmCurveFeel` | `1` | curve slowdown feel: `0` Gentle (at most 8 mph under current speed, 0.40 s steps), `1` Balanced (at most 10 mph under, 0.30 s steps), `2` Stock (no floor, 0.20 s steps). All three reach the curve's speed as the car slows |
+| `AicbmCurveFeel` | `1` | curve slowdown feel: `0` Gentle (at most 8 mph under current speed, 0.40 s steps), `1` Balanced (at most 10 mph under, 0.30 s steps), `2` Fast (no floor, 0.20 s steps). All three reach the curve's speed as the car slows |
 | `AicbmAntiSurge` | `1` | anti-surge (`--antisurge`) |
 | `AicbmAntiSurgePace` | `1` | anti-surge recovery pace: `0` Gentle, `1` Normal, `2` Brisk |
 | `AicbmDynamicGap` | `1` | dynamic follow gap (`--dynamic-gap`) |
@@ -133,7 +133,7 @@ Idle frame is `00e0000002980000`, 10.0 Hz, 100 ms median period.
 2. Curve slowdowns are capped to a 30% drop of the saved speed, so noise cannot command 15 mph, and stepped
    by `AicbmCurveFeel`: Balanced keeps the target no more than 10 mph under the current speed and paces curve `Set−`
    at 0.30 s (3.3 mph/s) instead of the global 0.20 s. The target follows the car down, so it still reaches the
-   curve's speed, below the posted limit when the curve needs it. Stock drops straight there at 0.20 s.
+   curve's speed, below the posted limit when the curve needs it. Fast drops straight there at 0.20 s.
    `curve_below_limit_mph` in the tuning file can add a posted-limit floor; it is off (99) in every preset.
 3. A curve entry must exceed a minimum drop (2 mph), persist (0.15 s), and tolerate a short flicker gap (0.25 s);
    a debounced downward ratchet (0.5 s) keeps one speed through the bend.

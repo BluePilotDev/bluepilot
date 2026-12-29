@@ -18,7 +18,7 @@ from openpilot.sunnypilot.sunnylink.statsd import STATSLOGSP
 # BluePilot: A-ICBM reads the planner's curve targets without stock ICBM
 from openpilot.common.bluepilot import is_bluepilot
 if is_bluepilot():
-  from openpilot.bluepilot.aicbm.availability import aicbm_enabled
+  from openpilot.bluepilot.aicbm.availability import aicbm_enabled, turn_off_icbm_if_aicbm
 # End BluePilot
 
 
@@ -100,6 +100,10 @@ def _cleanup_unsupported_params(CP: structs.CarParams, CP_SP: structs.CarParamsS
 def setup_interfaces(CI: CarInterfaceBase, params: Params | None = None) -> None:
   enforce_torque = _enforce_torque_lateral_control(CI.CP, params)
   nnlc_enabled = _initialize_neural_network_lateral_control(CI.CP, CI.CP_SP, params)
+  # BluePilot: A-ICBM and stock ICBM are never on together
+  if is_bluepilot():
+    turn_off_icbm_if_aicbm(CI.CP, CI.CP.openpilotLongitudinalControl, params or Params())
+  # End BluePilot
   _initialize_intelligent_cruise_button_management(CI.CP, CI.CP_SP, params)
   _initialize_torque_lateral_control(CI, CI.CP, enforce_torque, nnlc_enabled)
   _cleanup_unsupported_params(CI.CP, CI.CP_SP)

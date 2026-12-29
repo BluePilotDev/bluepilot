@@ -857,7 +857,7 @@ class TestB4SavedRestore(unittest.TestCase):
 
     @staticmethod
     def _cfg(**kw) -> d.DaemonConfig:
-        # Stock curve feel: MTSC here is only the setup that steps the cluster down (no curve floor/pace).
+        # Fast curve feel: MTSC here is only the setup that steps the cluster down (no curve floor/pace).
         base = {"enable_mtsc": True, "enable_saved_restore": True,
                     "curve_below_limit_mph": 99, "curve_below_current_mph": 99, "curve_set_minus_interval_s": 0.20}
         base.update(kw)
@@ -3136,7 +3136,7 @@ class TestAicbmParamsAndTuning(unittest.TestCase):
         self.assertEqual(sp["trigger_key"], d.AICBM_ENABLED_PARAM)
         # The master toggle is its own row: it must not need stock ICBM, which the TRON Fords don't have
         master = next(i for i in cruise["sections"][0]["items"] if i["key"] == d.AICBM_ENABLED_PARAM)
-        self.assertNotIn("icbm_available", json.dumps(master))
+        self.assertNotIn("icbm_available", json.dumps(master["visibility"]))
         ui_keys = {d.AICBM_ENABLED_PARAM} | {it["key"] for it in sp["items"]}
         expected = {
             d.AICBM_ENABLED_PARAM,
@@ -3310,7 +3310,7 @@ class TestAicbmParamsAndTuning(unittest.TestCase):
         self._put("AicbmGapProfile", "1")      # Balanced (1/2/3)
         self._put("AicbmPrebrakeFeel", "0")    # Gentle (18/26 s)
         self._put("AicbmAntiSurgePace", "2")   # Brisk (3.5..4.5 mph/s)
-        self._put("AicbmCurveFeel", "2")       # Stock (no floor, 0.20 s/press)
+        self._put("AicbmCurveFeel", "2")       # Fast (no floor, 0.20 s/press)
         evs = rc.poll(make_snap(now=1.0, v_mph=65, cluster_mph=65, cruise_enabled=True))
         self.assertEqual(cfg.gap_band_bars, (1, 2, 3))
         self.assertEqual(cfg.lead_prebrake_max_ttc_s, 18.0)
@@ -3538,17 +3538,25 @@ class TestAvailability(unittest.TestCase):
                         AicbmEnabled=True, IntelligentCruiseButtonManagement=True, AicbmTransport=software, ShowAdvancedControls=advanced))
                     self.assertTrue(b.aicbm_active)
                     self.assertEqual(b.panda_tx_active, software and advanced)
-                    # Stock ICBM never presses there, even with no heartbeat from the daemon
+                    # Stock ICBM never presses there
                     self.assertEqual(b.filter_stock_icbm(FakeCarControlSP("increase")).intelligentCruiseButtonManagement.sendButton, "none")
 
-    def test_stock_icbm_follows_its_own_switch_where_available(self) -> None:
+    def test_stock_icbm_follows_its_own_switch_with_aicbm_off(self) -> None:
         from bluepilot.aicbm import panda_bridge as pb
         car_sp = SimpleNamespace(intelligentCruiseButtonManagementAvailable=True)
         for icbm, want in ((True, "increase"), (False, "none")):
-            b = pb.AicbmPandaBridge.from_car(self.CP, car_sp, self._params(AicbmEnabled=True, IntelligentCruiseButtonManagement=icbm),
-                                            heartbeat_path="")  # daemon not running
-            self.assertFalse(b.suppress_icbm)
+            b = pb.AicbmPandaBridge.from_car(self.CP, car_sp, self._params(IntelligentCruiseButtonManagement=icbm))
             self.assertEqual(b.filter_stock_icbm(FakeCarControlSP("increase")).intelligentCruiseButtonManagement.sendButton, want)
+
+    def test_aicbm_turns_stock_icbm_off(self) -> None:
+        from bluepilot.aicbm import availability as av
+        for brand, aicbm, icbm, icbm_after in (("ford", True, True, False), ("ford", False, True, True),
+                                               ("ford", True, False, False), ("honda", True, True, True)):
+            with self.subTest(brand=brand, aicbm=aicbm, icbm=icbm):
+                on = {"AicbmEnabled": aicbm, av.ICBM_PARAM: icbm}
+                params = SimpleNamespace(get_bool=lambda k, on=on: on.get(k, False), remove=lambda k, on=on: on.pop(k))
+                self.assertEqual(av.turn_off_icbm_if_aicbm(SimpleNamespace(brand=brand), False, params), brand == "ford" and aicbm)
+                self.assertEqual(on.get(av.ICBM_PARAM, False), icbm_after)
 
     def test_daemon_starts_as_a_script_without_the_repo_on_the_path(self) -> None:
         import subprocess
@@ -3583,102 +3591,57 @@ class TestPandaFordTransport(unittest.TestCase):
             def get(self, k: str) -> Any:
                 return self.vals.get(k)
 
-        # Non-Ford / ineligible never activates even if params are true and heartbeat is fresh
-        self.assertTrue(pb.write_aicbm_heartbeat(str(self.hb_path), "slcan", now_mono=50.0))
-        b_non_ford = pb.AicbmPandaBridge(
-            path=str(self.tx_path), ford_stock_icbm_eligible=False, heartbeat_path=str(self.hb_path),
-        )
-        b_non_ford.update_params(FakeParams({"AicbmEnabled": True}), now_mono=50.5)
-        self.assertFalse(b_non_ford.aicbm_active)
-        self.assertFalse(b_non_ford.suppress_icbm)
-        self.assertFalse(b_non_ford.panda_tx_active)
-
-        # Eligible Ford stays inactive when AicbmEnabled=False
-        b = pb.AicbmPandaBridge(
-            path=str(self.tx_path), ford_stock_icbm_eligible=True, heartbeat_path=str(self.hb_path),
-        )
-        b.update_params(FakeParams({"AicbmEnabled": False}), now_mono=50.5)
-        self.assertFalse(b.aicbm_active)
+        # Non-Ford / ineligible never activates even if params are true
         pressing = FakeCarControlSP("decrease")
+        b_non_ford = pb.AicbmPandaBridge(path=str(self.tx_path), ford_stock_icbm_eligible=False)
+        b_non_ford.update_params(FakeParams({"AicbmEnabled": True, "AicbmTransport": b"1", "ShowAdvancedControls": True}))
+        self.assertFalse(b_non_ford.aicbm_active)
+        self.assertFalse(b_non_ford.panda_tx_active)
+        self.assertIs(b_non_ford.filter_stock_icbm(pressing), pressing)
+
+        # Eligible Ford with A-ICBM off: stock ICBM's presses pass untouched
+        b = pb.AicbmPandaBridge(path=str(self.tx_path), ford_stock_icbm_eligible=True)
+        b.update_params(FakeParams({"AicbmEnabled": False}))
+        self.assertFalse(b.aicbm_active)
         self.assertIs(b.filter_stock_icbm(pressing), pressing)
 
-        # Missing heartbeat (e.g. Hardware mode with no USB dongle, or daemon stopped) must NOT mute stock ICBM!
-        pb.clear_aicbm_heartbeat(str(self.hb_path))
-        b.update_params(FakeParams({"AicbmEnabled": True, "AicbmTransport": b"0"}), now_mono=50.5)
+        # A-ICBM on, USB CAN: stock ICBM blocked, panda TX off
+        b.update_params(FakeParams({"AicbmEnabled": True, "AicbmTransport": b"0"}))
         self.assertTrue(b.aicbm_active)
-        self.assertFalse(b.suppress_icbm)
-        self.assertFalse(b.panda_tx_active)
-        self.assertIs(b.filter_stock_icbm(pressing), pressing)
-
-        # Stale heartbeat (> 5 s old) or one that names no transport must NOT mute stock ICBM
-        self.assertTrue(pb.write_aicbm_heartbeat(str(self.hb_path), "slcan", now_mono=40.0))
-        b.update_params(FakeParams({"AicbmEnabled": True, "AicbmTransport": b"0"}), now_mono=50.5)
-        self.assertFalse(b.suppress_icbm)
-        self.assertTrue(pb.write_aicbm_heartbeat(str(self.hb_path), "", now_mono=50.0))
-        b.update_params(FakeParams({"AicbmEnabled": True, "AicbmTransport": b"0"}), now_mono=50.5)
-        self.assertFalse(b.suppress_icbm)
-
-        # Fresh matching slcan heartbeat suppresses stock ICBM while keeping panda TX off
-        self.assertTrue(pb.write_aicbm_heartbeat(str(self.hb_path), "slcan", now_mono=50.0))
-        b.update_params(FakeParams({"AicbmEnabled": True, "AicbmTransport": b"0"}), now_mono=50.5)
-        self.assertTrue(b.aicbm_active)
-        self.assertTrue(b.suppress_icbm)
         self.assertFalse(b.panda_tx_active)
         self.assertEqual(b.filter_stock_icbm(pressing).intelligentCruiseButtonManagement.sendButton, "none")
         self.assertEqual(pressing.intelligentCruiseButtonManagement.sendButton, "decrease")  # the message is not edited
 
         # AicbmTransport=1 (Software Panda) stays locked out unless ShowAdvancedControls=True
-        self.assertTrue(pb.write_aicbm_heartbeat(str(self.hb_path), "panda", now_mono=50.0))
-        b.update_params(FakeParams({
-            "AicbmEnabled": True,
-            "AicbmTransport": b"1", "ShowAdvancedControls": False,
-        }), now_mono=50.5)
-        self.assertTrue(b.suppress_icbm)  # the daemon is alive, so stock ICBM stays quiet whichever transport it uses
-        self.assertFalse(b.panda_tx_active)
-        b.update_params(FakeParams({
-            "AicbmEnabled": True,
-            "AicbmTransport": b"1", "ShowAdvancedControls": True,
-        }), now_mono=50.5)
-        self.assertTrue(b.suppress_icbm)
-        self.assertTrue(b.panda_tx_active)
+        for advanced in (False, True):
+            b.update_params(FakeParams({"AicbmEnabled": True, "AicbmTransport": b"1", "ShowAdvancedControls": advanced}))
+            self.assertEqual(b.panda_tx_active, advanced)
 
         # Turning off panda_tx_active clears any pending dual_hold second pulse
         b._second_pulse = (51.0, 51.1, "res", bytes(8), (0, 2))
-        b.update_params(FakeParams({
-            "AicbmEnabled": True,
-            "AicbmTransport": b"1", "ShowAdvancedControls": False,
-        }), now_mono=50.6)
+        b.update_params(FakeParams({"AicbmEnabled": True, "AicbmTransport": b"1", "ShowAdvancedControls": False}))
         self.assertEqual(b.extend_can_sends([], controls_allowed=True, cruise_engaged=True, now_mono=51.05), [])
         self.assertIsNone(b._second_pulse)
 
-    def test_stock_icbm_stays_quiet_through_settings_changes_while_the_daemon_presses(self) -> None:
+    def test_stock_icbm_cannot_take_over_during_a_drive_with_aicbm(self) -> None:
         from bluepilot.aicbm import panda_bridge as pb
 
         def params(**on: Any) -> SimpleNamespace:
             return SimpleNamespace(get_bool=lambda k: bool(on.get(k)), get=lambda k: b"1" if on.get(k) else b"0")
 
-        b = pb.AicbmPandaBridge(path=str(self.tx_path), ford_stock_icbm_eligible=True, heartbeat_path=str(self.hb_path))
-        on = {"AicbmEnabled": True, "AicbmTransport": True, "IntelligentCruiseButtonManagement": True}
-        # On USB CAN because Show Advanced Controls is off. Turning it on while engaged leaves the daemon on USB CAN
-        # until it is safe to restart: stock ICBM must not start pressing meanwhile.
-        self.assertTrue(pb.write_aicbm_heartbeat(str(self.hb_path), "slcan", now_mono=50.0))
-        for advanced in (False, True, False):
-            b.update_params(params(**on, ShowAdvancedControls=advanced), now_mono=50.1)
-            self.assertTrue(b.suppress_icbm, f"advanced={advanced}")
-        # A-ICBM switched off: the daemon notices within a second, then stock ICBM takes over
-        on["AicbmEnabled"] = False
-        b.update_params(params(**on), now_mono=51.2)
-        self.assertTrue(b.suppress_icbm)
-        self.assertFalse(b.panda_tx_active)
-        b.update_params(params(**on), now_mono=50.1 + pb.HANDOVER_S)
-        self.assertFalse(b.suppress_icbm)
-        self.assertGreater(pb.HANDOVER_S, d.AICBM_PARAMS_POLL_S + 0.5)
+        b = pb.AicbmPandaBridge(path=str(self.tx_path), ford_stock_icbm_eligible=True)
+        # Both on at once, which the settings and car start prevent. No daemon is running: A-ICBM crashed, or no adapter.
+        # Then every settings change that could hand over, down to A-ICBM switched off while driving.
+        for aicbm, transport, advanced in ((1, 1, 0), (1, 1, 1), (1, 1, 0), (1, 0, 0), (0, 0, 0)):
+            with self.subTest(aicbm=aicbm, transport=transport, advanced=advanced):
+                b.update_params(params(AicbmEnabled=aicbm, AicbmTransport=transport, ShowAdvancedControls=advanced,
+                                       IntelligentCruiseButtonManagement=1))
+                self.assertEqual(b.filter_stock_icbm(FakeCarControlSP("increase")).intelligentCruiseButtonManagement.sendButton, "none")
 
     def test_bridge_validates_ttl_seq_bits_controls_allowed_collision_and_dual_hold(self) -> None:
         from bluepilot.aicbm import panda_bridge as pb
 
         b = pb.AicbmPandaBridge(path=str(self.tx_path), ford_stock_icbm_eligible=True)
-        b.suppress_icbm = True
         b.panda_tx_active = True
         b.aicbm_active = True
         idle = bytes.fromhex("00e0000002980000")
@@ -3977,7 +3940,6 @@ class TestCardAicbmWiring(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
             tx_path = root / "aicbm_panda_tx.json"
-            hb_path = root / "aicbm_active"
 
             class FakeParams:
                 def __init__(self, vals: dict[str, Any]) -> None:
@@ -4050,24 +4012,21 @@ class TestCardAicbmWiring(unittest.TestCase):
 
             idle = bytes.fromhex("00e0000002980000")
             p_dec = d.build_083_tx_payload(idle, "set_dec")
-            now = time.monotonic()
 
-            # 1. Default Hardware mode with NO heartbeat: controls_update succeeds and leaves stock ICBM unsuppressed
-            b = pb.AicbmPandaBridge(path=str(tx_path), ford_stock_icbm_eligible=True, heartbeat_path=str(hb_path))
-            b.update_params(FakeParams({"AicbmEnabled": True, "AicbmTransport": b"0"}), now_mono=now)
+            # 1. A-ICBM off: controls_update succeeds and passes stock ICBM's press through
+            b = pb.AicbmPandaBridge(path=str(tx_path), ford_stock_icbm_eligible=True)
+            b.update_params(FakeParams({"AicbmEnabled": False}))
             c_hw, ci_hw, pm_hw = make_car([make_ps(structs.CarParams.SafetyModel.ford, True)], b)
             run_tick(c_hw, cc_enabled=True, cruise_enabled=True)
             self.assertEqual(str(ci_hw.seen_send_buttons[-1]), "increase")
             self.assertEqual(len(pm_hw.sent), 1)
 
-            # 2. Software (Panda) mode with fresh heartbeat + [ford(True), silent(False), noOutput(False)]:
+            # 2. Software (Panda) mode + [ford(True), silent(False), noOutput(False)]:
             #    suppresses stock ICBM AND injects validated 0x083 frames on buses (0, 2) into sendcan!
-            self.assertTrue(pb.write_aicbm_heartbeat(str(hb_path), "panda", now_mono=now))
             b.update_params(FakeParams({
                 "AicbmEnabled": True,
                 "AicbmTransport": b"1", "ShowAdvancedControls": True,
-            }), now_mono=now)
-            self.assertTrue(b.suppress_icbm)
+            }))
             self.assertTrue(b.panda_tx_active)
             c_sw, ci_sw, pm_sw = make_car([
                 make_ps(structs.CarParams.SafetyModel.ford, True),

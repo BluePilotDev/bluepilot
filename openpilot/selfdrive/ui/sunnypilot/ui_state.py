@@ -21,7 +21,7 @@ from openpilot.system.ui.sunnypilot.widgets.screen_saver import ScreenSaverSP
 # BluePilot: skip an unreadable vehicle cache left by another fork.
 if is_bluepilot():
   from bluepilot.selfdrive.car.cached_car_params import read_cached_params
-  from bluepilot.aicbm.availability import aicbm_enabled
+  from bluepilot.aicbm.availability import turn_off_icbm_if_aicbm
 # End BluePilot
 
 
@@ -268,8 +268,10 @@ class UIStateSP:
       self.params.remove("IntelligentCruiseButtonManagement")
       self.has_icbm = False
 
-    # BluePilot: A-ICBM uses the Smart Cruise Control settings too, also where stock ICBM is unavailable
-    self.has_aicbm = is_bluepilot() and aicbm_enabled(CP, has_long, self.params)
+    # BluePilot: A-ICBM and stock ICBM are never on together. A-ICBM uses the Smart Cruise Control settings too, also
+    # where stock ICBM is unavailable
+    self.has_aicbm = is_bluepilot() and turn_off_icbm_if_aicbm(CP, has_long, self.params)
+    self.has_icbm = self.has_icbm and not self.has_aicbm
     # End BluePilot
 
     # Cruise features requiring longitudinal or ICBM
