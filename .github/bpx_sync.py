@@ -41,7 +41,7 @@ POINTER = "sync/bp-sunnypilot-pin"  # step 1's sync PR head in BluePilotDev/open
 BP_FULL = "bp-full"
 JETLINK, JETLINK_BRANCH = "BluePilotDev/jetlink", "bp-jetlink"
 JETLINK_URL = f"https://github.com/{JETLINK}.git"
-PINS = ("opendbc_repo", "panda", "jetlink_repo")  # step 2's pins: the job's to set, never reviewed
+PINS = {"opendbc_repo": "opendbc", "panda": "panda", "jetlink_repo": "JetLink"}  # step 2's pins, by name: the job's to set, never reviewed
 NOT_OVERLAP = ("uv.lock",)  # hook-listed, never reviewed as overlap (#621); a real conflict in it still stops the sync
 # required checks, mirrored from the rulesets (the App can't read them; keep in sync if a list changes)
 REQUIRED = ("build release", "static analysis", "unit tests", "process replay", "install smoke", "bluepilot-hooks")
@@ -163,6 +163,16 @@ def hand_commits(git: Git, branch: str, integration: str, up: str) -> list[str]:
   return [sha for sha, email in (line.split("\t", 1) for line in out.splitlines()) if email != BOT_EMAIL]
 
 
+def pin_names(names: list[str]) -> str:
+  """"JetLink pin", "opendbc and JetLink pins"."""
+  return " and ".join(filter(None, (", ".join(names[:-1]), names[-1]))) + (" pin" if len(names) == 1 else " pins")
+
+
+def pin_words(moved: dict[str, str]) -> str:
+  """What a pin-only commit and its merge are called; moved: {name: new commit}. The new commit is named when it is the only one."""
+  return pin_names(list(moved)) + (f" to {next(iter(moved.values()))[:8]}" if len(moved) == 1 else "")
+
+
 @dataclass
 class Plan:
   conflicts: list[str] = field(default_factory=list)  # merging the mirror into the integration branch, pins included
@@ -185,8 +195,12 @@ def plan(git: Git, integration: str, up: str, pins: dict[str, str], branch: str 
   if branch and job_result(git, branch, integration, up, pins):
     return Plan(conflicts, real, resolve=True, commit=branch)
   # the previous resolve is an extra parent, so the branch only fast-forwards; with the mirror already in, only the pins move
-  parents = ["-p", integration] + ([] if git.is_ancestor(up, integration) else ["-p", up]) + (["-p", branch] if branch else [])
-  commit = git(*BOT, "commit-tree", resolved_tree(git, integration, up, pins), *parents, "-m", f"bp-sunnypilot {up[:8]}: pins set by the job",
+  has_up = git.is_ancestor(up, integration)
+  parents = ["-p", integration] + ([] if has_up else ["-p", up]) + (["-p", branch] if branch else [])
+  subject = f"bp-sunnypilot {up[:8]}: pins set by the job"
+  if has_up:  # the device's update notes list this commit
+    subject = pin_words({PINS[path]: sha for path, sha in pins.items() if git("rev-parse", f"{integration}:{path}") != sha}) + ", set by the job"
+  commit = git(*BOT, "commit-tree", resolved_tree(git, integration, up, pins), *parents, "-m", subject,
                "-m", "; ".join(f"{path}: {sha[:8]}" for path, sha in pins.items()) + ". Built by the BPx sync job (#225).")
   return Plan(conflicts, real, resolve=True, commit=commit)
 
@@ -288,10 +302,12 @@ class Summary:
   firmware: list[str]  # panda safety sources (not tests) that differ between the old pin and Q
   lib_old: str  # the library at the old pin and at Q, as labels
   lib_new: str
+  opendbc_old: str = ""  # the target's opendbc_repo pin (the sync's is q)
   panda_old: str = ""  # the target's panda pin and the sync's, when the job sets panda (else both "")
   panda_new: str = ""
   jetlink_old: str = ""  # the same for jetlink_repo
   jetlink_new: str = ""
+  jetlink_commits: int = 0  # how many commits that move brings
   resolved: bool = False  # the job set the pins on the resolve branch
   branch: bool = False  # the resolve branch exists
   resolve_pr: str = ""  # the open resolve PR, on the sync PR's body
@@ -300,8 +316,71 @@ class Summary:
   merge: bool = False  # the job merges this PR on green
 
 
+def moved_pins(s: Summary) -> list[tuple[str, str, str, str, str]]:
+  """The pins the sync moves: (name, repo, branch, old, new)."""
+  return [pin for pin in (("opendbc", ODBC, BP_FULL, s.opendbc_old, s.q), ("panda", PANDA, PANDA_BRANCH, s.panda_old, s.panda_new),
+                          ("JetLink", JETLINK, JETLINK_BRANCH, s.jetlink_old, s.jetlink_new)) if pin[3] and pin[3] != pin[4]]
+
+
+def pins_only(s: Summary) -> bool:
+  """The target already has the mirror: no bp-sunnypilot commits, only pins move."""
+  return not s.total and bool(moved_pins(s))
+
+
+def resolve_pr_title(s: Summary) -> str:
+  """The job's resolve PR: what it brings, or the pin it moves."""
+  if not pins_only(s):
+    return f"sync: bp-sunnypilot into {s.target} (pins set by the job)"
+  moved = moved_pins(s)
+  return f"sync: {pin_names([pin[0] for pin in moved])} on {s.target}" + (f" to {moved[0][4][:8]}" if len(moved) == 1 else "")
+
+
+def pins_body(s: Summary) -> str:
+  """The resolve PR's body when only pins move. Refs #225, not the fork's own issue: `PR metadata` would ask this PR for the
+  milestone of an issue that has one."""
+  moves, names = [], []
+  for name, repo, branch, old, new in moved_pins(s):
+    names.append(name)
+    n = s.jetlink_commits if name == "JetLink" else 0
+    what = f"{n} commit{'' if n == 1 else 's'}" if n else "compare"
+    moves.append(f"- {name}, on {repo} `{branch}`: moves {commit_link(repo, old)} → {commit_link(repo, new)} "
+                 + f"([{what}](https://github.com/{repo}/compare/{old}...{new}))"
+                 + (". Every device flashes new panda firmware." if name == "panda" else ""))
+  rows = ["", "| | Check | Result |", "|---|---|---|", *opendbc_rows(s)] if "opendbc" in names else []
+  return "\n".join([
+    "❌ **Merge commit only: never squash or rebase**, like every sync.",
+    "",
+    "Refs #225",
+    "Device impact: Both",
+    "",
+    *(["The job merges this with a merge commit once the required checks pass, unless a review's first line is \"Do not merge\". "
+       + "A failed required check holds it (`sync-hold`) until it is fixed or merged by hand.", ""] if s.merge else []),
+    f"This PR only moves the {pin_names(names)} on `{s.target}`. It brings no bp-sunnypilot commits: `{s.target}` already has them all.",
+    "",
+    *moves,
+    *rows,
+    "",
+    "## Validation",
+    *[f"- [ ] {c}" for c in step_two(s.target).required],
+    "",
+  ])
+
+
+def opendbc_rows(s: Summary) -> list[str]:
+  """What the opendbc_repo move does to the panda firmware and the library."""
+  if "opendbc/safety/modes/ford.h" in s.firmware:
+    fw = f"| ⚠️ | Panda firmware | Ford safety changes ({files(s.firmware)}) |"
+  elif s.firmware:
+    fw = f"| ✅ | Panda firmware | upstream safety changes only ({files(s.firmware)}) |"
+  else:
+    fw = "| ✅ | Panda firmware | unchanged |"
+  return [fw, f"| ✅ | Library | unchanged at {s.lib_old} |" if s.lib_old == s.lib_new else f"| ⚠️ | Library | moves {s.lib_old} → {s.lib_new} |"]
+
+
 def pr_body(s: Summary) -> str:
   """Step 2's sync PR (and the job's resolve PR) body."""
+  if pins_only(s):
+    return pins_body(s)
   st = step_two(s.target)
   pins = {"opendbc_repo": s.q, **({"panda": s.panda_new} if s.panda_new else {}),
           **({"jetlink_repo": s.jetlink_new} if s.jetlink_new else {})}
@@ -315,13 +394,7 @@ def pr_body(s: Summary) -> str:
     rows.append("| ✅ | Conflicts | none |")
   rows.append(f"| ⚠️ | Overlap | {count(len(s.overlap))} on the hook list that bp-sunnypilot changed, listed below: the review comment looks at each |"
               if s.overlap else "| ✅ | Overlap | none |")
-  if "opendbc/safety/modes/ford.h" in s.firmware:
-    rows.append(f"| ⚠️ | Panda firmware | Ford safety changes ({files(s.firmware)}) |")
-  elif s.firmware:
-    rows.append(f"| ✅ | Panda firmware | upstream safety changes only ({files(s.firmware)}) |")
-  else:
-    rows.append("| ✅ | Panda firmware | unchanged |")
-  rows.append(f"| ✅ | Library | unchanged at {s.lib_old} |" if s.lib_old == s.lib_new else f"| ⚠️ | Library | moves {s.lib_old} → {s.lib_new} |")
+  rows += opendbc_rows(s)
   if s.panda_old != s.panda_new:
     rows.append(f"| ⚠️ | Panda pin | moves {commit_link(PANDA, s.panda_old)} → {commit_link(PANDA, s.panda_new)} on `{PANDA_BRANCH}`: "
                 + "every device flashes new panda firmware (information only: it doesn't hold the merge) |")
@@ -700,7 +773,7 @@ def upsert_pr(token: str, repo: str, head_ref: str, base: str, title: str, body:
   body = f"{body.rstrip()}\n\n{checks_mark(head, integration, since)}\n"
   if not pr:
     return gh(token, "pr", "create", "-R", repo, "--head", head_ref, "--base", base, "--title", title, "--body", body).rsplit("/", 1)[-1]
-  gh(token, "pr", "edit", pr, "-R", repo, "--body", body)
+  gh(token, "pr", "edit", pr, "-R", repo, "--title", title, "--body", body)  # the title too: what the PR moves can change
   if rerun:
     gh(token, "pr", "close", pr, "-R", repo)
     gh(token, "pr", "reopen", pr, "-R", repo)
@@ -822,9 +895,10 @@ def firmware(odbc: Git, pin: str, q: str) -> list[str]:
 
 
 def keep_prs(git: Git, st: Step, pl: Plan, up: str, integration: str, branch: str | None, body, resolve_title: str,
-             sync_title: str, step: str) -> None:
+             sync_title: str, step: str, moved: str = "") -> None:
   """One step's PRs after its plan: the resolve PR (the job's, or a note on a hand resolve), the sync PR, the conflict label.
-  Outputs the PR the merge step may merge and the one review this run asks for. body(resolve_pr=, merge=) writes a PR body."""
+  Outputs the PR the merge step may merge and the one review this run asks for. body(resolve_pr=, merge=) writes a PR body.
+  moved: pin_words() when only pins move, for the merge subject."""
   token = token_for(st.repo)
   resolve_pr = open_pr(token, st.repo, st.resolve, st.integration) if branch or pl.resolve else ""
   if pl.resolve:
@@ -862,7 +936,7 @@ def keep_prs(git: Git, st: Step, pl: Plan, up: str, integration: str, branch: st
   inputs = review_inputs(git, st.repo, integration, up, resolved=pl.commit if pl.resolve else "")
   if candidate:
     output(step=step, pr=on, head=head, up=up, integration=integration, overlap="yes" if inputs["overlap"] else "",
-           resolve_head=pl.commit if pl.resolve else branch or "")
+           resolve_head=pl.commit if pl.resolve else branch or "", moved=moved)
   for other in {sync_pr, resolve_pr} - {candidate, ""}:  # a hold from an earlier run no longer applies to a PR not up for merging
     set_label(token, st.repo, other, HOLD_LABEL, False)
   # one review per run: a hand resolve PR nobody reviewed yet first (the review at open normally covers it), else the PR above
@@ -909,7 +983,7 @@ def prepare(bp: Git, odbc: Git, target: str, t: str, p: str) -> int:
   pin = bp("rev-parse", f"{target_sha}:opendbc_repo")
   ensure(odbc, pin)
   q = pick_q(odbc, p, pin, odbc("rev-parse", "origin/bp-full"))
-  pins, panda_pin, jetlink_pin = {"opendbc_repo": q}, "", ""
+  pins, panda_pin, jetlink_pin, jetlink_commits = {"opendbc_repo": q}, "", "", 0
   if panda_managed(bp, target_sha):
     u, panda_pin = bp("rev-parse", f"{t}:panda"), bp("rev-parse", f"{target_sha}:panda")
     pd = panda_repo()
@@ -927,6 +1001,7 @@ def prepare(bp: Git, odbc: Git, target: str, t: str, p: str) -> int:
     if not jl.is_ancestor(jetlink_pin, tip):  # never backward: the pin stays, and the rest of the sync goes on
       print(f"::notice::{target} keeps jetlink_repo at {jetlink_pin[:8]}: it isn't in {JETLINK_BRANCH}, whose tip is {tip[:8]}")
       pins["jetlink_repo"] = jetlink_pin
+    jetlink_commits = int(jl("rev-list", "--count", f"{jetlink_pin}..{tip}")) if pins["jetlink_repo"] == tip else 0
   close_issue(token, target, f"`{PANDA_BRANCH}` has bp-sunnypilot's panda commit now.")
   if bp.is_ancestor(t, target_sha) and all(bp("rev-parse", f"{target_sha}:{path}") == sha for path, sha in pins.items()):
     print(f"{target} already contains bp-sunnypilot {t[:8]} and pins {', '.join(sha[:8] for sha in pins.values())}")
@@ -943,13 +1018,14 @@ def prepare(bp: Git, odbc: Git, target: str, t: str, p: str) -> int:
     total=int(bp("rev-list", "--count", f"{target_sha}..{t}")),
     conflicts=pl.conflicts, real=pl.real, overlap=review_inputs(bp, REPO, target_sha, t)["overlap"],
     firmware=firmware(odbc, pin, q), lib_old=library_label(odbc, pin, tags), lib_new=library_label(odbc, q, tags),
-    panda_old=panda_pin, panda_new=pins.get("panda", ""), jetlink_old=jetlink_pin, jetlink_new=pins.get("jetlink_repo", ""),
+    opendbc_old=pin, panda_old=panda_pin, panda_new=pins.get("panda", ""),
+    jetlink_old=jetlink_pin, jetlink_new=pins.get("jetlink_repo", ""), jetlink_commits=jetlink_commits,
     resolved=pl.resolve, branch=bool(branch or pl.resolve), hand=pl.hand, behind=pl.behind)
 
   def body(resolve_pr: str, merge: bool) -> str:
     return pr_body(replace(summary, resolve_pr=resolve_pr, merge=merge))
-  keep_prs(bp, st, pl, t, target_sha, branch, body, f"sync: bp-sunnypilot into {target} (pins set by the job)",
-           f"sync: bp-sunnypilot into {target}", "2")
+  keep_prs(bp, st, pl, t, target_sha, branch, body, resolve_pr_title(summary),
+           f"sync: bp-sunnypilot into {target}", "2", pin_words({pin[0]: pin[4] for pin in moved_pins(summary)}) if pins_only(summary) else "")
   return 0
 
 
@@ -1088,7 +1164,8 @@ def merge(target: str) -> int:
     # --admin: bp-full's ruleset wants a PR up to date with its base, and this PR's head is bp-sunnypilot's pin itself, which
     # never holds bp-full's own commits. The App is on that ruleset's bypass list; the required checks were waited for above.
   else:
-    subject, extra = f"Merge bp-sunnypilot {up[:8]} into {target} (#{pr})", []
+    moved = os.environ.get("MOVED", "")  # the pins, when the PR brings nothing from bp-sunnypilot
+    subject, extra = f"{moved} on {target} (#{pr})" if moved else f"Merge bp-sunnypilot {up[:8]} into {target} (#{pr})", []
   # the job's own message: GitHub's default would add co-authors. Only the head this run checked.
   gh(token, "pr", "merge", pr, "-R", st.repo, "--merge", *extra, "--match-head-commit", head, "--subject", subject,
      "--body", "Merged on green by the BPx sync job (BluePilotDev/bluepilot#225).")
