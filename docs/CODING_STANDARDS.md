@@ -53,11 +53,26 @@ Run the applicable local checks before pushing.
 | `process replay` | `openpilot/selfdrive/test/process_replay/test_processes.py` |
 | `install smoke` | CI only: installs the way a device does |
 | `bluepilot-hooks` | `git fetch origin bp-sunnypilot && python3 .github/bluepilot_hooks.py origin/bp-sunnypilot` |
+| `submodule pins` | see [Submodule pins](CONTRIBUTING.md#submodule-pins) |
 | `PR metadata` | GitHub checks the issue link, release milestone, and [device impact](CONTRIBUTING.md#device-impact) on PRs into `bp-dev`. |
 
 - A fork PR's build and test checks start after a maintainer approves the run.
 - `process replay` compares a Ford route against stored references. A difference means driving output changed: explain
   the cause in the PR, and a maintainer adds the `replay-accepted` label once it is understood.
+
+Other checks run on a PR and are not required:
+
+| Check | Runs when | What it checks |
+|---|---|---|
+| `jetlink (absent)` | the PR touches a JetLink file or a file the JetLink tests import or read | BluePilot's JetLink tests on a checkout without `jetlink_repo`. `unit tests` runs them with it. |
+| `Create UI Report` | every PR that is not docs-only | Draws the UI replay for both screen sizes and uploads it as a report. |
+| `Classify BluePilot PR files` | every PR | Decides whether the PR is docs-only, for `Create UI Report`. |
+| `Validate cereal with Upstream` | the PR touches `openpilot/cereal/` | BluePilot's message definitions against upstream openpilot's. |
+| `big-warp` | the PR touches `openpilot/selfdrive/modeld/` or `tinygrad_repo` | The large image warp with stock modeld. |
+| `build macOS`, `simulator driving` | never in this repo | Upstream's jobs; they show as skipped. |
+
+For a baseline: over the 99 PRs merged from 2026-12-14 to 2026-12-28, the checks on a PR finished in a median of
+4.9 minutes (90th percentile 7.1). `unit tests` was the longest check on three of four PRs, at about 4.5 minutes.
 
 ## Tests
 
