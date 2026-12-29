@@ -36,14 +36,13 @@ starts `bpx sync`, which sets `jetlink_repo` on `bp-dev` to the tip of `bp-jetli
 is no upstream pin to match. The pin never moves backward: when `bp-jetlink` doesn't contain the current pin, `bpx sync`
 leaves it, says so in a notice on the run, and goes on with the rest of the sync.
 
-The JetLink job also starts `bpx sync` on each of its daily runs while `bp-jetlink` has the latest release and `bp-dev`'s
-pin doesn't, so a held sync PR or a resolve merged by hand reaches `bp-dev` too. An ordinary pull request merged into
-`bp-jetlink` starts nothing: the pin takes it on the next `bpx sync` run.
+An ordinary pull request merged into `bp-jetlink` starts nothing: the pin takes it on the next `bpx sync` run.
 
 The opendbc and bp-sunnypilot `upstream sync` jobs run nightly; the panda and JetLink ones run on a schedule and by hand.
 `bpx sync` runs when public-sync publishes `bp-sunnypilot`, after it merges step 1 itself, after the panda or the JetLink
-sync merges, and by hand (Actions → bpx sync → Run workflow). After a maintainer merges `sync/resolve-bp-panda` or
-`sync/resolve-bp-jetlink`, that fork's job starts `bpx sync` on its next run (scheduled or by hand). Nothing else starts
+sync merges, and by hand (Actions → bpx sync → Run workflow). After a maintainer merges `sync/resolve-bp-panda`, the panda
+fork's job starts `bpx sync` on its next run (scheduled or by hand). The JetLink fork's job starts it on every run, daily
+or by hand, while `bp-jetlink` has the latest release and `bp-dev`'s pin doesn't, whoever merged it. Nothing else starts
 it: after a maintainer merges a step 1 resolve by hand, or a fresh review clears a hold, the next step waits for the next
 publish or a run by hand.
 

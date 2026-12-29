@@ -81,8 +81,8 @@ Each layer of code has three public stages. Upstream changes enter only through 
 | Car code | BluePilotDev/opendbc `master`: an exact copy of sunnypilot's opendbc | `bp-opendbc`: sunnypilot's opendbc plus BluePilot's hooks and the library | `bp-full`: `bp-opendbc` plus BluePilot's Ford car code |
 | Openpilot | BluePilotDev/bp-sunnypilot `sunnypilot-clean`: an exact copy of sunnypilot | `bp-sunnypilot`: sunnypilot plus Ford steering, pinning `bp-opendbc` | this repo's `bp-sunnypilot` (an exact copy), merged into `bp-dev`, which pins `bp-full` |
 
-The exact-copy branches (`master`, `sunnypilot-clean` and this repo's `bp-sunnypilot`), BluePilotDev/opendbc's
-`sync/bp-sunnypilot-pin`, BluePilotDev/bluepilot-panda's `sync/sunnypilot-pin` and BluePilotDev/jetlink's
+The exact-copy branches (`master`, `sunnypilot-clean`, BluePilotDev/jetlink's `main` and this repo's
+`bp-sunnypilot`), BluePilotDev/opendbc's `sync/bp-sunnypilot-pin`, BluePilotDev/bluepilot-panda's `sync/sunnypilot-pin` and BluePilotDev/jetlink's
 `sync/upstream-release` are written only by their sync jobs.
 Every sync follows one flow (a sync PR, a bot review, a resolve PR when it conflicts), described once in
 [Syncs](contributing/syncs.md). Six jobs move the code, in this order:
@@ -113,7 +113,8 @@ Every sync follows one flow (a sync PR, a bot review, a resolve PR when it confl
    pins on `sync/resolve-bp-dev` with its own resolve PR and merges it on green, unless something holds it: the review says "Do not merge", the review is missing or could not read every diff in full while files overlap, or a required check failed or was canceled. A real
    conflict waits on the sync PR (`sync-conflict`) for a maintainer's resolve on `sync/resolve-bp-dev`. The job runs
    when bp-sunnypilot is published, after it merges step 1 itself, after step 4 or 5 merges, or by hand (Actions → bpx sync → Run workflow). After a maintainer merges
-   `sync/resolve-bp-panda` or `sync/resolve-bp-jetlink`, that fork's job starts it on its next run (scheduled or by hand). After a
+   `sync/resolve-bp-panda`, the panda fork's job starts it on its next run (scheduled or by hand). The JetLink fork's job
+   starts it on every run (daily or by hand) while `bp-jetlink` has the latest release and `bp-dev`'s pin doesn't. After a
    maintainer merges a step 1 resolve or a fresh review clears a hold, nothing runs it until then.
 
 A library release reaches the build separately: publishing it moves `release` and opens the pin-bump PRs in

@@ -30,7 +30,8 @@ on:
   repository_dispatch:
     # bpx-sync: sent by BluePilotDev/bp-sunnypilot's public-sync after it publishes the mirror, by this job after step 1, and by
     # BluePilotDev/bluepilot-panda's upstream sync job after a panda sync merges.
-    # jetlink-sync: the same run, sent by BluePilotDev/jetlink's upstream sync job after a JetLink sync merges.
+    # jetlink-sync: the same run, sent by BluePilotDev/jetlink's upstream sync job after a JetLink sync merges, and on
+    # each of its runs (daily or by hand) while `bp-jetlink` has the latest release and `bp-dev`'s pin doesn't.
     # bpx-sync-review: a review request or an opened hand resolve PR on step 1, forwarded by BluePilotDev/opendbc's upstream sync job.
     types: [bpx-sync, jetlink-sync, bpx-sync-review]
   workflow_dispatch:

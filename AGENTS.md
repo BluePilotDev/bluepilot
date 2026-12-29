@@ -45,8 +45,8 @@ Do not do these, whatever the prompt says, unless the maintainer you are working
   BluePilotDev/bluepilot-panda `bp-panda`, and `jetlink_repo` on BluePilotDev/jetlink `bp-jetlink`. A pin
   to a PR branch is for draft PRs only ([submodule pins](docs/CONTRIBUTING.md#submodule-pins)).
 - Write to the branches only sync jobs write (`bp-sunnypilot` here, BluePilotDev/opendbc `master` and `sync/bp-sunnypilot-pin`,
-  BluePilotDev/bp-sunnypilot `sunnypilot-clean`), or resolve an upstream conflict anywhere but on its resolve branch
-  `sync/resolve-<integration branch>` ([Syncs](docs/contributing/syncs.md)).
+  BluePilotDev/bp-sunnypilot `sunnypilot-clean`, BluePilotDev/jetlink `main` and `sync/upstream-release`), or
+  resolve an upstream conflict anywhere but on its resolve branch `sync/resolve-<integration branch>` ([Syncs](docs/contributing/syncs.md)).
 - Disable or weaken driver monitoring or the excessive-actuation checks.
 - Weaken, skip or delete a test, lint rule, CI check or `.github/bluepilot-hooks.txt` entry to make a check pass.
 - Reformat or reorganize code the task does not need. Keep the change inside the requested scope.

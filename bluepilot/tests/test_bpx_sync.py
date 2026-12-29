@@ -796,6 +796,32 @@ class TestStepTwoJob(SyncRepo):
     self.assertFalse(fake.did("pr", "create"))
     self.assertRegex(log.getvalue(), rf"::notice::.*jetlink_repo.*{pin[:8]}.*bp-jetlink.*{tip[:8]}")
 
+  def test_a_jetlink_pin_bp_jetlink_lacks_does_not_stop_a_mirror_sync(self):
+    target, pin, _, clone = self.jetlink(history="diverged")
+    self.t = self.upstream("more upstream", {"new.py": "n = 1\n"})
+    fake = FakeGh()
+    with mock.patch.object(bpx, "jetlink_repo", lambda: clone):
+      _, out = self.prepare(fake, target=target)
+    # nothing to set: the sync PR itself is handed to the merge step, and merging it keeps the pin
+    self.assertEqual((out["pr"], out["head"]), (fake.open["bp-sunnypilot"], self.t))
+    self.assertEqual(self.pin(bpx.merge_tree(self.r.git, target, self.t)[0], "jetlink_repo"), pin)
+    self.assertNotIn("JetLink pin", fake.body("bp-sunnypilot"))
+
+  def test_bp_jetlink_moving_again_updates_the_open_pin_pr(self):
+    target, pin, tip, clone = self.jetlink()
+    fake = FakeGh()
+    with mock.patch.object(bpx, "jetlink_repo", lambda: clone):
+      self.prepare(fake, target=target)
+      first, pr = self.pushed(), fake.open["sync/resolve-main"]
+      newer = clone(*bpx.BOT, "commit-tree", f"{tip}^{{tree}}", "-p", tip, "-m", "a later release")
+      clone("update-ref", "refs/remotes/origin/bp-jetlink", newer)
+      _, out = self.prepare(fake, branch=first, target=target)
+    self.assertEqual(self.pin(self.pushed(), "jetlink_repo"), newer)
+    self.assertTrue(self.r.git.is_ancestor(first, self.pushed()))  # a fast-forward of the same PR's branch
+    self.assertEqual((len(fake.did("pr", "create")), out["pr"], out["head"]), (1, pr, self.pushed()))
+    self.assertIn(f"moves {bpx.commit_link('BluePilotDev/jetlink', pin)} → {bpx.commit_link('BluePilotDev/jetlink', newer)}",
+                  fake.body("sync/resolve-main"))
+
   def test_a_jetlink_pin_at_the_tip_is_nothing_to_do(self):
     target, _, _, clone = self.jetlink()
     with mock.patch.object(bpx, "jetlink_repo", lambda: clone):

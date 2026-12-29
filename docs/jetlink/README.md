@@ -178,3 +178,7 @@ pin. When that or another check fails there:
 3. Fix the adapter on `sync/resolve-bp-dev`, next to the pin the job set there, and move its `API` with it. The job then
    leaves the branch to you: merge its PR by hand with a merge commit.
 4. Run the tests above, with and without the checkout.
+
+The tip of `bp-jetlink` rides in every sync into `bp-dev`, so a release that turns `unit tests` red holds the sunnypilot
+syncs too until it is resolved. Putting the pin back on `bp-dev` doesn't stick: the next run moves it forward again. To
+back a release out, revert it on `bp-jetlink` with a pull request in the fork.
