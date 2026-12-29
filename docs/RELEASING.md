@@ -89,7 +89,9 @@ workflow in BluePilotDev/bp-sunnypilot, and turn it back on after the tag.
      shows the old version;
    - adds a `7.2.0` entry to `BP_CHANGES.json`. This is the "recent changes" dialog every device shows after the
      update, so write it for owners. An empty entry shows an empty dialog. The release job puts the same text at
-     the top of the published release notes;
+     the top of the published release notes. When JetLink's link protocol version changed since the previous release
+     (`VERSION` in `jetlink_repo/jetlink/protocol.py`), say so in the entry: a JetLink host still on the old version
+     doesn't link until it is updated, and the comma drives on its own model meanwhile;
    - updates `README.md` where it names the newest version branch (the install table's `bp-X.Y` row and its short
      link, and the lines that say `bp-7.1`).
 2. **Merge it and wait for the push checks on that commit to go green**: `build release`, `static analysis`,

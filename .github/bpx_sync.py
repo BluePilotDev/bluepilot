@@ -6,10 +6,12 @@ T = this repo's bp-sunnypilot branch (the mirror public-sync publishes), P = the
 Q = the BluePilotDev/opendbc bp-full commit with P that the target's opendbc_repo points at.
 U = the sunnypilot panda commit T pins, R = the BluePilotDev/bluepilot-panda bp-panda commit with U that the target's panda
 points at (only on a target whose .gitmodules takes panda from bluepilot-panda; elsewhere panda merges like any file).
+J = the tip of BluePilotDev/jetlink bp-jetlink, where the target's jetlink_repo points (only on a target that takes it from there;
+bp-sunnypilot has no jetlink_repo, so nothing upstream asks for a commit).
 
 Step 1, in BluePilotDev/opendbc: the sync PR is the job's pointer branch POINTER (always at P) into bp-full.
 Step 2, here (after step 1): the sync PR is the bp-sunnypilot mirror into the target. When only the pins conflict (or the
-plain merge leaves them anywhere but Q and R), the job builds that merge on sync/resolve-<target> and opens a resolve PR.
+plain merge leaves them anywhere but Q, R and J), the job builds that merge on sync/resolve-<target> and opens a resolve PR.
 A real conflict waits for a maintainer, who pushes a resolve to sync/resolve-<target> (sync/resolve-bp-full for step 1).
 The job never rebuilds or merges a branch that carries someone's commits, and merges a resolve only when its tree is exactly
 the merge it computes in that run. A PR the job may merge merges on green unless the review says "Do not merge" (or the
@@ -37,7 +39,9 @@ PANDA_POINTER, PANDA_RESOLVE = "sync/sunnypilot-pin", "sync/resolve-bp-panda"  #
 MIRROR = "bp-sunnypilot"  # step 2's sync PR head
 POINTER = "sync/bp-sunnypilot-pin"  # step 1's sync PR head in BluePilotDev/opendbc: only this job moves it
 BP_FULL = "bp-full"
-PINS = ("opendbc_repo", "panda")  # step 2's pins: the job's to set, never reviewed
+JETLINK, JETLINK_BRANCH = "BluePilotDev/jetlink", "bp-jetlink"
+JETLINK_URL = f"https://github.com/{JETLINK}.git"
+PINS = ("opendbc_repo", "panda", "jetlink_repo")  # step 2's pins: the job's to set, never reviewed
 NOT_OVERLAP = ("uv.lock",)  # hook-listed, never reviewed as overlap (#621); a real conflict in it still stops the sync
 # required checks, mirrored from the rulesets (the App can't read them; keep in sync if a list changes)
 REQUIRED = ("build release", "static analysis", "unit tests", "process replay", "install smoke", "bluepilot-hooks")
@@ -112,11 +116,16 @@ def pick_r(panda: Git, u: str, pin: str, bp_panda: str) -> str | None:
   return bp_panda if panda.is_ancestor(u, bp_panda) else None
 
 
+def takes_from(git: Git, commit: str, submodule: str, fork_url: str) -> bool:
+  """The commit's .gitmodules takes the submodule from this fork."""
+  url = subprocess.run(["git", "config", "--blob", f"{commit}:.gitmodules", "--get", f"submodule.{submodule}.url"],
+                       cwd=git.cwd, capture_output=True, text=True).stdout.strip()
+  return url.removesuffix("/").removesuffix(".git").lower() == fork_url.removesuffix(".git").lower()
+
+
 def panda_managed(git: Git, commit: str) -> bool:
   """The commit's .gitmodules takes panda from BluePilotDev/bluepilot-panda: only then does the job choose panda's pin."""
-  url = subprocess.run(["git", "config", "--blob", f"{commit}:.gitmodules", "--get", "submodule.panda.url"],
-                       cwd=git.cwd, capture_output=True, text=True).stdout.strip()
-  return url.removesuffix("/").removesuffix(".git").lower() == PANDA_URL.removesuffix(".git").lower()
+  return takes_from(git, commit, "panda", PANDA_URL)
 
 
 def merge_tree(git: Git, ours: str, theirs: str) -> tuple[str, list[str]]:
@@ -281,6 +290,8 @@ class Summary:
   lib_new: str
   panda_old: str = ""  # the target's panda pin and the sync's, when the job sets panda (else both "")
   panda_new: str = ""
+  jetlink_old: str = ""  # the same for jetlink_repo
+  jetlink_new: str = ""
   resolved: bool = False  # the job set the pins on the resolve branch
   branch: bool = False  # the resolve branch exists
   resolve_pr: str = ""  # the open resolve PR, on the sync PR's body
@@ -292,7 +303,8 @@ class Summary:
 def pr_body(s: Summary) -> str:
   """Step 2's sync PR (and the job's resolve PR) body."""
   st = step_two(s.target)
-  pins = {"opendbc_repo": s.q, **({"panda": s.panda_new} if s.panda_new else {})}
+  pins = {"opendbc_repo": s.q, **({"panda": s.panda_new} if s.panda_new else {}),
+          **({"jetlink_repo": s.jetlink_new} if s.jetlink_new else {})}
   rows = [f"| ✅ | opendbc | {ODBC} `bp-full` contains bp-sunnypilot's pin {commit_link(ODBC, s.p)}; "
           + f"`opendbc_repo` → {commit_link(ODBC, s.q)} |"]
   if s.real:
@@ -313,6 +325,9 @@ def pr_body(s: Summary) -> str:
   if s.panda_old != s.panda_new:
     rows.append(f"| ⚠️ | Panda pin | moves {commit_link(PANDA, s.panda_old)} → {commit_link(PANDA, s.panda_new)} on `{PANDA_BRANCH}`: "
                 + "every device flashes new panda firmware (information only: it doesn't hold the merge) |")
+  if s.jetlink_old != s.jetlink_new:
+    rows.append(f"| ⚠️ | JetLink pin | moves {commit_link(JETLINK, s.jetlink_old)} → {commit_link(JETLINK, s.jetlink_new)} on `{JETLINK_BRANCH}` "
+                + "(information only: it doesn't hold the merge) |")
   more = [f"…and {s.total - len(s.commits)} more"] if s.total > len(s.commits) else []
   return "\n".join([
     f"❌ **Merge commit only: never squash or rebase.** A squash or rebase leaves bp-sunnypilot's commits out of `{s.target}`.",
@@ -400,7 +415,7 @@ def verdict(review: str) -> str:
 def hold_reason(overlap: bool, review: str | None) -> str:
   """Why a PR the job may merge waits for a person, or "" to merge on green. review: the review of the PR's current head and
   base, None when none was posted. A review without one of the three verdicts counts as missing. Nothing else holds: not
-  "Needs a look", not a panda pin move, not an earlier hold."""
+  "Needs a look", not a panda or JetLink pin move, not an earlier hold."""
   v = verdict(review or "")
   if v == STOP:
     return "the review says do not merge"
@@ -613,14 +628,22 @@ def opendbc() -> Git:
   return odbc
 
 
-def panda_repo() -> Git:
-  """BluePilotDev/bluepilot-panda's history without file contents, with bp-panda fetched."""
-  path = Path(os.environ.get("RUNNER_TEMP", tempfile.gettempdir())) / "bpx-panda"
+def fork_repo(name: str, url: str, branch: str) -> Git:
+  """A fork's history without file contents, with its integration branch fetched."""
+  path = Path(os.environ.get("RUNNER_TEMP", tempfile.gettempdir())) / name
   if not path.exists():
-    subprocess.run(["git", "clone", "-q", "--filter=blob:none", "--no-checkout", PANDA_URL, str(path)], check=True)
-  panda = Git(path)
-  panda("fetch", "-q", "--no-tags", "origin", f"+refs/heads/{PANDA_BRANCH}:refs/remotes/origin/{PANDA_BRANCH}")
-  return panda
+    subprocess.run(["git", "clone", "-q", "--filter=blob:none", "--no-checkout", url, str(path)], check=True)
+  fork = Git(path)
+  fork("fetch", "-q", "--no-tags", "origin", f"+refs/heads/{branch}:refs/remotes/origin/{branch}")
+  return fork
+
+
+def panda_repo() -> Git:
+  return fork_repo("bpx-panda", PANDA_URL, PANDA_BRANCH)
+
+
+def jetlink_repo() -> Git:
+  return fork_repo("bpx-jetlink", JETLINK_URL, JETLINK_BRANCH)
 
 
 def ensure_panda(panda: Git, sha: str) -> None:
@@ -875,8 +898,8 @@ def step_bp_full(odbc: Git, t: str, p: str) -> bool:
 
 
 def prepare(bp: Git, odbc: Git, target: str, t: str, p: str) -> int:
-  """Step 2: the sync PR from the mirror into the target, and the job's resolve with opendbc_repo at Q (and panda at R) when the
-  pins need it."""
+  """Step 2: the sync PR from the mirror into the target, and the job's resolve with opendbc_repo at Q (panda at R, jetlink_repo
+  at J) when the pins need it."""
   st = step_two(target)
   token = token_for(REPO)
   target_sha = remote_branch(bp, target)
@@ -886,7 +909,7 @@ def prepare(bp: Git, odbc: Git, target: str, t: str, p: str) -> int:
   pin = bp("rev-parse", f"{target_sha}:opendbc_repo")
   ensure(odbc, pin)
   q = pick_q(odbc, p, pin, odbc("rev-parse", "origin/bp-full"))
-  pins, panda_pin = {"opendbc_repo": q}, ""
+  pins, panda_pin, jetlink_pin = {"opendbc_repo": q}, "", ""
   if panda_managed(bp, target_sha):
     u, panda_pin = bp("rev-parse", f"{t}:panda"), bp("rev-parse", f"{target_sha}:panda")
     pd = panda_repo()
@@ -898,6 +921,12 @@ def prepare(bp: Git, odbc: Git, target: str, t: str, p: str) -> int:
             + panda_sync_pr(token))
       return 0
     pins["panda"] = r
+  if takes_from(bp, target_sha, "jetlink_repo", JETLINK_URL):
+    jl, jetlink_pin = jetlink_repo(), bp("rev-parse", f"{target_sha}:jetlink_repo")
+    pins["jetlink_repo"] = tip = jl("rev-parse", f"origin/{JETLINK_BRANCH}")
+    if not jl.is_ancestor(jetlink_pin, tip):  # never backward: the pin stays, and the rest of the sync goes on
+      print(f"::notice::{target} keeps jetlink_repo at {jetlink_pin[:8]}: it isn't in {JETLINK_BRANCH}, whose tip is {tip[:8]}")
+      pins["jetlink_repo"] = jetlink_pin
   close_issue(token, target, f"`{PANDA_BRANCH}` has bp-sunnypilot's panda commit now.")
   if bp.is_ancestor(t, target_sha) and all(bp("rev-parse", f"{target_sha}:{path}") == sha for path, sha in pins.items()):
     print(f"{target} already contains bp-sunnypilot {t[:8]} and pins {', '.join(sha[:8] for sha in pins.values())}")
@@ -914,8 +943,8 @@ def prepare(bp: Git, odbc: Git, target: str, t: str, p: str) -> int:
     total=int(bp("rev-list", "--count", f"{target_sha}..{t}")),
     conflicts=pl.conflicts, real=pl.real, overlap=review_inputs(bp, REPO, target_sha, t)["overlap"],
     firmware=firmware(odbc, pin, q), lib_old=library_label(odbc, pin, tags), lib_new=library_label(odbc, q, tags),
-    panda_old=panda_pin, panda_new=pins.get("panda", ""), resolved=pl.resolve, branch=bool(branch or pl.resolve),
-    hand=pl.hand, behind=pl.behind)
+    panda_old=panda_pin, panda_new=pins.get("panda", ""), jetlink_old=jetlink_pin, jetlink_new=pins.get("jetlink_repo", ""),
+    resolved=pl.resolve, branch=bool(branch or pl.resolve), hand=pl.hand, behind=pl.behind)
 
   def body(resolve_pr: str, merge: bool) -> str:
     return pr_body(replace(summary, resolve_pr=resolve_pr, merge=merge))

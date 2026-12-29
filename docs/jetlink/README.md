@@ -168,10 +168,17 @@ Not tested yet, and needed before JetLink is offered to users:
 
 ### Moving the pin
 
-JetLink bumps its API between releases, with one minor release of overlap. To move the pin:
+The sync jobs move it: BluePilotDev/jetlink's `upstream sync` brings each release into `bp-jetlink`, and `bpx sync` sets
+`jetlink_repo` to its tip ([Syncs](../contributing/syncs.md)). JetLink bumps its API between releases, with one minor
+release of overlap. `unit tests` fails when the adapter's `API` isn't the pinned one, which holds the PR that moves the
+pin. When that or another check fails there:
 
 1. Read the CHANGELOG's **Forks** group.
 2. Review the diff of `jetlink/comma/jetlink-root.sh`: it runs as root at boot.
-3. Merge the new release into BluePilotDev/jetlink `bp-jetlink`, then move `jetlink_repo` to that merge commit, and the
-   adapter's `API` with it.
+3. Fix the adapter on `sync/resolve-bp-dev`, next to the pin the job set there, and move its `API` with it. The job then
+   leaves the branch to you: merge its PR by hand with a merge commit.
 4. Run the tests above, with and without the checkout.
+
+The tip of `bp-jetlink` rides in every sync into `bp-dev`, so a release that turns `unit tests` red holds the sunnypilot
+syncs too until it is resolved. Putting the pin back on `bp-dev` doesn't stick: the next run moves it forward again. To
+back a release out, revert it on `bp-jetlink` with a pull request in the fork.
