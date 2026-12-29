@@ -1,6 +1,6 @@
 # Syncs
 
-Five syncs bring upstream changes into BluePilot, run by four jobs (`bpx sync` runs two steps). All five follow the same
+Six syncs bring upstream changes into BluePilot, run by five jobs (`bpx sync` runs two steps). All six follow the same
 flow, so a maintainer only learns it once. (public-sync, which copies BluePilotDev/bp-sunnypilot's `bp-sunnypilot` to
 BluePilotDev/bluepilot and starts `bpx sync`, is a copy, not a sync.)
 
@@ -10,6 +10,7 @@ BluePilotDev/bluepilot and starts `bpx sync`, is a copy, not a sync.)
 | sunnypilot | BluePilotDev/bp-sunnypilot | `sunnypilot-clean` → `bp-sunnypilot` | `upstream sync` |
 | `bpx sync` step 1 | BluePilotDev/opendbc | `sync/bp-sunnypilot-pin` (bp-sunnypilot's opendbc pin) → `bp-full` | `bpx sync` in BluePilotDev/bluepilot |
 | sunnypilot's panda | BluePilotDev/bluepilot-panda | `sync/sunnypilot-pin` (bp-sunnypilot's panda pin) → `bp-panda` | `upstream sync` |
+| JetLink's releases | BluePilotDev/jetlink | `sync/upstream-release` (zoompilot/jetlink's latest release) → `bp-jetlink` | `upstream sync` |
 | `bpx sync` step 2 | BluePilotDev/bluepilot | `bp-sunnypilot` → `bp-dev` | `bpx sync` |
 
 The mirror is an exact copy of upstream, written only by its job. `sync/bp-sunnypilot-pin` is the same idea for step 1:
@@ -25,13 +26,22 @@ the job never merges that resolve. After it merges a panda sync, it starts `bpx 
 `bp-panda` commit without waiting for the next publish. bp-sunnypilot itself keeps sunnypilot's own panda: only `bp-dev`
 and its version branches pin `bp-panda`.
 
-BluePilotDev/jetlink (`jetlink_repo`) has no sync job yet: it is planned in #312.
+The JetLink sync takes releases, not the tip. BluePilotDev/jetlink's `upstream sync` job keeps `main` level with
+zoompilot/jetlink, finds its latest release tag, and points the job-owned `sync/upstream-release` branch at that tag's
+commit. Its sync PR from that branch into `bp-jetlink` merges on green unless held; when `bp-jetlink` already has the
+release, the job opens nothing. A conflict is resolved by hand on `sync/resolve-bp-jetlink`, and the job never merges that
+resolve. A release that changes the link protocol version says so at the top of the PR body (**PROTOCOL CHANGED**): a host
+app and a comma on different versions don't link. That is information and doesn't hold the merge. After it merges, the job
+starts `bpx sync`, which sets `jetlink_repo` on `bp-dev` to the tip of `bp-jetlink`. bp-sunnypilot has no JetLink, so there
+is no upstream pin to match. The pin never moves backward: when `bp-jetlink` doesn't contain the current pin, `bpx sync`
+leaves it, says so in a notice on the run, and goes on with the rest of the sync.
 
-The opendbc and bp-sunnypilot `upstream sync` jobs run nightly; the panda one runs on a schedule and by hand. `bpx sync` runs when
-public-sync publishes `bp-sunnypilot`, after it merges step 1 itself, after the panda sync merges, and by hand (Actions →
-bpx sync → Run workflow). After a maintainer merges `sync/resolve-bp-panda`, the panda fork's job starts `bpx sync` on its
-next run (scheduled or by hand). Nothing else starts it: after a maintainer merges a step 1 resolve by hand, or a fresh
-review clears a hold, the next step waits for the next publish or a run by hand.
+The opendbc and bp-sunnypilot `upstream sync` jobs run nightly; the panda and JetLink ones run on a schedule and by hand.
+`bpx sync` runs when public-sync publishes `bp-sunnypilot`, after it merges step 1 itself, after the panda or the JetLink
+sync merges, and by hand (Actions → bpx sync → Run workflow). After a maintainer merges `sync/resolve-bp-panda` or
+`sync/resolve-bp-jetlink`, that fork's job starts `bpx sync` on its next run (scheduled or by hand). Nothing else starts
+it: after a maintainer merges a step 1 resolve by hand, or a fresh review clears a hold, the next step waits for the next
+publish or a run by hand.
 
 ## The flow
 
@@ -43,9 +53,9 @@ review clears a hold, the next step waits for the next publish or a run by hand.
 3. **No conflicts.** The job merges the sync PR with a merge commit once the required checks pass, unless something
    holds it (see [Holds](#holds)).
 4. **Only a pin needs setting.** In step 2 the pins are `opendbc_repo` (set to the `bp-full` commit that has
-   bp-sunnypilot's opendbc pin) and `panda` (set to the `bp-panda` commit that has its panda pin); in BluePilotDev/bp-sunnypilot
-   it is `opendbc_repo` (the `bp-opendbc` commit). When the pins are all that conflicts, or the merge is clean but leaves a
-   pin anywhere else, the job builds the merge with the pins set on `sync/resolve-<integration branch>`, opens a resolve PR,
+   bp-sunnypilot's opendbc pin), `panda` (set to the `bp-panda` commit that has its panda pin) and `jetlink_repo` (set to the
+   tip of `bp-jetlink`); in BluePilotDev/bp-sunnypilot it is `opendbc_repo` (the `bp-opendbc` commit). When the pins are
+   all that conflicts, or the merge is clean but leaves a pin anywhere else, the job builds the merge with the pins set on `sync/resolve-<integration branch>`, opens a resolve PR,
    and merges it on green under the same hold rule. In `bp-dev` this is the common case: `opendbc_repo` conflicts on
    almost every sync. When the integration branch already has the mirror and only a pin moved, the resolve PR is the only
    PR (a sync PR would have no commits).
@@ -59,7 +69,7 @@ review clears a hold, the next step waits for the next publish or a run by hand.
    falls behind is left alone: both PRs say how many commits it is behind, it stays mergeable, and what it lacks comes in
    the next sync.
 8. **The job deletes `sync/resolve-<integration branch>`** after its PR merges (a merge commit or a squash). The mirrors
-   and the pointer branches (`sync/bp-sunnypilot-pin`, `sync/sunnypilot-pin`) are never deleted.
+   and the pointer branches (`sync/bp-sunnypilot-pin`, `sync/sunnypilot-pin`, `sync/upstream-release`) are never deleted.
 
 ## Holds
 
@@ -73,7 +83,8 @@ In step 2, files overlap when bp-sunnypilot changed a file on the hook list, exc
 the list for one BluePilot line and changes with every dependency bump (a real conflict in it still stops the sync).
 
 Nothing else holds: not "Needs a look", not a move of the `panda` pin (the PR body says when every device flashes new
-panda firmware), not a sync that moves Ford safety or lateral code (the checks are the gate; the review says what moved).
+panda firmware) or the `jetlink_repo` pin, not a sync that moves Ford safety or lateral code (the checks are the gate;
+the review says what moved).
 A hold follows the current state on every run: once the cause is gone (a fresh review, a rerun of the failed check), the
 next run removes `sync-hold` and merges on green; see [above](#syncs) for when the next run comes. To take a held PR now,
 merge it by hand with a merge commit.
@@ -106,6 +117,7 @@ git checkout -B sync/resolve-bp-dev origin/bp-dev       # or origin/sync/resolve
 git merge --no-ff <the bp-sunnypilot commit the sync PR names>
 git update-index --cacheinfo 160000,<Q>,opendbc_repo    # the pins the sync PR names
 git update-index --cacheinfo 160000,<R>,panda           # only when the sync PR names a panda pin
+git update-index --cacheinfo 160000,<J>,jetlink_repo    # only when the sync PR names a JetLink pin
 # fix the conflicted files and git add them, then:
 git commit
 git push origin sync/resolve-bp-dev
@@ -130,13 +142,13 @@ after a push to the resolve.
 - It works on step 1's `bp-full` PRs in BluePilotDev/opendbc too: that repo's sync job forwards the comment (or a newly opened
   hand resolve on `sync/resolve-bp-full`) to `bpx sync`, which checks the commenter and the PR itself before it reviews.
   Each comment is answered once: for another review, comment again.
-- It works on BluePilotDev/bluepilot-panda's sync and resolve PRs too: that repo's own `upstream sync` job answers the
-  comment there.
+- It works on BluePilotDev/bluepilot-panda's and BluePilotDev/jetlink's sync and resolve PRs too: that repo's own
+  `upstream sync` job answers the comment there.
 
 ## What the jobs never do
 
 - Push to an integration branch, force-push a mirror, or delete a mirror or a pointer branch (`sync/bp-sunnypilot-pin`,
-  `sync/sunnypilot-pin`).
+  `sync/sunnypilot-pin`, `sync/upstream-release`).
 - Rebuild or merge a resolve branch that carries someone's commits, or treat a fork's branch as a resolve.
 - Merge a resolve whose content is not exactly the merge the job computed in that run.
 - Squash or rebase a sync.
