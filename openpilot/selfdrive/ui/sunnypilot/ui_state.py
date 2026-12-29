@@ -21,7 +21,7 @@ from openpilot.system.ui.sunnypilot.widgets.screen_saver import ScreenSaverSP
 # BluePilot: skip an unreadable vehicle cache left by another fork.
 if is_bluepilot():
   from bluepilot.selfdrive.car.cached_car_params import read_cached_params
-  from bluepilot.acbm.availability import acbm_enabled
+  from bluepilot.aicbm.availability import aicbm_enabled
 # End BluePilot
 
 
@@ -49,7 +49,7 @@ class UIStateSP:
     self.params = Params()
     self.CP_SP: custom.CarParamsSP | None = None
     self.has_icbm: bool = False
-    self.has_acbm: bool = False  # BluePilot: A-ICBM is on
+    self.has_aicbm: bool = False  # BluePilot: A-ICBM is on
     self.is_sp_release: bool = self.params.get_bool("IsReleaseSpBranch")
     self.sm_services_ext = [
       "modelManagerSP", "selfdriveStateSP", "longitudinalPlanSP", "backupManagerSP",
@@ -269,13 +269,13 @@ class UIStateSP:
       self.has_icbm = False
 
     # BluePilot: A-ICBM uses the Smart Cruise Control settings too, also where stock ICBM is unavailable
-    self.has_acbm = is_bluepilot() and acbm_enabled(CP, has_long, self.params)
+    self.has_aicbm = is_bluepilot() and aicbm_enabled(CP, has_long, self.params)
     # End BluePilot
 
     # Cruise features requiring longitudinal or ICBM
     if not (has_long or self.has_icbm):
       self.params.remove("CustomAccIncrementsEnabled")
-      if not self.has_acbm:  # BluePilot
+      if not self.has_aicbm:  # BluePilot
         self.params.remove("SmartCruiseControlVision")
         self.params.remove("SmartCruiseControlMap")
 

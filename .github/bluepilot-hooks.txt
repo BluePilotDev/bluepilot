@@ -17,7 +17,7 @@ docs/CONTRIBUTING.md                                                            
 docs/SAFETY.md                                                                         # BluePilot driving change validation
 launch_chffrplus.sh                                                                    # boot logo
 launch_env.sh                                                                          # connect backend (comma / Konik / offline)
-launch_openpilot.sh                                                                    # opt-in A-ICBM (ACBM) autostart hook
+launch_openpilot.sh                                                                    # opt-in A-ICBM autostart hook
 opendbc_repo                                                                           # points at BluePilotDev/opendbc bp-full (BluePilot's Ford car code), not bp-opendbc
 openpilot/cereal/custom.capnp                                                          # controllerStateBP, carStateBP, mapAheadBP and BluePilot's other structs; DcChargeBP (the DC charge screen)
 openpilot/cereal/log.capnp                                                             # controllerStateBP, carStateBP in customReserved13/14; YOLO and Texas personalities (#572); dcChargeBP in customReserved18
@@ -26,7 +26,7 @@ openpilot/cereal/services.py                                                    
 openpilot/common/params.cc                                                             # a non-blocking write can't be lost or abort the process when the object is freed (#743)
 openpilot/common/params.h                                                              # a non-blocking write can't be lost or abort the process when the object is freed (#743)
 openpilot/common/params_keys.h                                                         # BluePilot params
-openpilot/selfdrive/car/card.py                                                        # publishes controllerStateBP / carStateBP; crash reporting; A-ICBM (ACBM) panda bridge
+openpilot/selfdrive/car/card.py                                                        # publishes controllerStateBP / carStateBP; crash reporting; A-ICBM panda bridge
 openpilot/selfdrive/car/cruise.py                                                      # ICBM target follows the Ford cluster set speed (#232)
 openpilot/selfdrive/controls/controlsd.py                                              # the Ford lateral accel cap on the plan; gap bars for five personalities (#572)
 openpilot/selfdrive/controls/lib/accel_boost.py                                        # YOLO and Texas take aggressive's accel boost (#572)
@@ -78,7 +78,7 @@ openpilot/sunnypilot/sunnylink/capabilities.py                                  
 openpilot/sunnypilot/sunnylink/docs/README.md                                          # platform capability
 openpilot/sunnypilot/sunnylink/settings_ui.json                                        # compiled from the settings_ui_src changes below
 openpilot/sunnypilot/sunnylink/settings_ui_src/_macros.yaml                            # comma-four-only and Edge MK2 rules
-openpilot/sunnypilot/sunnylink/settings_ui_src/pages/cruise.yaml                       # YOLO and Texas driving personalities (#572); A-ICBM (ACBM) toggle and settings
+openpilot/sunnypilot/sunnylink/settings_ui_src/pages/cruise.yaml                       # YOLO and Texas driving personalities (#572); A-ICBM toggle and settings
 openpilot/sunnypilot/sunnylink/settings_ui_src/pages/vehicle.yaml                      # BluePilot's Ford settings
 openpilot/sunnypilot/sunnylink/tests/test_ford_settings.py                             # Ford lateral: sunnylink's Ford section against the manifest (Database Tuning, grayed tuning)
 openpilot/sunnypilot/sunnylink/tests/test_settings_changes.py                          # tests for BluePilot's Ford settings page

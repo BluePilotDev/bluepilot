@@ -142,12 +142,12 @@ class CruiseLayout(Widget):
         self.scc_m_toggle.action_item.set_enabled(True)
       else:
         ui_state.params.remove("CustomAccIncrementsEnabled")
-        if not ui_state.has_acbm:  # BluePilot: A-ICBM uses the Smart Cruise Control toggles
+        if not ui_state.has_aicbm:  # BluePilot: A-ICBM uses the Smart Cruise Control toggles
           ui_state.params.remove("SmartCruiseControlVision")
           ui_state.params.remove("SmartCruiseControlMap")
         self.custom_acc_toggle.action_item.set_enabled(False)
-        self.scc_v_toggle.action_item.set_enabled(ui_state.has_acbm)  # BluePilot: was False
-        self.scc_m_toggle.action_item.set_enabled(ui_state.has_acbm)  # BluePilot: was False
+        self.scc_v_toggle.action_item.set_enabled(ui_state.has_aicbm)  # BluePilot: was False
+        self.scc_m_toggle.action_item.set_enabled(ui_state.has_aicbm)  # BluePilot: was False
 
     else:
       has_icbm = has_long = False

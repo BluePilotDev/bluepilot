@@ -1,51 +1,51 @@
 #!/usr/bin/env bash
-# Start the BluePilot ACBM daemon after boot, supervised, in tmux session `acbm`.
+# Start the BluePilot A-ICBM daemon after boot, supervised, in tmux session `aicbm`.
 #
-# Completely inert unless AcbmEnabled=1
+# Completely inert unless AicbmEnabled=1
 # is set in /data/params/d (zero tmux session, zero log files, zero /dev/ttyACM0 access
 # for users who have not opted in).
 #
-# Shipped at bluepilot/acbm/acbm_autostart.sh and called from launch_openpilot.sh:
+# Shipped at bluepilot/aicbm/aicbm_autostart.sh and called from launch_openpilot.sh:
 #
-#   timeout 5 bash bluepilot/acbm/acbm_autostart.sh >/dev/null 2>&1 || true
+#   timeout 5 bash bluepilot/aicbm/aicbm_autostart.sh >/dev/null 2>&1 || true
 #
 # Modes:
-#   acbm_autostart.sh              start the supervisor in tmux if opted in and not already running
-#   acbm_autostart.sh --supervise  (run inside tmux) wait for the adapter, run the daemon, restart it
+#   aicbm_autostart.sh              start the supervisor in tmux if opted in and not already running
+#   aicbm_autostart.sh --supervise  (run inside tmux) wait for the adapter, run the daemon, restart it
 #
-# Off switch:   touch /data/acbm_autostart.disabled   (checked at boot and before every restart)
-# Debug switch: touch /data/acbm.debug                (appends --debug on next daemon start)
-# Extra flags:  /data/acbm.extra_flags                (optional extra CLI flags, one or more per line)
-# Paths:        overridable with ACBM_<NAME> env vars.
+# Off switch:   touch /data/aicbm_autostart.disabled   (checked at boot and before every restart)
+# Debug switch: touch /data/aicbm.debug                (appends --debug on next daemon start)
+# Extra flags:  /data/aicbm.extra_flags                (optional extra CLI flags, one or more per line)
+# Paths:        overridable with AICBM_<NAME> env vars.
 
 set -u
 
-DAEMON=${ACBM_DAEMON:-/data/openpilot/bluepilot/acbm/acbm_daemon.py}
-[ -e "$DAEMON" ] || [ "${ACBM_DAEMON:-}" ] || DAEMON=/data/acbm_daemon.py
-PY=${ACBM_PY:-/usr/local/venv/bin/python}
-TRANSPORT=${ACBM_TRANSPORT:-auto}
-PORT=${ACBM_PORT:-/dev/ttyACM0}
-SESSION=${ACBM_SESSION:-acbm}
-PARAMS_DIR=${ACBM_PARAMS_DIR:-/data/params/d}
-DISABLE=${ACBM_DISABLE:-/data/acbm_autostart.disabled}
-DEBUG_FILE=${ACBM_DEBUG_FILE:-/data/acbm.debug}
-EXTRA_FLAGS_FILE=${ACBM_EXTRA_FLAGS_FILE:-/data/acbm.extra_flags}
-LOG=${ACBM_LOG:-/data/acbm_live.log}
-JSONL=${ACBM_JSONL:-/data/acbm_live.jsonl}
-ARCHIVE=${ACBM_ARCHIVE:-/data/acbm_logs}
-SUPLOG=${ACBM_SUPLOG:-/data/acbm_supervisor.log}
-KEEP=${ACBM_KEEP:-30}
-FLAGS=${ACBM_FLAGS:-"--live-tx --confirm-tx --vtsc --mtsc --lead-prebrake --antisurge --auto-resume --saved-restore --dynamic-gap --dashcam-lock --status-interval-s 5"}
+DAEMON=${AICBM_DAEMON:-/data/openpilot/bluepilot/aicbm/aicbm_daemon.py}
+[ -e "$DAEMON" ] || [ "${AICBM_DAEMON:-}" ] || DAEMON=/data/aicbm_daemon.py
+PY=${AICBM_PY:-/usr/local/venv/bin/python}
+TRANSPORT=${AICBM_TRANSPORT:-auto}
+PORT=${AICBM_PORT:-/dev/ttyACM0}
+SESSION=${AICBM_SESSION:-aicbm}
+PARAMS_DIR=${AICBM_PARAMS_DIR:-/data/params/d}
+DISABLE=${AICBM_DISABLE:-/data/aicbm_autostart.disabled}
+DEBUG_FILE=${AICBM_DEBUG_FILE:-/data/aicbm.debug}
+EXTRA_FLAGS_FILE=${AICBM_EXTRA_FLAGS_FILE:-/data/aicbm.extra_flags}
+LOG=${AICBM_LOG:-/data/aicbm_live.log}
+JSONL=${AICBM_JSONL:-/data/aicbm_live.jsonl}
+ARCHIVE=${AICBM_ARCHIVE:-/data/aicbm_logs}
+SUPLOG=${AICBM_SUPLOG:-/data/aicbm_supervisor.log}
+KEEP=${AICBM_KEEP:-30}
+FLAGS=${AICBM_FLAGS:-"--live-tx --confirm-tx --vtsc --mtsc --lead-prebrake --antisurge --auto-resume --saved-restore --dynamic-gap --dashcam-lock --status-interval-s 5"}
 
 say() { echo "$(date -u +%FT%TZ) up=$(cut -d' ' -f1 /proc/uptime)s $*" >> "$SUPLOG"; }
 
 is_opted_in() {
   [ -z "$PARAMS_DIR" ] && return 0
   # Not gated on stock ICBM: BP 8 clears that param on the TRON cars, which A-ICBM drives through its own adapter.
-  [ -r "$PARAMS_DIR/AcbmEnabled" ] || return 1
-  local acbm
-  acbm=$(tr -d '[:space:]' < "$PARAMS_DIR/AcbmEnabled" 2>/dev/null || true)
-  [ "$acbm" = "1" ]
+  [ -r "$PARAMS_DIR/AicbmEnabled" ] || return 1
+  local aicbm
+  aicbm=$(tr -d '[:space:]' < "$PARAMS_DIR/AicbmEnabled" 2>/dev/null || true)
+  [ "$aicbm" = "1" ]
 }
 
 resolve_transport_setting() {
@@ -53,9 +53,9 @@ resolve_transport_setting() {
     echo "$TRANSPORT"
     return 0
   fi
-  if [ -n "$PARAMS_DIR" ] && [ -r "$PARAMS_DIR/AcbmTransport" ]; then
+  if [ -n "$PARAMS_DIR" ] && [ -r "$PARAMS_DIR/AicbmTransport" ]; then
     local val adv="0"
-    val=$(tr -d '[:space:]' < "$PARAMS_DIR/AcbmTransport" 2>/dev/null || true)
+    val=$(tr -d '[:space:]' < "$PARAMS_DIR/AicbmTransport" 2>/dev/null || true)
     if [ "$val" = "1" ] && [ -r "$PARAMS_DIR/ShowAdvancedControls" ]; then
       adv=$(tr -d '[:space:]' < "$PARAMS_DIR/ShowAdvancedControls" 2>/dev/null || true)
     fi
@@ -130,7 +130,7 @@ supervise() {
   while true; do
     if [ -e "$DISABLE" ]; then say "disabled by $DISABLE; supervisor exits"; exit 0; fi
     if ! is_opted_in; then
-      if [ "$optin_wait_logged" = 0 ]; then say "not opted in (requires AcbmEnabled=1); waiting"; optin_wait_logged=1; fi
+      if [ "$optin_wait_logged" = 0 ]; then say "not opted in (requires AicbmEnabled=1); waiting"; optin_wait_logged=1; fi
       sleep 5; continue
     fi
     optin_wait_logged=0
@@ -177,7 +177,7 @@ supervise() {
     local rc=${PIPESTATUS[0]}
     say "daemon exit rc=$rc after $(( SECONDS - started )) s"
     if [ "$rc" = "3" ]; then
-      # Transport switch requested (USB slcan hot-plug or AcbmTransport param change); restart immediately.
+      # Transport switch requested (USB slcan hot-plug or AicbmTransport param change); restart immediately.
       backoff=1
     elif (( SECONDS - started > 60 )); then
       backoff=5
@@ -200,7 +200,7 @@ SELF=$(readlink -f "$0")
 # tmux is already running openpilot's session, so pass every resolved path explicitly.
 ENVS=""
 for k in DAEMON PY TRANSPORT PORT SESSION PARAMS_DIR DISABLE DEBUG_FILE EXTRA_FLAGS_FILE LOG JSONL ARCHIVE SUPLOG KEEP FLAGS; do
-  ENVS+="ACBM_$k=$(printf %q "${!k}") "
+  ENVS+="AICBM_$k=$(printf %q "${!k}") "
 done
 tmux new-session -d -s "$SESSION" "env $ENVS /bin/bash $(printf %q "$SELF") --supervise"
 exit 0

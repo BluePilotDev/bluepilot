@@ -1,7 +1,7 @@
-"""Host unit tests for bluepilot/acbm/acbm_daemon.py.
+"""Host unit tests for bluepilot/aicbm/aicbm_daemon.py.
 
 Run:
-  python tools/test_runner.py bluepilot/acbm
+  python tools/test_runner.py bluepilot/aicbm
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ REPO_ROOT = pathlib.Path(__file__).resolve().parents[3]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from bluepilot.acbm import acbm_daemon as d
+from bluepilot.aicbm import aicbm_daemon as d
 import itertools
 
 
@@ -2163,10 +2163,10 @@ class TestPrebrakeFeel(unittest.TestCase):
                 self.assertEqual(arb.compute(self._lowered_snap(1.3, cluster), saved_mph=75).target_mph, 74)
 
     def test_lowered_set_speed_starts_at_once_in_every_feel_preset(self) -> None:
-        for idx in d.ACBM_PREBRAKE_FEELS:
+        for idx in d.AICBM_PREBRAKE_FEELS:
             with self.subTest(feel=idx):
                 cfg = d.DaemonConfig(enable_lead_prebrake=True)
-                d.apply_acbm_preset(cfg, d.ACBM_PREBRAKE_FEEL_PARAM, str(idx).encode())
+                d.apply_aicbm_preset(cfg, d.AICBM_PREBRAKE_FEEL_PARAM, str(idx).encode())
                 arb = d.TargetArbitrator(cfg)
                 arb.compute(self._lowered_snap(1.0, 64), saved_mph=75)
                 self.assertEqual(arb.compute(self._lowered_snap(1.3, 64), saved_mph=75).target_mph, 63)
@@ -2335,13 +2335,13 @@ class TestRuntimeControlAndLiveState(unittest.TestCase):
         self.assertEqual(tp.v_cruise_saved_mph, 62)
         self.assertEqual(tp.hold_target_mph, 62)
 
-        # While paused -> cruise_mph and autospeed_offset_mph both rejected with "ACBM is paused"
+        # While paused -> cruise_mph and autospeed_offset_mph both rejected with "A-ICBM is paused"
         self._write_req({"seq": 5, "paused": True, "cruise_mph": 60, "autospeed_offset_mph": 7})
         rc.poll(make_snap(now=9.6, v_mph=65, cluster_mph=65, cruise_enabled=True))
         self.assertIn("pause", rc.last["accepted"])
         rej = {r["name"]: r["why"] for r in rc.last["rejected"]}
-        self.assertEqual(rej.get("cruise"), "ACBM is paused")
-        self.assertEqual(rej.get("autospeed_offset"), "ACBM is paused")
+        self.assertEqual(rej.get("cruise"), "A-ICBM is paused")
+        self.assertEqual(rej.get("autospeed_offset"), "A-ICBM is paused")
 
     def test_live_state_writer_and_schema(self) -> None:
         _, tp, _, rc = self._make_ctrl()
@@ -2915,8 +2915,8 @@ class LeadAccelPrebrakeReleaseTests(unittest.TestCase):
         self.assertEqual(cmd.reason, "recover_lead_accel")
 
 
-class TestAcbmParamsAndTuning(unittest.TestCase):
-    """Phase 1 ACBM contract: openpilot Params two-way sync, /data/acbm_tuning.json, and sunnylink parity."""
+class TestAicbmParamsAndTuning(unittest.TestCase):
+    """Phase 1 A-ICBM contract: openpilot Params two-way sync, /data/aicbm_tuning.json, and sunnylink parity."""
 
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
@@ -2924,7 +2924,7 @@ class TestAcbmParamsAndTuning(unittest.TestCase):
         self.params_dir = self.root / "params" / "d"
         self.params_dir.mkdir(parents=True)
         self.ctrl_path = self.root / "ctrl.json"
-        self.tuning_path = self.root / "acbm_tuning.json"
+        self.tuning_path = self.root / "aicbm_tuning.json"
 
     def tearDown(self) -> None:
         self.tmp.cleanup()
@@ -2937,14 +2937,14 @@ class TestAcbmParamsAndTuning(unittest.TestCase):
         return p.read_text(encoding="utf-8") if p.exists() else None
 
     def test_load_initial_overrides_only_present_params(self) -> None:
-        self._put("AcbmEnabled", "0")
-        self._put("AcbmLeadPrebrake", "0")
-        self._put("AcbmAutospeed", "1")
-        self._put("AcbmAutospeedOffset", "9")
-        self._put("AcbmDebug", "1")
-        # Absent params (e.g. AcbmAntiSurge) keep CLI/config defaults; Vision/Map follow SmartCruiseControl* directly.
+        self._put("AicbmEnabled", "0")
+        self._put("AicbmLeadPrebrake", "0")
+        self._put("AicbmAutospeed", "1")
+        self._put("AicbmAutospeedOffset", "9")
+        self._put("AicbmDebug", "1")
+        # Absent params (e.g. AicbmAntiSurge) keep CLI/config defaults; Vision/Map follow SmartCruiseControl* directly.
         cfg = d.DaemonConfig(enable_vtsc=True, enable_lead_prebrake=True, enable_antisurge=True, enable_autospeed=False)
-        ps = d.AcbmParamsSync(cfg, params_dir=str(self.params_dir), initial_debug=False)
+        ps = d.AicbmParamsSync(cfg, params_dir=str(self.params_dir), initial_debug=False)
         applied = ps.load_initial()
         self.assertFalse(ps.enabled)
         self.assertTrue(ps.debug)
@@ -2956,29 +2956,29 @@ class TestAcbmParamsAndTuning(unittest.TestCase):
         self.assertIn("offset=+9", applied)
 
         # Out-of-range offset is safely ignored
-        self._put("AcbmAutospeedOffset", "99")
+        self._put("AicbmAutospeedOffset", "99")
         cfg2 = d.DaemonConfig(autospeed_limit_offset_mph=5)
-        d.AcbmParamsSync(cfg2, params_dir=str(self.params_dir)).load_initial()
+        d.AicbmParamsSync(cfg2, params_dir=str(self.params_dir)).load_initial()
         self.assertEqual(cfg2.autospeed_limit_offset_mph, 5)
 
     def test_live_param_poll_safety_gates_and_pending_apply(self) -> None:
-        self._put("AcbmEnabled", "1")
+        self._put("AicbmEnabled", "1")
         cfg = d.DaemonConfig(
             enable_vtsc=True, enable_lead_prebrake=True, enable_antisurge=True,
             enable_dynamic_gap=False, enable_autospeed=False,
         )
-        ps = d.AcbmParamsSync(cfg, params_dir=str(self.params_dir), initial_debug=False)
+        ps = d.AicbmParamsSync(cfg, params_dir=str(self.params_dir), initial_debug=False)
         ps.load_initial()
         tp = d.BoundedButtonTransport(cfg)
         gc = d.DynamicGapController(cfg)
         rc = d.RuntimeControl(cfg, tp, gap_ctrl=gc, path=str(self.ctrl_path), params_sync=ps, can_subscribed=True)
 
         # Mid-drive: turning leadPrebrake OFF applies immediately; turning dynamicGap ON pends; autospeed ON applies immediately
-        self._put("AcbmLeadPrebrake", "0")
-        self._put("AcbmDynamicGap", "1")
-        self._put("AcbmAutospeed", "1")
-        self._put("AcbmAutospeedOffset", "7")
-        self._put("AcbmDebug", "1")
+        self._put("AicbmLeadPrebrake", "0")
+        self._put("AicbmDynamicGap", "1")
+        self._put("AicbmAutospeed", "1")
+        self._put("AicbmAutospeedOffset", "7")
+        self._put("AicbmDebug", "1")
         evs = rc.poll(make_snap(now=1.0, v_mph=65, cluster_mph=65, cruise_enabled=True))
         self.assertFalse(cfg.enable_lead_prebrake)
         self.assertFalse(cfg.enable_dynamic_gap)  # held pending until cruise off / standstill
@@ -2986,23 +2986,23 @@ class TestAcbmParamsAndTuning(unittest.TestCase):
         self.assertTrue(cfg.enable_autospeed)
         self.assertEqual(cfg.autospeed_limit_offset_mph, 7)
         self.assertTrue(ps.debug)
-        self.assertTrue(any(e.get("event") == "acbm_params" for e in evs))
+        self.assertTrue(any(e.get("event") == "aicbm_params" for e in evs))
 
         # At standstill: pending dynamicGap activates automatically
         rc.poll(make_snap(now=2.5, v_mph=0.0, cluster_mph=65, cruise_enabled=True, standstill=True))
         self.assertTrue(cfg.enable_dynamic_gap)
         self.assertEqual(ps.pending_features, {})
 
-        # AcbmEnabled=0 quiets immediately even while engaged; AcbmEnabled=1 waits until cruise off / standstill
-        self._put("AcbmEnabled", "0")
+        # AicbmEnabled=0 quiets immediately even while engaged; AicbmEnabled=1 waits until cruise off / standstill
+        self._put("AicbmEnabled", "0")
         evs = rc.poll(make_snap(now=4.0, v_mph=65, cluster_mph=65, cruise_enabled=True))
         self.assertTrue(rc.quiet)
-        self.assertTrue(any(e.get("event") == "acbm_enabled" and e["on"] is False for e in evs))
+        self.assertTrue(any(e.get("event") == "aicbm_enabled" and e["on"] is False for e in evs))
         cmd = rc.step(make_snap(now=4.1, v_mph=65, cluster_mph=65, cruise_enabled=True))
         self.assertIsNone(cmd.button)
-        self.assertEqual(cmd.reason, "acbm_disabled")
+        self.assertEqual(cmd.reason, "aicbm_disabled")
 
-        self._put("AcbmEnabled", "1")
+        self._put("AicbmEnabled", "1")
         rc.poll(make_snap(now=5.5, v_mph=65, cluster_mph=65, cruise_enabled=True))
         self.assertTrue(rc.quiet)
         self.assertTrue(ps.waiting_enable)
@@ -3010,12 +3010,12 @@ class TestAcbmParamsAndTuning(unittest.TestCase):
         evs = rc.poll(make_snap(now=7.0, v_mph=65, cluster_mph=0, cruise_enabled=False))
         self.assertFalse(rc.quiet)
         self.assertFalse(ps.waiting_enable)
-        self.assertTrue(any(e.get("event") == "acbm_enabled" and e["on"] is True for e in evs))
+        self.assertTrue(any(e.get("event") == "aicbm_enabled" and e["on"] is True for e in evs))
 
     def test_companion_control_persists_features_and_offset_not_pause_or_cruise(self) -> None:
-        self._put("AcbmEnabled", "1")
+        self._put("AicbmEnabled", "1")
         cfg = d.DaemonConfig(enable_lead_prebrake=True, enable_autospeed=False, autospeed_limit_offset_mph=5)
-        ps = d.AcbmParamsSync(cfg, params_dir=str(self.params_dir))
+        ps = d.AicbmParamsSync(cfg, params_dir=str(self.params_dir))
         ps.load_initial()
         tp = d.BoundedButtonTransport(cfg)
         gc = d.DynamicGapController(cfg)
@@ -3033,11 +3033,11 @@ class TestAcbmParamsAndTuning(unittest.TestCase):
             make_snap(now=1.0, v_mph=65, cluster_mph=65, cruise_enabled=True),
         )
         # Note: pause runs first in apply(), so cruise/offset would be rejected if sent in same req; verify separate reqs
-        self.assertEqual(self._get("AcbmLeadPrebrake"), "0")
-        self.assertEqual(self._get("AcbmAutospeed"), "1")
+        self.assertEqual(self._get("AicbmLeadPrebrake"), "0")
+        self.assertEqual(self._get("AicbmAutospeed"), "1")
         self.assertTrue(rc.paused)
-        # Pause and cruise are NEVER written to params_dir (AcbmEnabled stays unchanged at "1")
-        self.assertEqual(self._get("AcbmEnabled"), "1")
+        # Pause and cruise are NEVER written to params_dir (AicbmEnabled stays unchanged at "1")
+        self.assertEqual(self._get("AicbmEnabled"), "1")
         self.assertFalse(any(p.name.startswith(".") for p in self.params_dir.iterdir()))
 
         # Resume while cruise off, then send offset + cruise_mph -> offset persists, cruise does not
@@ -3046,15 +3046,15 @@ class TestAcbmParamsAndTuning(unittest.TestCase):
             {"seq": 3, "autospeed_offset_mph": 8, "cruise_mph": 72},
             make_snap(now=3.0, v_mph=65, cluster_mph=65, cruise_enabled=True),
         )
-        self.assertEqual(self._get("AcbmAutospeedOffset"), "8")
+        self.assertEqual(self._get("AicbmAutospeedOffset"), "8")
         self.assertEqual(sorted(p.name for p in self.params_dir.iterdir()),
-                         ["AcbmAutospeed", "AcbmAutospeedOffset", "AcbmEnabled", "AcbmLeadPrebrake"])
+                         ["AicbmAutospeed", "AicbmAutospeedOffset", "AicbmEnabled", "AicbmLeadPrebrake"])
 
         # Subsequent param poll produces zero echo events because _last_raw was updated on write-back
         evs = ps.poll(make_snap(now=5.0, v_mph=65, cluster_mph=65, cruise_enabled=True), rc)
         self.assertEqual(evs, [])
 
-    def test_acbm_tuning_json_validates_types_ranges_and_bands(self) -> None:
+    def test_aicbm_tuning_json_validates_types_ranges_and_bands(self) -> None:
         self.tuning_path.write_text(json.dumps({
             "lead_prebrake_max_ttc_s": 24.5,
             "antisurge_ramp_max_mph_s": 3.5,
@@ -3074,7 +3074,7 @@ class TestAcbmParamsAndTuning(unittest.TestCase):
             "unknown_knob": 42,
         }), encoding="utf-8")
         cfg = d.DaemonConfig()
-        applied, warnings = d.load_acbm_tuning(cfg, str(self.tuning_path))
+        applied, warnings = d.load_aicbm_tuning(cfg, str(self.tuning_path))
         self.assertEqual(cfg.lead_prebrake_max_ttc_s, 24.5)
         self.assertEqual(cfg.antisurge_ramp_max_mph_s, 3.5)
         self.assertEqual(cfg.floor_mph, 20)
@@ -3100,7 +3100,7 @@ class TestAcbmParamsAndTuning(unittest.TestCase):
             "gap_band_edges_mph": [35, 40],  # span 5 < 2*hyst (10) -> must warn & keep prior, never crash
         }), encoding="utf-8")
         cfg_inv = d.DaemonConfig()
-        _, w_inv = d.load_acbm_tuning(cfg_inv, str(inv_path))
+        _, w_inv = d.load_aicbm_tuning(cfg_inv, str(inv_path))
         self.assertEqual(cfg_inv.lead_prebrake_max_ttc_s, 28.0)
         self.assertEqual(cfg_inv.recovery_hold_lead_ttc_s, 32.0)  # auto-raised to >= prebrake + 4 s
         self.assertEqual(cfg_inv.antisurge_ramp_base_mph_s, 4.2)
@@ -3114,92 +3114,92 @@ class TestAcbmParamsAndTuning(unittest.TestCase):
         # Low band edge < gap_hysteresis_mph (5 mph) is also rejected so band 2 can return to band 1
         low_path = self.root / "low_edge.json"
         low_path.write_text(json.dumps({"gap_band_edges_mph": [3, 20]}), encoding="utf-8")
-        _, w_low = d.load_acbm_tuning(cfg_inv, str(low_path))
+        _, w_low = d.load_aicbm_tuning(cfg_inv, str(low_path))
         self.assertEqual(cfg_inv.gap_band_edges_mph, (35.0, 55.0))
         self.assertEqual(len(w_low), 1)
 
         # Missing or malformed JSON never raises
-        a_miss, w_miss = d.load_acbm_tuning(cfg, str(self.root / "missing.json"))
+        a_miss, w_miss = d.load_aicbm_tuning(cfg, str(self.root / "missing.json"))
         self.assertEqual((a_miss, w_miss), ([], []))
         bad = self.root / "bad.json"
         bad.write_text("{not json", encoding="utf-8")
-        a_bad, w_bad = d.load_acbm_tuning(cfg, str(bad))
+        a_bad, w_bad = d.load_aicbm_tuning(cfg, str(bad))
         self.assertEqual(a_bad, [])
         self.assertEqual(len(w_bad), 1)
 
-    def test_acbm_schema_parity_with_params_keys_and_sunnylink(self) -> None:
+    def test_aicbm_schema_parity_with_params_keys_and_sunnylink(self) -> None:
         repo = REPO_ROOT
         hdr = (repo / "openpilot" / "common" / "params_keys.h").read_text(encoding="utf-8")
         ui = json.loads((repo / "openpilot" / "sunnypilot" / "sunnylink" / "settings_ui.json").read_text(encoding="utf-8"))
         cruise = next(p for p in ui["panels"] if p["id"] == "cruise")
-        sp = next(s for s in cruise["sections"][0]["sub_panels"] if s["id"] == "acbm_settings")
-        self.assertEqual(sp["trigger_key"], d.ACBM_ENABLED_PARAM)
+        sp = next(s for s in cruise["sections"][0]["sub_panels"] if s["id"] == "aicbm_settings")
+        self.assertEqual(sp["trigger_key"], d.AICBM_ENABLED_PARAM)
         # The master toggle is its own row: it must not need stock ICBM, which the TRON Fords don't have
-        master = next(i for i in cruise["sections"][0]["items"] if i["key"] == d.ACBM_ENABLED_PARAM)
+        master = next(i for i in cruise["sections"][0]["items"] if i["key"] == d.AICBM_ENABLED_PARAM)
         self.assertNotIn("icbm_available", json.dumps(master))
-        ui_keys = {d.ACBM_ENABLED_PARAM} | {it["key"] for it in sp["items"]}
+        ui_keys = {d.AICBM_ENABLED_PARAM} | {it["key"] for it in sp["items"]}
         expected = {
-            d.ACBM_ENABLED_PARAM,
-            d.ACBM_TRANSPORT_PARAM,
-            d.ACBM_OFFSET_PARAM,
-            d.ACBM_DEBUG_PARAM,
-            d.ACBM_GAP_PROFILE_PARAM,
-            d.ACBM_PREBRAKE_FEEL_PARAM,
-            d.ACBM_ANTISURGE_PACE_PARAM,
-            d.ACBM_CURVE_FEEL_PARAM,
-            d.ACBM_GAP_RAIN_PARAM,
-            *d.ACBM_GAP_BAND_PARAMS,
-            *d.ACBM_FEATURE_PARAMS.values(),
+            d.AICBM_ENABLED_PARAM,
+            d.AICBM_TRANSPORT_PARAM,
+            d.AICBM_OFFSET_PARAM,
+            d.AICBM_DEBUG_PARAM,
+            d.AICBM_GAP_PROFILE_PARAM,
+            d.AICBM_PREBRAKE_FEEL_PARAM,
+            d.AICBM_ANTISURGE_PACE_PARAM,
+            d.AICBM_CURVE_FEEL_PARAM,
+            d.AICBM_GAP_RAIN_PARAM,
+            *d.AICBM_GAP_BAND_PARAMS,
+            *d.AICBM_FEATURE_PARAMS.values(),
         }
         self.assertEqual(ui_keys, expected)
         int_keys = {
-            d.ACBM_TRANSPORT_PARAM,
-            d.ACBM_OFFSET_PARAM,
-            d.ACBM_GAP_PROFILE_PARAM,
-            d.ACBM_PREBRAKE_FEEL_PARAM,
-            d.ACBM_ANTISURGE_PACE_PARAM,
-            d.ACBM_CURVE_FEEL_PARAM,
-            d.ACBM_GAP_RAIN_PARAM,
-            *d.ACBM_GAP_BAND_PARAMS,
+            d.AICBM_TRANSPORT_PARAM,
+            d.AICBM_OFFSET_PARAM,
+            d.AICBM_GAP_PROFILE_PARAM,
+            d.AICBM_PREBRAKE_FEEL_PARAM,
+            d.AICBM_ANTISURGE_PACE_PARAM,
+            d.AICBM_CURVE_FEEL_PARAM,
+            d.AICBM_GAP_RAIN_PARAM,
+            *d.AICBM_GAP_BAND_PARAMS,
         }
         for k in expected:
             want_type = "INT" if k in int_keys else "BOOL"
             self.assertIn(f'{{"{k}", {{PERSISTENT | BACKUP, {want_type},', hdr)
         by_key = {it["key"]: it for it in sp["items"]}
-        self.assertEqual(by_key[d.ACBM_OFFSET_PARAM]["min"], d.AUTOSPEED_OFFSET_MIN)
-        self.assertEqual(by_key[d.ACBM_OFFSET_PARAM]["max"], d.AUTOSPEED_OFFSET_MAX)
-        self.assertEqual([o["value"] for o in by_key[d.ACBM_TRANSPORT_PARAM]["options"]], sorted(d.ACBM_TRANSPORTS))
+        self.assertEqual(by_key[d.AICBM_OFFSET_PARAM]["min"], d.AUTOSPEED_OFFSET_MIN)
+        self.assertEqual(by_key[d.AICBM_OFFSET_PARAM]["max"], d.AUTOSPEED_OFFSET_MAX)
+        self.assertEqual([o["value"] for o in by_key[d.AICBM_TRANSPORT_PARAM]["options"]], sorted(d.AICBM_TRANSPORTS))
         # Software (Panda) option must be locked behind ShowAdvancedControls in sunnylink UI
-        panda_opt = next(o for o in by_key[d.ACBM_TRANSPORT_PARAM]["options"] if o["value"] == 1)
+        panda_opt = next(o for o in by_key[d.AICBM_TRANSPORT_PARAM]["options"] if o["value"] == 1)
         self.assertEqual(
             panda_opt.get("enablement"),
             [{"type": "param", "key": "ShowAdvancedControls", "equals": True}],
         )
-        self.assertEqual([o["value"] for o in by_key[d.ACBM_GAP_PROFILE_PARAM]["options"]],
-                         [*sorted(d.ACBM_GAP_PROFILES), d.ACBM_GAP_CUSTOM])
+        self.assertEqual([o["value"] for o in by_key[d.AICBM_GAP_PROFILE_PARAM]["options"]],
+                         [*sorted(d.AICBM_GAP_PROFILES), d.AICBM_GAP_CUSTOM])
         # Custom rows show only while Custom is picked, and start at the daemon's own per-band defaults.
-        for k, dflt in zip(d.ACBM_GAP_BAND_PARAMS, d.DaemonConfig().gap_band_bars, strict=False):
+        for k, dflt in zip(d.AICBM_GAP_BAND_PARAMS, d.DaemonConfig().gap_band_bars, strict=False):
             self.assertEqual([o["value"] for o in by_key[k]["options"]], [1, 2, 3, 4])
             self.assertEqual(by_key[k]["visibility"],
-                             [{"type": "param", "key": d.ACBM_GAP_PROFILE_PARAM, "equals": d.ACBM_GAP_CUSTOM}])
+                             [{"type": "param", "key": d.AICBM_GAP_PROFILE_PARAM, "equals": d.AICBM_GAP_CUSTOM}])
             self.assertIn(f'{{"{k}", {{PERSISTENT | BACKUP, INT, "{dflt}"}}}}', hdr)
-        self.assertEqual([o["value"] for o in by_key[d.ACBM_GAP_RAIN_PARAM]["options"]], [0, 1, 2, 3])
-        self.assertIn(f'{{"{d.ACBM_GAP_RAIN_PARAM}", {{PERSISTENT | BACKUP, INT, "1"}}}}', hdr)
-        self.assertEqual([o["value"] for o in by_key[d.ACBM_PREBRAKE_FEEL_PARAM]["options"]], sorted(d.ACBM_PREBRAKE_FEELS))
-        self.assertEqual([o["value"] for o in by_key[d.ACBM_ANTISURGE_PACE_PARAM]["options"]], sorted(d.ACBM_ANTISURGE_PACES))
-        self.assertEqual([o["value"] for o in by_key[d.ACBM_CURVE_FEEL_PARAM]["options"]], sorted(d.ACBM_CURVE_FEELS))
-        self.assertIn(f'{{"{d.ACBM_CURVE_FEEL_PARAM}", {{PERSISTENT | BACKUP, INT, "1"}}}}', hdr)
+        self.assertEqual([o["value"] for o in by_key[d.AICBM_GAP_RAIN_PARAM]["options"]], [0, 1, 2, 3])
+        self.assertIn(f'{{"{d.AICBM_GAP_RAIN_PARAM}", {{PERSISTENT | BACKUP, INT, "1"}}}}', hdr)
+        self.assertEqual([o["value"] for o in by_key[d.AICBM_PREBRAKE_FEEL_PARAM]["options"]], sorted(d.AICBM_PREBRAKE_FEELS))
+        self.assertEqual([o["value"] for o in by_key[d.AICBM_ANTISURGE_PACE_PARAM]["options"]], sorted(d.AICBM_ANTISURGE_PACES))
+        self.assertEqual([o["value"] for o in by_key[d.AICBM_CURVE_FEEL_PARAM]["options"]], sorted(d.AICBM_CURVE_FEELS))
+        self.assertIn(f'{{"{d.AICBM_CURVE_FEEL_PARAM}", {{PERSISTENT | BACKUP, INT, "1"}}}}', hdr)
 
     def test_audit_hardening_strict_bool_oserror_cancel_pending_symlink_and_debug_floor(self) -> None:
         from unittest import mock
 
-        # H2: Empty/corrupt BOOL files never fail-open into True (especially AcbmAutospeed mid-drive)
-        self._put("AcbmAutospeed", "")
-        self._put("AcbmDynamicGap", "false")
-        self._put("AcbmEnabled", "0")
+        # H2: Empty/corrupt BOOL files never fail-open into True (especially AicbmAutospeed mid-drive)
+        self._put("AicbmAutospeed", "")
+        self._put("AicbmDynamicGap", "false")
+        self._put("AicbmEnabled", "0")
         cfg = d.DaemonConfig(enable_autospeed=False, enable_mtsc=False, enable_dynamic_gap=False, enable_lead_prebrake=True)
-        ps = d.AcbmParamsSync(cfg, params_dir=str(self.params_dir), initial_debug=True)
-        self._put("AcbmDebug", "0")  # M5: CLI --debug remains a floor even if AcbmDebug="0" on disk
+        ps = d.AicbmParamsSync(cfg, params_dir=str(self.params_dir), initial_debug=True)
+        self._put("AicbmDebug", "0")  # M5: CLI --debug remains a floor even if AicbmDebug="0" on disk
         ps.load_initial()
         self.assertFalse(cfg.enable_autospeed)
         self.assertFalse(cfg.enable_dynamic_gap)
@@ -3210,31 +3210,31 @@ class TestAcbmParamsAndTuning(unittest.TestCase):
         gc = d.DynamicGapController(cfg)
         rc = d.RuntimeControl(cfg, tp, gap_ctrl=gc, path=str(self.ctrl_path), params_sync=ps, can_subscribed=True)
 
-        # While AcbmEnabled=0, cruise_mph and autospeed_offset_mph are rejected cleanly
+        # While AicbmEnabled=0, cruise_mph and autospeed_offset_mph are rejected cleanly
         rc.apply({"seq": 1, "cruise_mph": 70, "autospeed_offset_mph": 7},
                  make_snap(now=1.0, v_mph=65, cluster_mph=65, cruise_enabled=True))
         rej = {r["name"]: r["why"] for r in rc.last["rejected"]}
-        self.assertEqual(rej.get("cruise"), "ACBM is disabled")
-        self.assertEqual(rej.get("autospeed_offset"), "ACBM is disabled")
+        self.assertEqual(rej.get("cruise"), "A-ICBM is disabled")
+        self.assertEqual(rej.get("autospeed_offset"), "A-ICBM is disabled")
 
-        # H3: Transient OSError while AcbmEnabled=0 preserves disabled state (does NOT fail open)
+        # H3: Transient OSError while AicbmEnabled=0 preserves disabled state (does NOT fail open)
         with mock.patch("builtins.open", side_effect=PermissionError("transient EACCES")):
             rc.poll(make_snap(now=2.5, v_mph=0.0, cluster_mph=0, cruise_enabled=False))
         self.assertFalse(ps.enabled)
         self.assertGreater(ps.errors, 0)
 
         # Re-enable cleanly with real b"1" while cruise off
-        self._put("AcbmEnabled", "1")
+        self._put("AicbmEnabled", "1")
         rc.poll(make_snap(now=4.0, v_mph=0.0, cluster_mph=0, cruise_enabled=False))
         self.assertTrue(ps.enabled)
 
-        # Corrupt AcbmAutospeed written mid-drive does NOT enable autospeed
-        self._put("AcbmAutospeed", "corrupt")
+        # Corrupt AicbmAutospeed written mid-drive does NOT enable autospeed
+        self._put("AicbmAutospeed", "corrupt")
         rc.poll(make_snap(now=5.5, v_mph=65, cluster_mph=65, cruise_enabled=True))
         self.assertFalse(cfg.enable_autospeed)
 
         # M1: Companion OFF cancels a pending sunnylink dynamicGap=1 so it stays OFF at the next stop
-        self._put("AcbmDynamicGap", "1")
+        self._put("AicbmDynamicGap", "1")
         rc.poll(make_snap(now=7.0, v_mph=65, cluster_mph=65, cruise_enabled=True))
         self.assertFalse(cfg.enable_dynamic_gap)
         self.assertIn("dynamicGap", ps.pending_features)
@@ -3242,14 +3242,14 @@ class TestAcbmParamsAndTuning(unittest.TestCase):
                  make_snap(now=7.5, v_mph=65, cluster_mph=65, cruise_enabled=True))
         self.assertIn("dynamicGap:off", rc.last["accepted"])
         self.assertEqual(ps.pending_features, {})
-        self.assertEqual(self._get("AcbmDynamicGap"), "0")
+        self.assertEqual(self._get("AicbmDynamicGap"), "0")
         rc.poll(make_snap(now=9.0, v_mph=0.0, cluster_mph=65, cruise_enabled=True, standstill=True))
         self.assertFalse(cfg.enable_dynamic_gap)
 
-        # L3: Live AcbmGapProfile change resets _presses_in_transition so it won't trip 30 s cooldown
+        # L3: Live AicbmGapProfile change resets _presses_in_transition so it won't trip 30 s cooldown
         gc._presses_in_transition = 4
         gc._active_target_bar = 2
-        self._put("AcbmGapProfile", "2")
+        self._put("AicbmGapProfile", "2")
         rc.poll(make_snap(now=10.5, v_mph=65, cluster_mph=65, cruise_enabled=True))
         self.assertEqual(cfg.gap_band_bars, (2, 3, 4))
         self.assertEqual(gc._presses_in_transition, 0)
@@ -3259,7 +3259,7 @@ class TestAcbmParamsAndTuning(unittest.TestCase):
         tp.v_cruise_saved_mph = 70
         tp.hold_target_mph = 58
         tp.hold_source = "leadPrebrake"
-        self._put("AcbmLeadPrebrake", "0")
+        self._put("AicbmLeadPrebrake", "0")
         rc.poll(make_snap(now=12.0, v_mph=58, cluster_mph=58, cruise_enabled=True))
         self.assertFalse(cfg.enable_lead_prebrake)
         self.assertEqual(tp.v_cruise_saved_mph, 58)
@@ -3271,18 +3271,18 @@ class TestAcbmParamsAndTuning(unittest.TestCase):
         real_d.mkdir(parents=True)
         link_d = sym_root / "d"
         link_d.symlink_to(real_d)
-        self.assertTrue(d._write_param_atomic(str(link_d), "AcbmAutospeedOffset", b"9"))
-        self.assertEqual((real_d / "AcbmAutospeedOffset").read_bytes(), b"9")
+        self.assertTrue(d._write_param_atomic(str(link_d), "AicbmAutospeedOffset", b"9"))
+        self.assertEqual((real_d / "AicbmAutospeedOffset").read_bytes(), b"9")
         self.assertTrue((sym_root / ".lock").exists())
-        self.assertEqual([p.name for p in real_d.iterdir()], ["AcbmAutospeedOffset"])
+        self.assertEqual([p.name for p in real_d.iterdir()], ["AicbmAutospeedOffset"])
 
     def test_tier1_presets_boot_live_poll_and_tuning_precedence(self) -> None:
-        self._put("AcbmGapProfile", "2")      # Relaxed (2/3/4)
-        self._put("AcbmPrebrakeFeel", "2")    # Early (26/34 s)
-        self._put("AcbmAntiSurgePace", "0")   # Gentle (2.0..3.0 mph/s)
-        self._put("AcbmCurveFeel", "0")       # Gentle (8 mph floor, 0.40 s/press)
+        self._put("AicbmGapProfile", "2")      # Relaxed (2/3/4)
+        self._put("AicbmPrebrakeFeel", "2")    # Early (26/34 s)
+        self._put("AicbmAntiSurgePace", "0")   # Gentle (2.0..3.0 mph/s)
+        self._put("AicbmCurveFeel", "0")       # Gentle (8 mph floor, 0.40 s/press)
         cfg = d.DaemonConfig(enable_dynamic_gap=True, enable_lead_prebrake=True, enable_antisurge=True)
-        ps = d.AcbmParamsSync(cfg, params_dir=str(self.params_dir))
+        ps = d.AicbmParamsSync(cfg, params_dir=str(self.params_dir))
         applied = ps.load_initial()
         self.assertEqual(cfg.gap_band_bars, (2, 3, 4))
         self.assertEqual(cfg.lead_prebrake_max_ttc_s, 26.0)
@@ -3299,7 +3299,7 @@ class TestAcbmParamsAndTuning(unittest.TestCase):
 
         # Explicit tuning JSON overrides a preset field while leaving other preset fields intact
         self.tuning_path.write_text(json.dumps({"gap_band_bars": [1, 3, 3]}), encoding="utf-8")
-        d.load_acbm_tuning(cfg, str(self.tuning_path))
+        d.load_aicbm_tuning(cfg, str(self.tuning_path))
         self.assertEqual(cfg.gap_band_bars, (1, 3, 3))
         self.assertEqual(cfg.lead_prebrake_max_ttc_s, 26.0)
 
@@ -3307,10 +3307,10 @@ class TestAcbmParamsAndTuning(unittest.TestCase):
         tp = d.BoundedButtonTransport(cfg)
         gc = d.DynamicGapController(cfg)
         rc = d.RuntimeControl(cfg, tp, gap_ctrl=gc, path=str(self.ctrl_path), params_sync=ps, can_subscribed=True)
-        self._put("AcbmGapProfile", "1")      # Balanced (1/2/3)
-        self._put("AcbmPrebrakeFeel", "0")    # Gentle (18/26 s)
-        self._put("AcbmAntiSurgePace", "2")   # Brisk (3.5..4.5 mph/s)
-        self._put("AcbmCurveFeel", "2")       # Stock (no floor, 0.20 s/press)
+        self._put("AicbmGapProfile", "1")      # Balanced (1/2/3)
+        self._put("AicbmPrebrakeFeel", "0")    # Gentle (18/26 s)
+        self._put("AicbmAntiSurgePace", "2")   # Brisk (3.5..4.5 mph/s)
+        self._put("AicbmCurveFeel", "2")       # Stock (no floor, 0.20 s/press)
         evs = rc.poll(make_snap(now=1.0, v_mph=65, cluster_mph=65, cruise_enabled=True))
         self.assertEqual(cfg.gap_band_bars, (1, 2, 3))
         self.assertEqual(cfg.lead_prebrake_max_ttc_s, 18.0)
@@ -3319,17 +3319,17 @@ class TestAcbmParamsAndTuning(unittest.TestCase):
         self.assertEqual(cfg.antisurge_ramp_max_mph_s, 4.5)
         self.assertEqual((cfg.curve_below_limit_mph, cfg.curve_below_current_mph, cfg.curve_set_minus_interval_s),
                          (99, 99, 0.20))
-        self.assertTrue(any(e.get("event") == "acbm_params" for e in evs))
+        self.assertTrue(any(e.get("event") == "aicbm_params" for e in evs))
 
-        self._put("AcbmGapProfile", "99")
-        self._put("AcbmCurveFeel", "9")
+        self._put("AicbmGapProfile", "99")
+        self._put("AicbmCurveFeel", "9")
         rc.poll(make_snap(now=3.0, v_mph=65, cluster_mph=65, cruise_enabled=True))
         self.assertEqual(cfg.gap_band_bars, (1, 2, 3))  # unchanged on invalid index
         self.assertEqual(cfg.curve_below_limit_mph, 99)  # unchanged on invalid index
 
     def _gap_rig(self) -> tuple:
         cfg = d.DaemonConfig(enable_dynamic_gap=True)
-        ps = d.AcbmParamsSync(cfg, params_dir=str(self.params_dir))
+        ps = d.AicbmParamsSync(cfg, params_dir=str(self.params_dir))
         applied = ps.load_initial()
         gc = d.DynamicGapController(cfg)
         rc = d.RuntimeControl(cfg, d.BoundedButtonTransport(cfg), gap_ctrl=gc, path=str(self.ctrl_path),
@@ -3341,8 +3341,8 @@ class TestAcbmParamsAndTuning(unittest.TestCase):
         self.assertEqual((cfg.gap_band_bars, cfg.gap_rain_extra_bars), ((1, 2, 2), 1))
 
     def test_custom_gap_profile_and_rain_gap_load_at_boot(self) -> None:
-        for key, val in (("AcbmGapProfile", "3"), ("AcbmGapCity", "2"), ("AcbmGapSuburban", "4"),
-                         ("AcbmGapHighway", "1"), ("AcbmGapRain", "3")):
+        for key, val in (("AicbmGapProfile", "3"), ("AicbmGapCity", "2"), ("AicbmGapSuburban", "4"),
+                         ("AicbmGapHighway", "1"), ("AicbmGapRain", "3")):
             self._put(key, val)
         cfg, applied, _, _ = self._gap_rig()
         self.assertEqual(cfg.gap_band_bars, (2, 4, 1))
@@ -3351,9 +3351,9 @@ class TestAcbmParamsAndTuning(unittest.TestCase):
         self.assertIn("gapRain=+3", applied)
 
     def test_custom_gap_missing_or_bad_values_fall_back_per_band(self) -> None:
-        self._put("AcbmGapProfile", "3")
-        self._put("AcbmGapCity", "9")
-        self._put("AcbmGapHighway", "4")  # suburban missing
+        self._put("AicbmGapProfile", "3")
+        self._put("AicbmGapCity", "9")
+        self._put("AicbmGapHighway", "4")  # suburban missing
         cfg, _, _, _ = self._gap_rig()
         self.assertEqual(cfg.gap_band_bars, (1, 2, 4))
 
@@ -3366,37 +3366,37 @@ class TestAcbmParamsAndTuning(unittest.TestCase):
             now += 1.5
             return rc.poll(make_snap(now=now, v_mph=65, cluster_mph=65, cruise_enabled=True))
 
-        self._put("AcbmGapHighway", "4")
+        self._put("AicbmGapHighway", "4")
         self.assertEqual(poll(), [])
         self.assertEqual(cfg.gap_band_bars, (1, 2, 2))  # still on Close
-        self._put("AcbmGapProfile", "3")
+        self._put("AicbmGapProfile", "3")
         poll()
         self.assertEqual(cfg.gap_band_bars, (1, 2, 4))
         gc._presses_in_transition, gc._active_target_bar = 4, 4
-        self._put("AcbmGapHighway", "3")
+        self._put("AicbmGapHighway", "3")
         poll()
         self.assertEqual(cfg.gap_band_bars, (1, 2, 3))
         self.assertEqual((gc._presses_in_transition, gc._active_target_bar), (0, None))
-        self._put("AcbmGapProfile", "0")
+        self._put("AicbmGapProfile", "0")
         poll()
         self.assertEqual(cfg.gap_band_bars, (1, 2, 2))
 
     def test_rain_gap_live_edit_and_invalid_value(self) -> None:
         cfg, _, gc, rc = self._gap_rig()
         gc._presses_in_transition, gc._active_target_bar = 4, 3
-        self._put("AcbmGapRain", "0")
+        self._put("AicbmGapRain", "0")
         rc.poll(make_snap(now=2.0, v_mph=65, cluster_mph=65, cruise_enabled=True))
         self.assertEqual(cfg.gap_rain_extra_bars, 0)
         self.assertEqual((gc._presses_in_transition, gc._active_target_bar), (0, None))
         for i, bad in enumerate(("4", "-1", "", "x")):
-            self._put("AcbmGapRain", bad)
+            self._put("AicbmGapRain", bad)
             rc.poll(make_snap(now=4.0 + 2.0 * i, v_mph=65, cluster_mph=65, cruise_enabled=True))
             self.assertEqual(cfg.gap_rain_extra_bars, 0)
 
     def test_unrelated_poll_keeps_a_tuning_file_gap_override(self) -> None:
         cfg, _, _, rc = self._gap_rig()
-        cfg.gap_band_bars = (1, 3, 3)  # as load_acbm_tuning applies it after boot
-        self._put("AcbmGapRain", "2")
+        cfg.gap_band_bars = (1, 3, 3)  # as load_aicbm_tuning applies it after boot
+        self._put("AicbmGapRain", "2")
         rc.poll(make_snap(now=2.0, v_mph=65, cluster_mph=65, cruise_enabled=True))
         self.assertEqual(cfg.gap_band_bars, (1, 3, 3))
 
@@ -3407,10 +3407,10 @@ class TestAcbmParamsAndTuning(unittest.TestCase):
         from contextlib import redirect_stdout
         from unittest import mock
 
-        self._put("AcbmEnabled", "1")
-        self._put("AcbmAutospeed", "1")
-        self._put("AcbmAutospeedOffset", "11")
-        self._put("AcbmDynamicGap", "0")
+        self._put("AicbmEnabled", "1")
+        self._put("AicbmAutospeed", "1")
+        self._put("AicbmAutospeedOffset", "11")
+        self._put("AicbmDynamicGap", "0")
         self.tuning_path.write_text(json.dumps({"floor_mph": 18}), encoding="utf-8")
 
         subscribed: list[str] = []
@@ -3461,7 +3461,7 @@ class TestAcbmParamsAndTuning(unittest.TestCase):
             # dynamicGap is still available to toggle live because `can` is subscribed
             self.assertTrue(st["control"]["features"]["dynamicGap"]["available"])
             self.assertEqual(st["auto_speed"]["offset_mph"], 11)
-            self.assertTrue(st["control"]["acbm_enabled"])
+            self.assertTrue(st["control"]["aicbm_enabled"])
         finally:
             sys.path[:] = path
             for sig, handler in handlers.items():
@@ -3469,12 +3469,12 @@ class TestAcbmParamsAndTuning(unittest.TestCase):
             os.close(master_fd)
             os.close(slave_fd)
 
-    def test_opt_in_default_disabled_when_acbm_enabled_absent(self) -> None:
+    def test_opt_in_default_disabled_when_aicbm_enabled_absent(self) -> None:
         import subprocess
 
-        # 1. Daemon AcbmParamsSync defaults to disabled (fail-closed) when params_dir exists without AcbmEnabled
+        # 1. Daemon AicbmParamsSync defaults to disabled (fail-closed) when params_dir exists without AicbmEnabled
         cfg = d.DaemonConfig()
-        ps = d.AcbmParamsSync(cfg, params_dir=str(self.params_dir))
+        ps = d.AicbmParamsSync(cfg, params_dir=str(self.params_dir))
         applied = ps.load_initial()
         self.assertFalse(ps.enabled)
         self.assertIn("enabled=False(default)", applied)
@@ -3482,31 +3482,31 @@ class TestAcbmParamsAndTuning(unittest.TestCase):
         rc = d.RuntimeControl(cfg, tp, path=str(self.ctrl_path), params_sync=ps)
         self.assertTrue(rc.quiet)
         cmd = rc.step(make_snap(now=1.0, v_mph=65, cluster_mph=65, cruise_enabled=True))
-        self.assertEqual(cmd.reason, "acbm_disabled")
+        self.assertEqual(cmd.reason, "aicbm_disabled")
 
-        # 2. Deleting AcbmEnabled while running quiets immediately (missing -> False)
-        self._put("AcbmEnabled", "1")
+        # 2. Deleting AicbmEnabled while running quiets immediately (missing -> False)
+        self._put("AicbmEnabled", "1")
         rc.poll(make_snap(now=2.5, v_mph=0.0, cluster_mph=0, cruise_enabled=False))
         self.assertTrue(ps.enabled)
-        (self.params_dir / "AcbmEnabled").unlink()
+        (self.params_dir / "AicbmEnabled").unlink()
         rc.poll(make_snap(now=4.0, v_mph=65, cluster_mph=65, cruise_enabled=True))
         self.assertFalse(ps.enabled)
 
-        # 3. acbm_autostart.sh exits cleanly with zero log files when not opted in
+        # 3. aicbm_autostart.sh exits cleanly with zero log files when not opted in
         repo = REPO_ROOT
         suplog = self.root / "sup.log"
         env = {
             **os.environ,
-            "ACBM_PARAMS_DIR": str(self.params_dir),
-            "ACBM_SUPLOG": str(suplog),
-            "ACBM_SESSION": "acbm_test_should_not_start",
+            "AICBM_PARAMS_DIR": str(self.params_dir),
+            "AICBM_SUPLOG": str(suplog),
+            "AICBM_SESSION": "aicbm_test_should_not_start",
         }
-        res = subprocess.run(["bash", str(repo / "bluepilot" / "acbm" / "acbm_autostart.sh")], env=env, check=False)
+        res = subprocess.run(["bash", str(repo / "bluepilot" / "aicbm" / "aicbm_autostart.sh")], env=env, check=False)
         self.assertEqual(res.returncode, 0)
         self.assertFalse(suplog.exists())
         # Stock ICBM alone does not start it
         self._put("IntelligentCruiseButtonManagement", "1")
-        res2 = subprocess.run(["bash", str(repo / "bluepilot" / "acbm" / "acbm_autostart.sh")], env=env, check=False)
+        res2 = subprocess.run(["bash", str(repo / "bluepilot" / "aicbm" / "aicbm_autostart.sh")], env=env, check=False)
         self.assertEqual(res2.returncode, 0)
         self.assertFalse(suplog.exists())
 
@@ -3521,31 +3521,31 @@ class TestAvailability(unittest.TestCase):
         return SimpleNamespace(get_bool=lambda k: on.get(k, False), get=lambda k: b"1" if on.get(k) else None)
 
     def test_enabled_only_with_the_switch_on_a_stock_acc_ford(self) -> None:
-        from bluepilot.acbm import availability as av
+        from bluepilot.aicbm import availability as av
         for brand, has_long, on, want in (("ford", False, True, True), ("ford", False, False, False),
                                           ("ford", True, True, False), ("honda", False, True, False)):
             with self.subTest(brand=brand, has_long=has_long, on=on):
-                self.assertEqual(av.acbm_enabled(SimpleNamespace(brand=brand), has_long, self._params(AcbmEnabled=on)), want)
-        self.assertFalse(av.acbm_enabled(None, False, self._params(AcbmEnabled=True)))
+                self.assertEqual(av.aicbm_enabled(SimpleNamespace(brand=brand), has_long, self._params(AicbmEnabled=on)), want)
+        self.assertFalse(av.aicbm_enabled(None, False, self._params(AicbmEnabled=True)))
 
     def test_tron_panda_transport_needs_the_drivers_choice_and_stock_icbm_stays_blocked(self) -> None:
-        from bluepilot.acbm import panda_bridge as pb
+        from bluepilot.aicbm import panda_bridge as pb
         tron = SimpleNamespace(intelligentCruiseButtonManagementAvailable=False)
         for software in (True, False):
             for advanced in (True, False):
                 with self.subTest(software=software, advanced=advanced):
-                    b = pb.AcbmPandaBridge.from_car(self.CP, tron, self._params(
-                        AcbmEnabled=True, IntelligentCruiseButtonManagement=True, AcbmTransport=software, ShowAdvancedControls=advanced))
-                    self.assertTrue(b.acbm_active)
+                    b = pb.AicbmPandaBridge.from_car(self.CP, tron, self._params(
+                        AicbmEnabled=True, IntelligentCruiseButtonManagement=True, AicbmTransport=software, ShowAdvancedControls=advanced))
+                    self.assertTrue(b.aicbm_active)
                     self.assertEqual(b.panda_tx_active, software and advanced)
                     # Stock ICBM never presses there, even with no heartbeat from the daemon
                     self.assertEqual(b.filter_stock_icbm(FakeCarControlSP("increase")).intelligentCruiseButtonManagement.sendButton, "none")
 
     def test_stock_icbm_follows_its_own_switch_where_available(self) -> None:
-        from bluepilot.acbm import panda_bridge as pb
+        from bluepilot.aicbm import panda_bridge as pb
         car_sp = SimpleNamespace(intelligentCruiseButtonManagementAvailable=True)
         for icbm, want in ((True, "increase"), (False, "none")):
-            b = pb.AcbmPandaBridge.from_car(self.CP, car_sp, self._params(AcbmEnabled=True, IntelligentCruiseButtonManagement=icbm),
+            b = pb.AicbmPandaBridge.from_car(self.CP, car_sp, self._params(AicbmEnabled=True, IntelligentCruiseButtonManagement=icbm),
                                             heartbeat_path="")  # daemon not running
             self.assertFalse(b.suppress_icbm)
             self.assertEqual(b.filter_stock_icbm(FakeCarControlSP("increase")).intelligentCruiseButtonManagement.sendButton, want)
@@ -3553,25 +3553,25 @@ class TestAvailability(unittest.TestCase):
     def test_daemon_starts_as_a_script_without_the_repo_on_the_path(self) -> None:
         import subprocess
         env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
-        res = subprocess.run([sys.executable, str(REPO_ROOT / "bluepilot" / "acbm" / "acbm_daemon.py"), "--help"],
+        res = subprocess.run([sys.executable, str(REPO_ROOT / "bluepilot" / "aicbm" / "aicbm_daemon.py"), "--help"],
                              env=env, cwd=tempfile.gettempdir(), capture_output=True, text=True, check=False)
         self.assertEqual(res.returncode, 0, res.stderr)
 
 
 class TestPandaFordTransport(unittest.TestCase):
-    """Zero-hardware-mod Ford panda button transport: PandaFordLink + AcbmPandaBridge safety & loop."""
+    """Zero-hardware-mod Ford panda button transport: PandaFordLink + AicbmPandaBridge safety & loop."""
 
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         self.root = pathlib.Path(self.tmp.name)
-        self.tx_path = self.root / "acbm_panda_tx.json"
-        self.hb_path = self.root / "acbm_active"
+        self.tx_path = self.root / "aicbm_panda_tx.json"
+        self.hb_path = self.root / "aicbm_active"
 
     def tearDown(self) -> None:
         self.tmp.cleanup()
 
     def test_bridge_ineligible_or_disabled_is_inert_and_suppresses_stock_icbm_when_active(self) -> None:
-        from bluepilot.acbm import panda_bridge as pb
+        from bluepilot.aicbm import panda_bridge as pb
 
         class FakeParams:
             def __init__(self, vals: dict[str, Any]) -> None:
@@ -3584,60 +3584,60 @@ class TestPandaFordTransport(unittest.TestCase):
                 return self.vals.get(k)
 
         # Non-Ford / ineligible never activates even if params are true and heartbeat is fresh
-        self.assertTrue(pb.write_acbm_heartbeat(str(self.hb_path), "slcan", now_mono=50.0))
-        b_non_ford = pb.AcbmPandaBridge(
+        self.assertTrue(pb.write_aicbm_heartbeat(str(self.hb_path), "slcan", now_mono=50.0))
+        b_non_ford = pb.AicbmPandaBridge(
             path=str(self.tx_path), ford_stock_icbm_eligible=False, heartbeat_path=str(self.hb_path),
         )
-        b_non_ford.update_params(FakeParams({"AcbmEnabled": True}), now_mono=50.5)
-        self.assertFalse(b_non_ford.acbm_active)
+        b_non_ford.update_params(FakeParams({"AicbmEnabled": True}), now_mono=50.5)
+        self.assertFalse(b_non_ford.aicbm_active)
         self.assertFalse(b_non_ford.suppress_icbm)
         self.assertFalse(b_non_ford.panda_tx_active)
 
-        # Eligible Ford stays inactive when AcbmEnabled=False
-        b = pb.AcbmPandaBridge(
+        # Eligible Ford stays inactive when AicbmEnabled=False
+        b = pb.AicbmPandaBridge(
             path=str(self.tx_path), ford_stock_icbm_eligible=True, heartbeat_path=str(self.hb_path),
         )
-        b.update_params(FakeParams({"AcbmEnabled": False}), now_mono=50.5)
-        self.assertFalse(b.acbm_active)
+        b.update_params(FakeParams({"AicbmEnabled": False}), now_mono=50.5)
+        self.assertFalse(b.aicbm_active)
         pressing = FakeCarControlSP("decrease")
         self.assertIs(b.filter_stock_icbm(pressing), pressing)
 
         # Missing heartbeat (e.g. Hardware mode with no USB dongle, or daemon stopped) must NOT mute stock ICBM!
-        pb.clear_acbm_heartbeat(str(self.hb_path))
-        b.update_params(FakeParams({"AcbmEnabled": True, "AcbmTransport": b"0"}), now_mono=50.5)
-        self.assertTrue(b.acbm_active)
+        pb.clear_aicbm_heartbeat(str(self.hb_path))
+        b.update_params(FakeParams({"AicbmEnabled": True, "AicbmTransport": b"0"}), now_mono=50.5)
+        self.assertTrue(b.aicbm_active)
         self.assertFalse(b.suppress_icbm)
         self.assertFalse(b.panda_tx_active)
         self.assertIs(b.filter_stock_icbm(pressing), pressing)
 
         # Stale heartbeat (> 5 s old) or one that names no transport must NOT mute stock ICBM
-        self.assertTrue(pb.write_acbm_heartbeat(str(self.hb_path), "slcan", now_mono=40.0))
-        b.update_params(FakeParams({"AcbmEnabled": True, "AcbmTransport": b"0"}), now_mono=50.5)
+        self.assertTrue(pb.write_aicbm_heartbeat(str(self.hb_path), "slcan", now_mono=40.0))
+        b.update_params(FakeParams({"AicbmEnabled": True, "AicbmTransport": b"0"}), now_mono=50.5)
         self.assertFalse(b.suppress_icbm)
-        self.assertTrue(pb.write_acbm_heartbeat(str(self.hb_path), "", now_mono=50.0))
-        b.update_params(FakeParams({"AcbmEnabled": True, "AcbmTransport": b"0"}), now_mono=50.5)
+        self.assertTrue(pb.write_aicbm_heartbeat(str(self.hb_path), "", now_mono=50.0))
+        b.update_params(FakeParams({"AicbmEnabled": True, "AicbmTransport": b"0"}), now_mono=50.5)
         self.assertFalse(b.suppress_icbm)
 
         # Fresh matching slcan heartbeat suppresses stock ICBM while keeping panda TX off
-        self.assertTrue(pb.write_acbm_heartbeat(str(self.hb_path), "slcan", now_mono=50.0))
-        b.update_params(FakeParams({"AcbmEnabled": True, "AcbmTransport": b"0"}), now_mono=50.5)
-        self.assertTrue(b.acbm_active)
+        self.assertTrue(pb.write_aicbm_heartbeat(str(self.hb_path), "slcan", now_mono=50.0))
+        b.update_params(FakeParams({"AicbmEnabled": True, "AicbmTransport": b"0"}), now_mono=50.5)
+        self.assertTrue(b.aicbm_active)
         self.assertTrue(b.suppress_icbm)
         self.assertFalse(b.panda_tx_active)
         self.assertEqual(b.filter_stock_icbm(pressing).intelligentCruiseButtonManagement.sendButton, "none")
         self.assertEqual(pressing.intelligentCruiseButtonManagement.sendButton, "decrease")  # the message is not edited
 
-        # AcbmTransport=1 (Software Panda) stays locked out unless ShowAdvancedControls=True
-        self.assertTrue(pb.write_acbm_heartbeat(str(self.hb_path), "panda", now_mono=50.0))
+        # AicbmTransport=1 (Software Panda) stays locked out unless ShowAdvancedControls=True
+        self.assertTrue(pb.write_aicbm_heartbeat(str(self.hb_path), "panda", now_mono=50.0))
         b.update_params(FakeParams({
-            "AcbmEnabled": True,
-            "AcbmTransport": b"1", "ShowAdvancedControls": False,
+            "AicbmEnabled": True,
+            "AicbmTransport": b"1", "ShowAdvancedControls": False,
         }), now_mono=50.5)
         self.assertTrue(b.suppress_icbm)  # the daemon is alive, so stock ICBM stays quiet whichever transport it uses
         self.assertFalse(b.panda_tx_active)
         b.update_params(FakeParams({
-            "AcbmEnabled": True,
-            "AcbmTransport": b"1", "ShowAdvancedControls": True,
+            "AicbmEnabled": True,
+            "AicbmTransport": b"1", "ShowAdvancedControls": True,
         }), now_mono=50.5)
         self.assertTrue(b.suppress_icbm)
         self.assertTrue(b.panda_tx_active)
@@ -3645,42 +3645,42 @@ class TestPandaFordTransport(unittest.TestCase):
         # Turning off panda_tx_active clears any pending dual_hold second pulse
         b._second_pulse = (51.0, 51.1, "res", bytes(8), (0, 2))
         b.update_params(FakeParams({
-            "AcbmEnabled": True,
-            "AcbmTransport": b"1", "ShowAdvancedControls": False,
+            "AicbmEnabled": True,
+            "AicbmTransport": b"1", "ShowAdvancedControls": False,
         }), now_mono=50.6)
         self.assertEqual(b.extend_can_sends([], controls_allowed=True, cruise_engaged=True, now_mono=51.05), [])
         self.assertIsNone(b._second_pulse)
 
     def test_stock_icbm_stays_quiet_through_settings_changes_while_the_daemon_presses(self) -> None:
-        from bluepilot.acbm import panda_bridge as pb
+        from bluepilot.aicbm import panda_bridge as pb
 
         def params(**on: Any) -> SimpleNamespace:
             return SimpleNamespace(get_bool=lambda k: bool(on.get(k)), get=lambda k: b"1" if on.get(k) else b"0")
 
-        b = pb.AcbmPandaBridge(path=str(self.tx_path), ford_stock_icbm_eligible=True, heartbeat_path=str(self.hb_path))
-        on = {"AcbmEnabled": True, "AcbmTransport": True, "IntelligentCruiseButtonManagement": True}
+        b = pb.AicbmPandaBridge(path=str(self.tx_path), ford_stock_icbm_eligible=True, heartbeat_path=str(self.hb_path))
+        on = {"AicbmEnabled": True, "AicbmTransport": True, "IntelligentCruiseButtonManagement": True}
         # On USB CAN because Show Advanced Controls is off. Turning it on while engaged leaves the daemon on USB CAN
         # until it is safe to restart: stock ICBM must not start pressing meanwhile.
-        self.assertTrue(pb.write_acbm_heartbeat(str(self.hb_path), "slcan", now_mono=50.0))
+        self.assertTrue(pb.write_aicbm_heartbeat(str(self.hb_path), "slcan", now_mono=50.0))
         for advanced in (False, True, False):
             b.update_params(params(**on, ShowAdvancedControls=advanced), now_mono=50.1)
             self.assertTrue(b.suppress_icbm, f"advanced={advanced}")
         # A-ICBM switched off: the daemon notices within a second, then stock ICBM takes over
-        on["AcbmEnabled"] = False
+        on["AicbmEnabled"] = False
         b.update_params(params(**on), now_mono=51.2)
         self.assertTrue(b.suppress_icbm)
         self.assertFalse(b.panda_tx_active)
         b.update_params(params(**on), now_mono=50.1 + pb.HANDOVER_S)
         self.assertFalse(b.suppress_icbm)
-        self.assertGreater(pb.HANDOVER_S, d.ACBM_PARAMS_POLL_S + 0.5)
+        self.assertGreater(pb.HANDOVER_S, d.AICBM_PARAMS_POLL_S + 0.5)
 
     def test_bridge_validates_ttl_seq_bits_controls_allowed_collision_and_dual_hold(self) -> None:
-        from bluepilot.acbm import panda_bridge as pb
+        from bluepilot.aicbm import panda_bridge as pb
 
-        b = pb.AcbmPandaBridge(path=str(self.tx_path), ford_stock_icbm_eligible=True)
+        b = pb.AicbmPandaBridge(path=str(self.tx_path), ford_stock_icbm_eligible=True)
         b.suppress_icbm = True
         b.panda_tx_active = True
-        b.acbm_active = True
+        b.aicbm_active = True
         idle = bytes.fromhex("00e0000002980000")
 
         # 1. Valid set_dec emits on bus 0 & 2 when controls_allowed=True & cruise_engaged=True, once per seq
@@ -3762,9 +3762,9 @@ class TestPandaFordTransport(unittest.TestCase):
         self.assertEqual(b.extend_can_sends([], controls_allowed=True, cruise_engaged=True, now_mono=107.51), [])
 
     def test_driver_input_cancels_a_pending_press_and_holds_off_new_ones(self) -> None:
-        from bluepilot.acbm import panda_bridge as pb
+        from bluepilot.aicbm import panda_bridge as pb
 
-        b = pb.AcbmPandaBridge(path=str(self.tx_path), ford_stock_icbm_eligible=True)
+        b = pb.AicbmPandaBridge(path=str(self.tx_path), ford_stock_icbm_eligible=True)
         b.panda_tx_active = True
         idle = bytes.fromhex("00e0000002980000")
         for i, button in enumerate(("set_dec", "set_inc", "res", "gap_toggle")):
@@ -3803,12 +3803,12 @@ class TestPandaFordTransport(unittest.TestCase):
         pdir.mkdir()
         with mock.patch.object(d, "find_acm_ports", return_value=[]):
             args_with_pdir = d.build_arg_parser().parse_args(["--params-dir", str(pdir)])
-            # Unset AcbmTransport defaults to Hardware (USB CAN) -> never silently falls back to untested panda
+            # Unset AicbmTransport defaults to Hardware (USB CAN) -> never silently falls back to untested panda
             self.assertEqual(d.resolve_transport_policy(args_with_pdir), "slcan")
             with self.assertRaises(SystemExit):
                 d.resolve_transport(args_with_pdir)
-            # AcbmTransport=1 without ShowAdvancedControls stays locked to Hardware (USB CAN)
-            (pdir / "AcbmTransport").write_text("1", encoding="utf-8")
+            # AicbmTransport=1 without ShowAdvancedControls stays locked to Hardware (USB CAN)
+            (pdir / "AicbmTransport").write_text("1", encoding="utf-8")
             self.assertEqual(d.resolve_transport_policy(args_with_pdir), "slcan")
             # Enabling ShowAdvancedControls=1 unlocks Software (Panda)
             (pdir / "ShowAdvancedControls").write_text("1", encoding="utf-8")
@@ -3820,20 +3820,20 @@ class TestPandaFordTransport(unittest.TestCase):
             self.assertEqual(d.resolve_transport(args_cli_auto), ("panda", None))
         with mock.patch.object(d, "find_acm_ports", return_value=["/dev/ttyACM0"]):
             args_with_pdir = d.build_arg_parser().parse_args(["--params-dir", str(pdir)])
-            # With AcbmTransport=1 + ShowAdvancedControls=1, forces panda even if ACM is attached
+            # With AicbmTransport=1 + ShowAdvancedControls=1, forces panda even if ACM is attached
             self.assertEqual(d.resolve_transport_policy(args_with_pdir), "panda")
             self.assertEqual(d.resolve_transport(args_with_pdir), ("panda", None))
-            (pdir / "AcbmTransport").write_text("0", encoding="utf-8")  # Hardware (USB CAN)
+            (pdir / "AicbmTransport").write_text("0", encoding="utf-8")  # Hardware (USB CAN)
             self.assertEqual(d.resolve_transport_policy(args_with_pdir), "slcan")
             self.assertEqual(d.resolve_transport(args_with_pdir), ("slcan", "/dev/ttyACM0"))
             self.assertEqual(d.resolve_transport(d.build_arg_parser().parse_args(["--transport", "panda"])), ("panda", None))
 
-        # Changing AcbmTransport (or disabling ShowAdvancedControls while in panda mode) defers restart while driving,
+        # Changing AicbmTransport (or disabling ShowAdvancedControls while in panda mode) defers restart while driving,
         # then triggers once cruise turns off
-        (pdir / "AcbmTransport").write_text("1", encoding="utf-8")
+        (pdir / "AicbmTransport").write_text("1", encoding="utf-8")
         (pdir / "ShowAdvancedControls").write_text("1", encoding="utf-8")
         cfg_tr = d.DaemonConfig()
-        ps_tr = d.AcbmParamsSync(cfg_tr, params_dir=str(pdir))
+        ps_tr = d.AicbmParamsSync(cfg_tr, params_dir=str(pdir))
         ps_tr.load_initial()
         rc_tr = d.RuntimeControl(cfg_tr, d.BoundedButtonTransport(cfg_tr), params_sync=ps_tr)
         (pdir / "ShowAdvancedControls").write_text("0", encoding="utf-8")
@@ -3947,17 +3947,17 @@ class TestPandaFordTransport(unittest.TestCase):
                 d.signal.signal(sig, handler)
 
 
-class TestCardAcbmWiring(unittest.TestCase):
-    """Verify openpilot/selfdrive/car/card.py ACBM hook invariants and real-struct execution."""
+class TestCardAicbmWiring(unittest.TestCase):
+    """Verify openpilot/selfdrive/car/card.py A-ICBM hook invariants and real-struct execution."""
 
-    def test_card_py_acbm_hook_invariants(self) -> None:
+    def test_card_py_aicbm_hook_invariants(self) -> None:
         card_src = (REPO_ROOT / "openpilot" / "selfdrive" / "car" / "card.py").read_text(encoding="utf-8")
         # Never regress to nonexistent log.PandaState.SafetyModel (causes onroad AttributeError)
         self.assertNotIn("log.PandaState.SafetyModel", card_src)
         self.assertIn("structs.CarParams.SafetyModel.silent", card_src)
         self.assertIn("structs.CarParams.SafetyModel.noOutput", card_src)
         # Keep 100 Hz pandaStates/extend_can_sends path gated behind panda_tx_active
-        self.assertIn("self.acbm_bridge is not None and self.acbm_bridge.panda_tx_active", card_src)
+        self.assertIn("self.aicbm_bridge is not None and self.aicbm_bridge.panda_tx_active", card_src)
         # Single-panda branch: no dead bus_offset plumbing
         self.assertNotIn("bus_offset", card_src)
 
@@ -3970,14 +3970,14 @@ class TestCardAcbmWiring(unittest.TestCase):
             from opendbc.car import structs
             from opendbc.car.structs import car
             from openpilot.selfdrive.car import card
-            from bluepilot.acbm import panda_bridge as pb
+            from bluepilot.aicbm import panda_bridge as pb
         except ImportError as exc:
             self.skipTest(f"openpilot cereal/opendbc not available on host: {exc}")
 
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
-            tx_path = root / "acbm_panda_tx.json"
-            hb_path = root / "acbm_active"
+            tx_path = root / "aicbm_panda_tx.json"
+            hb_path = root / "aicbm_active"
 
             class FakeParams:
                 def __init__(self, vals: dict[str, Any]) -> None:
@@ -4033,7 +4033,7 @@ class TestCardAcbmWiring(unittest.TestCase):
                 c.sm = FakeSM(panda_states)
                 c.CI = FakeCI()
                 c.pm = FakePM()
-                c.acbm_bridge = bridge
+                c.aicbm_bridge = bridge
                 c.last_actuators_output = structs.CarControl.Actuators()
                 c.CC_prev = car.CarControl.new_message()
                 return c, c.CI, c.pm
@@ -4053,8 +4053,8 @@ class TestCardAcbmWiring(unittest.TestCase):
             now = time.monotonic()
 
             # 1. Default Hardware mode with NO heartbeat: controls_update succeeds and leaves stock ICBM unsuppressed
-            b = pb.AcbmPandaBridge(path=str(tx_path), ford_stock_icbm_eligible=True, heartbeat_path=str(hb_path))
-            b.update_params(FakeParams({"AcbmEnabled": True, "AcbmTransport": b"0"}), now_mono=now)
+            b = pb.AicbmPandaBridge(path=str(tx_path), ford_stock_icbm_eligible=True, heartbeat_path=str(hb_path))
+            b.update_params(FakeParams({"AicbmEnabled": True, "AicbmTransport": b"0"}), now_mono=now)
             c_hw, ci_hw, pm_hw = make_car([make_ps(structs.CarParams.SafetyModel.ford, True)], b)
             run_tick(c_hw, cc_enabled=True, cruise_enabled=True)
             self.assertEqual(str(ci_hw.seen_send_buttons[-1]), "increase")
@@ -4062,10 +4062,10 @@ class TestCardAcbmWiring(unittest.TestCase):
 
             # 2. Software (Panda) mode with fresh heartbeat + [ford(True), silent(False), noOutput(False)]:
             #    suppresses stock ICBM AND injects validated 0x083 frames on buses (0, 2) into sendcan!
-            self.assertTrue(pb.write_acbm_heartbeat(str(hb_path), "panda", now_mono=now))
+            self.assertTrue(pb.write_aicbm_heartbeat(str(hb_path), "panda", now_mono=now))
             b.update_params(FakeParams({
-                "AcbmEnabled": True,
-                "AcbmTransport": b"1", "ShowAdvancedControls": True,
+                "AicbmEnabled": True,
+                "AicbmTransport": b"1", "ShowAdvancedControls": True,
             }), now_mono=now)
             self.assertTrue(b.suppress_icbm)
             self.assertTrue(b.panda_tx_active)
@@ -4104,7 +4104,7 @@ class TestCurveFeel(unittest.TestCase):
     def _preset_cfg(feel: int | None, **kw) -> d.DaemonConfig:
         cfg = d.DaemonConfig(**kw)
         if feel is not None:
-            lbl = d.apply_acbm_preset(cfg, d.ACBM_CURVE_FEEL_PARAM, str(feel).encode())
+            lbl = d.apply_aicbm_preset(cfg, d.AICBM_CURVE_FEEL_PARAM, str(feel).encode())
             assert lbl == f"curveFeel={feel}", lbl
         return cfg
 
@@ -4165,10 +4165,10 @@ class TestCurveFeel(unittest.TestCase):
 
     def test_preset_labels_and_invalid_index(self) -> None:
         cfg = d.DaemonConfig()
-        self.assertEqual(d.apply_acbm_preset(cfg, d.ACBM_CURVE_FEEL_PARAM, b"0"), "curveFeel=0")
+        self.assertEqual(d.apply_aicbm_preset(cfg, d.AICBM_CURVE_FEEL_PARAM, b"0"), "curveFeel=0")
         self.assertEqual((cfg.curve_below_limit_mph, cfg.curve_below_current_mph, cfg.curve_set_minus_interval_s),
                          (99, 8, 0.40))
-        self.assertIsNone(d.apply_acbm_preset(cfg, d.ACBM_CURVE_FEEL_PARAM, b"9"))
+        self.assertIsNone(d.apply_aicbm_preset(cfg, d.AICBM_CURVE_FEEL_PARAM, b"9"))
         self.assertEqual(cfg.curve_below_current_mph, 8)  # invalid index leaves cfg untouched
 
     @staticmethod
@@ -4201,16 +4201,16 @@ class TestCurveFeel(unittest.TestCase):
 
     def test_curve_floor_tuning_json_and_bounds(self) -> None:
         with tempfile.TemporaryDirectory() as td:
-            path = pathlib.Path(td) / "acbm_tuning.json"
+            path = pathlib.Path(td) / "aicbm_tuning.json"
             cfg = d.DaemonConfig()
             path.write_text(json.dumps({"curve_below_limit_mph": 4, "curve_below_current_mph": 12,
                                         "curve_set_minus_interval_s": 0.35}), encoding="utf-8")
-            _applied, warnings = d.load_acbm_tuning(cfg, str(path))
+            _applied, warnings = d.load_aicbm_tuning(cfg, str(path))
             self.assertEqual(warnings, [])
             self.assertEqual((cfg.curve_below_limit_mph, cfg.curve_below_current_mph,
                               cfg.curve_set_minus_interval_s), (4, 12, 0.35))
             path.write_text(json.dumps({"curve_below_limit_mph": 120}), encoding="utf-8")
-            _, warnings = d.load_acbm_tuning(cfg, str(path))
+            _, warnings = d.load_aicbm_tuning(cfg, str(path))
             self.assertEqual(len(warnings), 1)
             self.assertEqual(cfg.curve_below_limit_mph, 4)
 

@@ -15,8 +15,8 @@ from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.sunnypilot.selfdrive.car.interfaces import setup_interfaces
 from openpilot.sunnypilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPlannerSP
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.common import Mode as SpeedLimitMode
-from bluepilot.acbm.acbm_daemon import build_083_tx_payload
-from bluepilot.acbm.panda_bridge import AcbmPandaBridge, write_panda_tx_request
+from bluepilot.aicbm.aicbm_daemon import build_083_tx_payload
+from bluepilot.aicbm.panda_bridge import AicbmPandaBridge, write_panda_tx_request
 
 TRON = CAR.FORD_MAVERICK_MK1_5
 STOCK_ICBM = CAR.FORD_MAVERICK_MK1
@@ -24,17 +24,17 @@ STEERING_DATA = 0x083
 SCC = ("SmartCruiseControlVision", "SmartCruiseControlMap")
 
 
-class TestAcbmCarStart(OpenpilotTestCase):
+class TestAicbmCarStart(OpenpilotTestCase):
   def setUp(self):
     self.params = Params()
 
-  def start(self, platform, acbm: bool, icbm: bool = True, advanced: bool = True):
+  def start(self, platform, aicbm: bool, icbm: bool = True, advanced: bool = True):
     for key in (*SCC, "CustomAccIncrementsEnabled"):
       self.params.put_bool(key, True, block=True)
     self.params.put("SpeedLimitMode", int(SpeedLimitMode.assist), block=True)
     self.params.put_bool("ShowAdvancedControls", advanced, block=True)
-    self.params.put("AcbmTransport", 1, block=True)  # Software (Panda)
-    self.params.put_bool("AcbmEnabled", acbm, block=True)
+    self.params.put("AicbmTransport", 1, block=True)  # Software (Panda)
+    self.params.put_bool("AicbmEnabled", aicbm, block=True)
     self.params.put_bool("IntelligentCruiseButtonManagement", icbm, block=True)
     car_interface = interfaces[platform]
     fingerprint = gen_empty_fingerprint()
@@ -45,7 +45,7 @@ class TestAcbmCarStart(OpenpilotTestCase):
     CP.openpilotLongitudinalControl = False
     CI = car_interface(CP, CP_SP)
     setup_interfaces(CI, self.params)
-    return CI, AcbmPandaBridge.from_car(CI.CP, CI.CP_SP, self.params, heartbeat_path="")
+    return CI, AicbmPandaBridge.from_car(CI.CP, CI.CP_SP, self.params, heartbeat_path="")
 
   def presses(self, CI, bridge) -> int:
     """Steering_Data_FD1 frames the car code sends while the controller asks stock ICBM for Set+."""
@@ -61,7 +61,7 @@ class TestAcbmCarStart(OpenpilotTestCase):
     return sent
 
   def test_tron_gets_curve_targets_but_no_stock_icbm_presses(self):
-    CI, bridge = self.start(TRON, acbm=True)
+    CI, bridge = self.start(TRON, aicbm=True)
     self.assertFalse(CI.CP_SP.intelligentCruiseButtonManagementAvailable)
     self.assertTrue(all(self.params.get_bool(k) for k in SCC))  # all the planner needs to publish curve targets
     # stock ICBM's other half stays off with it: openpilot's own set speed, its press increments, Speed Limit Assist
@@ -73,7 +73,7 @@ class TestAcbmCarStart(OpenpilotTestCase):
   def test_tron_software_transport_presses_only_with_advanced_controls_and_the_panda_allows_it(self):
     for advanced in (True, False):
       with self.subTest(advanced=advanced), tempfile.TemporaryDirectory() as tmp:
-        CI, bridge = self.start(TRON, acbm=True, advanced=advanced)
+        CI, bridge = self.start(TRON, aicbm=True, advanced=advanced)
         self.assertEqual(bridge.panda_tx_active, advanced)
         bridge.path = os.path.join(tmp, "tx.json")
         payload = build_083_tx_payload(bytes.fromhex("00e0000002980000"), "set_dec")
@@ -92,35 +92,35 @@ class TestAcbmCarStart(OpenpilotTestCase):
           for m in frames:
             self.assertEqual(bool(safety.safety_tx_hook(libsafety_py.make_CANPacket(m.address, m.src, m.dat))), controls_allowed)
 
-  def test_tron_without_acbm_is_unchanged(self):
-    CI, _ = self.start(TRON, acbm=False)
+  def test_tron_without_aicbm_is_unchanged(self):
+    CI, _ = self.start(TRON, aicbm=False)
     self.assertTrue(CI.CP_SP.pcmCruiseSpeed)
     self.assertFalse(any(self.params.get_bool(k) for k in SCC))
 
   def test_stock_icbm_car_keeps_its_own_switch(self):
     for icbm in (True, False):
       with self.subTest(icbm=icbm):
-        CI, bridge = self.start(STOCK_ICBM, acbm=True, icbm=icbm)
+        CI, bridge = self.start(STOCK_ICBM, aicbm=True, icbm=icbm)
         self.assertTrue(CI.CP_SP.intelligentCruiseButtonManagementAvailable)
         self.assertEqual(self.presses(CI, bridge) > 0, icbm)
 
   def test_ui_keeps_the_smart_cruise_settings_on_tron(self):
-    for acbm in (True, False):
-      with self.subTest(acbm=acbm):
-        CI, _ = self.start(TRON, acbm=acbm)
+    for aicbm in (True, False):
+      with self.subTest(aicbm=aicbm):
+        CI, _ = self.start(TRON, aicbm=aicbm)
         for key in (*SCC, "CustomAccIncrementsEnabled"):
           self.params.put_bool(key, True, block=True)
         state = copy(ui_state)
         state.params, state.CP, state.CP_SP, state.has_longitudinal_control = self.params, CI.CP, CI.CP_SP, False
         state.has_icbm = False
         state._enforce_constraints()
-        self.assertEqual(all(self.params.get_bool(k) for k in SCC), acbm)
+        self.assertEqual(all(self.params.get_bool(k) for k in SCC), aicbm)
         self.assertFalse(self.params.get_bool("CustomAccIncrementsEnabled"))
 
-  def test_planner_publishes_curve_targets_on_tron_with_acbm(self):
-    for acbm in (True, False):
-      with self.subTest(acbm=acbm):
-        CI, _ = self.start(TRON, acbm=acbm)
+  def test_planner_publishes_curve_targets_on_tron_with_aicbm(self):
+    for aicbm in (True, False):
+      with self.subTest(aicbm=aicbm):
+        CI, _ = self.start(TRON, aicbm=aicbm)
         planner = LongitudinalPlannerSP(CI.CP, CI.CP_SP, None)
         v_ego = 25.0
         services = ("carState", "carControl", "carStateSP", "liveMapDataSP", "modelV2", "controlsState", planner.scc.map.gps_location_service)
@@ -131,5 +131,5 @@ class TestAcbmCarStart(OpenpilotTestCase):
         sm["modelV2"].orientationRate.z = [0.16] * 33  # 4 m/s^2 at this speed: a sharp bend ahead
         for _ in range(5):
           planner.update_targets(sm, v_ego, 0.0, v_ego)
-        self.assertEqual(planner.scc.vision.is_active, acbm)
-        self.assertEqual(planner.scc.vision.output_v_target < v_ego, acbm)
+        self.assertEqual(planner.scc.vision.is_active, aicbm)
+        self.assertEqual(planner.scc.vision.output_v_target < v_ego, aicbm)

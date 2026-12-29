@@ -18,7 +18,7 @@ from openpilot.sunnypilot.sunnylink.statsd import STATSLOGSP
 # BluePilot: A-ICBM reads the planner's curve targets without stock ICBM
 from openpilot.common.bluepilot import is_bluepilot
 if is_bluepilot():
-  from openpilot.bluepilot.acbm.availability import acbm_enabled
+  from openpilot.bluepilot.aicbm.availability import aicbm_enabled
 # End BluePilot
 
 
@@ -89,7 +89,7 @@ def _cleanup_unsupported_params(CP: structs.CarParams, CP_SP: structs.CarParamsS
     cloudlog.warning("openpilot Longitudinal Control and ICBM not available, cleaning up params")
     params.remove("CustomAccIncrementsEnabled")
     # BluePilot: A-ICBM uses these two, also where stock ICBM is off
-    if not (is_bluepilot() and acbm_enabled(CP, CP.openpilotLongitudinalControl, params)):
+    if not (is_bluepilot() and aicbm_enabled(CP, CP.openpilotLongitudinalControl, params)):
       params.remove("SmartCruiseControlVision")
       params.remove("SmartCruiseControlMap")
     # End BluePilot

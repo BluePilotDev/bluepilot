@@ -1,6 +1,6 @@
 # BluePilot Advanced ICBM (A-ICBM) (Alpha) — Ford Stock ACC
 
-A-ICBM is **ACBM** in the code: the `bluepilot/acbm/` folder, the `Acbm*` params and the logs keep that name.
+A-ICBM is `aicbm` in the code, params and logs. On BluePilot 7.1 it was called ACBM (`Acbm*` params, `/data/acbm*` files).
 
 Advanced ICBM for BluePilot 8 (**Alpha — use at your own risk; only road-tested on a 2025 Ford Maverick with USB CAN**).
 Stock Ford ACC ships with no curve slow-down and no automated follow-distance change. This daemon adds both plus lead
@@ -8,7 +8,7 @@ pre-braking, anti-surge, standstill auto-resume, saved-speed restore, and Auto S
 CAN or panda firmware: it presses the steering column's own cruise buttons, so stock Ford ACC and AEB stay 100% in
 control of the throttle and brakes.
 
-**Alpha safety notice — use at your own risk:** ACBM is strictly **opt-in** (`AcbmEnabled` defaults to `0`). Only the
+**Alpha safety notice — use at your own risk:** A-ICBM is strictly **opt-in** (`AicbmEnabled` defaults to `0`). Only the
 **Hardware (USB CAN / `slcan`)** path has been road-tested (on a 2025 Ford Maverick XLT Hybrid); the **Software (Panda)**
 path is currently **untested on-road** (unit-tested only). It transmits frames on a safety-relevant bus—read this whole
 page before enabling it live. Stock Ford ACC and AEB stay 100% in control of throttle and brakes, and any physical
@@ -26,27 +26,27 @@ Every driving feature has its own `--<feature>` / `--no-<feature>` CLI toggle:
 | Anti-surge | `--antisurge` / `--no-antisurge` (default: off) | on turn-signal while moving (v ≥ 30 mph; a blinker at a crawl/stop is a turn, not a lane-change trim) and set speed is ≥ 3.5 mph above current speed, lead or no lead; or after a slower limiting lead clears: drops set speed to current speed rounded up to the next mph (a cap below v made Ford ACC brake; 69.4 mph -> 70), holds while signalling (tracking down if traffic slows), then ramps back to saved: 3 mph/s at ≤ 45 mph, +0.04 mph/s per mph above (4 mph/s at 70, cap 4); Set+ paced at 0.20 s (5 mph/s) so the ramp can run, anti-surge takes the hold latch over and skips the 3 s recovery dwell; the tx reason carries `trg=blinker\|lead_left` |
 | Standstill auto-resume | `--auto-resume` / `--no-auto-resume` (default: off) | forwards `carControl.cruiseControl.resume` or lead departure at standstill onto the `Res+` button (`dual_hold`) |
 | Saved-speed restore after brake | `--saved-restore` / `--no-saved-restore` (default: off) | if you brake while the daemon has lowered the set speed, a `Res` within 180 s climbs back to your pre-slowdown speed (`Set+` engage still sets current speed) |
-| Dynamic follow gap | `--dynamic-gap` / `--no-dynamic-gap` (default: off) | cycles `Gap` from 3 speed bands (`--gap-band-edges` `35,55`, `--gap-band-bars` `1,2,2`) + rain wiper bars (`AcbmGapRain`, default `+1`) + highway same-speed close cut-in drop to Bar 1; no presses below 15 mph |
+| Dynamic follow gap | `--dynamic-gap` / `--no-dynamic-gap` (default: off) | cycles `Gap` from 3 speed bands (`--gap-band-edges` `35,55`, `--gap-band-bars` `1,2,2`) + rain wiper bars (`AicbmGapRain`, default `+1`) + highway same-speed close cut-in drop to Bar 1; no presses below 15 mph |
 | Dashcam lock | `--dashcam-lock` / `--no-dashcam-lock` (default: on) | polls BluePilot's `OpenpilotEnabledToggle` switch once/s; sends nothing while off (changes apply only with cruise off or at standstill) |
 | Enhanced logging | `--debug` / `--no-debug` (default: off) | logs state transitions, cluster ACK deltas, physical RX buttons, dynamic-gap state changes, and pre-brake candidate probes |
 
 ## Transports & Hardware
 
-ACBM supports two interchangeable button transports, selectable in sunnylink under **Button Transport** (`AcbmTransport`):
+A-ICBM supports two interchangeable button transports, selectable in sunnylink under **Button Transport** (`AicbmTransport`):
 
 1. **Hardware (USB CAN / `slcan`, default — road-tested on 2025 Maverick TRON):**
-   - Default transport (`AcbmTransport = 0`); recommended, above all on the 16-byte (TRON) Fords, where BP 8 keeps stock ICBM off. On the **2025 Ford Maverick** the `0x083` steering-column button bus is not available for panda TX.
+   - Default transport (`AicbmTransport = 0`); recommended, above all on the 16-byte (TRON) Fords, where BP 8 keeps stock ICBM off. On the **2025 Ford Maverick** the `0x083` steering-column button bus is not available for panda TX.
    - Tap **SCCM `C226A` pins 5/6** (`VDB25 GN-OG` / `VDB26 GY-BU`) — HS2 CAN, 500 kbps. Back-probe or Posi-Tap; the connector sits behind the lower steering-column shroud and contains no airbag wiring.
    - Any **isolated `slcan` USB-CAN adapter** (CANable 2.0 class) with the 120 Ω terminator switch OFF.
    - On AGNOS 19.9 the adapter enumerates as `/dev/ttyACM0` via `cdc_acm`; the `comma` user is in `dialout`, so no `sudo` is needed.
    - `0x083` `Steering_Data_FD1` is received at a stable 10.0 Hz — the daemon phase-locks its transmissions to that cadence.
 
-2. **Software (Panda) Transport (`AcbmTransport = 1`, zero hardware mod — UNTESTED ON-ROAD, requires `ShowAdvancedControls`):**
-   - **Locked/grayed out in sunnylink** until **Developer → Show Advanced Controls** (`ShowAdvancedControls = 1`) is enabled, and enforced at runtime in `acbm_autostart.sh`, `acbm_daemon.py`, and `card.py`.
+2. **Software (Panda) Transport (`AicbmTransport = 1`, zero hardware mod — UNTESTED ON-ROAD, requires `ShowAdvancedControls`):**
+   - **Locked/grayed out in sunnylink** until **Developer → Show Advanced Controls** (`ShowAdvancedControls = 1`) is enabled, and enforced at runtime in `aicbm_autostart.sh`, `aicbm_daemon.py`, and `card.py`.
    - For single-internal-panda Fords on stock ACC, with no hardware mod. Most likely to work where stock ICBM is available.
    - It can be tried on the TRON Fords too, where BP 8 keeps stock ICBM off because panda presses are untried. Expect it may do nothing: on a 2025 Maverick, cancel presses sent through the panda had no effect. If the set speed doesn't change, use the adapter. Stock ICBM itself stays off there.
-   - Drains non-conflated `can` `0x083` (`Steering_Data_FD1`) RX frames (`src == 0`, never panda TX echo `>= 128`) and sends short-TTL (`<= 140 ms`) button pulses through `bluepilot/acbm/panda_bridge.py` hooked into `openpilot/selfdrive/car/card.py` on buses `0` + `2` using existing `ford.h` panda safety rules.
-   - Where stock ICBM is on, `IcbmExt` is suppressed only while `acbm_daemon.py` has a fresh active-transport heartbeat (`/dev/shm/acbm_active`), so stock ICBM stays functional if ACBM is disabled, stopped, or waiting for an unplugged USB CAN adapter.
+   - Drains non-conflated `can` `0x083` (`Steering_Data_FD1`) RX frames (`src == 0`, never panda TX echo `>= 128`) and sends short-TTL (`<= 140 ms`) button pulses through `bluepilot/aicbm/panda_bridge.py` hooked into `openpilot/selfdrive/car/card.py` on buses `0` + `2` using existing `ford.h` panda safety rules.
+   - Where stock ICBM is on, `IcbmExt` is suppressed only while `aicbm_daemon.py` has a fresh active-transport heartbeat (`/dev/shm/aicbm_active`), so stock ICBM stays functional if A-ICBM is disabled, stopped, or waiting for an unplugged USB CAN adapter.
    - *Validation status:* **Untested on-road — use at your own risk.** Unit-tested only; awaiting road verification on any Ford.
 
 ## Params required
@@ -56,7 +56,7 @@ then turn on **Smart Cruise Control → Vision** (and **Map** if you want map cu
 
 | param | value | why |
 |---|---|---|
-| `AcbmEnabled` | `1` | turns A-ICBM on, and keeps the two settings below on Fords where stock ICBM is off (`availability.py`) |
+| `AicbmEnabled` | `1` | turns A-ICBM on, and keeps the two settings below on Fords where stock ICBM is off (`availability.py`) |
 | `SmartCruiseControlVision` | `1` | camera/VTSC curve targets |
 | `SmartCruiseControlMap` | `1` | optional map-based curve targets (only used with `--mtsc`) |
 
@@ -78,39 +78,39 @@ On a Ford with stock ACC, sunnylink's **Cruise** page shows **`[BluePilot] Advan
 reveals the **`[BluePilot] A-ICBM Settings`** sub-panel, backed by `PERSISTENT | BACKUP` params in
 `openpilot/common/params_keys.h` (screenshots are from BP 7.1, before the rename):
 
-| sunnylink Cruise | ACBM Sub-Panel |
+| sunnylink Cruise | A-ICBM Sub-Panel |
 |---|---|
-| <img src="docs/sunnylink_cruise.jpg" alt="sunnylink Cruise page showing ACBM sub-panel" width="280" /> | <img src="docs/sunnylink_acbm_panel.jpg" alt="sunnylink ACBM Alpha settings sub-panel" width="280" /> |
+| <img src="docs/sunnylink_cruise.jpg" alt="sunnylink Cruise page showing A-ICBM sub-panel" width="280" /> | <img src="docs/sunnylink_aicbm_panel.jpg" alt="sunnylink A-ICBM Alpha settings sub-panel" width="280" /> |
 
 | param | default | controls |
 |---|---|---|
-| `AcbmEnabled` | `0` | opt-in master ACBM enable (live quiet lock when `0`; reboot after first enable) |
-| `AcbmTransport` | `0` | button transport: `0` Hardware (USB CAN), `1` Software (Panda — untested on-road, requires `ShowAdvancedControls`) |
-| `AcbmLeadPrebrake` | `1` | lead pre-braking (`--lead-prebrake`) |
-| `AcbmPrebrakeFeel` | `1` | pre-brake preset: `0` Gentle, `1` Balanced, `2` Early |
-| `AcbmCurveFeel` | `1` | curve slowdown feel: `0` Gentle (at most 8 mph under current speed, 0.40 s steps), `1` Balanced (at most 10 mph under, 0.30 s steps), `2` Stock (no floor, 0.20 s steps). All three reach the curve's speed as the car slows |
-| `AcbmAntiSurge` | `1` | anti-surge (`--antisurge`) |
-| `AcbmAntiSurgePace` | `1` | anti-surge recovery pace: `0` Gentle, `1` Normal, `2` Brisk |
-| `AcbmDynamicGap` | `1` | dynamic follow gap (`--dynamic-gap`) |
-| `AcbmGapProfile` | `0` | follow-gap bars preset: `0` Close (1/2/2), `1` Balanced (1/2/3), `2` Relaxed (2/3/4), `3` Custom |
-| `AcbmGapCity` / `AcbmGapSuburban` / `AcbmGapHighway` | `1` / `2` / `2` | bars (`1`..`4`) per speed band, used only by the Custom gap profile |
-| `AcbmGapRain` | `1` | bars added while the wipers run, capped at 4: `0` Off, `1` +1, `2` +2, `3` always 4 (the wet cut-in guard stays on at `0`) |
-| `AcbmAutoResume` | `1` | standstill auto-resume (`--auto-resume`) |
-| `AcbmSavedRestore` | `1` | saved-speed restore after brake (`--saved-restore`) |
-| `AcbmAutospeed` | `0` | Auto Speed (`--autospeed`) |
-| `AcbmAutospeedModel` | `1` | with Auto Speed: also slow for the model's predicted stops and slower road (`--autospeed-model`); off = posted limit + offset only |
-| `AcbmAutospeedOffset` | `5` | Auto Speed speed-limit offset (`-5`..`+15 mph`) |
-| `AcbmDebug` | `0` | enhanced debug logging (`--debug`) |
+| `AicbmEnabled` | `0` | opt-in master A-ICBM enable (live quiet lock when `0`; reboot after first enable) |
+| `AicbmTransport` | `0` | button transport: `0` Hardware (USB CAN), `1` Software (Panda — untested on-road, requires `ShowAdvancedControls`) |
+| `AicbmLeadPrebrake` | `1` | lead pre-braking (`--lead-prebrake`) |
+| `AicbmPrebrakeFeel` | `1` | pre-brake preset: `0` Gentle, `1` Balanced, `2` Early |
+| `AicbmCurveFeel` | `1` | curve slowdown feel: `0` Gentle (at most 8 mph under current speed, 0.40 s steps), `1` Balanced (at most 10 mph under, 0.30 s steps), `2` Stock (no floor, 0.20 s steps). All three reach the curve's speed as the car slows |
+| `AicbmAntiSurge` | `1` | anti-surge (`--antisurge`) |
+| `AicbmAntiSurgePace` | `1` | anti-surge recovery pace: `0` Gentle, `1` Normal, `2` Brisk |
+| `AicbmDynamicGap` | `1` | dynamic follow gap (`--dynamic-gap`) |
+| `AicbmGapProfile` | `0` | follow-gap bars preset: `0` Close (1/2/2), `1` Balanced (1/2/3), `2` Relaxed (2/3/4), `3` Custom |
+| `AicbmGapCity` / `AicbmGapSuburban` / `AicbmGapHighway` | `1` / `2` / `2` | bars (`1`..`4`) per speed band, used only by the Custom gap profile |
+| `AicbmGapRain` | `1` | bars added while the wipers run, capped at 4: `0` Off, `1` +1, `2` +2, `3` always 4 (the wet cut-in guard stays on at `0`) |
+| `AicbmAutoResume` | `1` | standstill auto-resume (`--auto-resume`) |
+| `AicbmSavedRestore` | `1` | saved-speed restore after brake (`--saved-restore`) |
+| `AicbmAutospeed` | `0` | Auto Speed (`--autospeed`) |
+| `AicbmAutospeedModel` | `1` | with Auto Speed: also slow for the model's predicted stops and slower road (`--autospeed-model`); off = posted limit + offset only |
+| `AicbmAutospeedOffset` | `5` | Auto Speed speed-limit offset (`-5`..`+15 mph`) |
+| `AicbmDebug` | `0` | enhanced debug logging (`--debug`) |
 
-Vision and Map curve slow-downs are controlled directly by sunnypilot's **Cruise → Smart Cruise Control → Vision** (`SmartCruiseControlVision`) and **Map** (`SmartCruiseControlMap`) toggles—no duplicate ACBM curve switches are needed.
+Vision and Map curve slow-downs are controlled directly by sunnypilot's **Cruise → Smart Cruise Control → Vision** (`SmartCruiseControlVision`) and **Map** (`SmartCruiseControlMap`) toggles—no duplicate A-ICBM curve switches are needed.
 
-The daemon reads `/data/params/d/Acbm*` (`--params-dir`) at startup and polls at 1 Hz using the same safety gates
+The daemon reads `/data/params/d/Aicbm*` (`--params-dir`) at startup and polls at 1 Hz using the same safety gates
 (turning OFF applies immediately; turning ON applies with cruise off or at standstill, except Auto Speed ON). Feature
 toggles and speed-limit offset changes sent via `--control` (companion side screen) persist back to these params so
 sunnylink and companion stay in sync; `paused` and `cruise_mph` remain strictly ephemeral. Optional deep-tuning numeric
-overrides can be placed in `/data/acbm_tuning.json` (`--tuning-file`), validated against safe bounds on startup. Note
+overrides can be placed in `/data/aicbm_tuning.json` (`--tuning-file`), validated against safe bounds on startup. Note
 that `/data/params/d` persistence requires the branch's updated `params_keys.h` C++ build (`Params::clearAll` removes
-unregistered keys), and standalone manual CLI runs without `acbm_autostart.sh` start with optional features off
+unregistered keys), and standalone manual CLI runs without `aicbm_autostart.sh` start with optional features off
 unless passed on the CLI or persisted in params.
 
 ## `0x083` button bit map (2025 Maverick SCCM)
@@ -131,7 +131,7 @@ Idle frame is `00e0000002980000`, 10.0 Hz, 100 ms median period.
 
 1. `Set+`/`Set−` are the only speed actuators; target = `min(saved speed, active vTarget)`, floored at 15 mph.
 2. Curve slowdowns are capped to a 30% drop of the saved speed, so noise cannot command 15 mph, and stepped
-   by `AcbmCurveFeel`: Balanced keeps the target no more than 10 mph under the current speed and paces curve `Set−`
+   by `AicbmCurveFeel`: Balanced keeps the target no more than 10 mph under the current speed and paces curve `Set−`
    at 0.30 s (3.3 mph/s) instead of the global 0.20 s. The target follows the car down, so it still reaches the
    curve's speed, below the posted limit when the curve needs it. Stock drops straight there at 0.20 s.
    `curve_below_limit_mph` in the tuning file can add a posted-limit floor; it is off (99) in every preset.
@@ -183,7 +183,7 @@ timed-out press instead of being read as a driver set-speed change (which would 
 ## Enable and run
 
 A-ICBM is an **opt-in alpha feature** — **use at your own risk** (completely inert—no tmux
-session, no log files, and no `/dev/ttyACM0` access—unless `AcbmEnabled=1`).
+session, no log files, and no `/dev/ttyACM0` access—unless `AicbmEnabled=1`).
 
 1. For the recommended Hardware transport (needed on the 2025 Maverick), wire the isolated `slcan` adapter (see
    **Transports & Hardware**) and plug it in. Software (Panda) needs no hardware mod
@@ -193,34 +193,34 @@ session, no log files, and no `/dev/ttyACM0` access—unless `AcbmEnabled=1`).
    **`[BluePilot] A-ICBM Settings`**, choose **Button Transport** (**Hardware (USB CAN)** by default; to unlock
    and test **Software (Panda)** without a hardware mod, first enable **Developer → Show Advanced Controls**), and
    reboot once.
-4. At boot `launch_openpilot.sh` calls `bluepilot/acbm/acbm_autostart.sh`, which starts the supervisor in tmux session
-   `acbm` and runs:
+4. At boot `launch_openpilot.sh` calls `bluepilot/aicbm/aicbm_autostart.sh`, which starts the supervisor in tmux session
+   `aicbm` and runs:
    ```
    --live-tx --confirm-tx --vtsc --mtsc --lead-prebrake --antisurge --auto-resume --saved-restore --dynamic-gap --dashcam-lock --status-interval-s 5
    ```
    In default **Hardware (USB CAN)** mode it waits cleanly for `/dev/ttyACM*`; in **Software (Panda)** mode (only when
    `ShowAdvancedControls=1`) it launches directly over the panda bridge; and it restarts the daemon if it exits. To run
-   only the listen-only smoke test first, leave `AcbmEnabled` off (or `touch /data/acbm_autostart.disabled`).
+   only the listen-only smoke test first, leave `AicbmEnabled` off (or `touch /data/aicbm_autostart.disabled`).
 
 ```bash
 # off switch (checked at boot and before every restart)
-touch /data/acbm_autostart.disabled
+touch /data/aicbm_autostart.disabled
 # enable enhanced --debug logging on next daemon start (remove file to turn off)
-touch /data/acbm.debug
+touch /data/aicbm.debug
 # optional extra CLI flags appended on daemon start (e.g. --live-state / --control)
-# /data/acbm.extra_flags
+# /data/aicbm.extra_flags
 # stop / restart supervisor (reboot re-arms if opted in and .disabled does not exist)
-tmux kill-session -t acbm
-bash /data/openpilot/bluepilot/acbm/acbm_autostart.sh
+tmux kill-session -t aicbm
+bash /data/openpilot/bluepilot/aicbm/aicbm_autostart.sh
 
 # logs
-#   /data/acbm_live.log  /data/acbm_live.jsonl  /data/acbm_supervisor.log
-#   /data/acbm_logs/   (previous runs, last 30 kept)
+#   /data/aicbm_live.log  /data/aicbm_live.jsonl  /data/aicbm_supervisor.log
+#   /data/aicbm_logs/   (previous runs, last 30 kept)
 
 # listen-only smoke test with enhanced logging, zero TX possible (stop supervisor first):
-touch /data/acbm_autostart.disabled
-tmux kill-session -t acbm
-/usr/local/venv/bin/python /data/openpilot/bluepilot/acbm/acbm_daemon.py --dry-run --debug --seconds 30
+touch /data/aicbm_autostart.disabled
+tmux kill-session -t aicbm
+/usr/local/venv/bin/python /data/openpilot/bluepilot/aicbm/aicbm_daemon.py --dry-run --debug --seconds 30
 ```
 
 `--live-state PATH` writes what the daemon is doing as JSON, 4 times a second, for a side display. One field comes
@@ -231,7 +231,7 @@ start at night. Nothing in the daemon acts on it.
 Host unit tests (no device needed):
 
 ```bash
-python tools/test_runner.py bluepilot/acbm
+python tools/test_runner.py bluepilot/aicbm
 ```
 
 ## License

@@ -1,6 +1,6 @@
-"""BluePilot ACBM panda button-TX bridge (zero-hardware-mod Ford transport — Alpha, untested on-road).
+"""BluePilot A-ICBM panda button-TX bridge (zero-hardware-mod Ford transport — Alpha, untested on-road).
 
-Allows `bluepilot/acbm/acbm_daemon.py` to send short-TTL Ford `Steering_Data_FD1` (0x083)
+Allows `bluepilot/aicbm/aicbm_daemon.py` to send short-TTL Ford `Steering_Data_FD1` (0x083)
 cruise and follow-gap button presses through openpilot's existing 100 Hz `card.py` -> `sendcan` ->
 `pandad` path on single-internal-panda vehicles where stock ICBM works over panda (non-TRON Fords,
 and untested TRON validation targets such as F-150 / Expedition / Super Duty / Explorer), with zero
@@ -8,13 +8,13 @@ opendbc or panda firmware changes.
 
 Safety properties:
   - Never presses unless ALL of: not REPLAY, CP.brand == "ford", not openpilotLongitudinalControl,
-    and AcbmEnabled == 1. The TRON cars are allowed (BP 8 keeps stock ICBM off there because panda presses
+    and AicbmEnabled == 1. The TRON cars are allowed (BP 8 keeps stock ICBM off there because panda presses
     are untried on them), but only by the driver's explicit choice below; the USB adapter is recommended.
   - Drops any stock ICBM press where stock ICBM is unavailable or switched off.
-  - Panda TX is additionally gated behind BOTH AcbmTransport == 1 (Software Panda) AND
+  - Panda TX is additionally gated behind BOTH AicbmTransport == 1 (Software Panda) AND
     ShowAdvancedControls == 1 (zero 100 Hz overhead in `card.py` in default Hardware USB CAN mode).
-  - Stock `IcbmExt` suppression activates ONLY when ACBM is enabled AND the daemon's monotonic
-    heartbeat (`/dev/shm/acbm_active`) is fresh, for whichever transport it is really using, so
+  - Stock `IcbmExt` suppression activates ONLY when A-ICBM is enabled AND the daemon's monotonic
+    heartbeat (`/dev/shm/aicbm_active`) is fresh, for whichever transport it is really using, so
     stock ICBM is never silently muted when no USB CAN dongle is attached or the daemon is stopped.
   - Monotonic (session, seq) tracking + strict 250 ms TTL ceiling: a crashed daemon can never
     stick a button pressed, and a restarted daemon resumes immediately on seq=1.
@@ -35,23 +35,23 @@ import time
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 try:
-    from bluepilot.acbm.availability import ACBM_ENABLED_PARAM, acbm_available, stock_icbm_allowed
-except ImportError:  # acbm_daemon.py run as a script, without the repo on sys.path
-    from availability import ACBM_ENABLED_PARAM, acbm_available, stock_icbm_allowed  # type: ignore[no-redef]
+    from bluepilot.aicbm.availability import AICBM_ENABLED_PARAM, aicbm_available, stock_icbm_allowed
+except ImportError:  # aicbm_daemon.py run as a script, without the repo on sys.path
+    from availability import AICBM_ENABLED_PARAM, aicbm_available, stock_icbm_allowed  # type: ignore[no-redef]
 
 if TYPE_CHECKING:
     from opendbc.car.can_definitions import CanData
 else:
     try:
         from opendbc.car.can_definitions import CanData
-    except ImportError:  # acbm_daemon.py run as a script, without opendbc on sys.path
+    except ImportError:  # aicbm_daemon.py run as a script, without opendbc on sys.path
         class CanData(NamedTuple):
             address: int
             dat: bytes
             src: int
 
-PANDA_TX_PATH = "/dev/shm/acbm_panda_tx.json"
-ACBM_HEARTBEAT_PATH = "/dev/shm/acbm_active"
+PANDA_TX_PATH = "/dev/shm/aicbm_panda_tx.json"
+AICBM_HEARTBEAT_PATH = "/dev/shm/aicbm_active"
 HEARTBEAT_STALE_S = 5.0
 FORD_STEERING_DATA_FD1_ADDR = 0x083
 ALLOWED_BUSES = (0, 2)
@@ -70,7 +70,7 @@ ALLOWED_BUTTON_BITS: dict[str, tuple[int, int]] = {
     "res": (3, 0x02),         # CcAsllButtnResPress
     "gap_toggle": (4, 0x01),  # AccButtnGapTogglePress
 }
-# Full cruise/steering button bitmask on 0x083 (matches PHYSICAL_ABORT_MASK in acbm_daemon.py).
+# Full cruise/steering button bitmask on 0x083 (matches PHYSICAL_ABORT_MASK in aicbm_daemon.py).
 # Every bit inside these masks MUST be 0 except the single requested ALLOWED_BUTTON_BITS bit.
 BUTTON_BIT_MASKS: tuple[tuple[int, int], ...] = (
     (1, 0x1F),  # cancel + other steering cruise bits
@@ -129,7 +129,7 @@ def clear_panda_tx_request(path: str) -> None:
         pass
 
 
-def write_acbm_heartbeat(path: str, transport: str, now_mono: float) -> bool:
+def write_aicbm_heartbeat(path: str, transport: str, now_mono: float) -> bool:
     """Atomically write the daemon's active-transport heartbeat (monotonic clock). Never raises."""
     if not path:
         return False
@@ -147,7 +147,7 @@ def write_acbm_heartbeat(path: str, transport: str, now_mono: float) -> bool:
         return False
 
 
-def clear_acbm_heartbeat(path: str) -> None:
+def clear_aicbm_heartbeat(path: str) -> None:
     """Remove any active-transport heartbeat file cleanly. Never raises."""
     if not path:
         return
@@ -157,14 +157,14 @@ def clear_acbm_heartbeat(path: str) -> None:
         pass
 
 
-class AcbmPandaBridge:
-    """Consumes short-TTL ACBM 0x083 button requests inside `card.py` (`controls_update`)."""
+class AicbmPandaBridge:
+    """Consumes short-TTL A-ICBM 0x083 button requests inside `card.py` (`controls_update`)."""
 
     def __init__(
         self,
         path: str = PANDA_TX_PATH,
         ford_stock_icbm_eligible: bool = False,
-        heartbeat_path: str = ACBM_HEARTBEAT_PATH,
+        heartbeat_path: str = AICBM_HEARTBEAT_PATH,
         block_stock_icbm: bool = False,
     ):
         self.path = path
@@ -173,7 +173,7 @@ class AcbmPandaBridge:
         self.block_stock_icbm = bool(block_stock_icbm)
         self.suppress_icbm = False
         self.panda_tx_active = False
-        self.acbm_active = False
+        self.aicbm_active = False
         self._last_stat_key: tuple[int, int] = (-1, -1)
         self._last_session = 0
         self._last_seq = 0
@@ -183,10 +183,10 @@ class AcbmPandaBridge:
         self._second_pulse: tuple[float, float, str, bytes, tuple[int, ...]] | None = None
 
     @classmethod
-    def from_car(cls, CP: Any, CP_SP: Any, params: Any, heartbeat_path: str = ACBM_HEARTBEAT_PATH) -> AcbmPandaBridge:
+    def from_car(cls, CP: Any, CP_SP: Any, params: Any, heartbeat_path: str = AICBM_HEARTBEAT_PATH) -> AicbmPandaBridge:
         """The bridge for this car, after setup_interfaces() has settled CP_SP and the ICBM param."""
         bridge = cls(
-            ford_stock_icbm_eligible=acbm_available(CP, CP.openpilotLongitudinalControl),
+            ford_stock_icbm_eligible=aicbm_available(CP, CP.openpilotLongitudinalControl),
             block_stock_icbm=not stock_icbm_allowed(CP_SP, params),
             heartbeat_path=heartbeat_path,
         )
@@ -196,7 +196,7 @@ class AcbmPandaBridge:
     @staticmethod
     def _read_transport_int(params: Any) -> int:
         try:
-            raw = params.get("AcbmTransport")
+            raw = params.get("AicbmTransport")
             if raw is None:
                 return 0
             if isinstance(raw, bytes):
@@ -229,28 +229,28 @@ class AcbmPandaBridge:
         if not self.eligible:
             self.suppress_icbm = False
             self.panda_tx_active = False
-            self.acbm_active = False
+            self.aicbm_active = False
             return
         try:
-            active = bool(params.get_bool(ACBM_ENABLED_PARAM))
+            active = bool(params.get_bool(AICBM_ENABLED_PARAM))
             transport = self._read_transport_int(params) if active else 0
             advanced = bool(params.get_bool("ShowAdvancedControls")) if active else False
             use_panda = active and transport == 1 and advanced
             now = time.monotonic() if now_mono is None else now_mono
-            # Where stock ICBM may press, suppress it ONLY while the ACBM daemon is actually alive, so stock ICBM
+            # Where stock ICBM may press, suppress it ONLY while the A-ICBM daemon is actually alive, so stock ICBM
             # stays functional if the dongle is unplugged or the daemon is stopped.
             if active and self._heartbeat_fresh(now):
                 self._suppress_until = now + HANDOVER_S
                 self.suppress_icbm = True
             else:
                 self.suppress_icbm = not active and now < self._suppress_until
-            # AcbmTransport == 1 (Software Panda) requires ShowAdvancedControls == 1; default 0 (Hardware USB CAN) skips panda TX polling.
+            # AicbmTransport == 1 (Software Panda) requires ShowAdvancedControls == 1; default 0 (Hardware USB CAN) skips panda TX polling.
             self.panda_tx_active = use_panda
-            self.acbm_active = active
+            self.aicbm_active = active
         except Exception:
             self.suppress_icbm = False
             self.panda_tx_active = False
-            self.acbm_active = False
+            self.aicbm_active = False
 
     def filter_stock_icbm(self, cc_sp: Any) -> Any:
         """CarControlSP for the car, without stock ICBM's press where it must not press (a capnp reader is copied)."""
@@ -322,7 +322,7 @@ class AcbmPandaBridge:
         now_mono: float | None = None,
         driver_intervened: bool = False,
     ) -> list[CanData]:
-        """Append any fresh, validated ACBM 0x083 frame(s) to `can_sends`. Never raises."""
+        """Append any fresh, validated A-ICBM 0x083 frame(s) to `can_sends`. Never raises."""
         try:
             if not self.panda_tx_active:
                 self._second_pulse = None

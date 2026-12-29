@@ -50,9 +50,9 @@ sections:
         type: capability
         field: has_longitudinal_control
         equals: true
-  # BluePilot: A-ICBM (Advanced ICBM; ACBM in the code). Its own toggle: it doesn't need stock ICBM, which is
+  # BluePilot: A-ICBM (Advanced ICBM). Its own toggle: it doesn't need stock ICBM, which is
   # unavailable on the TRON Fords
-  - key: AcbmEnabled
+  - key: AicbmEnabled
     widget: toggle
     title: '[BluePilot] Advanced ICBM (A-ICBM) (Alpha)'
     description: 'ALPHA — use at your own risk. Presses the cruise buttons for you to slow for curves and slower cars,
@@ -68,15 +68,15 @@ sections:
     enablement:
     - $ref: '#/macros/not_engaged'
   sub_panels:
-  - id: acbm_settings
+  - id: aicbm_settings
     label: '[BluePilot] A-ICBM Settings'
-    trigger_key: AcbmEnabled
+    trigger_key: AicbmEnabled
     trigger_condition:
       type: param
-      key: AcbmEnabled
+      key: AicbmEnabled
       equals: true
     items:
-    - key: AcbmTransport
+    - key: AicbmTransport
       widget: multiple_button
       title: Button Transport
       description: 'How A-ICBM presses the cruise buttons. Hardware (USB CAN) is recommended, especially on TRON Fords, and
@@ -96,18 +96,18 @@ sections:
       enablement:
       - $ref: '#/macros/offroad'
       - type: param
-        key: AcbmEnabled
+        key: AicbmEnabled
         equals: true
-    - key: AcbmLeadPrebrake
+    - key: AicbmLeadPrebrake
       widget: toggle
       title: Lead Pre-Brake
       description: Lowers your set speed early when you close in on a slower car, so stock ACC can slow down gently instead of braking late and hard. A-ICBM never applies the brakes itself.
       enablement:
       - $ref: '#/macros/not_engaged'
       - type: param
-        key: AcbmEnabled
+        key: AicbmEnabled
         equals: true
-    - key: AcbmPrebrakeFeel
+    - key: AicbmPrebrakeFeel
       widget: multiple_button
       title: Lead Pre-Brake Feel
       description: How soon A-ICBM starts slowing for a car ahead, and how quickly it steps down. Early starts sooner and steps down faster. Gentle waits longer and steps down slower.
@@ -120,12 +120,12 @@ sections:
         label: Early
       enablement:
       - type: param
-        key: AcbmEnabled
+        key: AicbmEnabled
         equals: true
       - type: param
-        key: AcbmLeadPrebrake
+        key: AicbmLeadPrebrake
         equals: true
-    - key: AcbmCurveFeel
+    - key: AicbmCurveFeel
       widget: multiple_button
       title: Curve Slowdown Feel
       description: How quickly Vision and Map curve slowdowns lower your set speed. Gentle and Balanced step down slower and stay within 8 or 10 mph of your current speed as you slow. Stock drops straight to the curve speed with the fastest steps.
@@ -138,18 +138,18 @@ sections:
         label: Stock
       enablement:
       - type: param
-        key: AcbmEnabled
+        key: AicbmEnabled
         equals: true
-    - key: AcbmAntiSurge
+    - key: AicbmAntiSurge
       widget: toggle
       title: Anti-Surge
       description: Holds current speed through lane changes and ramps back smoothly after a slower lead clears.
       enablement:
       - $ref: '#/macros/not_engaged'
       - type: param
-        key: AcbmEnabled
+        key: AicbmEnabled
         equals: true
-    - key: AcbmAntiSurgePace
+    - key: AicbmAntiSurgePace
       widget: multiple_button
       title: Anti-Surge Recovery Pace
       description: Controls how quickly A-ICBM ramps back to your saved speed after a lane change or lead clear.
@@ -162,21 +162,21 @@ sections:
         label: Brisk
       enablement:
       - type: param
-        key: AcbmEnabled
+        key: AicbmEnabled
         equals: true
       - type: param
-        key: AcbmAntiSurge
+        key: AicbmAntiSurge
         equals: true
-    - key: AcbmDynamicGap
+    - key: AicbmDynamicGap
       widget: toggle
       title: Dynamic Follow Gap
       description: Adjusts ACC follow-distance bars by speed band, rain wipers, and highway cut-ins.
       enablement:
       - $ref: '#/macros/not_engaged'
       - type: param
-        key: AcbmEnabled
+        key: AicbmEnabled
         equals: true
-    - key: AcbmGapProfile
+    - key: AicbmGapProfile
       widget: multiple_button
       title: Dynamic Gap Profile
       description: Preferred follow-distance bars across city, suburban, and highway speed bands.
@@ -191,12 +191,12 @@ sections:
         label: Custom
       enablement:
       - type: param
-        key: AcbmEnabled
+        key: AicbmEnabled
         equals: true
       - type: param
-        key: AcbmDynamicGap
+        key: AicbmDynamicGap
         equals: true
-    - key: AcbmGapCity
+    - key: AicbmGapCity
       widget: multiple_button
       title: City Gap
       description: Follow distance below about 35 mph.
@@ -211,16 +211,16 @@ sections:
         label: 4 bars
       visibility:
       - type: param
-        key: AcbmGapProfile
+        key: AicbmGapProfile
         equals: 3
       enablement:
       - type: param
-        key: AcbmEnabled
+        key: AicbmEnabled
         equals: true
       - type: param
-        key: AcbmDynamicGap
+        key: AicbmDynamicGap
         equals: true
-    - key: AcbmGapSuburban
+    - key: AicbmGapSuburban
       widget: multiple_button
       title: Suburban Gap
       description: Follow distance from about 35 to 55 mph.
@@ -235,16 +235,16 @@ sections:
         label: 4 bars
       visibility:
       - type: param
-        key: AcbmGapProfile
+        key: AicbmGapProfile
         equals: 3
       enablement:
       - type: param
-        key: AcbmEnabled
+        key: AicbmEnabled
         equals: true
       - type: param
-        key: AcbmDynamicGap
+        key: AicbmDynamicGap
         equals: true
-    - key: AcbmGapHighway
+    - key: AicbmGapHighway
       widget: multiple_button
       title: Highway Gap
       description: Follow distance above about 55 mph.
@@ -259,16 +259,16 @@ sections:
         label: 4 bars
       visibility:
       - type: param
-        key: AcbmGapProfile
+        key: AicbmGapProfile
         equals: 3
       enablement:
       - type: param
-        key: AcbmEnabled
+        key: AicbmEnabled
         equals: true
       - type: param
-        key: AcbmDynamicGap
+        key: AicbmDynamicGap
         equals: true
-    - key: AcbmGapRain
+    - key: AicbmGapRain
       widget: multiple_button
       title: Rain and Snow Gap
       description: Adds follow distance while your wipers are running. It goes by the wipers, so it can't tell if the road is wet or snowy.
@@ -284,39 +284,39 @@ sections:
         label: Always 4 bars
       enablement:
       - type: param
-        key: AcbmEnabled
+        key: AicbmEnabled
         equals: true
       - type: param
-        key: AcbmDynamicGap
+        key: AicbmDynamicGap
         equals: true
-    - key: AcbmAutoResume
+    - key: AicbmAutoResume
       widget: toggle
       title: Standstill Auto-Resume
       description: Presses Res+ automatically when the lead vehicle pulls away from a stop. Watches the car ahead, not traffic lights. Be ready to brake.
       enablement:
       - $ref: '#/macros/not_engaged'
       - type: param
-        key: AcbmEnabled
+        key: AicbmEnabled
         equals: true
-    - key: AcbmSavedRestore
+    - key: AicbmSavedRestore
       widget: toggle
       title: Saved Speed Restore
       description: Restores your pre-slowdown cruise speed on Res+ if you tapped the brake during a curve or pre-brake slowdown.
       enablement:
       - $ref: '#/macros/not_engaged'
       - type: param
-        key: AcbmEnabled
+        key: AicbmEnabled
         equals: true
-    - key: AcbmAutospeed
+    - key: AicbmAutospeed
       widget: toggle
       title: Auto Speed
       description: Sets cruise speed to the road speed limit (using Cruise → Speed Limit Source) plus A-ICBM's own offset below.
       enablement:
       - $ref: '#/macros/not_engaged'
       - type: param
-        key: AcbmEnabled
+        key: AicbmEnabled
         equals: true
-    - key: AcbmAutospeedOffset
+    - key: AicbmAutospeedOffset
       widget: option
       title: Auto Speed Limit Offset
       description: Offset added to the detected speed limit when Auto Speed is active.
@@ -326,23 +326,23 @@ sections:
       unit: mph
       enablement:
       - type: param
-        key: AcbmEnabled
+        key: AicbmEnabled
         equals: true
       - type: param
-        key: AcbmAutospeed
+        key: AicbmAutospeed
         equals: true
-    - key: AcbmAutospeedModel
+    - key: AicbmAutospeedModel
       widget: toggle
       title: Auto Speed Model Slowdown
       description: Also slow down for the model's predicted stops and slower road ahead ("Slowing for the road"). Off = Auto Speed only sets your speed from the posted limit plus your offset.
       enablement:
       - type: param
-        key: AcbmEnabled
+        key: AicbmEnabled
         equals: true
       - type: param
-        key: AcbmAutospeed
+        key: AicbmAutospeed
         equals: true
-    - key: AcbmDebug
+    - key: AicbmDebug
       widget: toggle
       title: Enhanced Debug Logging
       description: Logs state transitions, cluster ACK deltas, physical button presses, and pre-brake probes to the A-ICBM log.
@@ -512,7 +512,7 @@ sections:
     - type: capability
       field: has_icbm
       equals: true
-    - $ref: '#/macros/a_icbm_on'  # BluePilot
+    - $ref: '#/macros/aicbm_on'  # BluePilot
   items:
   - key: SmartCruiseControlVision
     widget: toggle
@@ -527,7 +527,7 @@ sections:
       - type: capability
         field: has_icbm
         equals: true
-      - $ref: '#/macros/a_icbm_on'  # BluePilot
+      - $ref: '#/macros/aicbm_on'  # BluePilot
     enablement:
     - type: any
       conditions:
@@ -537,7 +537,7 @@ sections:
       - type: capability
         field: has_icbm
         equals: true
-      - $ref: '#/macros/a_icbm_on'  # BluePilot
+      - $ref: '#/macros/aicbm_on'  # BluePilot
   - key: SmartCruiseControlMap
     widget: toggle
     title: Map
@@ -551,7 +551,7 @@ sections:
       - type: capability
         field: has_icbm
         equals: true
-      - $ref: '#/macros/a_icbm_on'  # BluePilot
+      - $ref: '#/macros/aicbm_on'  # BluePilot
     enablement:
     - type: any
       conditions:
@@ -561,4 +561,4 @@ sections:
       - type: capability
         field: has_icbm
         equals: true
-      - $ref: '#/macros/a_icbm_on'  # BluePilot
+      - $ref: '#/macros/aicbm_on'  # BluePilot
