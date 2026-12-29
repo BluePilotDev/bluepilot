@@ -25,6 +25,42 @@ the Wi-Fi media session. This package has no server of its own.
 | `config.py` | Shared paths (`ROUTES_DIR`, the per-route caches under `/data/bluepilot/routes/`) and the FFmpeg tools. |
 | `network/utils.py` | `get_wifi_ip`: the comma's Wi-Fi address, for shared-Wi-Fi transfers and status. |
 
+## Panda status
+
+Device Health (operation 84) includes `pandaStatus.lastSeen`, the last valid Panda telemetry timestamp in Unix seconds,
+and `pandaStatus.firmwareMatchesBuild`, the result of pandad's existing comparison against the firmware bundled with
+the running build. A match requires fresh telemetry from the verified connection. Unavailable values are `null`.
+The Logs catalog supplies `swaglog:pandad` when the device has Panda logs.
+
+## Steering database
+
+Command 134 (`STEERING_DATABASE`), with argument zero, returns what the comma 3X's Steering Database card shows as a
+JSON document, so the phone can show the same page. Value 2 in the fourth capability byte advertises it. A comma with
+this command sends that byte on every parked session (Bluetooth, local Wi-Fi and remote access), and the map tile bit
+in it stays for local Wi-Fi only.
+
+`bluepilot/system/bluetooth/steering_database.py` builds the document from the `FordLateralSupport` record that car
+start wrote, the saved **Database Tuning** and unit settings and the card's own view
+(`openpilot/selfdrive/ui/bp/lib/steering_database.py`), so the phone and the comma's screen agree:
+
+| Field | Holds |
+|---|---|
+| `revision` | 1 |
+| `recorded`, `tuning` | Whether a start has been recorded with this software, and **Database Tuning** as saved now |
+| `level`, `levelTone` | The module's place in the database |
+| `steers`, `steersTone` | Who steered at the last start |
+| `vehicle`, `module` | The card's line under its title: the database's vehicle name and the module's strategy part number |
+| `note` | That line when it says something else (`text`, `tone`), otherwise `null` |
+| `steps` | The three checks, each a `label` and a `state` (`done`, `fail`, `wait`, `todo`) |
+| `tiles` | The four numbers, each a `label`, a `value` and a `tone` |
+| `moduleLimit`, `noRowLimit` | The turning limit by speed for this module (`null` without one) and for a module without a row: `speedsKph` and `latAccel` in m/s² |
+| `chartMaxKph`, `metric` | The speed the card's chart runs to, and whether the comma shows km/h |
+| `detected`, `detectedCar` | For software the database has no row for: each `read`, its `value`, what the `database` knows of it and a `tone`, with the car's fingerprint |
+
+The command requires a paired phone. It reads three params and writes nothing, and it asks nothing of the car. The
+record's VIN is not in the document. A remote access session may read it, as it reads Device health. Like every parked
+command it is refused once the comma drives, and the live profile does not offer it.
+
 ## Drive place names
 
 `bp_route_places` runs only after someone enables **Drive place names** in Companion on the comma. This is off by
@@ -36,6 +72,17 @@ requests are spaced at least a second apart, and names are cached by the rounded
 `/data/bluepilot/routes/metrics_cache/<route>.json`, which `companion.py` reads for the drive list.
 
 ## Media
+
+A foreground low-bandwidth request can include `X-BluePilot-Prepare-Road: 1`. After redeeming the grant the
+parked service can prepare that minute's Road preview while the phone plays Low bandwidth. Only one speculative
+encode runs, with a 12-second encoder timeout. A seek replaces any pending minute, and changing cameras
+gives the foreground encode priority. Serving Road still requires its own valid grant
+and a matching recording digest. An older service ignores the hint.
+
+The 3X and comma four run the parked encoder in a separate 96 MiB scope. Preview cache entries are read-only
+mappings of unlinked temporary MP4 files, evicted at 24 MiB or on ignition. Video delivery encrypts 128 KiB at
+a time using the existing authenticated format. The phone verifies the whole response before playback.
+The radio service serializes local qlog reads and retains up to eight parsed minutes.
 
 The Bluetooth service serves previews, downloads and exports from its own listener, opened for an authenticated
 Companion session: on shared Wi-Fi at a random port, on the comma's hotspot at `172.29.165.1:8089`, or for a remote

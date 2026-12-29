@@ -25,7 +25,7 @@ import secrets
 import tempfile
 from uuid import UUID, uuid4
 
-from bluepilot.system.bluetooth import pairing, setup
+from bluepilot.system.bluetooth import first_boot, pairing, setup
 
 MAX_PHONES = 3
 BOND_FILE = setup.STATE / "bond.json"
@@ -234,10 +234,13 @@ def terminal_approval_path(value: Bond) -> Path:
   return _files(_phone_id(value))[2]
 
 
-def enroll(service: UUID, *, retire: "Callable[[tuple[Bond, ...]], Bond | None] | None" = None) -> Bond:
+def enroll(service: UUID, *, retire: "Callable[[tuple[Bond, ...]], Bond | None] | None" = None,
+           during_first_boot: bool = False) -> Bond:
   """Saves a new phone. retire picks, from the phones saved before, the pairing phone's own earlier pairing, which
   is forgotten once the new one is saved."""
   with pairing.pairing_lock():
+    if during_first_boot and not first_boot.parked():
+      raise PermissionError("Pair with the car off")
     saved = phones()
     if len(_ids()) >= MAX_PHONES:
       raise PermissionError(f"Forget a phone before pairing another: {MAX_PHONES} are paired")
