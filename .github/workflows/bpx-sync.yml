@@ -86,6 +86,7 @@ jobs:
       integration: ${{ steps.run.outputs.integration }}
       overlap: ${{ steps.run.outputs.overlap }}
       resolve_head: ${{ steps.run.outputs.resolve_head }}
+      moved: ${{ steps.run.outputs.moved }}
       review: ${{ steps.run.outputs.review }}
     steps:
     # history and trees only (merge-tree fetches the few file contents it needs), no LFS, and the working tree is just
@@ -231,4 +232,5 @@ jobs:
         INTEGRATION: ${{ needs.sync.outputs.integration }}
         OVERLAP: ${{ needs.sync.outputs.overlap }}
         RESOLVE_HEAD: ${{ needs.sync.outputs.resolve_head }}  # the resolve branch as the sync job saw it ("" = none)
+        MOVED: ${{ needs.sync.outputs.moved }}  # the pins a pin-only PR moves, for the merge subject ("" = a bp-sunnypilot sync)
       run: python3 .github/bpx_sync.py merge
