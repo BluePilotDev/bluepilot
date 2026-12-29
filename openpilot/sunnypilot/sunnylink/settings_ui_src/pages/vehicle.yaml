@@ -629,6 +629,12 @@ sections:
     description: Hide the lower-right display while openpilot is disengaged (comma 4).
     visibility:
     - $ref: '#/macros/mici_only'
+    enablement:
+    - type: not
+      condition:
+        type: param
+        key: mici_complication
+        equals: 0
   - key: FordPrefShowRadarLeadOverlay
     widget: toggle
     title: '[Visuals] Show Radar Lead Overlay (Ford ACC)'

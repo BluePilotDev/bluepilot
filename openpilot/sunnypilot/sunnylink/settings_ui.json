@@ -3381,6 +3381,16 @@
               "field": "device_type",
               "equals": "mici"
             }
+          ],
+          "enablement": [
+            {
+              "type": "not",
+              "condition": {
+                "type": "param",
+                "key": "mici_complication",
+                "equals": 0
+              }
+            }
           ]
         },
         {
