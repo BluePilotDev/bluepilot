@@ -85,6 +85,17 @@ find_slcan_port() {
   return 1
 }
 
+# AGNOS 20 has no udev: a USB CAN adapter shows up as root:root 0600, and the comma user can't open it. Give it the
+# access AGNOS 19 gave it (root:dialout 0660). Runs before every daemon start, so also after the adapter is replugged.
+ensure_port_access() {
+  [ -r "$1" ] && [ -w "$1" ] && return 0
+  if sudo -n chown root:dialout "$1" && sudo -n chmod 660 "$1"; then
+    say "gave the comma user access to $1"
+  else
+    say "no access to $1, and could not change that"
+  fi
+}
+
 archive_logs() {
   # Boot clock can read an older date until time sync, so archives are numbered, not dated.
   [ -s "$LOG" ] || [ -s "$JSONL" ] || return 0
@@ -145,6 +156,7 @@ supervise() {
         sleep 5; continue
       fi
       port_wait_logged=0
+      ensure_port_access "$active_port"
       transport_args=(--transport slcan --port "$active_port")
     elif [ "$eff_transport" = "panda" ]; then
       port_wait_logged=0
@@ -159,6 +171,7 @@ supervise() {
         active_port=$(find_slcan_port || true)
       fi
       if [ -n "$active_port" ]; then
+        ensure_port_access "$active_port"
         transport_args=(--transport slcan --port "$active_port")
       else
         transport_args=(--transport auto)

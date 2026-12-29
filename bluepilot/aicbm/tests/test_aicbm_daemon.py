@@ -3558,6 +3558,33 @@ class TestAvailability(unittest.TestCase):
                 self.assertEqual(av.turn_off_icbm_if_aicbm(SimpleNamespace(brand=brand), False, params), brand == "ford" and aicbm)
                 self.assertEqual(on.get(av.ICBM_PARAM, False), icbm_after)
 
+    @unittest.skipIf(os.geteuid() == 0, "root can open any adapter")
+    def test_autostart_opens_an_adapter_the_os_left_to_root(self) -> None:
+        import subprocess
+        for start_mode, want_sudo in ((0o000, ["-n chown root:dialout {port}", "-n chmod 660 {port}"]), (0o660, [])):
+            with self.subTest(start_mode=oct(start_mode)), tempfile.TemporaryDirectory() as td:
+                root = pathlib.Path(td)
+                port, calls, off = root / "ttyACM0", root / "sudo_calls", root / "disabled"
+                port.touch()
+                port.chmod(start_mode)
+                (root / "bin").mkdir()
+                # sudo: note the call and do the chmod; sleep: don't; the daemon: report access, then end the supervisor
+                for name, body in (("sudo", f'echo "$@" >> {calls}\n[ "$2" = chmod ] && chmod "$3" "$4"\nexit 0'), ("sleep", "exit 0"),
+                                   ("py", f'[ -r {port} ] && [ -w {port} ] && echo open > {root}/daemon\ntouch {off}')):
+                    (root / "bin" / name).write_text(f"#!/bin/sh\n{body}\n")
+                    (root / "bin" / name).chmod(0o755)
+                (root / "p").mkdir()
+                (root / "p" / "AicbmEnabled").write_text("1")
+                env = {**os.environ, "PATH": f"{root}/bin:{os.environ['PATH']}", "AICBM_PY": f"{root}/bin/py", "AICBM_DAEMON": __file__,
+                       "AICBM_PORT": str(port),
+                       "AICBM_PARAMS_DIR": f"{root}/p", "AICBM_DISABLE": str(off), "AICBM_SUPLOG": f"{root}/sup.log",
+                       "AICBM_LOG": f"{root}/live.log", "AICBM_JSONL": f"{root}/live.jsonl", "AICBM_ARCHIVE": f"{root}/logs",
+                       "AICBM_EXTRA_FLAGS_FILE": f"{root}/flags", "AICBM_DEBUG_FILE": f"{root}/debug"}
+                script = REPO_ROOT / "bluepilot" / "aicbm" / "aicbm_autostart.sh"
+                subprocess.run(["bash", str(script), "--supervise"], env=env, check=False, timeout=20, capture_output=True)
+                self.assertEqual((root / "daemon").read_text(), "open\n")
+                self.assertEqual(calls.read_text().splitlines() if calls.exists() else [], [c.format(port=port) for c in want_sudo])
+
     def test_daemon_starts_as_a_script_without_the_repo_on_the_path(self) -> None:
         import subprocess
         env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
