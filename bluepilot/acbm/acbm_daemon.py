@@ -568,7 +568,10 @@ class DaemonConfig:
     # Signal-intent arming only while moving: a blinker at a crawl/stop is a turn, not a lane-change trim.
     antisurge_signal_min_v_mph: float = 30.0
     antisurge_lead_max_d_m: float = 100.0
-    antisurge_lead_jump_m: float = 8.0
+    # A vision lead jitters: up-jumps of 8-26 m in one 0.2 s frame are its own noise, not a lane
+    # change (max seen across 18 drives: 26.2 m old model, 22.8 new). 30 m clears every observed
+    # noise jump while a real lead->far-car swap (30 -> 90 m in the runs 11-12 case) still fires.
+    antisurge_lead_jump_m: float = 30.0
     antisurge_lead_left_persist_s: float = 0.25
     # Ramp-back rate interpolation: 3 mph/s at <= 45 mph saved, +0.04 mph/s per mph above that, max 4 mph/s.
     antisurge_ramp_base_mph_s: float = 3.0
