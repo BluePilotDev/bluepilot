@@ -34,6 +34,7 @@ GITMODULES = '[submodule "panda"]\n  path = panda\n  url = https://github.com/Bl
 SUNNYPILOT_GITMODULES = '[submodule "panda"]\n  path = panda\n  url = https://github.com/sunnyhaibin/panda.git\n'
 HOOKS = "shared.py  # a hook\nhooked.py  # another\nopendbc_repo  # bp-full\npanda  # bp-panda\n"
 STEP2 = bpx.step_two("main")
+STEP2_DEV = bpx.step_two("bp-dev")
 STEP1 = bpx.step_one()
 
 
@@ -481,6 +482,12 @@ class FakeGh:
       return "\n".join(json.dumps(c) for c in self.comments.get(a[1].split("/")[-2], []))
     return ""
 
+  def title(self, head):
+    """The --title the PR from this head has now: the last one a `pr create` or `pr edit` gave it."""
+    num = self.open[head]
+    return [c[c.index("--title") + 1] for c in self.calls if "--title" in c and
+            ((c[:2] == ("pr", "create") and c[c.index("--head") + 1] == head) or c[:3] == ("pr", "edit", num))][-1]
+
   def did(self, *prefix):
     return [c for c in self.calls if c[:len(prefix)] == prefix]
 
@@ -718,6 +725,34 @@ class TestStepTwoJob(SyncRepo):
     self.assertNotIn("bp-sunnypilot", fake.open)  # GitHub refuses a PR with no commits
     self.assertEqual((out["pr"], out["head"]), (fake.open["sync/resolve-main"], self.pushed()))
 
+  def test_only_q_moving_names_the_opendbc_pin(self):
+    self.r.run("merge", "-q", "--ff-only", self.plan().commit)
+    fake = FakeGh()
+    self.prepare(fake, target=self.r.run("rev-parse", "HEAD"), q="6" * 40)
+    self.assertEqual(fake.title("sync/resolve-main"), "sync: opendbc pin on main to 66666666")
+    self.assertIn(f"compare/{Q}...{'6' * 40}", fake.body("sync/resolve-main"))
+
+  def test_a_sync_with_bp_sunnypilot_commits_keeps_its_titles(self):
+    fake = FakeGh()
+    self.prepare(fake)
+    self.assertEqual((fake.title("bp-sunnypilot"), fake.title("sync/resolve-main")),
+                     ("sync: bp-sunnypilot into main", "sync: bp-sunnypilot into main (pins set by the job)"))
+
+  def test_the_open_pr_title_follows_what_it_moves(self):
+    target, pin, tip, clone = self.jetlink()
+    fake = FakeGh()
+    with mock.patch.object(bpx, "jetlink_repo", lambda: clone):
+      self.prepare(fake, target=target)
+      self.assertEqual(fake.title("sync/resolve-main"), f"sync: JetLink pin on main to {tip[:8]}")
+      self.assertIn(f"[1 commit](https://github.com/BluePilotDev/jetlink/compare/{pin}...{tip})", fake.body("sync/resolve-main"))
+      # opendbc_repo moves too while it is open, then the mirror brings commits
+      self.prepare(fake, branch=self.pushed(), target=target, q="6" * 40)
+      self.assertEqual(fake.title("sync/resolve-main"), "sync: opendbc and JetLink pins on main")
+      self.t = self.upstream("more upstream", {"new.py": "n = 1\n"})
+      self.prepare(fake, branch=self.pushed(), target=target, q="6" * 40)
+      self.assertEqual(fake.title("sync/resolve-main"), "sync: bp-sunnypilot into main (pins set by the job)")
+    self.assertEqual(len([c for c in fake.did("pr", "create") if "sync/resolve-main" in c]), 1)
+
   def waiting_on_panda(self, fake):
     log = io.StringIO()
     with contextlib.redirect_stdout(log):
@@ -948,6 +983,103 @@ class TestBody(unittest.TestCase):
     self.assertRegex(text, r"\| ⚠️ \| Library \| moves `v0.4.0` → `v0.5.0`")
     self.assertNotRegex(text.lower(), r"\bdrive")  # selfdrive/ paths are fine
     self.assertNotRegex(text, "holds this PR for a maintainer")
+
+  def test_a_sync_with_bp_sunnypilot_commits_keeps_its_body_byte_for_byte(self):
+    text = bpx.pr_body(self.summary(conflicts=["opendbc_repo"], overlap=["shared.py"], lib_new="`v0.5.0`", panda_old=PANDA_OURS, panda_new=PANDA_R,
+                                    jetlink_old="c" * 40, jetlink_new="d" * 40, resolved=True, merge=True))
+    self.assertEqual(text.split("\n"), [
+      "❌ **Merge commit only: never squash or rebase.** A squash or rebase leaves bp-sunnypilot's commits out of `bp-dev`.",
+      '',
+      'Refs #225',
+      'Device impact: Both',
+      '',
+      'The job merges this with a merge commit once the required checks pass, unless the review\'s first line is "Do not merge" (or the re'
+      + 'view is missing and files overlap). A failed required check holds it (`sync-hold`) until it is fixed or merged by hand. Overlappin'
+      + "g files are listed and reviewed; they don't hold the merge.",
+      '',
+      'Automated sync of bp-sunnypilot [`aaaaaaaa`](https://github.com/BluePilotDev/bluepilot/commit/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+      + 'aaaa) into `bp-dev`, 1 commits.',
+      '',
+      '| | Check | Result |',
+      '|---|---|---|',
+      "| ✅ | opendbc | BluePilotDev/opendbc `bp-full` contains bp-sunnypilot's pin [`bbbbbbbb`](https://github.com/BluePilotDev/opendbc/c"
+      + 'ommit/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb); `opendbc_repo` → [`44444444`](https://github.com/BluePilotDev/opendbc/commit/4444'
+      + '444444444444444444444444444444444444) |',
+      '| ✅ | Conflicts | `opendbc_repo`: the job sets the pins on `sync/resolve-bp-dev` |',
+      '| ⚠️ | Overlap | 1 file on the hook list that bp-sunnypilot changed, listed below: the review comment looks at each |',
+      '| ✅ | Panda firmware | unchanged |',
+      '| ⚠️ | Library | moves `v0.4.0` → `v0.5.0` |',
+      '| ⚠️ | Panda pin | moves [`77777777`](https://github.com/BluePilotDev/bluepilot-panda/commit/7777777777777777777777777777777777777'
+      + '777) → [`88888888`](https://github.com/BluePilotDev/bluepilot-panda/commit/8888888888888888888888888888888888888888) on `bp-panda`'
+      + ": every device flashes new panda firmware (information only: it doesn't hold the merge) |",
+      '| ⚠️ | JetLink pin | moves [`cccccccc`](https://github.com/BluePilotDev/jetlink/commit/cccccccccccccccccccccccccccccccccccccccc) →'
+      + ' [`dddddddd`](https://github.com/BluePilotDev/jetlink/commit/dddddddddddddddddddddddddddddddddddddddd) on `bp-jetlink` (informatio'
+      + "n only: it doesn't hold the merge) |",
+      '',
+      '### Upstream commits',
+      '```text',
+      'aaaaaaa fix',
+      '```',
+      '',
+      '### Conflicts',
+      '- `opendbc_repo` (a pin: set it as above)',
+      '',
+      '### Files upstream changed that BluePilot also changes',
+      '- `shared.py`',
+      '',
+      '## Validation',
+      '- [ ] build release',
+      '- [ ] static analysis',
+      '- [ ] unit tests',
+      '- [ ] process replay',
+      '- [ ] install smoke',
+      '- [ ] bluepilot-hooks',
+      '- [ ] submodule pins',
+      '- [ ] PR metadata',
+      '',
+    ])
+
+  def pins_only(self, **kw):
+    """A body for a mirror that is already in: no commits, only the pins given move."""
+    return bpx.pr_body(self.summary(**{"commits": [], "total": 0, "opendbc_old": Q, "resolved": True, "merge": True, **kw}))
+
+  def assert_no_mirror_talk(self, text):
+    for false in ("leaves bp-sunnypilot's commits out", "0 commits", "Upstream commits", "Conflicts", "Overlap", "overlap", "Files upstream changed",
+                  "Automated sync of bp-sunnypilot"):
+      self.assertNotIn(false, text)
+    self.assertIn("**Merge commit only: never squash or rebase", text.splitlines()[0])
+    self.assertEqual(text.splitlines()[2:4], ["Refs #225", "Device impact: Both"])
+    self.assertIn("no bp-sunnypilot commits", text)
+    self.assertTrue(text.endswith("## Validation\n" + "".join(f"- [ ] {c}\n" for c in STEP2_DEV.required)))
+
+  def test_a_jetlink_move_alone_says_only_that(self):
+    old, new = "c" * 40, "d" * 40
+    text = self.pins_only(jetlink_old=old, jetlink_new=new, jetlink_commits=31)
+    self.assert_no_mirror_talk(text)
+    self.assertIn("only moves the JetLink pin on `bp-dev`", text)
+    for link in (f"[`cccccccc`](https://github.com/BluePilotDev/jetlink/commit/{old}) → [`dddddddd`](https://github.com/BluePilotDev/jetlink/commit/{new})",
+                 f"[31 commits](https://github.com/BluePilotDev/jetlink/compare/{old}...{new})"):
+      self.assertIn(link, text)
+    for other in ("opendbc", "anda", "Library"):
+      self.assertNotIn(other, text)
+
+  def test_an_opendbc_move_alone_says_what_it_does_to_the_firmware_and_the_library(self):
+    text = self.pins_only(opendbc_old=PIN_OURS, firmware=["opendbc/safety/modes/ford.h"], lib_new="`v0.5.0`", jetlink_old="c" * 40, jetlink_new="c" * 40)
+    self.assert_no_mirror_talk(text)
+    self.assertIn("only moves the opendbc pin on `bp-dev`", text)
+    self.assertIn(f"[`33333333`](https://github.com/BluePilotDev/opendbc/commit/{PIN_OURS}) → "
+                  + f"[`44444444`](https://github.com/BluePilotDev/opendbc/commit/{Q})", text)
+    self.assertIn(f"https://github.com/BluePilotDev/opendbc/compare/{PIN_OURS}...{Q}", text)
+    self.assertIn("Ford safety changes (`opendbc/safety/modes/ford.h`)", text)
+    self.assertIn("moves `v0.4.0` → `v0.5.0`", text)
+    self.assertNotIn("JetLink", text)
+
+  def test_several_pins_are_each_listed(self):
+    text = self.pins_only(panda_old=PANDA_OURS, panda_new=PANDA_R, jetlink_old="c" * 40, jetlink_new="d" * 40, jetlink_commits=1)
+    self.assertIn("only moves the panda and JetLink pins on `bp-dev`", text)
+    self.assertIn(f"https://github.com/BluePilotDev/bluepilot-panda/compare/{PANDA_OURS}...{PANDA_R}", text)
+    self.assertIn("Every device flashes new panda firmware", text)
+    self.assertIn("[1 commit](", text)
 
   def test_the_jetlink_row_links_both_commits_for_information_only(self):
     old, tip = "c" * 40, "d" * 40
