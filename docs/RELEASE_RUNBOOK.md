@@ -98,10 +98,10 @@ Everything from here runs without asking, and stops at the first failure.
    The body fills in the [template](../.github/pull_request_template.md), with `Closes #N` for the tracking issue
    found in step 1 and the line `Device impact: Both`. `PR metadata` checks all three: the milestone, a linked issue in
    it, and exactly one `Device impact:` value.
-4. Wait for its six required checks (`build release`, `static analysis`, `unit tests`, `process replay`,
-   `install smoke`, `bluepilot-hooks`) and `PR metadata`: `gh pr checks N -R $R --watch`, then read each of the seven by
-   name. Read them by name even though `bp-dev` requires the six: `PR metadata` is not a required check, and reading
-   the names catches a missing ruleset. Any of the seven red: stop.
+4. Wait for its seven required checks (`build release`, `static analysis`, `unit tests`, `process replay`,
+   `install smoke`, `bluepilot-hooks`, `submodule pins`) and `PR metadata`: `gh pr checks N -R $R --watch`, then read
+   each of the eight by name. Read them by name even though `bp-dev` requires the seven: `PR metadata` is not a
+   required check, and reading the names catches a missing ruleset. Any of the eight red: stop.
 5. Right before the merge, check that the base is still `B`, both as the pull request sees it and on the branch:
    ```bash
    test "$(gh pr view N -R $R --json baseRefOid -q .baseRefOid)" = "$B" \
