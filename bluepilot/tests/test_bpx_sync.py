@@ -738,6 +738,39 @@ class TestStepTwoJob(SyncRepo):
     self.assertEqual((fake.title("bp-sunnypilot"), fake.title("sync/resolve-main")),
                      ("sync: bp-sunnypilot into main", "sync: bp-sunnypilot into main (pins set by the job)"))
 
+  def subject(self, commit):
+    return self.r.run("log", "-1", "--format=%s", commit)
+
+  def test_a_pin_only_commit_names_the_pins_and_the_merge_step_gets_the_words(self):
+    target, _, tip, clone = self.jetlink()
+    with mock.patch.object(bpx, "jetlink_repo", lambda: clone):
+      _, out = self.prepare(FakeGh(), target=target)
+      self.assertEqual((self.subject(self.pushed()), out["moved"]), (f"JetLink pin to {tip[:8]}, set by the job", f"JetLink pin to {tip[:8]}"))
+      _, out = self.prepare(FakeGh(), branch=self.pushed(), target=target, q="6" * 40)
+      self.assertEqual((self.subject(self.pushed()), out["moved"]), ("opendbc and JetLink pins, set by the job", "opendbc and JetLink pins"))
+
+  def test_a_commit_that_brings_bp_sunnypilot_keeps_its_subject(self):
+    _, out = self.prepare(FakeGh())
+    self.assertEqual((self.subject(self.pushed()), out["moved"]), (f"bp-sunnypilot {self.t[:8]}: pins set by the job", ""))
+
+  def test_process_replay_tells_a_pin_only_resolve_from_a_mirror_one_by_history(self):
+    # bp_refs.py picks the references from the merge base with the mirror, never from a subject
+    spec = importlib.util.spec_from_file_location("bp_refs", Path(BASEDIR) / "openpilot/selfdrive/test/process_replay/bp_refs.py")
+    bp_refs = importlib.util.module_from_spec(spec)
+    with mock.patch.dict(sys.modules, {"openpilot.tools.lib.url_file": mock.Mock()}):  # it reads no URL here, and needs the built tree
+      spec.loader.exec_module(bp_refs)
+    def others(base):
+      env = {"GITHUB_REPOSITORY": bpx.REPO, "BP_REF_REPO": bpx.REPO, "GITHUB_HEAD_REF": "sync/resolve-bp-dev", "BP_PR_HEAD_REPO": bpx.REPO,
+             "BP_PR_HEAD_SHA": self.pushed(), "BP_PR_BASE_SHA": base}
+      return bp_refs.ref_sources(env, BASEDIR, lambda repo, mirror, sha: self.r.run("merge-base", "bp-sunnypilot", sha)).others
+    target, _, _, clone = self.jetlink()
+    with mock.patch.object(bpx, "jetlink_repo", lambda: clone):
+      self.prepare(FakeGh(), target=target)
+      self.assertEqual(others(target), bp_refs.Source(bpx.REPO, None))  # a normal PR: BluePilot's own references
+      self.t = self.upstream("more upstream", {"new.py": "n = 1\n"})
+      self.prepare(FakeGh(), branch=self.pushed(), target=target)
+      self.assertEqual(others(target), bp_refs.Source("BluePilotDev/bp-sunnypilot", self.t))
+
   def test_the_open_pr_title_follows_what_it_moves(self):
     target, pin, tip, clone = self.jetlink()
     fake = FakeGh()
@@ -1223,6 +1256,19 @@ class TestMergeStep(unittest.TestCase):
     fake = self.merge("✅ Good to merge: fine.", view={**self.VIEW, "headRefName": "sync/resolve-main"}, resolve_head=self.HEAD)
     self.assertTrue(fake.did("pr", "merge", "5"))
     self.assertTrue(fake.did("api", "-X", "DELETE", f"repos/{bpx.REPO}/git/refs/heads/sync/resolve-main"))
+
+  def merge_subject(self, moved, **kw):
+    with mock.patch.dict(os.environ, {"MOVED": moved}):
+      call = self.merge("✅ Good to merge: fine.", **kw).did("pr", "merge")[0]
+    return call[call.index("--subject") + 1]
+
+  def test_the_merge_subject_names_the_pins_only_when_nothing_else_moved(self):
+    resolve = {"view": {**self.VIEW, "headRefName": "sync/resolve-main"}, "resolve_head": self.HEAD}
+    self.assertEqual(self.merge_subject("JetLink pin to 8a1971d0", **resolve), "JetLink pin to 8a1971d0 on main (#5)")
+    for kw in (resolve, {}):
+      self.assertEqual(self.merge_subject("", **kw), "Merge bp-sunnypilot aaaaaaaa into main (#5)")
+    step1 = {**self.VIEW, "headRefName": bpx.POINTER, "baseRefName": "bp-full"}
+    self.assertEqual(self.merge_subject("", view=step1, step="1"), "Merge bp-sunnypilot's opendbc pin aaaaaaaa into bp-full (#5)")
 
   def test_the_mirror_is_never_deleted(self):
     self.assertFalse(self.merge("✅ Good to merge: fine.").did("api", "-X", "DELETE"))
@@ -1728,7 +1774,7 @@ class TestWorkflowWiring(unittest.TestCase):
 
   def test_the_sync_outputs_reach_the_merge_step(self):
     merge = next(s for s in self.jobs["finish"]["steps"] if s.get("run", "").endswith("bpx_sync.py merge"))
-    for name in ("step", "pr", "head", "up", "integration", "overlap", "resolve_head"):
+    for name in ("step", "pr", "head", "up", "integration", "overlap", "resolve_head", "moved"):
       with self.subTest(name=name):
         self.assertEqual(self.jobs["sync"]["outputs"][name], f"${{{{ steps.run.outputs.{name} }}}}")
         self.assertEqual(merge["env"][name.upper()], f"${{{{ needs.sync.outputs.{name} }}}}")
