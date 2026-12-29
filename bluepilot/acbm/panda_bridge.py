@@ -7,8 +7,9 @@ and untested TRON validation targets such as F-150 / Expedition / Super Duty / E
 opendbc or panda firmware changes.
 
 Safety properties:
-  - Never presses unless ALL of: not REPLAY, CP.brand == "ford", not openpilotLongitudinalControl, stock ICBM
-    available on the car (so never on the TRON cars BP 8 keeps it off), and AcbmEnabled == 1.
+  - Never presses unless ALL of: not REPLAY, CP.brand == "ford", not openpilotLongitudinalControl,
+    and AcbmEnabled == 1. The TRON cars are allowed (BP 8 keeps stock ICBM off there because panda presses
+    are untried on them), but only by the driver's explicit choice below; the USB adapter is recommended.
   - Keeps stock ICBM from pressing at all where it is unavailable or switched off: A-ICBM clears
     CP_SP.pcmCruiseSpeed to get curve targets, and that alone would let stock ICBM press.
   - Panda TX is additionally gated behind BOTH AcbmTransport == 1 (Software Panda) AND
@@ -160,13 +161,11 @@ class AcbmPandaBridge:
         path: str = PANDA_TX_PATH,
         ford_stock_icbm_eligible: bool = False,
         heartbeat_path: str = ACBM_HEARTBEAT_PATH,
-        panda_buttons_ok: bool = True,
         block_stock_icbm: bool = False,
     ):
         self.path = path
         self.heartbeat_path = heartbeat_path
         self.eligible = bool(ford_stock_icbm_eligible)
-        self.panda_buttons_ok = bool(panda_buttons_ok)
         self.block_stock_icbm = bool(block_stock_icbm)
         self.suppress_icbm = False
         self.panda_tx_active = False
@@ -182,7 +181,6 @@ class AcbmPandaBridge:
         """The bridge for this car, after setup_interfaces() has settled CP_SP and the ICBM param."""
         bridge = cls(
             ford_stock_icbm_eligible=acbm_available(CP, CP.openpilotLongitudinalControl),
-            panda_buttons_ok=bool(CP_SP.intelligentCruiseButtonManagementAvailable),
             block_stock_icbm=not stock_icbm_allowed(CP_SP, params),
         )
         bridge.update_params(params)
@@ -230,9 +228,8 @@ class AcbmPandaBridge:
             active = bool(params.get_bool(ACBM_ENABLED_PARAM))
             transport = self._read_transport_int(params) if active else 0
             advanced = bool(params.get_bool("ShowAdvancedControls")) if active else False
-            wants_panda = active and transport == 1 and advanced
-            use_panda = wants_panda and self.panda_buttons_ok
-            expected_transport = "panda" if wants_panda else "slcan"
+            use_panda = active and transport == 1 and advanced
+            expected_transport = "panda" if use_panda else "slcan"
             now = time.monotonic() if now_mono is None else now_mono
             # Where stock ICBM may press, suppress it ONLY while the ACBM daemon is actually alive on the active transport,
             # so stock ICBM stays functional if the dongle is unplugged or the daemon is stopped.

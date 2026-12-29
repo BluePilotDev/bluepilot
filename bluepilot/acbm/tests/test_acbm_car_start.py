@@ -1,15 +1,20 @@
 """A car start with A-ICBM, on the real Ford car code: a TRON Maverick (stock ICBM unavailable) and a 2022-24 one."""
+import os
+import tempfile
+import time
 from copy import copy
 
-from opendbc.car import structs
+from opendbc.car import gen_empty_fingerprint, structs
 from opendbc.car.car_helpers import interfaces
-from opendbc.car.ford.values import CAR
+from opendbc.car.ford.values import CAR, FordSafetyFlags
+from opendbc.safety.tests.libsafety import libsafety_py
 from openpilot.cereal import custom
 from openpilot.common.params import Params
 from openpilot.common.test import OpenpilotTestCase
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.sunnypilot.selfdrive.car.interfaces import setup_interfaces
-from bluepilot.acbm.panda_bridge import AcbmPandaBridge
+from bluepilot.acbm.acbm_daemon import build_083_tx_payload
+from bluepilot.acbm.panda_bridge import AcbmPandaBridge, write_panda_tx_request
 
 TRON = CAR.FORD_MAVERICK_MK1_5
 STOCK_ICBM = CAR.FORD_MAVERICK_MK1
@@ -21,15 +26,19 @@ class TestAcbmCarStart(OpenpilotTestCase):
   def setUp(self):
     self.params = Params()
 
-  def start(self, platform, acbm: bool, icbm: bool = True):
-    for key in (*SCC, "ShowAdvancedControls"):
+  def start(self, platform, acbm: bool, icbm: bool = True, advanced: bool = True):
+    for key in SCC:
       self.params.put_bool(key, True, block=True)
-    self.params.put("AcbmTransport", 1, block=True)  # the panda transport, which must stay off on TRON
+    self.params.put_bool("ShowAdvancedControls", advanced, block=True)
+    self.params.put("AcbmTransport", 1, block=True)  # Software (Panda)
     self.params.put_bool("AcbmEnabled", acbm, block=True)
     self.params.put_bool("IntelligentCruiseButtonManagement", icbm, block=True)
     car_interface = interfaces[platform]
-    CP = car_interface.get_non_essential_params(platform)
-    CP_SP = car_interface.get_non_essential_params_sp(CP, platform)
+    fingerprint = gen_empty_fingerprint()
+    if platform == TRON:
+      fingerprint[2][0x3d6] = 16  # the 16-byte camera message that puts the panda in its TRON rules
+    CP = car_interface.get_params(platform, fingerprint, [], False, False, False)
+    CP_SP = car_interface.get_params_sp(CP, platform, fingerprint, [], False, False, False)
     CP.openpilotLongitudinalControl = False
     CI = car_interface(CP, CP_SP)
     setup_interfaces(CI, self.params)
@@ -48,13 +57,34 @@ class TestAcbmCarStart(OpenpilotTestCase):
       sent += sum(m[0] == STEERING_DATA for m in can_sends)
     return sent
 
-  def test_tron_gets_curve_targets_but_no_panda_presses(self):
+  def test_tron_gets_curve_targets_but_no_stock_icbm_presses(self):
     CI, bridge = self.start(TRON, acbm=True)
     self.assertFalse(CI.CP_SP.intelligentCruiseButtonManagementAvailable)
     self.assertFalse(CI.CP_SP.pcmCruiseSpeed)  # the planner publishes curve targets
     self.assertTrue(all(self.params.get_bool(k) for k in SCC))
-    self.assertFalse(bridge.panda_tx_active)
     self.assertEqual(self.presses(CI, bridge), 0)
+
+  def test_tron_software_transport_presses_only_with_advanced_controls_and_the_panda_allows_it(self):
+    for advanced in (True, False):
+      with self.subTest(advanced=advanced), tempfile.TemporaryDirectory() as tmp:
+        CI, bridge = self.start(TRON, acbm=True, advanced=advanced)
+        self.assertEqual(bridge.panda_tx_active, advanced)
+        bridge.path = os.path.join(tmp, "tx.json")
+        payload = build_083_tx_payload(bytes.fromhex("00e0000002980000"), "set_dec")
+        self.assertTrue(write_panda_tx_request(bridge.path, 1, "set_dec", payload, time.monotonic()))
+        frames = bridge.extend_can_sends([], controls_allowed=True, cruise_engaged=True)
+        self.assertEqual([(m.address, m.src) for m in frames], [(STEERING_DATA, 0), (STEERING_DATA, 2)] if advanced else [])
+        # the panda's own rules for this car: allowed while controls are, refused otherwise
+        cfg = CI.CP.safetyConfigs[-1]
+        self.assertTrue(cfg.safetyParam & FordSafetyFlags.TRON.value)
+        safety = libsafety_py.libsafety
+        safety.set_current_safety_param_sp(CI.CP_SP.safetyParam)
+        self.assertEqual(safety.set_safety_hooks(cfg.safetyModel.raw, cfg.safetyParam), 0)
+        safety.init_tests()
+        for controls_allowed in (True, False):
+          safety.set_controls_allowed(controls_allowed)
+          for m in frames:
+            self.assertEqual(bool(safety.safety_tx_hook(libsafety_py.make_CANPacket(m.address, m.src, m.dat))), controls_allowed)
 
   def test_tron_without_acbm_is_unchanged(self):
     CI, _ = self.start(TRON, acbm=False)

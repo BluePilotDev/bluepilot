@@ -59,8 +59,7 @@ sections:
       adjust the follow gap, and more; stock ACC stays in control. Only road-tested on a 2025 Ford Maverick with a USB CAN
       adapter. Reboot after turning it on. Turning it off stops its button presses immediately.'
     details: 'A-ICBM has only been road-tested on a 2025 Ford Maverick with an HS2 CAN slcan adapter. The Software (Panda)
-      transport is untested on-road, needs Developer → Show Advanced Controls, and is not available on the 16-byte TRON
-      Fords. Stock ACC and AEB stay in control of throttle and brakes, and any physical steering-wheel button press
+      transport needs no extra hardware but is untested on-road, and needs Developer → Show Advanced Controls. Stock ACC and AEB stay in control of throttle and brakes, and any physical steering-wheel button press
       immediately takes over. It replaces ICBM button presses while it is running.'
     visibility:
     - {type: capability, field: brand, equals: ford}
@@ -80,13 +79,13 @@ sections:
     - key: AcbmTransport
       widget: multiple_button
       title: Button Transport
-      description: 'How A-ICBM sends cruise button presses. Hardware (USB CAN) is road-tested on 2025 Maverick. Software
-        (Panda) is untested on-road (use at your own risk)—enable Developer → Show Advanced Controls to unlock and test
-        it.'
-      details: 'Hardware (USB CAN) uses the road-tested HS2 CAN slcan adapter required on 2025 Maverick TRON. Software
-        (Panda) sends 0x083 button presses through panda with no hardware mod, only on Fords where stock ICBM is available
-        (not the 16-byte TRON Fords). It has not yet been road-tested—you must enable Developer → Show Advanced Controls to
-        unlock and test Software (Panda), and use it at your own risk.'
+      description: 'How A-ICBM presses the cruise buttons. Hardware (USB CAN) is recommended, especially on TRON Fords, and
+        does nothing until the adapter is plugged in. No adapter? Software (Panda) needs no extra hardware but is untested
+        on-road (use at your own risk). Turn on Developer → Show Advanced Controls to try it.'
+      details: 'Hardware (USB CAN) uses an HS2 CAN slcan adapter, road-tested on a 2025 Maverick. Software (Panda) sends the
+        same button presses through the panda. TRON Fords are the newer ones with 16-byte messages, where stock ICBM is
+        unavailable. Software may do nothing on them: on a 2025 Maverick, button presses sent through the panda had no
+        effect. If your set speed does not change, use the adapter.'
       options:
       - value: 0
         label: Hardware (USB CAN)
@@ -94,7 +93,6 @@ sections:
         label: Software (Panda)
         enablement:
         - $ref: '#/macros/advanced_only'
-        - {type: capability, field: icbm_available, equals: true}
       enablement:
       - $ref: '#/macros/offroad'
       - type: param

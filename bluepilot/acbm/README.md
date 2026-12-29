@@ -35,7 +35,7 @@ Every driving feature has its own `--<feature>` / `--no-<feature>` CLI toggle:
 ACBM supports two interchangeable button transports, selectable in sunnylink under **Button Transport** (`AcbmTransport`):
 
 1. **Hardware (USB CAN / `slcan`, default — road-tested on 2025 Maverick TRON):**
-   - Default transport (`AcbmTransport = 0`); required on the 16-byte (TRON) Fords, where BP 8 keeps stock ICBM off. On the **2025 Ford Maverick** the `0x083` steering-column button bus is not available for panda TX.
+   - Default transport (`AcbmTransport = 0`); recommended, above all on the 16-byte (TRON) Fords, where BP 8 keeps stock ICBM off. On the **2025 Ford Maverick** the `0x083` steering-column button bus is not available for panda TX.
    - Tap **SCCM `C226A` pins 5/6** (`VDB25 GN-OG` / `VDB26 GY-BU`) — HS2 CAN, 500 kbps. Back-probe or Posi-Tap; the connector sits behind the lower steering-column shroud and contains no airbag wiring.
    - Any **isolated `slcan` USB-CAN adapter** (CANable 2.0 class) with the 120 Ω terminator switch OFF.
    - On AGNOS 19.9 the adapter enumerates as `/dev/ttyACM0` via `cdc_acm`; the `comma` user is in `dialout`, so no `sudo` is needed.
@@ -43,10 +43,11 @@ ACBM supports two interchangeable button transports, selectable in sunnylink und
 
 2. **Software (Panda) Transport (`AcbmTransport = 1`, zero hardware mod — UNTESTED ON-ROAD, requires `ShowAdvancedControls`):**
    - **Locked/grayed out in sunnylink** until **Developer → Show Advanced Controls** (`ShowAdvancedControls = 1`) is enabled, and enforced at runtime in `acbm_autostart.sh`, `acbm_daemon.py`, and `card.py`.
-   - Only for single-internal-panda Ford stock-ACC vehicles where stock ICBM is available. BP 8 keeps it off on the TRON Fords, whose set-speed presses over panda are untried, so this transport never presses there either.
+   - For single-internal-panda Fords on stock ACC, with no hardware mod. Most likely to work where stock ICBM is available.
+   - It can be tried on the TRON Fords too, where BP 8 keeps stock ICBM off because panda presses are untried. Expect it may do nothing: on a 2025 Maverick, cancel presses sent through the panda had no effect. If the set speed doesn't change, use the adapter. Stock ICBM itself stays off there.
    - Drains non-conflated `can` `0x083` (`Steering_Data_FD1`) RX frames (`src == 0`, never panda TX echo `>= 128`) and sends short-TTL (`<= 140 ms`) button pulses through `bluepilot/acbm/panda_bridge.py` hooked into `openpilot/selfdrive/car/card.py` on buses `0` + `2` using existing `ford.h` panda safety rules.
    - Where stock ICBM is on, `IcbmExt` is suppressed only while `acbm_daemon.py` has a fresh active-transport heartbeat (`/dev/shm/acbm_active`), so stock ICBM stays functional if ACBM is disabled, stopped, or waiting for an unplugged USB CAN adapter.
-   - *Validation status:* **Untested on-road — use at your own risk.** Unit-tested only; awaiting road verification on a Ford with stock ICBM.
+   - *Validation status:* **Untested on-road — use at your own risk.** Unit-tested only; awaiting road verification on any Ford.
 
 ## Params required
 
@@ -183,9 +184,9 @@ timed-out press instead of being read as a driver set-speed change (which would 
 A-ICBM is an **opt-in alpha feature** — **use at your own risk** (completely inert—no tmux
 session, no log files, and no `/dev/ttyACM0` access—unless `AcbmEnabled=1`).
 
-1. If your vehicle requires the HS2 hardware mod (e.g. 2025 Maverick TRON), wire the isolated `slcan` adapter (see
-   **Transports & Hardware**) and plug it in. On vehicles where stock ICBM is available, no hardware mod is needed
-   (note: Software / Panda path is untested on-road).
+1. For the recommended Hardware transport (needed on the 2025 Maverick), wire the isolated `slcan` adapter (see
+   **Transports & Hardware**) and plug it in. Software (Panda) needs no hardware mod
+   but is untested on-road.
 2. Pick the vehicle, then turn on **sunnylink → Cruise → `[BluePilot] Advanced ICBM (A-ICBM) (Alpha)`**.
 3. Turn on **Smart Cruise Control → Vision** for curve slowdowns (see **Params required** above). In
    **`[BluePilot] A-ICBM Settings`**, choose **Button Transport** (**Hardware (USB CAN)** by default; to unlock

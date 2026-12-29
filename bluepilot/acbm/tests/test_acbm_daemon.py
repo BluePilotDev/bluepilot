@@ -3173,8 +3173,7 @@ class TestAcbmParamsAndTuning(unittest.TestCase):
         panda_opt = next(o for o in by_key[d.ACBM_TRANSPORT_PARAM]["options"] if o["value"] == 1)
         self.assertEqual(
             panda_opt.get("enablement"),
-            [{"type": "param", "key": "ShowAdvancedControls", "equals": True},
-             {"type": "capability", "field": "icbm_available", "equals": True}],
+            [{"type": "param", "key": "ShowAdvancedControls", "equals": True}],
         )
         self.assertEqual([o["value"] for o in by_key[d.ACBM_GAP_PROFILE_PARAM]["options"]],
                          [*sorted(d.ACBM_GAP_PROFILES), d.ACBM_GAP_CUSTOM])
@@ -3530,16 +3529,18 @@ class TestAvailability(unittest.TestCase):
             av.initialize_acbm(cp, cp_sp, self._params(AcbmEnabled=on))
             self.assertEqual(cp_sp.pcmCruiseSpeed, want)
 
-    def test_stock_icbm_and_panda_presses_stay_blocked_without_stock_icbm(self) -> None:
+    def test_tron_panda_transport_needs_the_drivers_choice_and_stock_icbm_stays_blocked(self) -> None:
         from bluepilot.acbm import panda_bridge as pb
         tron = SimpleNamespace(intelligentCruiseButtonManagementAvailable=False)
-        # Even with every switch on, and with no heartbeat from the daemon
-        everything = self._params(AcbmEnabled=True, IntelligentCruiseButtonManagement=True,
-                                  AcbmTransport=True, ShowAdvancedControls=True)
-        b = pb.AcbmPandaBridge.from_car(self.CP, tron, everything)
-        self.assertTrue(b.acbm_active)
-        self.assertFalse(b.panda_tx_active)
-        self.assertEqual(b.filter_stock_icbm(FakeCarControlSP("increase")).intelligentCruiseButtonManagement.sendButton, "none")
+        for software in (True, False):
+            for advanced in (True, False):
+                with self.subTest(software=software, advanced=advanced):
+                    b = pb.AcbmPandaBridge.from_car(self.CP, tron, self._params(
+                        AcbmEnabled=True, IntelligentCruiseButtonManagement=True, AcbmTransport=software, ShowAdvancedControls=advanced))
+                    self.assertTrue(b.acbm_active)
+                    self.assertEqual(b.panda_tx_active, software and advanced)
+                    # Stock ICBM never presses there, even with no heartbeat from the daemon
+                    self.assertEqual(b.filter_stock_icbm(FakeCarControlSP("increase")).intelligentCruiseButtonManagement.sendButton, "none")
 
     def test_stock_icbm_follows_its_own_switch_where_available(self) -> None:
         from bluepilot.acbm import panda_bridge as pb
