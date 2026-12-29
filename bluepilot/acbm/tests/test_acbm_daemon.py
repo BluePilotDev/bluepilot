@@ -2478,6 +2478,23 @@ class TestAutospeed(unittest.TestCase):
         self.assertEqual(rc.last["accepted"], ["autospeed:on"])
         self.assertEqual(rc.last["rejected"], [])
 
+    def test_model_part_default_on_and_off_means_limit_only(self) -> None:
+        a = d.build_arg_parser().parse_args([])
+        self.assertTrue(a.autospeed_model)
+        self.assertFalse(d.build_arg_parser().parse_args(["--no-autospeed-model"]).autospeed_model)
+        self.assertTrue(d.DaemonConfig().enable_autospeed_model)
+        # Model half off: the same model data that walks the speed down with it on is ignored
+        arb = d.TargetArbitrator(d.DaemonConfig(enable_autospeed=True, enable_autospeed_model=False, enable_vtsc=False))
+        for i in range(60):
+            dec = arb.compute(self._snap(i * 0.1, 45.0, 45, 25.0, a_des=-0.8), saved_mph=45)
+            self.assertEqual(dec.source, "cruise")
+        self.assertFalse(arb._autospeed_active)
+        # With it on (default) the same input activates
+        arb_on = d.TargetArbitrator(d.DaemonConfig(enable_autospeed=True, enable_vtsc=False))
+        for i in range(60):
+            dec = arb_on.compute(self._snap(i * 0.1, 45.0, 45, 25.0, a_des=-0.8), saved_mph=45)
+        self.assertEqual(dec.source, "autospeed")
+
     def test_straight_45_and_highway_78_vs_72_stay_silent(self) -> None:
         arb = d.TargetArbitrator(d.DaemonConfig(enable_autospeed=True, enable_vtsc=False))
         # Straight 45 mph road with model hovering at 43 mph (-0.1 m/s^2)

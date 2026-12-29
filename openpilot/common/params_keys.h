@@ -411,6 +411,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"AcbmSavedRestore", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"AcbmAutospeed", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"AcbmAutospeedOffset", {PERSISTENT | BACKUP, INT, "5"}},
+    {"AcbmAutospeedModel", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"AcbmDebug", {PERSISTENT | BACKUP, BOOL, "0"}},
     // End BluePilot
 };

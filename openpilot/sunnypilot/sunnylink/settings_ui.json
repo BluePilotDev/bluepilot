@@ -1093,7 +1093,7 @@
                   "key": "AcbmAutospeed",
                   "widget": "toggle",
                   "title": "Auto Speed",
-                  "description": "Sets cruise speed to the road speed limit (using Cruise \u2192 Speed Limit Source) plus ACBM's own offset below, while slowing for stops and turns.",
+                  "description": "Sets cruise speed to the road speed limit (using Cruise \u2192 Speed Limit Source) plus ACBM's own offset below.",
                   "enablement": [
                     {
                       "type": "not_engaged"
@@ -1114,6 +1114,24 @@
                   "max": 15,
                   "step": 1,
                   "unit": "mph",
+                  "enablement": [
+                    {
+                      "type": "param",
+                      "key": "AcbmEnabled",
+                      "equals": true
+                    },
+                    {
+                      "type": "param",
+                      "key": "AcbmAutospeed",
+                      "equals": true
+                    }
+                  ]
+                },
+                {
+                  "key": "AcbmAutospeedModel",
+                  "widget": "toggle",
+                  "title": "Auto Speed Model Slowdown",
+                  "description": "Also slow down for the model's predicted stops and slower road ahead (\"Slowing for the road\"). Off = Auto Speed only sets your speed from the posted limit plus your offset.",
                   "enablement": [
                     {
                       "type": "param",

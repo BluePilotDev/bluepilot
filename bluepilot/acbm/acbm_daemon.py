@@ -515,6 +515,9 @@ class DaemonConfig:
     enable_saved_restore: bool = False
     enable_dynamic_gap: bool = False
     enable_autospeed: bool = False
+    # Auto Speed's model half ("Slowing for the road"): False = posted limit + offset only (the limit
+    # tracker still sets your speed; no modelV2 v_p20 / desired-accel caps).
+    enable_autospeed_model: bool = True
     # Smoothed Autospeed v2 (Option A: speed-limit + offset road speed, open-road modelV2 slowdowns,
     # hands-off behind lead cars < 120 m, fast recovery on pull-away / road clear)
     autospeed_limit_offset_mph: int = 5
@@ -970,7 +973,7 @@ class TargetArbitrator:
             self._autospeed_hold_mph = None
             self._autospeed_up_since = None
             self._autospeed_override_floor_mph = None
-        elif self.cfg.enable_autospeed and snap.model_v_p20_ms < V_UNSET_MS:
+        elif self.cfg.enable_autospeed and self.cfg.enable_autospeed_model and snap.model_v_p20_ms < V_UNSET_MS:
             raw_down_mph = (
                 float(self.cfg.floor_mph)
                 if snap.model_should_stop
@@ -2214,6 +2217,7 @@ RUNTIME_FEATURES: dict[str, tuple[str | None, str | None]] = {
     "vtsc": ("enable_vtsc", "sccVision"),
     "mtsc": ("enable_mtsc", "sccMap"),
     "autospeed": ("enable_autospeed", "autospeed"),
+    "autospeedModel": ("enable_autospeed_model", None),
     "sla": (None, None),
     "alphaHint": (None, None),
     "autoResume": ("enable_auto_resume", None),
@@ -2230,6 +2234,7 @@ ACBM_FEATURE_PARAMS: dict[str, str] = {
     "autoResume": "AcbmAutoResume",
     "savedRestore": "AcbmSavedRestore",
     "autospeed": "AcbmAutospeed",
+    "autospeedModel": "AcbmAutospeedModel",
 }
 
 ACBM_TRANSPORTS: dict[int, str] = {
@@ -3630,6 +3635,7 @@ def run_daemon(args: argparse.Namespace) -> int:
         enable_saved_restore=args.saved_restore,
         enable_dynamic_gap=args.dynamic_gap,
         enable_autospeed=args.autospeed,
+        enable_autospeed_model=args.autospeed_model,
         gap_band_edges_mph=args.gap_band_edges,
         gap_band_bars=args.gap_band_bars,
     )
@@ -3698,6 +3704,7 @@ def run_daemon(args: argparse.Namespace) -> int:
         f"leadPrebrake={cfg.enable_lead_prebrake} antiSurge={cfg.enable_antisurge} "
         f"autoResume={cfg.enable_auto_resume} savedRestore={cfg.enable_saved_restore} "
         f"dynamicGap={cfg.enable_dynamic_gap} autospeed={cfg.enable_autospeed} "
+        f"autospeedModel={cfg.enable_autospeed_model} "
         f"offset={cfg.autospeed_limit_offset_mph:+d} acbmEnabled={params_sync.enabled} dashcamLock={args.dashcam_lock}",
         flush=True,
     )
@@ -4117,6 +4124,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
                    help="Dynamic ACC follow-gap switching via 0x18A + wipers + cut-in (default: off)")
     p.add_argument("--autospeed", action=argparse.BooleanOptionalAction, default=False,
                    help="Smoothed modelV2 scene-based speed control down to 15 mph floor (default: off)")
+    p.add_argument("--autospeed-model", action=argparse.BooleanOptionalAction, default=True,
+                   help="Auto Speed also slows for the model's predicted stops/turns (off = posted limit + offset only; default: on)")
     p.add_argument("--dashcam-lock", action=argparse.BooleanOptionalAction, default=True,
                    help="Obey BluePilot OpenpilotEnabledToggle dashcam switch (default: on)")
     p.add_argument("--op-enabled-param", default=OP_ENABLED_PARAM,
