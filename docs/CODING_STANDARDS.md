@@ -71,6 +71,18 @@ Other checks run on a PR and are not required:
 | `big-warp` | the PR touches `openpilot/selfdrive/modeld/` or `tinygrad_repo` | The large image warp with stock modeld. |
 | `build macOS`, `simulator driving` | never in this repo | Upstream's jobs; they show as skipped. |
 
+Workflows that run after a PR's checks, or not on a PR at all:
+
+| Workflow | Runs when | What it does |
+|---|---|---|
+| `BluePilot validation checklist` | a check workflow starts or finishes | Ticks the standard boxes in each open PR's `## Validation` list. |
+| `diff report` | `tests` finishes | Posts the `process replay` result as a comment on the PR. |
+| `bp tests` | a push to `bp-dev` or a version branch | Runs the `tests` jobs on the merged commit. |
+| `BluePilot changelog` | a push to `bp-dev` | Updates the draft changelog PR. |
+| `bpx sync` | the `bp-sunnypilot` mirror moves | Brings sunnypilot's changes in ([syncs](contributing/syncs.md)). |
+| `bpx release` | a `v*` tag is pushed | Creates the version branch and publishes the release ([releasing](RELEASING.md)). |
+| `BluePilot device build` | started by hand | Builds the `bp-dev-build` channel. |
+
 For a baseline: over the 99 PRs merged from 2026-12-14 to 2026-12-28, the checks on a PR finished in a median of
 4.9 minutes (90th percentile 7.1). `unit tests` was the longest check on three of four PRs, at about 4.5 minutes.
 
