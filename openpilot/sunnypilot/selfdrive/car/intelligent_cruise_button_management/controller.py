@@ -12,6 +12,12 @@ from openpilot.common.realtime import DT_CTRL
 from openpilot.sunnypilot.selfdrive.car.intelligent_cruise_button_management.helpers import get_minimum_set_speed
 from openpilot.sunnypilot.selfdrive.car.cruise_ext import CRUISE_BUTTON_TIMER, update_manual_button_timers
 
+# BluePilot: ICBM under openpilot longitudinal on a Ford (bluepilot/selfdrive/car/bp_icbm_op_long.py)
+from openpilot.common.bluepilot import is_bluepilot
+if is_bluepilot():
+  from openpilot.bluepilot.selfdrive.car.bp_icbm_op_long import cluster_target, icbm_manages_pcm_set_speed
+# End BluePilot
+
 LongitudinalPlanSource = custom.LongitudinalPlanSP.LongitudinalPlanSource
 State = custom.IntelligentCruiseButtonManagement.IntelligentCruiseButtonManagementState
 SendButtonState = custom.IntelligentCruiseButtonManagement.SendButtonState
@@ -54,7 +60,13 @@ class IntelligentCruiseButtonManagement:
     speed_conv = CV.MS_TO_KPH if self.is_metric else CV.MS_TO_MPH
     ms_conv = CV.KPH_TO_MS if self.is_metric else CV.MPH_TO_MS
 
-    self.v_target_ms_last = apply_hysteresis(LP_SP.vTarget, self.v_target_ms_last, HYST_GAP * ms_conv)
+    v_target_ms = LP_SP.vTarget
+    # BluePilot: while ICBM manages the PCM's set speed under openpilot longitudinal, a Smart Cruise Control curve
+    # target does not move the cluster: it stays at the set speed (see cluster_target)
+    if is_bluepilot() and icbm_manages_pcm_set_speed(self.CP, self.CP_SP):
+      v_target_ms = cluster_target(CS, LP_SP)
+    # End BluePilot
+    self.v_target_ms_last = apply_hysteresis(v_target_ms, self.v_target_ms_last, HYST_GAP * ms_conv)
 
     self.v_target = round(self.v_target_ms_last * speed_conv)
     self.v_cruise_min = get_minimum_set_speed(self.is_metric)

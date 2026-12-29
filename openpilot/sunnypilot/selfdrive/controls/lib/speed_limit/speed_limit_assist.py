@@ -18,6 +18,11 @@ from openpilot.sunnypilot.selfdrive.selfdrived.events import EventsSP
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit import PCM_LONG_REQUIRED_MAX_SET_SPEED, CONFIRM_SPEED_THRESHOLD
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.common import Mode
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.helpers import compare_cluster_target, set_speed_limit_assist_availability
+# BluePilot: ICBM under openpilot longitudinal on a Ford (bluepilot/selfdrive/car/bp_icbm_op_long.py)
+from openpilot.common.bluepilot import is_bluepilot
+if is_bluepilot():
+  from openpilot.bluepilot.selfdrive.car.bp_icbm_op_long import icbm_manages_pcm_set_speed
+# End BluePilot
 
 ButtonType = car.CarState.ButtonEvent.Type
 EventNameSP = custom.OnroadEventSP.EventName
@@ -88,6 +93,12 @@ class SpeedLimitAssist:
     self.state = SpeedLimitAssistState.disabled
     self._state_prev = SpeedLimitAssistState.disabled
     self.pcm_op_long = CP.openpilotLongitudinalControl and CP.pcmCruise
+    # BluePilot: while ICBM manages the PCM's set speed under openpilot longitudinal, openpilot owns the set speed as
+    # on a car without PCM cruise: the limit is written into it, and there is no 70/80 ceiling to park the cluster at
+    self.bp_icbm_op_long = is_bluepilot() and icbm_manages_pcm_set_speed(CP, CP_SP)
+    if self.bp_icbm_op_long:
+      self.pcm_op_long = False
+    # End BluePilot
 
     self._plus_hold = 0.
     self._minus_hold = 0.
@@ -149,6 +160,13 @@ class SpeedLimitAssist:
   def update_buttons(self, release_toggle: int) -> None:
     released = self._release_toggle_prev ^ release_toggle
     self._release_toggle_prev = release_toggle
+    # BluePilot: in that mode a +/- release confirms a limit only if it arrives once the prompt has been up for a
+    # planner cycle, which a release from before the prompt cannot do on its way here. Kept for half a second from
+    # any time, a press from just before the limit appeared would confirm it, and openpilot's own command follows
+    # a confirmed limit at once, also below the PCM's lowest set speed
+    if self.bp_icbm_op_long and not (self.state == self._state_prev == SpeedLimitAssistState.preActive):
+      return
+    # End BluePilot
     if not released:
       return
     now = time.monotonic()
@@ -392,6 +410,10 @@ class SpeedLimitAssist:
 
     self.update_params()
     self.update_calculations(v_cruise_cluster)
+    # BluePilot: in that mode a release kept for one limit does not confirm the next one
+    if self.bp_icbm_op_long and self.speed_limit_final_last_conv != self.prev_speed_limit_final_last_conv:
+      self._plus_hold = self._minus_hold = 0.
+    # End BluePilot
 
     self._state_prev = self.state
     if self.pcm_op_long:

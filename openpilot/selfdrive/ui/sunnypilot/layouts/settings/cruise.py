@@ -12,6 +12,11 @@ from openpilot.system.ui.lib.multilang import tr, tr_noop
 from openpilot.system.ui.sunnypilot.widgets.list_view import toggle_item_sp, option_item_sp, simple_button_item_sp
 from openpilot.system.ui.widgets import Widget
 from openpilot.system.ui.widgets.scroller_tici import Scroller
+# BluePilot: on a Ford the ICBM toggle stays under openpilot longitudinal (bluepilot/selfdrive/car/bp_icbm_op_long.py)
+from openpilot.common.bluepilot import is_bluepilot
+if is_bluepilot():
+  from openpilot.bluepilot.selfdrive.car.bp_icbm_op_long import OP_LONG_NOTE, icbm_stays_with_op_long
+# End BluePilot
 
 
 class PanelType(IntEnum):
@@ -117,9 +122,16 @@ class CruiseLayout(Widget):
       has_icbm = ui_state.has_icbm
       has_long = ui_state.has_longitudinal_control
 
-      if ui_state.CP_SP.intelligentCruiseButtonManagementAvailable and not has_long:
+      # BluePilot: on a Ford the ICBM toggle stays under openpilot longitudinal
+      long_blocks_icbm = has_long and not (is_bluepilot() and icbm_stays_with_op_long(ui_state.CP))
+      # End BluePilot
+      if ui_state.CP_SP.intelligentCruiseButtonManagementAvailable and not long_blocks_icbm:  # BluePilot: was has_long
         self.icbm_toggle.action_item.set_enabled(ui_state.is_offroad())
         self.icbm_toggle.set_description(tr(ICBM_DESC))
+        # BluePilot: under openpilot longitudinal the description says what the toggle does there
+        if has_long:
+          self.icbm_toggle.set_description(tr(ICBM_DESC) + "\n\n" + tr(OP_LONG_NOTE))
+        # End BluePilot
       else:
         ui_state.params.remove("IntelligentCruiseButtonManagement")
         self.icbm_toggle.action_item.set_enabled(False)
@@ -138,6 +150,11 @@ class CruiseLayout(Widget):
 
       if has_long or has_icbm:
         self.custom_acc_toggle.action_item.set_enabled(((has_long and not ui_state.CP.pcmCruise) or has_icbm) and ui_state.is_offroad())
+        # BluePilot: on a Ford the intervals stay unavailable under openpilot longitudinal, also now that ICBM can be
+        # on there: the set speed follows the cluster after a driver press (bp_cluster_set_speed.py)
+        if has_long and not long_blocks_icbm and ui_state.CP.pcmCruise:
+          self.custom_acc_toggle.action_item.set_enabled(False)
+        # End BluePilot
         self.scc_v_toggle.action_item.set_enabled(True)
         self.scc_m_toggle.action_item.set_enabled(True)
       else:

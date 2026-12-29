@@ -13,6 +13,11 @@ from openpilot.sunnypilot.selfdrive.selfdrived.events_base import EventsBase, Pr
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit import PCM_LONG_REQUIRED_MAX_SET_SPEED, CONFIRM_SPEED_THRESHOLD
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.helpers import compare_cluster_target
 from openpilot.common.hardware import HARDWARE
+# BluePilot: ICBM under openpilot longitudinal on a Ford (bluepilot/selfdrive/car/bp_icbm_op_long.py)
+from openpilot.common.bluepilot import is_bluepilot
+if is_bluepilot():
+  from openpilot.bluepilot.selfdrive.car.bp_icbm_op_long import icbm_manages_pcm_set_speed_this_drive
+# End BluePilot
 
 AlertSize = log.SelfdriveState.AlertSize
 AlertStatus = log.SelfdriveState.AlertStatus
@@ -49,7 +54,11 @@ def speed_limit_pre_active_alert(CP: car.CarParams, CS: car.CarState, sm: messag
   alert_1_str = ""
   alert_size = AlertSize.small
 
-  if CP.openpilotLongitudinalControl and CP.pcmCruise:
+  # BluePilot: while ICBM manages the PCM's set speed under openpilot longitudinal, Speed Limit Assist asks for a
+  # +/- press as on a car without PCM cruise, not for the cluster at 70/80
+  pcm_long = CP.openpilotLongitudinalControl and CP.pcmCruise and not (is_bluepilot() and icbm_manages_pcm_set_speed_this_drive(CP))
+  # End BluePilot
+  if pcm_long:  # BluePilot: was CP.openpilotLongitudinalControl and CP.pcmCruise
     # PCM long
     cst_low, cst_high = PCM_LONG_REQUIRED_MAX_SET_SPEED[metric]
     pcm_long_required_max = cst_low if speed_limit_final_last_conv < CONFIRM_SPEED_THRESHOLD[metric] else cst_high

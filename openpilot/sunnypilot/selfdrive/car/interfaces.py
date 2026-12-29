@@ -14,6 +14,11 @@ from openpilot.sunnypilot.selfdrive.controls.lib.nnlc.helpers import get_nn_mode
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.helpers import set_speed_limit_assist_availability
 
 from openpilot.sunnypilot.sunnylink.statsd import STATSLOGSP
+# BluePilot: on a Ford the ICBM toggle stays under openpilot longitudinal (bluepilot/selfdrive/car/bp_icbm_op_long.py)
+from openpilot.common.bluepilot import is_bluepilot
+if is_bluepilot():
+  from openpilot.bluepilot.selfdrive.car.bp_icbm_op_long import icbm_stays_with_op_long
+# End BluePilot
 
 
 def _enforce_torque_lateral_control(CP: structs.CarParams, params: Params | None = None, enabled: bool = False) -> bool:
@@ -53,6 +58,10 @@ def _initialize_intelligent_cruise_button_management(CP: structs.CarParams, CP_S
   icbm_enabled = params.get_bool("IntelligentCruiseButtonManagement")
   if icbm_enabled and CP_SP.intelligentCruiseButtonManagementAvailable and not CP.openpilotLongitudinalControl:
     CP_SP.pcmCruiseSpeed = False
+  # BluePilot: on a Ford the toggle applies under openpilot longitudinal too
+  if is_bluepilot() and icbm_enabled and CP_SP.intelligentCruiseButtonManagementAvailable and icbm_stays_with_op_long(CP):
+    CP_SP.pcmCruiseSpeed = False
+  # End BluePilot
 
 
 def _initialize_torque_lateral_control(CI: CarInterfaceBase, CP: structs.CarParams, enforce_torque: bool, nnlc_enabled: bool) -> None:
@@ -75,7 +84,10 @@ def _cleanup_unsupported_params(CP: structs.CarParams, CP_SP: structs.CarParamsS
     params.remove("EnforceTorqueControl")
     params.remove("LateralJerkTorqueController")
 
-  if not CP_SP.intelligentCruiseButtonManagementAvailable or CP.openpilotLongitudinalControl:
+  # BluePilot: on a Ford the ICBM toggle stays under openpilot longitudinal
+  long_blocks_icbm = CP.openpilotLongitudinalControl and not (is_bluepilot() and icbm_stays_with_op_long(CP))
+  # End BluePilot
+  if not CP_SP.intelligentCruiseButtonManagementAvailable or long_blocks_icbm:  # BluePilot: was CP.openpilotLongitudinalControl
     cloudlog.warning("ICBM not available or openpilot Longitudinal Control enabled, cleaning up params")
     params.remove("IntelligentCruiseButtonManagement")
 

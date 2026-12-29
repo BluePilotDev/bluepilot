@@ -85,6 +85,14 @@ class SelfdriveD:
     else:
       self.CP_SP = CP_SP
 
+    # BluePilot: the Speed Limit Assist prompt needs CarParamsSP and is only handed CarParams: give it this one, so it
+    # reads no param on the 100 Hz loop (#344)
+    from openpilot.common.bluepilot import is_bluepilot
+    if is_bluepilot():
+      from openpilot.bluepilot.selfdrive.car.bp_icbm_op_long import set_drive_car_params_sp
+      set_drive_car_params_sp(self.CP_SP)
+    # End BluePilot
+
     self.car_events = CarEvents(self.CP)
 
     self.pose_calibrator = PoseCalibrator()
