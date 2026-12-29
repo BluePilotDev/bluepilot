@@ -74,7 +74,7 @@ LIVE_DRIVING_KEYS = {
   "Blendful", "CameraOffset", "PlanplusControl",
   # BluePilot
   "BPLaneChangeBlinkerHold", "BPLaneChangeOnTap", "BlinkerPauseLaneChange", "BPCarGps", "send_hands_free_cluster_msg", "vbatt_pause_charging",
-  "disable_downhill_comp_UI",
+  "disable_downhill_comp_UI", "BPSpeedLimitNoConfirm", "BPSpeedLimitConfirmChange",
   # the lateral library's per-frame tuning (opendbc bluepilot_lateral/params/manifest.py)
   "enable_human_turn_detection_curv", "enable_lane_positioning_curv", "enable_lane_full_mode_curv",
   "enable_lane_positioning_ang", "enable_lane_full_mode_ang", "custom_profile_curv", "lane_change_factor_high_curv",

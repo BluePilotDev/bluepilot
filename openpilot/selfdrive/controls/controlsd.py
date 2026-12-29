@@ -27,6 +27,11 @@ from openpilot.sunnypilot.selfdrive.controls.controlsd_ext import ControlsExt
 # BluePilot: cluster gap bars for the five personalities (#572)
 from openpilot.bluepilot.selfdrive.controls.personality_bp import lead_distance_bars
 # End BluePilot
+# BluePilot: ICBM under openpilot longitudinal on a Ford (bluepilot/selfdrive/car/bp_icbm_op_long.py)
+from openpilot.common.bluepilot import is_bluepilot
+if is_bluepilot():
+  from openpilot.bluepilot.selfdrive.car.bp_icbm_op_long import accel_limit_cruise_speed, icbm_manages_pcm_set_speed
+# End BluePilot
 
 State = log.SelfdriveState.OpenpilotState
 LaneChangeState = log.LaneChangeState
@@ -139,6 +144,11 @@ class Controls(ControlsExt):
 
     # accel PID loop
     pid_accel_limits = self.CI.get_pid_accel_limits(self.CP, self.CP_SP, CS.vEgo, CS.vCruise * CV.KPH_TO_MS)
+    # BluePilot: while ICBM manages the PCM's set speed under openpilot longitudinal, vCruise is openpilot's set
+    # speed and the PCM's can still be under it: the limits use the lower of the two
+    if is_bluepilot() and icbm_manages_pcm_set_speed(self.CP, self.CP_SP):
+      pid_accel_limits = self.CI.get_pid_accel_limits(self.CP, self.CP_SP, CS.vEgo, accel_limit_cruise_speed(CS, CS.vCruise * CV.KPH_TO_MS))
+    # End BluePilot
     actuators.accel = float(self.LoC.update(CC.longActive, CS, long_plan.aTarget, long_plan.shouldStop, pid_accel_limits))
 
     # Steering PID loop and lateral MPC
