@@ -136,7 +136,7 @@ class CruiseLayout(Widget):
           self.icbm_toggle.set_description(new_desc)
           self.icbm_toggle.show_description(True)
 
-      if has_long or has_icbm:
+      if has_long or has_icbm or ui_state.has_acbm:  # BluePilot: or A-ICBM, which follows the Smart Cruise Control toggles
         self.custom_acc_toggle.action_item.set_enabled(((has_long and not ui_state.CP.pcmCruise) or has_icbm) and ui_state.is_offroad())
         self.scc_v_toggle.action_item.set_enabled(True)
         self.scc_m_toggle.action_item.set_enabled(True)
