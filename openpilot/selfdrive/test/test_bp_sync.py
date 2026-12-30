@@ -528,6 +528,66 @@ class TestReviewPrompt(unittest.TestCase):
     self.assertEqual(bp_sync.review_prompt(self.r.git, "P", r)[1], ["nowhere.py"])
 
 
+class TestOpendbcPin(unittest.TestCase):
+  """BluePilotDev/bp-sunnypilot#94: a hand resolve's prompt says whether its opendbc_repo pin is right. A second local repo
+  stands in for BluePilotDev/opendbc."""
+  def setUp(self):
+    tmp = tempfile.TemporaryDirectory()
+    self.addCleanup(tmp.cleanup)
+    self.r, odbc = Repo(os.path.join(tmp.name, "repo")), Repo(os.path.join(tmp.name, "opendbc"))
+    self.url = f"https://github.com/{bp_sync.OPENDBC}.git"
+    self.r.git("config", f"url.{odbc.git.cwd}.insteadOf", self.url)
+    old = odbc.commit([], {"up.py": "1\n"}, PIN_OLD)
+    self.theirs = odbc.commit([old], {"up.py": "2\n"}, PIN_OLD)  # sunnypilot's pin
+    self.unmerged = odbc.commit([self.theirs], {"up.py": "3\n"}, PIN_OLD)  # on upstream's master only
+    self.ours = odbc.commit([old], {"bp.py": "1\n"}, PIN_OLD)  # the previous BluePilot pin
+    self.early = odbc.commit([self.ours], {"bp.py": "2\n"}, PIN_OLD)  # on bp-opendbc, before sunnypilot's pin came in
+    self.good = odbc.commit([self.early, self.theirs], {}, PIN_OLD)
+    odbc.git("update-ref", "refs/heads/master", self.unmerged)
+    odbc.git("update-ref", f"refs/heads/{bp_sync.OPENDBC_BRANCH}", odbc.commit([self.good], {"bp.py": "3\n"}, PIN_OLD))
+    self.old = old
+    self.base = self.r.commit([], {"shared.py": "a\n"}, old)
+
+  def answers(self, pin: str, theirs: str = "", committer: dict | None = PERSON) -> list[str]:
+    """What the prompt's inputs say about a resolve with this pin: on bp-opendbc, has sunnypilot's pin, has the previous pin."""
+    i = self.r.commit([self.base], {"shared.py": "bp\n"}, self.ours)
+    u = self.r.commit([self.base], {"shared.py": "up\n"}, theirs or self.theirs)
+    resolved = self.r.commit([i, u], {"shared.py": "both\n"}, pin, committer=committer)
+    text, _ = bp_sync.review_prompt(self.r.git, "P", bp_sync.review_inputs(self.r.git, i, u, resolved=resolved))
+    inputs = text.split("## Inputs")[1].split("## Files")[0]
+    self.assertTrue("+both" in text)  # the prompt is built whatever the answers are
+    return re.findall(r"^- opendbc_repo: .*(?:is on|sunnypilot's pin|previous BluePilot pin).*: (\w+)$", inputs, flags=re.M)
+
+  def test_a_right_pin_gets_three_yes(self):
+    self.assertEqual(self.answers(self.good), ["yes", "yes", "yes"])
+
+  def test_a_pin_without_sunnypilots_pin_gets_a_no(self):
+    self.assertEqual(self.answers(self.early), ["yes", "no", "yes"])
+    # bp-opendbc doesn't have sunnypilot's pin at all yet: the commit is missing after the fetch, which is a no as well
+    self.assertEqual(self.answers(self.good, theirs=self.unmerged), ["yes", "no", "yes"])
+
+  def test_sunnypilots_own_pin_drops_bluepilots(self):
+    self.assertEqual(self.answers(self.theirs), ["yes", "yes", "no"])
+
+  def test_a_pin_that_is_not_on_bp_opendbc_gets_a_no(self):
+    self.assertEqual(self.answers(self.unmerged)[0], "no")
+
+  def test_a_failed_fetch_is_unknown_and_the_prompt_is_still_built(self):
+    self.r.git("config", "--remove-section", f"url.{self.r.git.cwd.parent / 'opendbc'}")
+    self.r.git("config", f"url.{self.r.git.cwd.parent / 'gone'}.insteadOf", self.url)
+    self.assertEqual(self.answers(self.good), ["unknown", "unknown", "unknown"])
+
+  def test_a_resolve_that_keeps_the_pin_gets_no_lines(self):
+    self.assertEqual(self.answers(self.ours, theirs=self.old), [])
+
+  def test_a_kept_pin_is_tested_when_sunnypilot_moved_its_pin(self):
+    self.assertEqual(self.answers(self.ours), ["yes", "no", "yes"])
+
+  def test_the_jobs_own_resolve_gets_no_lines(self):
+    bot = {"GIT_COMMITTER_NAME": "x", "GIT_COMMITTER_EMAIL": bp_sync.BOT_EMAIL}
+    self.assertEqual(self.answers(self.good, committer=bot), [])
+
+
 class TestPost(unittest.TestCase):
   REVIEW = {"on": "5", "head": "a" * 40, "integration": "b" * 40}
 
