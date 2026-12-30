@@ -157,9 +157,10 @@ class TestUiFrames(unittest.TestCase):
     # Ford Radar Leads and Show Radar Tracks each add a press.
     # Lower Right Only When Engaged on Visuals adds a press.
     # sunnypilot's Bluetooth button adds 2: its press and its page
+    # Show Regen Braking Status on Visuals adds its press.
     self._check("mici", "settings/", 2 + 2 + 104 + 1 + 1 + 3 + 4 + JETSON_STATS_STATES + 1 + 7 + 2 + 4 + 4 + UPDATER_STATES +
                 COMMA_UTILITY_STATES + UTILITIES_KEY_STATES + 1 + MICI_REPAIR_STATES + MICI_RESET_PHASES +
-                MICI_SUBMODULE_STATES + 7 + MICI_REMOTE_SUPPORT_STATES + 2 + 5 + 1 + 4 + 5 + 1)
+                MICI_SUBMODULE_STATES + 7 + MICI_REMOTE_SUPPORT_STATES + 2 + 5 + 1 + 4 + 5 + 1 + 1)
 
   def test_dc_charge_screen_drawn_in_each_state(self):
     for family in ("tici", "mici"):

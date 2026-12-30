@@ -133,6 +133,7 @@ class BluePilotLayout(Widget):
       ("ShowBlindspotOverlay", self._show_blindspot),
       ("BPLaneChangeAnimation", self._lane_change_anim),
       ("ShowBrakeStatus", self._show_brake_status),
+      ("ShowRegenBrakeStatus", self._show_regen_brake_status),
       ("BPHideOnroadBorder", self._hide_onroad_border),
       ("BPShowConfidenceBall", self._show_confidence_ball),
       ("BPShowBatteryTemp", self._show_battery_temp),
@@ -406,6 +407,15 @@ class BluePilotLayout(Widget):
       callback=lambda state: self._toggle_callback(state, "ShowBrakeStatus"),
       icon=bp_list_icon("brake")
     )
+
+    self._show_regen_brake_status = toggle_item(
+      lambda: tr("Show Regen Braking Status"),
+      lambda: tr("Show a battery charging while regen braking."),
+      initial_state=self._safe_get_bool(self._params, "ShowRegenBrakeStatus"),
+      callback=lambda state: self._toggle_callback(state, "ShowRegenBrakeStatus"),
+      icon=bp_list_icon("brake")
+    )
+    self._show_regen_brake_status.action_item.set_enabled(lambda: self._safe_get_bool(self._params, "ShowBrakeStatus"))
 
     # Hide onroad border toggle
     self._hide_onroad_border = toggle_item(
@@ -1130,6 +1140,7 @@ class BluePilotLayout(Widget):
         self._show_blindspot,
         self._lane_change_anim,
         self._show_brake_status,
+        self._show_regen_brake_status,
         self._show_confidence_ball,
         self._show_mads_beam,
         self._show_battery_temp,
