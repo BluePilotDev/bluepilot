@@ -220,24 +220,21 @@ class MiciHudRendererBP(HudRendererSP):
     dest_rect = rl.Rectangle(pos_x, pos_y, wheel_txt.width, wheel_txt.height)
     origin = rl.Vector2(wheel_txt.width / 2, wheel_txt.height / 2)
 
-    # BluePilot: red tells the driver their brake lights are on; that is its only purpose, so no regen indication.
-    # brakeLightsOn comes from Ford's carstate_ext.py (opendbc): the body module's lamp status, and with openpilot
-    # longitudinal also the stock camera's ACCDATA precharge and decel requests.
-    if self._brakes_on:
-      color = rl.Color(255, 60, 60, int(self._wheel_alpha_filter.x))
-    else:
-      color = rl.Color(255, 255, 255, int(self._wheel_alpha_filter.x))
+    # BluePilot: red only means brake lights on, never regen. Sources: the lamp status and, with openpilot
+    # longitudinal, the stock camera's ACCDATA brake requests (opendbc carstate_ext.py).
+    r, g, b = (255, 60, 60) if self._brakes_on else (255, 255, 255)
+    color = rl.Color(r, g, b, int(self._wheel_alpha_filter.x))
     rl.draw_texture_pro(wheel_txt, src_rect, dest_rect, origin, rotation, color)
 
-    # BluePilot: a hand on the wheel while the driver steers, turning with the wheel in the wheel's color (red
-    # while braking). Opaque, so the rim doesn't show through it; it fades out with the wheel.
+    # BluePilot: a hand on the wheel while the driver steers, turning with the wheel in the wheel's color.
+    # Opaque, so the rim doesn't show through it; it fades out with the wheel.
     hand_on = self._show_wheel_hand and ui_state.sm['carState'].steeringPressed and not self._show_wheel_critical
     fade = self._hand_fade_filter.update(1.0 if hand_on else 0.0)
     hand = wheel_hand.hand_texture(self._theme_pack, self._txt_wheel.width, self._txt_wheel_hand)
     alpha = wheel_hand.hand_alpha(fade, self._wheel_alpha_filter.x, WHEEL_SHOWN_ALPHA)
     if hand is not None and alpha > 2:
       rl.draw_texture_pro(hand, rl.Rectangle(0, 0, hand.width, hand.height), rl.Rectangle(pos_x, pos_y, hand.width, hand.height),
-                          rl.Vector2(hand.width / 2, hand.height / 2), rotation, rl.Color(color.r, color.g, color.b, alpha))
+                          rl.Vector2(hand.width / 2, hand.height / 2), rotation, rl.Color(r, g, b, alpha))
 
     if self._show_wheel_critical:
       EXCLAMATION_POINT_SPACING = 10

@@ -2,7 +2,7 @@
 
 Both wheels use these: the comma 3X (onroad/steering_wheel_bp.py) and the comma four HUD (mici/onroad/hud_renderer_bp.py).
 The hand image (bluepilot/assets/icons_mici/onroad/make_wheel_hand.py draws it) is white with a dark outline and is
-tinted with the wheel's own color, so it turns red with the wheel while braking.
+tinted with the wheel's own color, so it turns red with the wheel.
 """
 
 PARAM = "BPShowWheelHand"
