@@ -125,8 +125,9 @@ class TestUiFrames(unittest.TestCase):
   def test_mici_onroad(self):
     # onroad_cases: 29 comma four-only (8 of them the Dashboard theme) + 30 shared (including radar tracks on and off)
     # + 11 theme packs; main layout; and the eGPU icon style's 10 cases beside the
-    # badge's, and 6 more on the Dashboard theme (#697); and BP view's screen, with and without its settings
-    self._check("mici", "onroad/", 29 + 30 + 11 + 1 + 10 + 6 + 2)
+    # badge's, and 6 more on the Dashboard theme (#697); and BP view's screen, with and without its settings;
+    # the Set Speed choice of the Lower Right Display
+    self._check("mici", "onroad/", 29 + 30 + 11 + 1 + 10 + 6 + 2 + 1)
 
   def test_mici_settings(self):
     # the Lateral page's three sunnypilot lane change rows add a press each; the Ford lateral adds four: presses on

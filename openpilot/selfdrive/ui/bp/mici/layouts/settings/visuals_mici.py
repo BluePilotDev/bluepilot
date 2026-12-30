@@ -42,7 +42,7 @@ class VisualsLayoutMici(NavScroller):
 
     self.show_lead_vehicle = BigMultiParamToggleBP(
       "Lower Right Display", "mici_complication",
-      ["off", "lead car speed", "speed", "lead car distance", "time to lead car"],
+      ["off", "lead car speed", "speed", "lead car distance", "time to lead car", "set speed"],
     )
     self.show_radar_tracks = BigParamControlBP("Show Radar Tracks", "BPShowRadarTracks")
     self.rainbow_mode = BigParamControlBP("Rainbow Mode", "RainbowMode")
