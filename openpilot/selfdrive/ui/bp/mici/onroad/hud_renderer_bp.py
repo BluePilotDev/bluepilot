@@ -25,6 +25,7 @@ from openpilot.selfdrive.ui.bp.lib import theme_pack, wheel_hand
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.selfdrive.ui.bp.lib.lateral_mode_badge import LateralBadge, draw_lateral_mode_badge
 from openpilot.selfdrive.ui.bp.lib.brake_lights import BRAKE_LIGHT_RGB, brake_lights_on
+from openpilot.selfdrive.ui.bp.lib.regen_battery import draw_battery_badge, regen_braking
 # BluePilot: Override upstream Mici torque bar with BP shared state math.
 from openpilot.selfdrive.ui.bp.mici.onroad.torque_bar_bp import TorqueBarBP as TorqueBar
 from openpilot.system.ui.widgets import Widget
@@ -115,6 +116,8 @@ class MiciHudRendererBP(HudRendererSP):
     self._bp_params = Params()
     self._show_wheel_hand = self._bp_params.get_bool(wheel_hand.PARAM)
     self._brakes_on = False
+    self._regen = False
+    self._regen_fade_filter = FirstOrderFilter(0, 0.1, 1 / gui_app.target_fps)
     self._power_flow = MiciPowerflowGauge()
     self._txt_wheel_comma_3x = gui_app.texture("icons/chffr_wheel.png", self._txt_wheel.width, self._txt_wheel.height)
     self._animate_steering_wheel = self._bp_params.get_bool("BPAnimateSteeringWheel")
@@ -122,6 +125,7 @@ class MiciHudRendererBP(HudRendererSP):
     self._theme_pack = theme_pack.get_active_pack(force=True)
     self._animate_wheel_param_counter = 0
     self._show_brake_status = self._bp_params.get_bool("ShowBrakeStatus")
+    self._show_regen_status = self._bp_params.get_bool("ShowRegenBrakeStatus")
     self.show_lateral_control = self._bp_params.get_bool("BpShowLateralControl")
     # BluePilot: the mode and path angle from controllerStateBP (mode None: not published, e.g. non-Ford)
     self.lateral_mode = LateralBadge()
@@ -144,9 +148,11 @@ class MiciHudRendererBP(HudRendererSP):
       self._theme_pack = theme_pack.get_active_pack()
       self._show_wheel_hand = self._bp_params.get_bool(wheel_hand.PARAM)
       self._show_brake_status = self._bp_params.get_bool("ShowBrakeStatus")
+      self._show_regen_status = self._bp_params.get_bool("ShowRegenBrakeStatus")
       self.show_lateral_control = self._bp_params.get_bool("BpShowLateralControl")
 
     self._brakes_on = self._show_brake_status and brake_lights_on(ui_state.sm, ui_state._started_frame)
+    self._regen = self._show_brake_status and self._show_regen_status and regen_braking(ui_state.sm, ui_state._started_frame)
 
     if self.show_lateral_control:
       sm = ui_state.sm
@@ -226,6 +232,11 @@ class MiciHudRendererBP(HudRendererSP):
     if hand is not None and alpha > 2:
       rl.draw_texture_pro(hand, rl.Rectangle(0, 0, hand.width, hand.height), rl.Rectangle(pos_x, pos_y, hand.width, hand.height),
                           rl.Vector2(hand.width / 2, hand.height / 2), rotation, rl.Color(r, g, b, alpha))
+
+    # BluePilot: the regen battery on the wheel, fading with it
+    regen = self._regen_fade_filter.update(float(self._regen and not self._show_wheel_critical))
+    draw_battery_badge(pos_x, pos_y, wheel_txt.width * 0.4,
+                       regen * self._wheel_alpha_filter.x / WHEEL_SHOWN_ALPHA, rl.get_time())
 
     if self._show_wheel_critical:
       EXCLAMATION_POINT_SPACING = 10

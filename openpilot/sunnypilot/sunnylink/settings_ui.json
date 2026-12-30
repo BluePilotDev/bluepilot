@@ -3268,6 +3268,19 @@
           "description": "Turn the wheel icon (comma four) or the speed (comma 3X) red while the brake lights are on."
         },
         {
+          "key": "ShowRegenBrakeStatus",
+          "widget": "toggle",
+          "title": "[Visuals] Show Regen Braking Status",
+          "description": "Show a battery charging while regen braking.",
+          "enablement": [
+            {
+              "type": "param",
+              "key": "ShowBrakeStatus",
+              "equals": true
+            }
+          ]
+        },
+        {
           "key": "BPShowConfidenceBall",
           "widget": "toggle",
           "title": "[Visuals] Show Confidence Ball",

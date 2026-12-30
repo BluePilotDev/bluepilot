@@ -41,6 +41,7 @@ _BP = {
   "BPRainbowLines": "rainbow",
   "ShowBlindspotOverlay": "blindspot",
   "ShowBrakeStatus": "brake",
+  "ShowRegenBrakeStatus": "brake",
   "BPAnimateSteeringWheel": "animate_wheel",
   "BPShowWheelHand": "animate_wheel",
   "BPSteeringWheelIconStyle": "wheel_style",

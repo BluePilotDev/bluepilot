@@ -13,6 +13,9 @@ from openpilot.selfdrive.ui.bp.lib.ui_debug_logger import bp_ui_log
 from openpilot.selfdrive.ui.bp.lib.live_delay_indicator import LiveDelayIndicator
 from openpilot.selfdrive.ui.bp.lib.lateral_mode_badge import LateralBadge, draw_lateral_mode_badge
 from openpilot.selfdrive.ui.bp.lib.brake_lights import BRAKE_LIGHT_RGB, brake_lights_on
+from openpilot.selfdrive.ui.bp.lib import regen_battery
+from openpilot.common.filter_simple import FirstOrderFilter
+from openpilot.system.ui.lib.application import gui_app
 
 LateralMode = custom.ControllerStateBP.LateralMode
 
@@ -43,6 +46,8 @@ class HudRendererBP(HudRendererSP):
     self._bp_params = Params()
     self._live_delay = LiveDelayIndicator(width=120)
     self._brakes_on = False
+    self._regen = False
+    self._regen_fade = FirstOrderFilter(0, 0.1, 1 / gui_app.target_fps)
     self.speed_right = 0
     self._gradient_rect = None  # BluePilot: Full-width rect for header gradient
     self.map_status: str | None = None  # BluePilot: set each frame by AugmentedRoadViewBP from ModelRendererBP
@@ -50,6 +55,7 @@ class HudRendererBP(HudRendererSP):
     # BluePilot: Cache params to avoid per-frame disk I/O (refresh every ~60 frames)
     self._param_counter = 0
     self._show_brake_status = self._bp_params.get_bool("ShowBrakeStatus")
+    self._show_regen_status = self._bp_params.get_bool("ShowRegenBrakeStatus")
     self._hide_v_ego_ui = self._bp_params.get_bool("HideVEgoUI")
     self._show_lateral_control = self._bp_params.get_bool("BpShowLateralControl")
     # BluePilot: the mode and path angle from controllerStateBP (mode None: not published, e.g. non-Ford)
@@ -70,6 +76,7 @@ class HudRendererBP(HudRendererSP):
     if self._param_counter >= 60:
       self._param_counter = 0
       self._show_brake_status = self._bp_params.get_bool("ShowBrakeStatus")
+      self._show_regen_status = self._bp_params.get_bool("ShowRegenBrakeStatus")
       self._hide_v_ego_ui = self._bp_params.get_bool("HideVEgoUI")
       self._show_lateral_control = self._bp_params.get_bool("BpShowLateralControl")
 
@@ -78,6 +85,8 @@ class HudRendererBP(HudRendererSP):
       self._lateral_mode.update(sm, time.monotonic())
 
     self._brakes_on = self._show_brake_status and brake_lights_on(ui_state.sm, ui_state._started_frame)
+    self._regen = self._show_brake_status and self._show_regen_status and \
+                  regen_battery.regen_braking(ui_state.sm, ui_state._started_frame)
 
     bp_ui_log.state("HudRendererBP", "brakes_on", self._brakes_on)
 
@@ -94,6 +103,9 @@ class HudRendererBP(HudRendererSP):
     if self.is_cruise_available:
       self._draw_set_speed(rect)
     self._draw_current_speed(rect)
+    # BluePilot: the regen battery, cabled to the speed (to where it would be when hidden)
+    regen_battery.draw_regen_battery((self.speed_right or rect.x + rect.width / 2) + 12, SPEED_CENTER_Y, BUTTON_SIZE * 0.34, 1,
+                                     self._regen_fade.update(float(self._regen)), rl.get_time())
 
     button_x = rect.x + rect.width - BORDER_SIZE - BUTTON_SIZE
     button_y = rect.y + BORDER_SIZE
