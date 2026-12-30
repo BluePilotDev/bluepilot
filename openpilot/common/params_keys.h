@@ -396,7 +396,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"mici_complication", {PERSISTENT | BACKUP, INT, "0"}},
     {"BPComplicationEngagedOnly", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"ShowBrakeStatus", {PERSISTENT | BACKUP, BOOL, "0"}},
-    {"ShowRegenBrakeStatus", {PERSISTENT | BACKUP, BOOL, "1"}},
+    {"ShowRegenBrakeStatus", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"FordPrefHybridPowerFlowAlternate", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"mici_hide_onroad_fade", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"mici_hide_onroad_border", {PERSISTENT | BACKUP, BOOL, "0"}},
