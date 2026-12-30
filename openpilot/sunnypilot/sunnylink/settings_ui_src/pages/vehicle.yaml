@@ -552,10 +552,14 @@ sections:
     widget: toggle
     title: '[Visuals] Show Battery Temp'
     description: 'Show the battery temperature icon.'
+  - key: BPShowLiveDelayIndicator
+    widget: toggle
+    title: '[Visuals] Show Steering Delay Icon'
+    description: 'Show an icon while driving until the steering delay has been calculated.'
   - key: ShowBrakeStatus
     widget: toggle
     title: '[Visuals] Show Brake Status'
-    description: Display the speed setpoint in red when the vehicle is braking.
+    description: Turn the wheel icon (comma four) or the speed (comma 3X) red while the brake lights are on.
   - key: BPShowConfidenceBall
     widget: toggle
     title: '[Visuals] Show Confidence Ball'
@@ -619,6 +623,20 @@ sections:
       label: Lead Car Distance
     - value: 4
       label: Time to Lead Car
+    - value: 5
+      label: Set Speed
+  - key: BPComplicationEngagedOnly
+    widget: toggle
+    title: '[Visuals] Lower Right Only When Engaged (C4)'
+    description: Hide the lower-right display while openpilot is disengaged (comma 4).
+    visibility:
+    - $ref: '#/macros/mici_only'
+    enablement:
+    - type: not
+      condition:
+        type: param
+        key: mici_complication
+        equals: 0
   - key: FordPrefShowRadarLeadOverlay
     widget: toggle
     title: '[Visuals] Show Radar Lead Overlay (Ford ACC)'

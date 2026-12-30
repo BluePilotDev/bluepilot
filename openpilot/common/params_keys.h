@@ -394,6 +394,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"FordPrefHevDataAvailable", {CLEAR_ON_MANAGER_START, BOOL, "0"}},
     {"FordPrefHevBattDataAvailable", {CLEAR_ON_MANAGER_START, BOOL, "0"}},
     {"mici_complication", {PERSISTENT | BACKUP, INT, "0"}},
+    {"BPComplicationEngagedOnly", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"ShowBrakeStatus", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"FordPrefHybridPowerFlowAlternate", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"mici_hide_onroad_fade", {PERSISTENT | BACKUP, BOOL, "0"}},
@@ -419,6 +420,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"BPThemeAutoSeasonal", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"BPRainbowLines", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"BPShowBatteryTemp", {PERSISTENT | BACKUP, BOOL, "0"}},  // BluePilot: HV battery temperature icon with coolant heating/cooling arrow (bp/mici/onroad/battery_temp_icon.py)
+    {"BPShowLiveDelayIndicator", {PERSISTENT | BACKUP, BOOL, "0"}},  // BluePilot: onroad icon until the steering delay is calculated
     {"BPShowConfidenceBall", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"BPShowMadsBeam", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"BPAnimateSteeringWheel", {PERSISTENT | BACKUP, BOOL, "1"}},

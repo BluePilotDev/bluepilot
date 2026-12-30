@@ -19,6 +19,7 @@ from openpilot.selfdrive.ui.ui_state import ui_state, ChestnutState
 from openpilot.selfdrive.ui.sunnypilot.layouts.sidebar import SidebarSP
 from openpilot.common.hardware import PC
 from openpilot.selfdrive.ui.bp.lib.bp_icon import BP_ICON
+from openpilot.selfdrive.ui.bp.lib import live_delay_indicator as live_delay
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.system.ui.widgets import Widget
 from openpilot.bluepilot.system.bluetooth import links
@@ -183,6 +184,9 @@ class SidebarBP(Widget):
     self._links_at = -float('inf')
     self._link_textures: dict[str, rl.Texture] = {}
 
+    # Steering delay not calculated yet: offroad, under the fan and any link icons
+    self._delay_status = live_delay.SavedDelayStatus()
+
     # BluePilot: sunnypilot's chestnut icons and state rules, used rather than inherited
     # (SidebarSP sets its own _sunnylink_status, which this class keeps as a tuple)
     self._chestnut = SidebarSP()
@@ -344,6 +348,11 @@ class SidebarBP(Widget):
       if texture is None:
         texture = self._link_textures[via] = gui_app.texture(LINK_ICONS[via], LINK_ICON_SIZE, LINK_ICON_SIZE)
       rl.draw_texture_ex(texture, rl.Vector2(box.x, box.y), 0.0, LINK_ICON_SIZE / max(texture.width, 1), BPColors.WHITE)
+
+  def _draw_live_delay(self, fan: rl.Rectangle) -> None:
+    width, height = live_delay.icon_size(48)
+    y = fan.y + LINK_ROW_TOP + (LINK_ICON_SIZE + LINK_ICON_GAP if self._links else 0)
+    rl.draw_texture_v(gui_app.texture(live_delay.ICON, width, height), rl.Vector2(fan.x + (fan.width - width) / 2, y), BPColors.WHITE)
 
   def _update_network_status(self, device_state):
     """Update network type and strength"""
@@ -612,6 +621,8 @@ class SidebarBP(Widget):
     if 'fan' in self._button_rects:
       self._fan_widget.render(self._button_rects['fan'])
       self._draw_links(self._button_rects['fan'])
+      if not ui_state.started and self._delay_status.pending():
+        self._draw_live_delay(self._button_rects['fan'])
 
     # Draw buttons dynamically stacked from bottom up (no gaps)
     btn_size = BPConstants.BUTTON_SIZE

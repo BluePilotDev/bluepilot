@@ -10,8 +10,9 @@ from openpilot.selfdrive.ui.bp.onroad.map_roads_bp import draw_map_status
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.selfdrive.ui.bp.lib.ui_debug_logger import bp_ui_log
+from openpilot.selfdrive.ui.bp.lib.live_delay_indicator import LiveDelayIndicator
 from openpilot.selfdrive.ui.bp.lib.lateral_mode_badge import LateralBadge, draw_lateral_mode_badge
-from openpilot.selfdrive.ui.bp.lib.brake_indicator import BrakeKind, brake_color, brake_kind_from_car_state_bp
+from openpilot.selfdrive.ui.bp.lib.brake_lights import BRAKE_LIGHT_RGB, brake_lights_on
 
 LateralMode = custom.ControllerStateBP.LateralMode
 
@@ -40,8 +41,8 @@ class HudRendererBP(HudRendererSP):
     # BluePilot: the 3X wheel icon where upstream's removed experimental-mode button was
     self._steering_wheel = SteeringWheelBP(WHEEL_ICON_SIZE)
     self._bp_params = Params()
+    self._live_delay = LiveDelayIndicator(width=120)
     self._brakes_on = False
-    self._brake_kind = BrakeKind.NONE
     self.speed_right = 0
     self._gradient_rect = None  # BluePilot: Full-width rect for header gradient
     self.map_status: str | None = None  # BluePilot: set each frame by AugmentedRoadViewBP from ModelRendererBP
@@ -76,20 +77,7 @@ class HudRendererBP(HudRendererSP):
       sm = ui_state.sm
       self._lateral_mode.update(sm, time.monotonic())
 
-    # Check brake status if enabled
-    if self._show_brake_status:
-      sm = ui_state.sm
-      if sm.valid['carStateBP']:
-        try:
-          car_state_bp = sm['carStateBP']
-          self._brake_kind = brake_kind_from_car_state_bp(car_state_bp, sm['carState'])
-        except (KeyError, AttributeError):
-          self._brake_kind = BrakeKind.NONE
-      else:
-        self._brake_kind = BrakeKind.NONE
-    else:
-      self._brake_kind = BrakeKind.NONE
-    self._brakes_on = self._brake_kind != BrakeKind.NONE
+    self._brakes_on = self._show_brake_status and brake_lights_on(ui_state.sm, ui_state._started_frame)
 
     bp_ui_log.state("HudRendererBP", "brakes_on", self._brakes_on)
 
@@ -110,6 +98,7 @@ class HudRendererBP(HudRendererSP):
     button_x = rect.x + rect.width - BORDER_SIZE - BUTTON_SIZE
     button_y = rect.y + BORDER_SIZE
     self._steering_wheel.render(rl.Rectangle(button_x, button_y, BUTTON_SIZE, BUTTON_SIZE))
+    self._live_delay.render(button_x - self._live_delay.width - 36, button_y + (BUTTON_SIZE - self._live_delay.height) / 2)
     self._draw_lateral_control_overlay(
       button_x + BUTTON_SIZE / 2,
       button_y + BUTTON_SIZE / 2,
@@ -151,8 +140,8 @@ class HudRendererBP(HudRendererSP):
     )
     self.speed_right = speed_pos.x + speed_text_size.x
 
-    # BluePilot: Show red when braking if brake status is enabled
-    speed_color = rl.Color(*brake_color(self._brake_kind), 255) if self._brakes_on else COLORS.WHITE
+    # BluePilot: red for lit brake lights (lib/brake_lights.py)
+    speed_color = rl.Color(*BRAKE_LIGHT_RGB, 255) if self._brakes_on else COLORS.WHITE
     rl.draw_text_ex(self._font_bold, speed_text, speed_pos, FONT_SIZES.current_speed, 0, speed_color)
 
     unit_text = "km/h" if ui_state.is_metric else "mph"

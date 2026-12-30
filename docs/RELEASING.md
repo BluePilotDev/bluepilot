@@ -89,7 +89,9 @@ workflow in BluePilotDev/bp-sunnypilot, and turn it back on after the tag.
      shows the old version;
    - adds a `7.2.0` entry to `BP_CHANGES.json`. This is the "recent changes" dialog every device shows after the
      update, so write it for owners. An empty entry shows an empty dialog. The release job puts the same text at
-     the top of the published release notes;
+     the top of the published release notes. When JetLink's link protocol version changed since the previous release
+     (`VERSION` in `jetlink_repo/jetlink/protocol.py`), say so in the entry: a JetLink host still on the old version
+     doesn't link until it is updated, and the comma drives on its own model meanwhile;
    - updates `README.md` where it names the newest version branch (the install table's `bp-X.Y` row and its short
      link, and the lines that say `bp-7.1`).
 2. **Merge it and wait for the push checks on that commit to go green**: `build release`, `static analysis`,
@@ -139,7 +141,8 @@ request, so the difference between the versions stays tracked.
 
 1. Merge the change into `bp-dev`, or open the tracking issue when it does not go there.
 2. Open a pull request into `bp-7.2` that cherry-picks the change, sets `BPVERSION` to `7.2.1` and adds a `7.2.1`
-   entry to `BP_CHANGES.json`. The version branch requires the same six checks as `bp-dev`.
+   entry to `BP_CHANGES.json`. The version branch requires six checks: `bp-dev`'s seven without `submodule pins`, because `bp-7.1`'s
+   workflow doesn't have that job. Add `submodule pins` to the version-branch ruleset when `bp-8.0` is created.
    `process replay` compares the pull request against results the version branch published itself, on the branch
    `process-replay-bp-7.2`. Each push to the version branch publishes them, starting with the push that creates it.
 3. A fix to steering or safety is driven before it is tagged.

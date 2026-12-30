@@ -3256,10 +3256,16 @@
           "description": "Show the battery temperature icon."
         },
         {
+          "key": "BPShowLiveDelayIndicator",
+          "widget": "toggle",
+          "title": "[Visuals] Show Steering Delay Icon",
+          "description": "Show an icon while driving until the steering delay has been calculated."
+        },
+        {
           "key": "ShowBrakeStatus",
           "widget": "toggle",
           "title": "[Visuals] Show Brake Status",
-          "description": "Display the speed setpoint in red when the vehicle is braking."
+          "description": "Turn the wheel icon (comma four) or the speed (comma 3X) red while the brake lights are on."
         },
         {
           "key": "BPShowConfidenceBall",
@@ -3354,6 +3360,10 @@
             {
               "value": 4,
               "label": "Time to Lead Car"
+            },
+            {
+              "value": 5,
+              "label": "Set Speed"
             }
           ],
           "visibility": [
@@ -3361,6 +3371,29 @@
               "type": "capability",
               "field": "device_type",
               "equals": "mici"
+            }
+          ]
+        },
+        {
+          "key": "BPComplicationEngagedOnly",
+          "widget": "toggle",
+          "title": "[Visuals] Lower Right Only When Engaged (C4)",
+          "description": "Hide the lower-right display while openpilot is disengaged (comma 4).",
+          "visibility": [
+            {
+              "type": "capability",
+              "field": "device_type",
+              "equals": "mici"
+            }
+          ],
+          "enablement": [
+            {
+              "type": "not",
+              "condition": {
+                "type": "param",
+                "key": "mici_complication",
+                "equals": 0
+              }
             }
           ]
         },
