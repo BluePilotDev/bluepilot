@@ -7,6 +7,7 @@ frame they send must be equal, and the settings, the lead, the per-frame inputs 
 code (a test changes each one and sees the frames change)."""
 import math
 from collections import defaultdict
+from typing import cast
 from unittest import mock
 
 import openpilot.cereal.messaging as messaging
@@ -58,7 +59,7 @@ class _Written:
     return self._written[key] if key in self._written else self._params.get(key, return_default=return_default)
 
 
-def _sm(step: int, lead: bool, button: str, path_curv: float) -> _SM:
+def _sm(step: int, lead: bool, button: str, path_curv: float) -> messaging.SubMaster:
   model = messaging.new_message('modelV2').modelV2
   t = [10.0 * (i / 32) ** 2 for i in range(33)]
   curv = path_curv * math.sin(step / 40)
@@ -78,6 +79,8 @@ def _sm(step: int, lead: bool, button: str, path_curv: float) -> _SM:
   radar.leadOne.dRel, radar.leadOne.vRel, radar.leadOne.vLead = 25., -3., 17.
   sd = messaging.new_message('selfdriveStateSP').selfdriveStateSP
   sd.intelligentCruiseButtonManagement.sendButton = button
+  if button == "increase":
+    sd.intelligentCruiseButtonManagement.state = "increasing"
   sd.mads.enabled = True
   sm = _SM(modelV2=model, vehicleParameters=vp, radarState=radar, selfdriveStateSP=sd,
            lateralDelay=messaging.new_message('lateralDelay').lateralDelay)
@@ -86,15 +89,15 @@ def _sm(step: int, lead: bool, button: str, path_curv: float) -> _SM:
   ps[0].safetyModel = structs.CarParams.SafetyModel.ford
   sm['pandaStates'] = ps
   sm.recv_frame['radarState'] = step
-  return sm
+  return cast(messaging.SubMaster, sm)
 
 
 class _Drive:
   """A Ford car interface fed the CAN of a steady drive at 25 m/s (56 mph: above 50 mph BP longitudinal brakes only
   for a lead)."""
-  def __init__(self, firmware: bool):
+  def __init__(self, firmware: bool, stock_acc: bool):
     self.CP = car_params(CAR.FORD_F_150_MK14, F150_2021)
-    self.CP.openpilotLongitudinalControl = True
+    self.CP.openpilotLongitudinalControl = not stock_acc
     CI = interfaces[CAR.FORD_F_150_MK14]
     self.CP_SP = CI.get_non_essential_params_sp(self.CP, CAR.FORD_F_150_MK14)
     self.CP_SP.intelligentCruiseButtonManagementAvailable = True
@@ -106,6 +109,7 @@ class _Drive:
   def step(self, t: int, CC, CC_SP) -> list:
     v = 25.
     msgs = [
+      self.packer.make_can_msg("EngBrakeData", 0, {"CcStat_D_Actl": 5}),  # PCM cruise engaged
       self.packer.make_can_msg("BrakeSysFeatures", 0, {"Veh_V_ActlBrk": v * 3.6, "VehVActlBrk_D_Qf": 3,
                                                        "VehVActlBrk_No_Cnt": self.counter % 16}),
       self.packer.make_can_msg("EngVehicleSpThrottle2", 0, {"Veh_V_ActlEng": v * 3.6, "VehVActlEng_D_Qf": 3}),
@@ -129,17 +133,18 @@ def _ext(params) -> ControlsExt:
   return ext
 
 
-def _frames(firmware: bool, written: dict, lead=True, button="none", path_curv=0.004, convert=False) -> list:
+def _frames(firmware: bool, written: dict, lead=True, button="none", path_curv=0.004, convert=False, stock_acc=False) -> list:
   """Every frame a Ford sends over STEPS steps, CarControlSP from controlsd_ext; convert: the old dataclass path."""
   ext = _ext(_Written(Params(), written))
-  drive = _Drive(firmware)
+  drive = _Drive(firmware, stock_acc)
   out = []
   with mock.patch("openpilot.common.bluepilot.is_bluepilot", return_value=True):
     for step in range(STEPS):
       CC = structs.CarControl.new_message()
-      CC.enabled = CC.latActive = CC.longActive = True
+      CC.enabled = CC.latActive = True
+      CC.longActive = not stock_acc
       CC.actuators.curvature = 0.002
-      CC.actuators.accel = -1.0
+      CC.actuators.accel = -0.3  # below the no-lead braking threshold in ford-op/opendbc#86
       CC.cruiseControl.cancel = False
       CC_SP = ext.state_control_ext(_sm(step, lead, button, path_curv)).as_reader()
       out.append(drive.step((step + 1) * 10_000_000, CC.as_reader(), convert_carControlSP(CC_SP) if convert else CC_SP))
@@ -162,7 +167,7 @@ class TestFordReadsCapnpCarControlSP(OpenpilotTestCase):
     self._same_as_converted(True)
 
   def test_icbm_press_same_as_converted(self):
-    self._same_as_converted(False, button="increase")
+    self._same_as_converted(False, stock_acc=True, button="increase")
 
   def test_angle_mode_without_lead_same_as_converted(self):
     self.assertEqual(_frames(False, {"FordPrefLateralControl": 1}, lead=False),
@@ -172,8 +177,9 @@ class TestFordReadsCapnpCarControlSP(OpenpilotTestCase):
     base = _frames(False, {})
     # each of these is read from CarControlSP by the car code; an ignored field would leave the frames unchanged
     self.assertTrue(base != _frames(False, {}, lead=False), "leadOne")
-    self.assertTrue(base != _frames(False, {}, button="increase"), "intelligentCruiseButtonManagement")
-    # no lead above 50 mph: BP longitudinal coasts, stock brakes
+    self.assertNotEqual(_frames(False, {}, stock_acc=True), _frames(False, {}, stock_acc=True, button="increase"),
+                        "intelligentCruiseButtonManagement")
+    # With no lead above 50 mph, only BluePilot coasts through this gentle slowdown.
     self.assertTrue(_frames(False, {}, lead=False) != _frames(False, {"disable_BP_long_UI": True}, lead=False),
                     "params: a BPx setting")
     self.assertTrue(base != _frames(False, {"FordPrefLateralControl": 1}), "params: a lateral setting (angle mode)")
