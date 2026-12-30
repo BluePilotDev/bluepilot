@@ -1,4 +1,4 @@
-"""Braking color: orange = regen (including mostly-regen blended braking), red = friction."""
+"""Braking kind: regen (including mostly-regen blended braking) or friction. The onroad red follows the brake lamps."""
 from enum import IntEnum
 
 REGEN_MIN_DECEL = 0.2  # m/s^2; below this is coasting noise
@@ -43,13 +43,20 @@ def brake_color(kind: BrakeKind) -> tuple[int, int, int]:
   return COLORS[("none", "regen", "brake")[int(kind)]]
 
 
+def brake_lamps_lit(car_state_bp) -> bool:
+  try:
+    bls = car_state_bp.brakeLightStatus
+    return bool(bls.dataAvailable and bls.brakeLightsOn)
+  except (KeyError, AttributeError):
+    return False
+
+
 def brake_kind_from_car_state_bp(car_state_bp, car_state=None) -> BrakeKind:
   """Anything missing counts as not braking."""
   try:
     pedal = bool(car_state.brakePressed) if car_state is not None else False
     decel = -float(car_state.aEgo) if car_state is not None else 0.0
-    bls = car_state_bp.brakeLightStatus
-    lights = bool(bls.dataAvailable and bls.brakeLightsOn)
+    lights = brake_lamps_lit(car_state_bp)
     lng = car_state_bp.longitudinal
     share = None
     hb = getattr(car_state_bp, 'hybridBattery', None)

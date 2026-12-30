@@ -3265,7 +3265,20 @@
           "key": "ShowBrakeStatus",
           "widget": "toggle",
           "title": "[Visuals] Show Brake Status",
-          "description": "Display the speed setpoint in red when the vehicle is braking."
+          "description": "Red speed or wheel icon while the brake lights are on."
+        },
+        {
+          "key": "ShowRegenBrakeStatus",
+          "widget": "toggle",
+          "title": "[Visuals] Show Regen Braking Status",
+          "description": "Show a battery charging while regen braking.",
+          "enablement": [
+            {
+              "type": "param",
+              "key": "ShowBrakeStatus",
+              "equals": true
+            }
+          ]
         },
         {
           "key": "BPShowConfidenceBall",

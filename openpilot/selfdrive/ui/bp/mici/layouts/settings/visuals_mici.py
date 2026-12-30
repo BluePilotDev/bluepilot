@@ -76,6 +76,8 @@ class VisualsLayoutMici(NavScroller):
     self.rainbow_lane_lines = BigParamControlBP("Rainbow Lane Lines", "BPRainbowLines")
     self.show_blindspot_ui = BigParamControlBP("Show Blindspot Overlay", "ShowBlindspotOverlay")
     self.show_brake_status = BigParamControlBP("Show Brake Status", "ShowBrakeStatus")
+    self.show_regen_brake_status = BigParamControlBP("Show Regen Braking Status", "ShowRegenBrakeStatus")
+    self.show_regen_brake_status.set_enabled(lambda: self.show_brake_status._checked)
     self.show_battery_temp = BigParamControlBP("Show Battery Temp", "BPShowBatteryTemp")
     self.show_live_delay = BigParamControlBP("Show Steering Delay Icon", "BPShowLiveDelayIndicator")
     self.animate_steering_wheel = BigParamControlBP("Animate Steering Wheel", "BPAnimateSteeringWheel")
@@ -123,6 +125,7 @@ class VisualsLayoutMici(NavScroller):
       self.rainbow_lane_lines,
       self.show_blindspot_ui,
       self.show_brake_status,
+      self.show_regen_brake_status,
       self.show_battery_temp,
       self.show_live_delay,
       self.animate_steering_wheel,
@@ -149,6 +152,7 @@ class VisualsLayoutMici(NavScroller):
       ("BPRainbowLines", self.rainbow_lane_lines),
       ("ShowBlindspotOverlay", self.show_blindspot_ui),
       ("ShowBrakeStatus", self.show_brake_status),
+      ("ShowRegenBrakeStatus", self.show_regen_brake_status),
       ("BPShowBatteryTemp", self.show_battery_temp),
       ("BPShowLiveDelayIndicator", self.show_live_delay),
       ("BPAnimateSteeringWheel", self.animate_steering_wheel),

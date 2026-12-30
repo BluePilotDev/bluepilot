@@ -24,7 +24,8 @@ from openpilot.selfdrive.ui.bp.lib.ui_debug_logger import bp_ui_log
 from openpilot.selfdrive.ui.bp.lib import theme_pack, wheel_hand
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.selfdrive.ui.bp.lib.lateral_mode_badge import LateralBadge, draw_lateral_mode_badge
-from openpilot.selfdrive.ui.bp.lib.brake_indicator import BrakeKind, brake_color, brake_kind_from_car_state_bp
+from openpilot.selfdrive.ui.bp.lib.brake_indicator import BrakeKind, brake_color, brake_kind_from_car_state_bp, brake_lamps_lit
+from openpilot.selfdrive.ui.bp.lib.regen_battery import draw_battery_badge
 # BluePilot: Override upstream Mici torque bar with BP shared state math.
 from openpilot.selfdrive.ui.bp.mici.onroad.torque_bar_bp import TorqueBarBP as TorqueBar
 from openpilot.system.ui.widgets import Widget
@@ -115,7 +116,8 @@ class MiciHudRendererBP(HudRendererSP):
     self._bp_params = Params()
     self._show_wheel_hand = self._bp_params.get_bool(wheel_hand.PARAM)
     self._brakes_on = False
-    self._brake_kind = BrakeKind.NONE
+    self._regen = False
+    self._regen_fade_filter = FirstOrderFilter(0, 0.1, 1 / gui_app.target_fps)
     self._power_flow = MiciPowerflowGauge()
     self._txt_wheel_comma_3x = gui_app.texture("icons/chffr_wheel.png", self._txt_wheel.width, self._txt_wheel.height)
     self._animate_steering_wheel = self._bp_params.get_bool("BPAnimateSteeringWheel")
@@ -123,6 +125,7 @@ class MiciHudRendererBP(HudRendererSP):
     self._theme_pack = theme_pack.get_active_pack(force=True)
     self._animate_wheel_param_counter = 0
     self._show_brake_status = self._bp_params.get_bool("ShowBrakeStatus")
+    self._show_regen_status = self._bp_params.get_bool("ShowRegenBrakeStatus")
     self.show_lateral_control = self._bp_params.get_bool("BpShowLateralControl")
     # BluePilot: the mode and path angle from controllerStateBP (mode None: not published, e.g. non-Ford)
     self.lateral_mode = LateralBadge()
@@ -145,18 +148,18 @@ class MiciHudRendererBP(HudRendererSP):
       self._theme_pack = theme_pack.get_active_pack()
       self._show_wheel_hand = self._bp_params.get_bool(wheel_hand.PARAM)
       self._show_brake_status = self._bp_params.get_bool("ShowBrakeStatus")
+      self._show_regen_status = self._bp_params.get_bool("ShowRegenBrakeStatus")
       self.show_lateral_control = self._bp_params.get_bool("BpShowLateralControl")
 
+    self._brakes_on = self._regen = False
     if self._show_brake_status:
       sm = ui_state.sm
       try:
         car_state_bp = sm['carStateBP']
-        self._brake_kind = brake_kind_from_car_state_bp(car_state_bp, sm['carState'])
+        self._brakes_on = brake_lamps_lit(car_state_bp)
+        self._regen = self._show_regen_status and brake_kind_from_car_state_bp(car_state_bp, sm['carState']) == BrakeKind.REGEN
       except (KeyError, AttributeError):
-        self._brake_kind = BrakeKind.NONE
-    else:
-      self._brake_kind = BrakeKind.NONE
-    self._brakes_on = self._brake_kind != BrakeKind.NONE
+        pass
 
     if self.show_lateral_control:
       sm = ui_state.sm
@@ -222,12 +225,12 @@ class MiciHudRendererBP(HudRendererSP):
     dest_rect = rl.Rectangle(pos_x, pos_y, wheel_txt.width, wheel_txt.height)
     origin = rl.Vector2(wheel_txt.width / 2, wheel_txt.height / 2)
 
-    # BluePilot: red friction or pedal, orange regen
-    r, g, b = brake_color(self._brake_kind)
+    # BluePilot: red while the brake lamps are lit
+    r, g, b = brake_color(BrakeKind.BRAKE if self._brakes_on else BrakeKind.NONE)
     color = rl.Color(r, g, b, int(self._wheel_alpha_filter.x))
     rl.draw_texture_pro(wheel_txt, src_rect, dest_rect, origin, rotation, color)
 
-    # BluePilot: a hand on the wheel while the driver steers, turning with the wheel in the wheel's color (red or orange
+    # BluePilot: a hand on the wheel while the driver steers, turning with the wheel in the wheel's color (red
     # while braking). Opaque, so the rim doesn't show through it; it fades out with the wheel.
     hand_on = self._show_wheel_hand and ui_state.sm['carState'].steeringPressed and not self._show_wheel_critical
     fade = self._hand_fade_filter.update(1.0 if hand_on else 0.0)
@@ -236,6 +239,11 @@ class MiciHudRendererBP(HudRendererSP):
     if hand is not None and alpha > 2:
       rl.draw_texture_pro(hand, rl.Rectangle(0, 0, hand.width, hand.height), rl.Rectangle(pos_x, pos_y, hand.width, hand.height),
                           rl.Vector2(hand.width / 2, hand.height / 2), rotation, rl.Color(r, g, b, alpha))
+
+    # on the wheel, fading with it
+    regen = self._regen_fade_filter.update(float(self._regen and not self._show_wheel_critical))
+    draw_battery_badge(pos_x, pos_y, wheel_txt.width * 0.4,
+                       regen * self._wheel_alpha_filter.x / WHEEL_SHOWN_ALPHA, rl.get_time())
 
     if self._show_wheel_critical:
       EXCLAMATION_POINT_SPACING = 10
