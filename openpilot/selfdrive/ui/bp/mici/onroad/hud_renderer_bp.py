@@ -235,7 +235,7 @@ class MiciHudRendererBP(HudRendererSP):
 
     # BluePilot: the regen battery on the wheel, fading with it
     regen = self._regen_fade_filter.update(float(self._regen and not self._show_wheel_critical))
-    draw_battery_badge(pos_x, pos_y, wheel_txt.width * 0.4,
+    draw_battery_badge(pos_x, pos_y, wheel_txt.width * 0.28,
                        regen * self._wheel_alpha_filter.x / WHEEL_SHOWN_ALPHA, rl.get_time())
 
     if self._show_wheel_critical:
