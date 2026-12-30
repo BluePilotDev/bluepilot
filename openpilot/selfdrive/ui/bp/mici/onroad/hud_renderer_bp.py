@@ -220,8 +220,9 @@ class MiciHudRendererBP(HudRendererSP):
     dest_rect = rl.Rectangle(pos_x, pos_y, wheel_txt.width, wheel_txt.height)
     origin = rl.Vector2(wheel_txt.width / 2, wheel_txt.height / 2)
 
-    # BluePilot: red tells the driver their brake lights are on. That is its only purpose: drive it from the lamp
-    # status alone, never from brake requests, the pedal, regen or deceleration.
+    # BluePilot: red tells the driver their brake lights are on; that is its only purpose, so no regen indication.
+    # brakeLightsOn comes from Ford's carstate_ext.py (opendbc): the body module's lamp status, and with openpilot
+    # longitudinal also the stock camera's ACCDATA precharge and decel requests.
     if self._brakes_on:
       color = rl.Color(255, 60, 60, int(self._wheel_alpha_filter.x))
     else:

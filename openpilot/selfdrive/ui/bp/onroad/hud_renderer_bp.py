@@ -152,8 +152,9 @@ class HudRendererBP(HudRendererSP):
     )
     self.speed_right = speed_pos.x + speed_text_size.x
 
-    # BluePilot: red tells the driver their brake lights are on. That is its only purpose: drive it from the lamp
-    # status alone, never from brake requests, the pedal, regen or deceleration.
+    # BluePilot: red tells the driver their brake lights are on; that is its only purpose, so no regen indication.
+    # brakeLightsOn comes from Ford's carstate_ext.py (opendbc): the body module's lamp status, and with openpilot
+    # longitudinal also the stock camera's ACCDATA precharge and decel requests.
     speed_color = rl.Color(255, 60, 60, 255) if self._brakes_on else COLORS.WHITE
     rl.draw_text_ex(self._font_bold, speed_text, speed_pos, FONT_SIZES.current_speed, 0, speed_color)
 
