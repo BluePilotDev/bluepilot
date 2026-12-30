@@ -1,10 +1,12 @@
 from collections import defaultdict
+from typing import cast
 from unittest import mock
 
 import openpilot.cereal.messaging as messaging
 from openpilot.cereal import custom
 from openpilot.common.params import Params
 from openpilot.common.test import OpenpilotTestCase
+from openpilot.sunnypilot.selfdrive.car.interfaces import initialize_params
 from openpilot.sunnypilot.selfdrive.controls.controlsd_ext import ControlsExt
 
 SETTINGS = ("disable_BP_long_UI", "disable_downhill_comp_UI", "send_hands_free_cluster_msg", "BPLaneChangeCluster")
@@ -35,7 +37,7 @@ def _published(params, bluepilot: bool) -> dict[str, bytes]:
   sm = _SM({s: getattr(messaging.new_message(s), s) for s in ('radarState', 'selfdriveStateSP', 'modelV2', 'vehicleParameters')})
   sm['pandaStates'] = messaging.new_message('pandaStates', 0).pandaStates
   with mock.patch("openpilot.common.bluepilot.is_bluepilot", return_value=bluepilot):
-    CC_SP = ext.state_control_ext(sm)
+    CC_SP = ext.state_control_ext(cast(messaging.SubMaster, sm))
   return {p.key: p.value for p in CC_SP.params}
 
 
@@ -46,6 +48,14 @@ class TestBluePilotSettingsPublished(OpenpilotTestCase):
     self.params = Params()
     for key in SETTINGS:
       self.params.remove(key)
+
+  def test_ford_longitudinal_startup_settings(self):
+    self.assertIn({"ford_firmware_long": False}, initialize_params(self.params))
+    startup = initialize_params(_Written(self.params, ford_firmware_long=True, disable_BP_long_UI=True))
+    self.assertIn({"ford_firmware_long": True}, startup)
+    self.assertIn({"disable_BP_long_UI": True}, startup)
+    with mock.patch("openpilot.sunnypilot.selfdrive.car.interfaces.is_bluepilot", return_value=False):
+      self.assertNotIn({"ford_firmware_long": False}, initialize_params(self.params))
 
   def test_never_set_publishes_the_default(self):
     published = _published(self.params, bluepilot=True)
@@ -85,7 +95,7 @@ class TestPublishedSettingsAreCached(OpenpilotTestCase):
         return super().get(key, return_default=return_default)
 
     ext = ControlsExt.__new__(ControlsExt)
-    ext.params = Counting(Params())
+    ext.params = cast(Params, Counting(Params()))
     ext._bp_unknown_keys_logged = set()
     with mock.patch("openpilot.common.bluepilot.is_bluepilot", return_value=True):
       first = ext.published_params()
