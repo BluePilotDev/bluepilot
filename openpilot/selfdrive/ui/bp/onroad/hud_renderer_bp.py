@@ -12,6 +12,7 @@ from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.selfdrive.ui.bp.lib.ui_debug_logger import bp_ui_log
 from openpilot.selfdrive.ui.bp.lib.live_delay_indicator import LiveDelayIndicator
 from openpilot.selfdrive.ui.bp.lib.lateral_mode_badge import LateralBadge, draw_lateral_mode_badge
+from openpilot.selfdrive.ui.bp.lib.brake_lights import BRAKE_LIGHT_RGB, brake_lights_on
 
 LateralMode = custom.ControllerStateBP.LateralMode
 
@@ -76,20 +77,7 @@ class HudRendererBP(HudRendererSP):
       sm = ui_state.sm
       self._lateral_mode.update(sm, time.monotonic())
 
-    # Check brake status if enabled
-    if self._show_brake_status:
-      sm = ui_state.sm
-      if sm.valid['carStateBP']:
-        try:
-          car_state_bp = sm['carStateBP']
-          brake_light_status = car_state_bp.brakeLightStatus
-          self._brakes_on = brake_light_status.dataAvailable and brake_light_status.brakeLightsOn
-        except (KeyError, AttributeError):
-          self._brakes_on = False
-      else:
-        self._brakes_on = False
-    else:
-      self._brakes_on = False
+    self._brakes_on = self._show_brake_status and brake_lights_on(ui_state.sm, ui_state._started_frame)
 
     bp_ui_log.state("HudRendererBP", "brakes_on", self._brakes_on)
 
@@ -152,9 +140,8 @@ class HudRendererBP(HudRendererSP):
     )
     self.speed_right = speed_pos.x + speed_text_size.x
 
-    # BluePilot: red only means brake lights on, never regen. Sources: the lamp status and, with openpilot
-    # longitudinal, the stock camera's ACCDATA brake requests (opendbc carstate_ext.py).
-    speed_color = rl.Color(255, 60, 60, 255) if self._brakes_on else COLORS.WHITE
+    # BluePilot: red for lit brake lights (lib/brake_lights.py)
+    speed_color = rl.Color(*BRAKE_LIGHT_RGB, 255) if self._brakes_on else COLORS.WHITE
     rl.draw_text_ex(self._font_bold, speed_text, speed_pos, FONT_SIZES.current_speed, 0, speed_color)
 
     unit_text = "km/h" if ui_state.is_metric else "mph"

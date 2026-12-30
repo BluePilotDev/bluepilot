@@ -28,9 +28,9 @@ class _SM(dict):
 
 
 class _HudSM(dict):
-  recv_frame = {"carState": 1}
+  recv_frame = {"carState": 1, "carStateBP": 1}
   valid = {"carStateBP": True}
-  alive = {"controllerStateBP": False}
+  alive = {"controllerStateBP": False, "carStateBP": True}
 
 
 def _lead_frame(present=True, available=True, d_rel=40.0):
@@ -275,6 +275,7 @@ class TestOnroadOverrides(OpenpilotTestCase):
   def test_tici_hud_speed_red_while_braking(self):
     self.assertEqual(self._tici_hud_speed_drawn(true_v_ego_ui=True, brakes_on=True, params={"ShowBrakeStatus": True}),
                      ("60", (255, 60, 60)))
+    self.assertEqual(self._tici_hud_speed_drawn(true_v_ego_ui=True, params={"ShowBrakeStatus": True}), ("60", (255, 255, 255)))
 
   def test_tici_hud_speed_hidden(self):
     self.assertIsNone(self._tici_hud_speed_drawn(true_v_ego_ui=True, params={"HideVEgoUI": True}))

@@ -24,6 +24,7 @@ from openpilot.selfdrive.ui.bp.lib.ui_debug_logger import bp_ui_log
 from openpilot.selfdrive.ui.bp.lib import theme_pack, wheel_hand
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.selfdrive.ui.bp.lib.lateral_mode_badge import LateralBadge, draw_lateral_mode_badge
+from openpilot.selfdrive.ui.bp.lib.brake_lights import BRAKE_LIGHT_RGB, brake_lights_on
 # BluePilot: Override upstream Mici torque bar with BP shared state math.
 from openpilot.selfdrive.ui.bp.mici.onroad.torque_bar_bp import TorqueBarBP as TorqueBar
 from openpilot.system.ui.widgets import Widget
@@ -145,16 +146,7 @@ class MiciHudRendererBP(HudRendererSP):
       self._show_brake_status = self._bp_params.get_bool("ShowBrakeStatus")
       self.show_lateral_control = self._bp_params.get_bool("BpShowLateralControl")
 
-    if self._show_brake_status:
-      sm = ui_state.sm
-      try:
-        car_state_bp = sm['carStateBP']
-        brake_light_status = car_state_bp.brakeLightStatus
-        self._brakes_on = brake_light_status.dataAvailable and brake_light_status.brakeLightsOn
-      except (KeyError, AttributeError):
-        self._brakes_on = False
-    else:
-      self._brakes_on = False
+    self._brakes_on = self._show_brake_status and brake_lights_on(ui_state.sm, ui_state._started_frame)
 
     if self.show_lateral_control:
       sm = ui_state.sm
@@ -220,9 +212,8 @@ class MiciHudRendererBP(HudRendererSP):
     dest_rect = rl.Rectangle(pos_x, pos_y, wheel_txt.width, wheel_txt.height)
     origin = rl.Vector2(wheel_txt.width / 2, wheel_txt.height / 2)
 
-    # BluePilot: red only means brake lights on, never regen. Sources: the lamp status and, with openpilot
-    # longitudinal, the stock camera's ACCDATA brake requests (opendbc carstate_ext.py).
-    r, g, b = (255, 60, 60) if self._brakes_on else (255, 255, 255)
+    # BluePilot: red for lit brake lights (lib/brake_lights.py)
+    r, g, b = BRAKE_LIGHT_RGB if self._brakes_on else (255, 255, 255)
     color = rl.Color(r, g, b, int(self._wheel_alpha_filter.x))
     rl.draw_texture_pro(wheel_txt, src_rect, dest_rect, origin, rotation, color)
 
