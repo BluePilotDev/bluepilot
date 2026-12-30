@@ -810,7 +810,7 @@ struct CarStateBP @0xb057204d7deadf3f {
     ambientLight @3 :UInt8;     # Litval: 0 night, 1-4 twilight, 5 day
   }
 
-  # BluePilot: for the onroad braking indicator
+  # BluePilot: openpilot's brake and regen requests; not for the brake status
   struct Longitudinal {
     frictionBrake @0 :Bool;
     regenDecel @1 :Float32;  # m/s^2, 0 when not regen braking

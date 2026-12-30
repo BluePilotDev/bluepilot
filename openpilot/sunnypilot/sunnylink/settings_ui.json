@@ -3265,7 +3265,7 @@
           "key": "ShowBrakeStatus",
           "widget": "toggle",
           "title": "[Visuals] Show Brake Status",
-          "description": "Display the speed setpoint in red when the vehicle is braking."
+          "description": "Turn the wheel icon (comma four) or the speed (comma 3X) red while the brake lights are on."
         },
         {
           "key": "BPShowConfidenceBall",

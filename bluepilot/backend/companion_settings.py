@@ -197,7 +197,7 @@ BP_ITEMS: tuple[tuple[str, str, str, tuple[dict, ...]], ...] = (
     _bp("BPShowMadsBeam", "toggle", "Steering-only beam",
         "Draw a colored beam in the confidence indicator during steering-only assist."),
     _bp("ShowBlindspotOverlay", "toggle", "Blindspot overlay", "Show the vehicle's reported blindspot on the driving display."),
-    _bp("ShowBrakeStatus", "toggle", "Brake status", "Show when the brakes are applied."),
+    _bp("ShowBrakeStatus", "toggle", "Brake status", "Show when the brake lights are on."),
     _bp("BPParkSensors", "toggle", "Parking sensor overlay", "Show nearby obstacles reported by the parking sensors.",
         visibility=[C3X_ONLY]),
     _bp("mici_complication", "multiple_button", "Lower-right readout",
