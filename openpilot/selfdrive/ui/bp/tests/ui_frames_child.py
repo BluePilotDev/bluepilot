@@ -148,7 +148,7 @@ TORQUE_BAR_DRAWS = {
 
 # The display params the cases touch; reset to their defaults before every case.
 DISPLAY_PARAMS = ("BPShowRadarTracks", "FordPrefShowRadarLeadOverlay", "FordPrefRadarOverlayStyle", "BPThemePack", "BPThemeAutoSeasonal", "mici_complication",
-                  "BPSteeringWheelIconStyle", "BPAnimateSteeringWheel", "BpShowLateralControl", "BlindSpot",
+                  "BPComplicationEngagedOnly", "BPSteeringWheelIconStyle", "BPAnimateSteeringWheel", "BpShowLateralControl", "BlindSpot",
                   "ShowBlindspotOverlay", "ShowBrakeStatus", "BPRainbowLines", "BPHideCameraView", "BPHideOnroadBorder",
                   "mici_hide_onroad_fade", "FordPrefHybridBatteryStatus", "FordPrefHybridPowerFlow", "FordPrefGaugeStyle", "RainbowMode",
                   "NavigationEnabled", "NavDestination", "CustomModelPathColor", "BPShowMadsBeam", "TorqueBar",
@@ -181,8 +181,11 @@ def build_messages(opts: dict) -> dict:
   ss.engageable = engaged
   ss.state = log.SelfdriveState.OpenpilotState.enabled if engaged else log.SelfdriveState.OpenpilotState.disabled
 
+  # sent in every case, so a MADS case can't leave MADS on for the cases after it (feed keeps the last message of a
+  # service no case sends, and ui_state.engaged counts MADS)
+  sp = msg("selfdriveStateSP")
   if opts.get("mads"):  # steering only: MADS on, openpilot off reads as lat_only
-    mads = msg("selfdriveStateSP").mads
+    mads = sp.mads
     mads.available = mads.enabled = mads.active = True
     mads.state = custom.ModularAssistiveDrivingSystem.ModularAssistiveDrivingSystemState.enabled
 

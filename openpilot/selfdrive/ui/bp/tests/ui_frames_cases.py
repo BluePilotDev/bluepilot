@@ -137,6 +137,13 @@ def onroad_cases(family: str, theme_packs: list[str]) -> list[tuple[str, dict, d
                5: "_render_set_speed"}
     for value, method in renders.items():
       cases.append((f"complication {value}", {"mici_complication": value}, {}, model + hud + [f"MiciComplication.{method}"]))
+    # Lower Right Only When Engaged: drawn while engaged, hidden while disengaged
+    only = {"mici_complication": 2, "BPComplicationEngagedOnly": True}
+    cases.append(("complication only when engaged, engaged", only, {}, model + hud + ["MiciComplication._render_current_speed"]))
+    cases.append(("complication only when engaged, disengaged", only, {"engaged": False},
+                  hud + ["!MiciComplication._render_current_speed"]))
+    cases.append(("complication without the option, disengaged", {"mici_complication": 2}, {"engaged": False},
+                  hud + ["MiciComplication._render_current_speed"]))
     # the Dashboard theme: an instrument panel in place of the road view, the model and the HUD
     dash = ["DashboardMici._draw_long", "DashboardMici._draw_wheel", "DashboardMici._draw_info", "TargetWheelAngle.update",
             "!ModelRendererBP._draw_lane_lines", "!MiciHudRendererBP._draw_steering_wheel", "!long indicator drawn"]

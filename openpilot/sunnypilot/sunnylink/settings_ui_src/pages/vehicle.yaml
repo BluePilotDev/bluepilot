@@ -625,6 +625,18 @@ sections:
       label: Time to Lead Car
     - value: 5
       label: Set Speed
+  - key: BPComplicationEngagedOnly
+    widget: toggle
+    title: '[Visuals] Lower Right Only When Engaged (C4)'
+    description: Hide the lower-right display while openpilot is disengaged (comma 4).
+    visibility:
+    - $ref: '#/macros/mici_only'
+    enablement:
+    - type: not
+      condition:
+        type: param
+        key: mici_complication
+        equals: 0
   - key: FordPrefShowRadarLeadOverlay
     widget: toggle
     title: '[Visuals] Show Radar Lead Overlay (Ford ACC)'
