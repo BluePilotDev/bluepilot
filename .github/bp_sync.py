@@ -88,7 +88,7 @@ def hand_commits(git: Git, branch: str, integration: str, up: str) -> list[str]:
   """Commits on the resolve branch that neither bp-sunnypilot nor the mirror has and the job didn't commit. Only decides
   whether the job may rebuild the branch; what it merges is decided by job_result."""
   out = git("log", "--format=%H %ce", branch, "--not", integration, up)
-  return [line.split()[0] for line in out.splitlines() if line.split()[1] != BOT_EMAIL]
+  return [line.split()[0] for line in out.splitlines() if not line.endswith(" " + BOT_EMAIL)]  # the committer email can be empty
 
 
 @dataclass
@@ -171,6 +171,31 @@ def overlap(git: Git, base: str, up: str, integration: str) -> list[str]:
   return sorted((changed(up) & changed(integration)) - {"opendbc_repo"})
 
 
+def fetch_opendbc(git: Git) -> None:
+  """bp-opendbc as FETCH_HEAD: its history with trees but no file contents, enough for ancestry and sync()'s diffs."""
+  git("fetch", "-q", "--no-tags", "--filter=blob:none", f"https://github.com/{OPENDBC}.git", OPENDBC_BRANCH)
+
+
+def pin_facts(git: Git, base: str, bp: str, up: str, resolved: str) -> list[str]:
+  """Whether the opendbc_repo pin a person chose is right, as lines for the review's inputs; none when the resolve keeps the pin and
+  sunnypilot didn't move its own."""
+  ours, theirs, pin = (git("ls-tree", "--object-only", c, "opendbc_repo") for c in (bp, up, resolved))
+  if pin == ours and theirs == git("ls-tree", "--object-only", base, "opendbc_repo"):
+    return []
+  on = has_theirs = has_ours = "unknown"
+  try:
+    fetch_opendbc(git)
+    # bp-opendbc's whole history is here now, so a commit that is missing isn't in it
+    on = "yes" if git.is_ancestor(pin, "FETCH_HEAD") else "no"
+    if git.ok("cat-file", "-e", f"{pin}^{{commit}}"):
+      has_theirs, has_ours = ("yes" if git.is_ancestor(c, pin) else "no" for c in (theirs, ours))
+  except subprocess.CalledProcessError as e:
+    print(f"::warning::fetching {OPENDBC} failed, the review can't tell whether the pin is right: {e}", file=sys.stderr)
+  return [f"- opendbc_repo: RESOLVED's pin {pin[:8]} is on {OPENDBC} `{OPENDBC_BRANCH}`: {on}",
+          f"- opendbc_repo: RESOLVED's pin contains sunnypilot's pin {theirs[:8]} (UPSTREAM): {has_theirs}",
+          f"- opendbc_repo: RESOLVED's pin contains the previous BluePilot pin {ours[:8]} (INTEGRATION): {has_ours}"]
+
+
 def review_inputs(git: Git, integration: str, up: str, resolved: str = "") -> dict:
   """What the review reads: the merge of U into bp-sunnypilot, and the resolve's result when the PR is a resolve. For a resolve,
   the BluePilot side is the bp-sunnypilot commit it was built on, so newer commits on the base aren't read as lost edits."""
@@ -178,8 +203,10 @@ def review_inputs(git: Git, integration: str, up: str, resolved: str = "") -> di
   base = git("merge-base", bp, up)
   conflicts = merge_tree(git, bp, up)[1]
   both = overlap(git, base, up, bp)
+  # the job's own resolve is right by construction: only a person's pin is tested
+  pin = pin_facts(git, base, bp, up, resolved) if resolved and hand_commits(git, resolved, integration, up) else []
   return {"base": base, "up": up, "integration": integration, "bluepilot": bp, "ahead": int(git("rev-list", "--count", f"{bp}..{integration}")),
-          "resolved": resolved, "conflicts": conflicts, "overlap": both, "files": sorted(set(conflicts) | set(both))}
+          "resolved": resolved, "pin": pin, "conflicts": conflicts, "overlap": both, "files": sorted(set(conflicts) | set(both))}
 
 
 def files(paths: list[str]) -> str:
@@ -426,8 +453,7 @@ def opendbc_target(git: Git, p: str, ours: str) -> str:
   """The bp-opendbc commit with sunnypilot's pin P: this repo's current pin when it already has P (never move it back), else the
   earliest bp-opendbc commit with P (the BluePilotDev/opendbc sync merge, never bp-opendbc's head, so a sync carries no library
   bump). "" when bp-opendbc doesn't have it."""
-  # BluePilotDev/opendbc's history with trees but no file contents: enough for ancestry and the diffs below
-  git("fetch", "-q", "--no-tags", "--filter=blob:none", f"https://github.com/{OPENDBC}.git", OPENDBC_BRANCH)
+  fetch_opendbc(git)
   if git.is_ancestor(p, ours):
     return ours
   target = ""
@@ -619,6 +645,7 @@ def review_prompt(git: Git, prompt: str, r: dict, max_lines: int = 600, max_byte
   lines = [prompt, "", "## Inputs", f"- BASE: {r['base']}", f"- UPSTREAM: {r['up']}", f"- INTEGRATION: {bp}"]
   if r["resolved"]:
     lines.append(f"- RESOLVED: {r['resolved']} (this PR is a resolve: review the resolved result)")
+  lines += r["pin"]  # the job's own words and commit ids, outside the data blocks
   if r["ahead"]:
     lines.append(f"- `bp-sunnypilot` is {r['ahead']} commits past INTEGRATION, the commit this resolve was built on. Those commits "
                  + "are not part of this review: never report a change they made as a BluePilot change the resolve lost.")
