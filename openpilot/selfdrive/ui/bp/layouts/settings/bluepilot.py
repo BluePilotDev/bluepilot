@@ -401,7 +401,7 @@ class BluePilotLayout(Widget):
     # Brake status toggle
     self._show_brake_status = toggle_item(
       lambda: tr("Show Brake Status"),
-      lambda: tr("Display speed setpoint in red when vehicle is braking."),
+      lambda: tr("Turn the speed red while the brake lights are on."),
       initial_state=self._safe_get_bool(self._params, "ShowBrakeStatus"),
       callback=lambda state: self._toggle_callback(state, "ShowBrakeStatus"),
       icon=bp_list_icon("brake")
