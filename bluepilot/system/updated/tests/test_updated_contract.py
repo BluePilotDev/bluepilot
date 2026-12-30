@@ -50,7 +50,7 @@ class TestStockUpdaterContract(unittest.TestCase):
     self.assertIn("lfs.sh", fetch)
     self.assertIn('"ls-remote"', inspect.getsource(up.Updater.check_for_update))
     agnos = inspect.getsource(up.handle_agnos_update)
-    self.assertIn("import flash_agnos_update", agnos)  # imported at call time: the wrapper's copy is the one used
+    self.assertRegex(agnos, r"import .*\bflash_agnos_update\b")  # imported at call time: the wrapper's copy is the one used
     self.assertIn("AGNOS_VERSION", agnos)
 
   def test_a_missing_init_file_makes_the_overlay_again(self):
