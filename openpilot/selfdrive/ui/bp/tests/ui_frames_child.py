@@ -110,6 +110,7 @@ COUNTED = {
     ("openpilot.selfdrive.ui.bp.mici.onroad.complication", "MiciComplication", "_render_current_speed"),
     ("openpilot.selfdrive.ui.bp.mici.onroad.complication", "MiciComplication", "_render_lead_dist"),
     ("openpilot.selfdrive.ui.bp.mici.onroad.complication", "MiciComplication", "_render_lead_time"),
+    ("openpilot.selfdrive.ui.bp.mici.onroad.complication", "MiciComplication", "_render_set_speed"),
     ("openpilot.selfdrive.ui.bp.onroad.rad_racer_theme", "RadRacerTheme", "render_background"),
     ("openpilot.selfdrive.ui.bp.onroad.rad_racer_theme", "RadRacerTheme", "render_foreground"),
     ("openpilot.selfdrive.ui.bp.onroad.blindspot_renderer", "BlindspotRendererMixin", "_draw_blindspot_screen_edges"),

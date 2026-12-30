@@ -646,7 +646,7 @@ struct ControllerStateBP @0xcd96dafb67a082d0 {
   bmsHybridDriveGaugeSize @26 :UInt8;  # FordPrefHybridDriveGaugeSize: 1=small, 2=large
   bmsHybridGaugeStyle @27 :UInt8;  # FordPrefGaugeStyle: 0=flat, 1=arched (TICI only)
   bmsHybridPowerFlowStyleRound @28 :Bool;  # FordPrefHybridPowerFlowAlternate (MICI only)
-  bmsLowerRightDisplay @29 :UInt8;  # mici_complication: 0=off..4=time to lead (MICI only)
+  bmsLowerRightDisplay @29 :UInt8;  # mici_complication: 0=off..4=time to lead, 5=set speed (MICI only)
   bmsRainbowMode @30 :Bool;  # RainbowMode -- upstream sunnypilot param, shown in BP MICI visuals
   bmsHideOnroadFade @31 :Bool;  # mici_hide_onroad_fade (MICI only)
 

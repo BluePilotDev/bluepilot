@@ -42,7 +42,7 @@ class VisualsLayoutMici(NavScroller):
 
     self.show_lead_vehicle = BigMultiParamToggleBP(
       "Lower Right Display", "mici_complication",
-      ["off", "lead car speed", "speed", "lead car distance", "time to lead car"],
+      ["off", "lead car speed", "speed", "lead car distance", "time to lead car", "set speed"],
     )
     self.complication_engaged_only = BigParamControlBP("Lower Right Only When Engaged", "BPComplicationEngagedOnly")
     self.complication_engaged_only.set_enabled(lambda: self.show_lead_vehicle.value != "off")

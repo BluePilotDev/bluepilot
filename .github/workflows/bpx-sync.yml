@@ -2,7 +2,8 @@
 # docs/contributing/syncs.md). Two steps, each with one sync PR:
 #   step 1, in BluePilotDev/opendbc: the job's pointer branch `sync/bp-sunnypilot-pin` (bp-sunnypilot's opendbc pin) into `bp-full`.
 #   step 2, here: the `bp-sunnypilot` mirror into full BluePilot's work branch, with opendbc_repo at the `bp-full` commit
-#   that has bp-sunnypilot's opendbc pin and panda at the BluePilotDev/bluepilot-panda `bp-panda` commit that has its panda pin.
+#   that has bp-sunnypilot's opendbc pin and panda at the BluePilotDev/bluepilot-panda `bp-panda` commit that has its panda pin,
+#   and jetlink_repo at the tip of BluePilotDev/jetlink `bp-jetlink`.
 # Step 2 starts once `bp-full` has the pin: after the job merges step 1 it starts a new run for step 2. When only the pins
 # conflict, the job builds the resolve on `sync/resolve-<branch>` and opens a resolve PR. A real conflict waits for a maintainer,
 # who pushes a resolve to that branch: the job never rebuilds or merges a branch that carries someone's commits. The job merges
@@ -29,8 +30,10 @@ on:
   repository_dispatch:
     # bpx-sync: sent by BluePilotDev/bp-sunnypilot's public-sync after it publishes the mirror, by this job after step 1, and by
     # BluePilotDev/bluepilot-panda's upstream sync job after a panda sync merges.
+    # jetlink-sync: the same run, sent by BluePilotDev/jetlink's upstream sync job after a JetLink sync merges, and on
+    # each of its runs (daily or by hand) while `bp-jetlink` has the latest release and `bp-dev`'s pin doesn't.
     # bpx-sync-review: a review request or an opened hand resolve PR on step 1, forwarded by BluePilotDev/opendbc's upstream sync job.
-    types: [bpx-sync, bpx-sync-review]
+    types: [bpx-sync, jetlink-sync, bpx-sync-review]
   workflow_dispatch:
     inputs:
       target:
@@ -83,6 +86,7 @@ jobs:
       integration: ${{ steps.run.outputs.integration }}
       overlap: ${{ steps.run.outputs.overlap }}
       resolve_head: ${{ steps.run.outputs.resolve_head }}
+      moved: ${{ steps.run.outputs.moved }}
       review: ${{ steps.run.outputs.review }}
     steps:
     # history and trees only (merge-tree fetches the few file contents it needs), no LFS, and the working tree is just
@@ -228,4 +232,5 @@ jobs:
         INTEGRATION: ${{ needs.sync.outputs.integration }}
         OVERLAP: ${{ needs.sync.outputs.overlap }}
         RESOLVE_HEAD: ${{ needs.sync.outputs.resolve_head }}  # the resolve branch as the sync job saw it ("" = none)
+        MOVED: ${{ needs.sync.outputs.moved }}  # the pins a pin-only PR moves, for the merge subject ("" = a bp-sunnypilot sync)
       run: python3 .github/bpx_sync.py merge

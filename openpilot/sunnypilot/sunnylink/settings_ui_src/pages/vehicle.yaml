@@ -623,6 +623,8 @@ sections:
       label: Lead Car Distance
     - value: 4
       label: Time to Lead Car
+    - value: 5
+      label: Set Speed
   - key: BPComplicationEngagedOnly
     widget: toggle
     title: '[Visuals] Lower Right Only When Engaged (C4)'

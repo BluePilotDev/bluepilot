@@ -63,8 +63,8 @@ branch). `panda` points at one commit of BluePilotDev/bluepilot-panda `bp-panda`
 board changes, built against the safety code in `opendbc_repo`. That fork has two branches: `master` is an untouched copy
 of sunnypilot/panda that only the sync App updates, and `bp-panda` (its default branch) takes changes by pull request
 only, with the `build` and `./test.sh (ubuntu-latest)` checks required. `jetlink_repo` points at one commit of
-BluePilotDev/jetlink `bp-jetlink`, BluePilot's fork of zoompilot/jetlink; no sync job follows zoompilot yet, so a
-maintainer merges its releases into `bp-jetlink` by hand. For the others, sync jobs bring upstream in, as
+BluePilotDev/jetlink `bp-jetlink`, BluePilot's fork of zoompilot/jetlink. That fork's `zoompilot-main` is an untouched
+copy of zoompilot's `main` that only the sync App updates. Sync jobs bring upstream in, as
 [How code reaches each branch](#how-code-reaches-each-branch) describes; leave that to them. A fix for upstream's own
 behavior goes to sunnypilot or comma (to zoompilot for JetLink), and reaches BluePilot through the sync.
 
@@ -81,10 +81,11 @@ Each layer of code has three public stages. Upstream changes enter only through 
 | Car code | BluePilotDev/opendbc `master`: an exact copy of sunnypilot's opendbc | `bp-opendbc`: sunnypilot's opendbc plus BluePilot's hooks and the library | `bp-full`: `bp-opendbc` plus BluePilot's Ford car code |
 | Openpilot | BluePilotDev/bp-sunnypilot `sunnypilot-clean`: an exact copy of sunnypilot | `bp-sunnypilot`: sunnypilot plus Ford steering, pinning `bp-opendbc` | this repo's `bp-sunnypilot` (an exact copy), merged into `bp-dev`, which pins `bp-full` |
 
-The exact-copy branches (`master`, `sunnypilot-clean` and this repo's `bp-sunnypilot`), BluePilotDev/opendbc's
-`sync/bp-sunnypilot-pin` and BluePilotDev/bluepilot-panda's `sync/sunnypilot-pin` are written only by their sync jobs.
+The exact-copy branches (`master`, `sunnypilot-clean`, BluePilotDev/jetlink's `zoompilot-main` and this repo's
+`bp-sunnypilot`), BluePilotDev/opendbc's `sync/bp-sunnypilot-pin`, BluePilotDev/bluepilot-panda's `sync/sunnypilot-pin` and BluePilotDev/jetlink's
+`sync/upstream-release` are written only by their sync jobs.
 Every sync follows one flow (a sync PR, a bot review, a resolve PR when it conflicts), described once in
-[Syncs](contributing/syncs.md). Five jobs move the code, in this order:
+[Syncs](contributing/syncs.md). Six jobs move the code, in this order:
 
 1. **Car code upstream sync** (nightly, BluePilotDev/opendbc). Fast-forwards `master` to sunnypilot's opendbc, then opens
    a sync PR into `bp-opendbc` and merges it on green, unless something holds it: the review says "Do not merge", the review is missing or could not read every diff in full while files overlap, or a required check failed or was canceled. A conflict waits for a maintainer's
@@ -98,16 +99,22 @@ Every sync follows one flow (a sync PR, a bot review, a resolve PR when it confl
 4. **Panda upstream sync** (scheduled, BluePilotDev/bluepilot-panda). Fast-forwards `master` to sunnypilot/panda,
    reads the `panda` pin from this repo's `bp-sunnypilot`, and opens a sync PR into `bp-panda` from the job's
    `sync/sunnypilot-pin` branch (at that pinned commit, never sunnypilot/panda's `master` tip). It merges on green under
-   the same rule and then starts step 5. A conflict waits for a maintainer's resolve on `sync/resolve-bp-panda`.
-5. **bpx sync** (triggered by step 3 or step 4, this repo). Step 1: a sync PR in BluePilotDev/opendbc from the job's
+   the same rule and then starts step 6. A conflict waits for a maintainer's resolve on `sync/resolve-bp-panda`.
+5. **JetLink upstream sync** (scheduled, BluePilotDev/jetlink). Fast-forwards `zoompilot-main` to zoompilot/jetlink, and
+   opens a sync PR into `bp-jetlink` from the job's `sync/upstream-release` branch (at zoompilot's latest release, never its
+   `main` tip). It merges on green under the same rule and then starts step 6. A conflict waits for a maintainer's
+   resolve on `sync/resolve-bp-jetlink`.
+6. **bpx sync** (triggered by step 3, 4 or 5, this repo). Step 1: a sync PR in BluePilotDev/opendbc from the job's
    `sync/bp-sunnypilot-pin` branch (bp-sunnypilot's opendbc pin) into `bp-full`. Step 2, once `bp-full` has the pin: the
    sync PR from this repo's `bp-sunnypilot` into `bp-dev`, with `opendbc_repo` at the `bp-full` commit that has the pin and
    `panda` at the BluePilotDev/bluepilot-panda `bp-panda` commit that has bp-sunnypilot's panda pin (until `bp-panda` has
-   it, step 2 pushes nothing and prints a notice on the run that links the panda sync PR). The job sets those
+   it, step 2 pushes nothing and prints a notice on the run that links the panda sync PR), and `jetlink_repo` at the tip
+   of BluePilotDev/jetlink `bp-jetlink`. The job sets those
    pins on `sync/resolve-bp-dev` with its own resolve PR and merges it on green, unless something holds it: the review says "Do not merge", the review is missing or could not read every diff in full while files overlap, or a required check failed or was canceled. A real
    conflict waits on the sync PR (`sync-conflict`) for a maintainer's resolve on `sync/resolve-bp-dev`. The job runs
-   when bp-sunnypilot is published, after it merges step 1 itself, after step 4 merges, or by hand (Actions → bpx sync → Run workflow). After a maintainer merges
-   `sync/resolve-bp-panda`, the panda fork's job starts it on its next run (scheduled or by hand). After a
+   when bp-sunnypilot is published, after it merges step 1 itself, after step 4 or 5 merges, or by hand (Actions → bpx sync → Run workflow). After a maintainer merges
+   `sync/resolve-bp-panda`, the panda fork's job starts it on its next run (scheduled or by hand). The JetLink fork's job
+   starts it on every run (daily or by hand) while `bp-jetlink` has the latest release and `bp-dev`'s pin doesn't. After a
    maintainer merges a step 1 resolve or a fresh review clears a hold, nothing runs it until then.
 
 A library release reaches the build separately: publishing it moves `release` and opens the pin-bump PRs in
@@ -168,8 +175,10 @@ commit you pin must be on `bp-full`, and the library commit inside it must be on
   (not sunnypilot/panda's `master` tip) into `bp-panda` and starts the bpx sync once it merges. The sync PR that then
   moves `panda` says so (every device flashes new panda firmware); the move doesn't hold it. bp-sunnypilot itself keeps
   sunnypilot's own panda.
+- **`jetlink_repo` follows the tip of `bp-jetlink`.** The bpx sync job moves it, in its own PR when nothing else changed,
+  and never backward.
 - **Every other submodule** (`msgq_repo`, `rednose_repo`, `teleoprtc_repo`, `tinygrad_repo`) is set by upstream and
-  arrives through the sync. `jetlink_repo` moves only in its own bump PR.
+  arrives through the sync.
 
 **Check before you ask for review:**
 

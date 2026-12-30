@@ -1,6 +1,7 @@
-# BluePilot: JetLink's fork kit (jetlink.openpilot.testing) and BluePilot's JetLink pieces, run twice: with the
-# jetlink_repo submodule checked out (the kit's adapter, seam and fallback checks) and without it (every hook answers
-# as the link off; the kit's own tests skip). bluepilot/jetlink_adapter/tests/test_jetlink.py.
+# BluePilot: BluePilot's JetLink tests (bluepilot/jetlink_adapter/tests) on a checkout without the jetlink_repo
+# submodule: every hook answers as the link off and the tests that need JetLink's own code skip. The `unit tests` job
+# in tests.yaml runs the same tests with the submodule checked out, on every PR.
+# The path list is the JetLink files plus the files those tests import or read.
 name: bp jetlink
 
 on:
@@ -13,19 +14,22 @@ on:
       - 'jetlink_repo'
       - '.gitmodules'
       - 'bluepilot/jetlink_adapter/**'
-      - 'bluepilot/system/**'
+      - 'bluepilot/system/hardware/**'
+      - 'bluepilot/system/manager/**'
       - 'bluepilot/selfdrive/selfdrived/**'
       - 'openpilot/selfdrive/modeld/modeld.py'
+      - 'openpilot/selfdrive/modeld/helpers.py'
       - 'openpilot/sunnypilot/modeld_v2/modeld.py'
       - 'openpilot/selfdrive/selfdrived/selfdrived.py'
       - 'openpilot/sunnypilot/mads/state.py'
       - 'openpilot/system/hardware/hardwared.py'
       - 'openpilot/system/manager/process_config.py'
-      - 'openpilot/sunnypilot/models/manager.py'
+      - 'openpilot/sunnypilot/models/**'
+      - 'openpilot/sunnypilot/sunnylink/settings_ui.json'
       - 'openpilot/selfdrive/ui/sunnypilot/model_info.py'
       - 'openpilot/common/params_keys.h'
       - 'openpilot/cereal/**'
-      - 'openpilot/selfdrive/ui/bp/**'
+      - 'openpilot/selfdrive/ui/bp/lib/**'
       - '.github/workflows/bp-jetlink.yml'
   pull_request:
     paths: *paths
@@ -42,21 +46,12 @@ env:
 
 jobs:
   jetlink:
-    name: jetlink (${{ matrix.jetlink }})
+    name: jetlink (absent)
     runs-on: ubuntu-24.04
-    strategy:
-      fail-fast: false
-      matrix:
-        jetlink: [present, absent]
     steps:
     - uses: actions/checkout@v7
       with:
         submodules: recursive
-    - name: Remove the jetlink_repo checkout
-      if: matrix.jetlink == 'absent'
-      run: |
-        git submodule deinit -f jetlink_repo
-        test ! -e jetlink_repo/jetlink/__init__.py
     - run: ./tools/op.sh setup
     - name: Restore scons cache
       uses: actions/cache@v6
@@ -66,6 +61,16 @@ jobs:
         restore-keys: scons-${{ runner.os }}-${{ github.job }}-
     - name: Build openpilot
       run: scons
+    # After setup and the build: `op.sh setup` fetches every submodule, so removing it any earlier leaves it present.
+    - name: Remove the jetlink_repo checkout
+      run: |
+        git submodule deinit -f jetlink_repo
+        test ! -e jetlink_repo/jetlink/__init__.py
     - name: JetLink tests
       timeout-minutes: 5
-      run: tools/op.sh test bluepilot/jetlink_adapter/tests
+      shell: bash  # pipefail, so a failed test run fails the step through tee
+      # The runner directly: `op.sh test` first checks that every submodule is checked out.
+      # No skipped test means JetLink was importable after all, and this job tested nothing of its own.
+      run: |
+        .venv/bin/python tools/test_runner.py bluepilot/jetlink_adapter/tests | tee jetlink_tests.txt
+        grep -Eq '[1-9][0-9]* skipped' jetlink_tests.txt
