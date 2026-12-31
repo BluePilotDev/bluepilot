@@ -122,6 +122,21 @@ class TestMaverick083Encoding(unittest.TestCase):
             wire = d.format_slcan_tx(d.ADDR_083, built)
             self.assertEqual(d.parse_slcan_line(wire.strip()), (d.ADDR_083, built))
 
+    def test_a_flickering_deny_bit_is_not_logged_over_and_over_with_cruise_off(self) -> None:
+        deny = d.detect_physical_buttons(bytes.fromhex("00e0100002980000"))  # CcAslButtnDeny_B_Actl, on a parked truck
+        self.assertEqual(deny, ["raw_b2_0x10"])
+
+        def logged(cruise: bool, hits: list[str]) -> set[str]:
+            tp = d.BoundedButtonTransport(d.DaemonConfig())
+            return {d.logged_reason(tp.step(make_snap(now=i * 0.05, v_mph=40.0 * cruise, cluster_mph=40, cruise_enabled=cruise,
+                                                      physical_rx_buttons=tuple(hits) if i % 2 else ())).reason, cruise)
+                    for i in range(20)}
+
+        self.assertEqual(logged(False, deny), {"cruise_not_engaged"})
+        # with cruise on it still holds presses off and is logged, and so is a real button at any time
+        self.assertIn("physical_rx_yield:raw_b2_0x10", logged(True, deny))
+        self.assertIn("physical_rx_yield:res", logged(False, ["res"]))
+
 
 class TestBoundedButtonTransport(unittest.TestCase):
     def test_mtsc_curve_slowdown_and_recovery_with_lat_g_gate(self) -> None:

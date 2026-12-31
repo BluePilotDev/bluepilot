@@ -148,6 +148,14 @@ def detect_physical_buttons(data: bytes) -> list[str]:
     return hits
 
 
+def logged_reason(reason: str, cruise_enabled: bool) -> str:
+    """The reason as the logs track it. With cruise off, an unnamed 0x083 bit counts as cruise_not_engaged: a parked
+    2025 Maverick flickers CcAslButtnDeny_B_Actl (raw_b2_0x10) for minutes, and each flicker was two log lines."""
+    if not cruise_enabled and reason.startswith("physical_rx_yield:raw_"):
+        return "cruise_not_engaged"
+    return reason
+
+
 def build_083_tx_payload(base_data: bytes, button: str) -> bytes:
     """Mirror live 8-byte SCCM 0x083 frame and set exactly one requested button bit."""
     if len(base_data) != 8:
@@ -4082,17 +4090,18 @@ def run_daemon(args: argparse.Namespace) -> int:
                     }) + "\n")
                     log_fp.flush()
             else:
-                if debug and cmd.reason != last_dbg_reason:
+                log_reason = logged_reason(cmd.reason, snap.cruise_enabled)
+                if debug and log_reason != last_dbg_reason:
                     print(
                         format_debug_transition(elapsed, last_dbg_reason, cmd, snap, dec, transport, gap_ctrl.desired_bar),
                         flush=True,
                     )
-                    last_dbg_reason = cmd.reason
-                if cmd.reason != last_reason and cmd.reason not in ("dec_pacing", "inc_pacing", "on_target"):
-                    last_reason = cmd.reason
+                    last_dbg_reason = log_reason
+                if log_reason != last_reason and log_reason not in ("dec_pacing", "inc_pacing", "on_target"):
+                    last_reason = log_reason
                     if log_fp:
                         log_fp.write(json.dumps({
-                            "t": round(elapsed, 3), "event": "state", "reason": cmd.reason,
+                            "t": round(elapsed, 3), "event": "state", "reason": log_reason,
                             "v_mph": round(snap.v_ego_ms * MS_TO_MPH, 1), "cluster_mph": snap.cluster_mph,
                             "saved_mph": cmd.saved_mph, "target_mph": cmd.target_mph, "source": cmd.source,
                             "decision_target_mph": dec.target_mph if dec else None,
