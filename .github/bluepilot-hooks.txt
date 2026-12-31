@@ -17,7 +17,6 @@ docs/CONTRIBUTING.md                                                            
 docs/SAFETY.md                                                                         # BluePilot driving change validation
 launch_chffrplus.sh                                                                    # boot logo
 launch_env.sh                                                                          # connect backend (comma / Konik / offline)
-launch_openpilot.sh                                                                    # opt-in A-ICBM autostart hook
 opendbc_repo                                                                           # points at BluePilotDev/opendbc bp-full (BluePilot's Ford car code), not bp-opendbc
 openpilot/cereal/custom.capnp                                                          # controllerStateBP, carStateBP, mapAheadBP and BluePilot's other structs; DcChargeBP (the DC charge screen)
 openpilot/cereal/log.capnp                                                             # controllerStateBP, carStateBP in customReserved13/14; YOLO and Texas personalities (#572); dcChargeBP in customReserved18
@@ -40,7 +39,7 @@ openpilot/selfdrive/pandad/pandad.cc                                            
 openpilot/selfdrive/pandad/pandad.py                                                   # reports the existing Panda firmware comparison to Companion diagnostics
 openpilot/selfdrive/selfdrived/alerts_offroad.json                                     # JetLink's offroad alert; the Ford lateral support notice; the excessive actuation and car not recognized texts name BluePilot and its Discord
 openpilot/selfdrive/selfdrived/events.py                                               # personality alert shows YOLO in capitals (#572)
-openpilot/selfdrive/selfdrived/selfdrived.py                                           # core 6, not 4 (#811); commIssue debounce; steerSaturated when the Ford steering module is at its limit and the car runs wide; distance button cycles five personalities (#572)
+openpilot/selfdrive/selfdrived/selfdrived.py                                           # core 6, not 4 (#811); commIssue debounce; steerSaturated when the Ford steering module is at its limit and the car runs wide; distance button cycles five personalities (#572); A-ICBM is optional for driving
 openpilot/selfdrive/test/process_replay/test_processes.py                              # a replay difference fails the step, not only an error
 openpilot/selfdrive/ui/layouts/main.py                                                 # BluePilot sidebar (debug, network, BluePilot settings buttons), home, onroad view, debug panel; Driving Models card opens Models; Companion terminal and Wi-Fi approval prompts and BP view bookmarks; DC charge screen
 openpilot/selfdrive/ui/layouts/settings/developer.py                                   # Enable ADB locked off while JetLink holds the USB port (#584)
@@ -92,7 +91,7 @@ openpilot/system/hardware/hardwared.py                                          
 openpilot/system/loggerd/deleter.py                                                    # apply Companion recording priority and coordinate recording mutations
 openpilot/system/manager/manager.py                                                    # crash reporting; Companion process restart and stop
 openpilot/system/manager/process.py                                                    # crash reporting
-openpilot/system/manager/process_config.py                                             # BluePilot soundd, Companion Bluetooth, drive place names and parked cameras/level, map-ahead publisher, VIN rules downloader; DC charge screen (bp_dc_charge); Companion remote access (bp_companion_tailnet)
+openpilot/system/manager/process_config.py                                             # BluePilot soundd, Companion Bluetooth, drive place names and parked cameras/level, map-ahead publisher, VIN rules downloader; DC charge screen (bp_dc_charge); Companion remote access (bp_companion_tailnet); A-ICBM (bp_aicbm)
 openpilot/system/qcomgpsd/qcomgpsd.py                                                  # all GNSS constellations, diag-port fault recovery, car GPS fallback
 openpilot/system/tombstoned.py                                                         # crash reporting
 openpilot/system/ubloxd/ubloxd.py                                                      # car GPS fallback

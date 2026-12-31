@@ -30,27 +30,14 @@ import json
 import math
 import os
 import time
-from typing import TYPE_CHECKING, Any, NamedTuple
+from typing import Any
 
-try:
-    from bluepilot.aicbm.availability import AICBM_ENABLED_PARAM, aicbm_available, stock_icbm_allowed
-except ImportError:  # aicbm_daemon.py run as a script, without the repo on sys.path
-    from availability import AICBM_ENABLED_PARAM, aicbm_available, stock_icbm_allowed  # type: ignore[no-redef]
-
-if TYPE_CHECKING:
-    from opendbc.car.can_definitions import CanData
-else:
-    try:
-        from opendbc.car.can_definitions import CanData
-    except ImportError:  # aicbm_daemon.py run as a script, without opendbc on sys.path
-        class CanData(NamedTuple):
-            address: int
-            dat: bytes
-            src: int
+from opendbc.car import structs
+from opendbc.car.can_definitions import CanData
+from bluepilot.aicbm.availability import AICBM_ENABLED_PARAM, aicbm_available, stock_icbm_allowed
+from bluepilot.aicbm.buttons import ADDR_083, BUTTON_BITS, BUTTON_MASKS, PRESSED_BUTTONS
 
 PANDA_TX_PATH = "/dev/shm/aicbm_panda_tx.json"
-AICBM_HEARTBEAT_PATH = "/dev/shm/aicbm_active"  # status only: which transport the daemon is running on
-FORD_STEERING_DATA_FD1_ADDR = 0x083
 ALLOWED_BUSES = (0, 2)
 MAX_TTL_S = 0.25
 DUAL_HOLD_SECOND_PULSE_S = 0.05
@@ -58,22 +45,7 @@ DUAL_HOLD_SECOND_PULSE_S = 0.05
 # request already written can live (MAX_TTL_S). CS.buttonEvents only shows a press on the frame it starts or ends.
 DRIVER_YIELD_S = 2.0
 
-# Allowed single-button (byte_index, bit_mask) pairs on 0x083 Steering_Data_FD1.
-ALLOWED_BUTTON_BITS: dict[str, tuple[int, int]] = {
-    "set_inc": (3, 0x08),     # CcAslButtnSetIncPress
-    "set_dec": (3, 0x10),     # CcAslButtnSetDecPress
-    "res": (3, 0x02),         # CcAsllButtnResPress
-    "gap_toggle": (4, 0x01),  # AccButtnGapTogglePress
-}
-# Full cruise/steering button bitmask on 0x083 (matches PHYSICAL_ABORT_MASK in aicbm_daemon.py).
-# Every bit inside these masks MUST be 0 except the single requested ALLOWED_BUTTON_BITS bit.
-BUTTON_BIT_MASKS: tuple[tuple[int, int], ...] = (
-    (1, 0x1F),  # cancel + other steering cruise bits
-    (2, 0x3F),  # cruise/ASL button bits
-    (3, 0xFF),  # Set+, Set-, Res+, Set, etc.
-    (4, 0xE1),  # Gap toggle + main on/off/off bits
-    (5, 0x01),  # TJA button toggle
-)
+NO_OUTPUT_MODELS = (structs.CarParams.SafetyModel.silent, structs.CarParams.SafetyModel.noOutput)
 
 
 def write_panda_tx_request(
@@ -87,7 +59,7 @@ def write_panda_tx_request(
     session: int = 0,
 ) -> bool:
     """Atomically write a short-TTL 0x083 TX request for `card.py` to consume. Never raises."""
-    if button not in ALLOWED_BUTTON_BITS or len(payload) != 8:
+    if button not in PRESSED_BUTTONS or len(payload) != 8:
         return False
     clean_buses = [b for b in buses if b in ALLOWED_BUSES]
     if not clean_buses:
@@ -118,34 +90,6 @@ def write_panda_tx_request(
 
 def clear_panda_tx_request(path: str) -> None:
     """Remove any leftover TX request file cleanly. Never raises."""
-    try:
-        os.unlink(path)
-    except OSError:
-        pass
-
-
-def write_aicbm_heartbeat(path: str, transport: str, now_mono: float) -> bool:
-    """Atomically write the daemon's active-transport heartbeat (monotonic clock). Never raises."""
-    if not path:
-        return False
-    tmp = f"{path}.tmp.{os.getpid()}"
-    try:
-        with open(tmp, "w", encoding="utf-8") as fp:
-            json.dump({"mono": round(float(now_mono), 3), "transport": str(transport)}, fp, separators=(",", ":"))
-        os.replace(tmp, path)
-        return True
-    except OSError:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        return False
-
-
-def clear_aicbm_heartbeat(path: str) -> None:
-    """Remove any active-transport heartbeat file cleanly. Never raises."""
-    if not path:
-        return
     try:
         os.unlink(path)
     except OSError:
@@ -220,6 +164,18 @@ class AicbmPandaBridge:
         quiet.intelligentCruiseButtonManagement.sendButton = "none"
         return quiet.as_reader()
 
+    def add_presses(self, can_sends: list[CanData], CC: Any, CS: Any, panda_states: Any) -> list[CanData]:
+        """What card sends this frame, plus A-ICBM's press if there is one and the car and the panda allow it."""
+        if not self.panda_tx_active:
+            return can_sends
+        pandas = [ps for ps in panda_states if ps.safetyModel not in NO_OUTPUT_MODELS]
+        return self.extend_can_sends(
+            can_sends,
+            CC.enabled and bool(pandas) and all(ps.controlsAllowed for ps in pandas),
+            CS.cruiseState.enabled,
+            driver_intervened=bool(CS.brakePressed or CS.buttonEvents),
+        )
+
     @staticmethod
     def _validate_request(req: Any, now_mono: float) -> tuple[int, int, float, str, bytes, tuple[int, ...], bool] | None:
         if not isinstance(req, dict):
@@ -237,7 +193,7 @@ class AicbmPandaBridge:
         if exp < now_mono or (exp - now_mono) > MAX_TTL_S:
             return None
         button = req.get("button")
-        if not isinstance(button, str) or button not in ALLOWED_BUTTON_BITS:
+        if not isinstance(button, str) or button not in PRESSED_BUTTONS:
             return None
         payload_hex = req.get("payload_hex")
         if not isinstance(payload_hex, str) or len(payload_hex) != 16:
@@ -248,8 +204,8 @@ class AicbmPandaBridge:
             return None
         if len(payload) != 8:
             return None
-        bi, mask = ALLOWED_BUTTON_BITS[button]
-        for mask_byte, mask_bits in BUTTON_BIT_MASKS:
+        bi, mask = BUTTON_BITS[button]
+        for mask_byte, mask_bits in BUTTON_MASKS.items():
             expected = mask if mask_byte == bi else 0
             if (payload[mask_byte] & mask_bits) != expected:
                 return None
@@ -270,7 +226,7 @@ class AicbmPandaBridge:
 
     def _emit_frames(self, can_sends: list[CanData], payload: bytes, buses: tuple[int, ...]) -> None:
         for bus in buses:
-            can_sends.append(CanData(FORD_STEERING_DATA_FD1_ADDR, payload, bus))
+            can_sends.append(CanData(ADDR_083, payload, bus))
 
     def extend_can_sends(
         self,
@@ -293,7 +249,7 @@ class AicbmPandaBridge:
                 self._second_pulse = None
                 return can_sends
 
-            has_existing_083 = any(m[0] == FORD_STEERING_DATA_FD1_ADDR for m in can_sends)
+            has_existing_083 = any(m[0] == ADDR_083 for m in can_sends)
 
             # 1. Serve scheduled second pulse of a dual_hold (e.g. standstill Res+)
             if self._second_pulse is not None:

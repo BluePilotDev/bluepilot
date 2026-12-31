@@ -64,7 +64,7 @@ sections:
     title: '[BluePilot] Advanced ICBM (A-ICBM) (Alpha)'
     description: 'ALPHA — use at your own risk. Presses the cruise buttons for you to slow for curves and slower cars,
       adjust the follow gap, and more; stock ACC stays in control. Only road-tested on a 2025 Ford Maverick with a USB CAN
-      adapter. Can not be on together with ICBM: turn one off to use the other. Reboot after turning it on.'
+      adapter. Can not be on together with ICBM: turn one off to use the other.'
     details: 'Turning A-ICBM off stops its button presses immediately. It has only been road-tested on a 2025 Ford Maverick
       with an HS2 CAN slcan adapter. The Software (Panda) transport needs no extra hardware but is untested on-road, and
       needs Developer → Show Advanced Controls. Stock ACC and AEB stay in control of throttle and brakes, and any physical

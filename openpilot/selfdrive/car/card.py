@@ -307,18 +307,9 @@ class Car:
         CC_SP = self.aicbm_bridge.filter_stock_icbm(CC_SP)
       # End BluePilot
       self.last_actuators_output, can_sends = self.CI.apply(CC, CC_SP, now_nanos)
-      # BluePilot: inject validated short-TTL A-ICBM 0x083 button presses over panda
-      if self.aicbm_bridge is not None and self.aicbm_bridge.panda_tx_active:
-        non_silent = [ps for ps in self.sm['pandaStates']
-                      if ps.safetyModel not in (structs.CarParams.SafetyModel.silent, structs.CarParams.SafetyModel.noOutput)]
-        panda_controls_allowed = bool(non_silent) and all(ps.controlsAllowed for ps in non_silent)
-        driver_intervened = bool(CS.brakePressed or CS.buttonEvents)
-        can_sends = self.aicbm_bridge.extend_can_sends(
-          can_sends,
-          CC.enabled and panda_controls_allowed,
-          CS.cruiseState.enabled,
-          driver_intervened=driver_intervened,
-        )
+      # BluePilot: A-ICBM's button presses over the panda, if the driver chose that
+      if self.aicbm_bridge is not None:
+        can_sends = self.aicbm_bridge.add_presses(can_sends, CC, CS, self.sm['pandaStates'])
       # End BluePilot
       self.pm.send('sendcan', can_list_to_can_capnp(can_sends, msgtype='sendcan', valid=CS.canValid))
 

@@ -6,7 +6,7 @@ transport presses them on the steering-column bus through its own USB CAN adapte
 panda transport can be tried on those cars too, but only by choosing it with Show Advanced Controls on.
 
 The two are never on together, so they can't fight over the set speed. The settings gray each one out while the other is
-on. If both are on anyway (a restored backup: on BluePilot 7.1 A-ICBM needed ICBM), A-ICBM wins and ICBM is turned off.
+on. If both are on anyway (a restored backup), A-ICBM wins and ICBM is turned off.
 
 What A-ICBM does need is the Smart Cruise Control params: the planner publishes the curve targets A-ICBM reads whenever they
 are on and the car is engaged. So with A-ICBM on they are kept. CP_SP.pcmCruiseSpeed stays as it is: clearing it would
@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from typing import Any
 
+PROCESS = "bp_aicbm"
 AICBM_ENABLED_PARAM = "AicbmEnabled"
 ICBM_PARAM = "IntelligentCruiseButtonManagement"
 
@@ -27,6 +28,11 @@ def aicbm_available(CP: Any, has_longitudinal_control: bool) -> bool:
 
 def aicbm_enabled(CP: Any, has_longitudinal_control: bool, params: Any) -> bool:
   return aicbm_available(CP, has_longitudinal_control) and params.get_bool(AICBM_ENABLED_PARAM)
+
+
+def should_run(started: bool, params: Any, CP: Any) -> bool:
+  """For manager: while the car is on."""
+  return started and aicbm_enabled(CP, CP.openpilotLongitudinalControl, params)
 
 
 def turn_off_icbm_if_aicbm(CP: Any, has_longitudinal_control: bool, params: Any) -> bool:

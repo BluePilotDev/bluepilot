@@ -17,7 +17,7 @@ from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.sunnypilot.selfdrive.car.interfaces import setup_interfaces
 from openpilot.sunnypilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPlannerSP
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.common import Mode as SpeedLimitMode
-from bluepilot.aicbm.aicbm_daemon import build_083_tx_payload
+from bluepilot.aicbm.links import build_083_tx_payload
 from bluepilot.aicbm.panda_bridge import AicbmPandaBridge, write_panda_tx_request
 from bluepilot.backend.companion_settings import Context, passes
 
