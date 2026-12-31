@@ -782,7 +782,7 @@
                 {
                   "key": "AicbmLeadPrebrake",
                   "widget": "toggle",
-                  "title": "Lead Pre-Brake",
+                  "title": "Slow Early for Cars Ahead",
                   "description": "Lowers your set speed early when you close in on a slower car, so stock ACC can slow down gently instead of braking late and hard. A-ICBM never applies the brakes itself.",
                   "enablement": [
                     {
@@ -798,16 +798,16 @@
                 {
                   "key": "AicbmPrebrakeFeel",
                   "widget": "multiple_button",
-                  "title": "Lead Pre-Brake Feel",
-                  "description": "How soon A-ICBM starts slowing for a car ahead, and how quickly it steps down. Early starts sooner and steps down faster. Gentle waits longer and steps down slower.",
+                  "title": "How Early to Slow",
+                  "description": "How soon A-ICBM starts slowing for a slower car ahead. Late leaves more of it to stock ACC. Early starts sooner and steps your speed down faster.",
                   "options": [
                     {
                       "value": 0,
-                      "label": "Gentle"
+                      "label": "Late"
                     },
                     {
                       "value": 1,
-                      "label": "Balanced"
+                      "label": "Medium"
                     },
                     {
                       "value": 2,
@@ -830,20 +830,20 @@
                 {
                   "key": "AicbmCurveFeel",
                   "widget": "multiple_button",
-                  "title": "Curve Slowdown Feel",
-                  "description": "How quickly Vision and Map curve slowdowns lower your set speed. Gentle and Balanced step down slower and stay within 8 or 10 mph of your current speed as you slow. Fast drops straight to the curve speed.",
+                  "title": "Slow for Curves",
+                  "description": "How much to slow for curves the camera sees. A little takes them faster, so be ready to brake. Turn curve slowdowns on or off with Vision, under Smart Cruise Control. Map curves are not affected.",
                   "options": [
                     {
                       "value": 0,
-                      "label": "Gentle"
+                      "label": "A little"
                     },
                     {
                       "value": 1,
-                      "label": "Balanced"
+                      "label": "Medium"
                     },
                     {
                       "value": 2,
-                      "label": "Fast"
+                      "label": "A lot"
                     }
                   ],
                   "enablement": [
@@ -857,7 +857,7 @@
                 {
                   "key": "AicbmAntiSurge",
                   "widget": "toggle",
-                  "title": "Anti-Surge",
+                  "title": "Smooth Lane Changes",
                   "description": "Holds current speed through lane changes and ramps back smoothly after a slower lead clears.",
                   "enablement": [
                     {
@@ -871,42 +871,10 @@
                   ]
                 },
                 {
-                  "key": "AicbmAntiSurgePace",
-                  "widget": "multiple_button",
-                  "title": "Anti-Surge Recovery Pace",
-                  "description": "Controls how quickly A-ICBM ramps back to your saved speed after a lane change or lead clear.",
-                  "options": [
-                    {
-                      "value": 0,
-                      "label": "Gentle"
-                    },
-                    {
-                      "value": 1,
-                      "label": "Normal"
-                    },
-                    {
-                      "value": 2,
-                      "label": "Brisk"
-                    }
-                  ],
-                  "enablement": [
-                    {
-                      "type": "param",
-                      "key": "AicbmEnabled",
-                      "equals": true
-                    },
-                    {
-                      "type": "param",
-                      "key": "AicbmAntiSurge",
-                      "equals": true
-                    }
-                  ]
-                },
-                {
                   "key": "AicbmDynamicGap",
                   "widget": "toggle",
-                  "title": "Dynamic Follow Gap",
-                  "description": "Adjusts ACC follow-distance bars by speed band, rain wipers, and highway cut-ins.",
+                  "title": "Automatic Following Distance",
+                  "description": "Changes the ACC following distance for you by speed, wipers, and highway cut-ins.",
                   "enablement": [
                     {
                       "type": "not_engaged"
@@ -921,8 +889,8 @@
                 {
                   "key": "AicbmGapProfile",
                   "widget": "multiple_button",
-                  "title": "Dynamic Gap Profile",
-                  "description": "Preferred follow-distance bars across city, suburban, and highway speed bands.",
+                  "title": "Following Distance",
+                  "description": "Following distance in bars for city, suburban, and highway speeds.",
                   "options": [
                     {
                       "value": 0,
@@ -930,11 +898,11 @@
                     },
                     {
                       "value": 1,
-                      "label": "Balanced (1/2/3)"
+                      "label": "Medium (1/2/3)"
                     },
                     {
                       "value": 2,
-                      "label": "Relaxed (2/3/4)"
+                      "label": "Far (2/3/4)"
                     },
                     {
                       "value": 3,
@@ -957,7 +925,7 @@
                 {
                   "key": "AicbmGapCity",
                   "widget": "multiple_button",
-                  "title": "City Gap",
+                  "title": "City Following Distance",
                   "description": "Follow distance below about 35 mph.",
                   "options": [
                     {
@@ -1000,7 +968,7 @@
                 {
                   "key": "AicbmGapSuburban",
                   "widget": "multiple_button",
-                  "title": "Suburban Gap",
+                  "title": "Suburban Following Distance",
                   "description": "Follow distance from about 35 to 55 mph.",
                   "options": [
                     {
@@ -1043,7 +1011,7 @@
                 {
                   "key": "AicbmGapHighway",
                   "widget": "multiple_button",
-                  "title": "Highway Gap",
+                  "title": "Highway Following Distance",
                   "description": "Follow distance above about 55 mph.",
                   "options": [
                     {
@@ -1086,7 +1054,7 @@
                 {
                   "key": "AicbmGapRain",
                   "widget": "multiple_button",
-                  "title": "Rain and Snow Gap",
+                  "title": "Extra Distance When Wipers Are On",
                   "description": "Adds follow distance while your wipers are running. It goes by the wipers, so it can't tell if the road is wet or snowy.",
                   "details": "Stays on for 45 seconds after the last wipe. Washer spray and a single mist wipe don't count. While the wipers are running, A-ICBM never drops to 1 bar for highway cut-ins, even when this is Off.",
                   "options": [
@@ -1155,8 +1123,8 @@
                 {
                   "key": "AicbmAutospeed",
                   "widget": "toggle",
-                  "title": "Auto Speed",
-                  "description": "Sets cruise speed to the road speed limit (using Cruise \u2192 Speed Limit Source) plus A-ICBM's own offset below.",
+                  "title": "Follow Speed Limit",
+                  "description": "Sets your cruise speed to the road's speed limit (from Cruise \u2192 Speed Limit Source) plus the amount you pick below.",
                   "enablement": [
                     {
                       "type": "not_engaged"
@@ -1169,14 +1137,107 @@
                   ]
                 },
                 {
+                  "key": "AicbmAutospeedOffsetMode",
+                  "widget": "multiple_button",
+                  "title": "Speed Over the Limit",
+                  "description": "Use one amount on every road, or a different one for streets and highways.",
+                  "options": [
+                    {
+                      "value": 0,
+                      "label": "Same Everywhere"
+                    },
+                    {
+                      "value": 1,
+                      "label": "Streets and Highways"
+                    }
+                  ],
+                  "enablement": [
+                    {
+                      "type": "param",
+                      "key": "AicbmEnabled",
+                      "equals": true
+                    },
+                    {
+                      "type": "param",
+                      "key": "AicbmAutospeed",
+                      "equals": true
+                    }
+                  ]
+                },
+                {
                   "key": "AicbmAutospeedOffset",
                   "widget": "option",
-                  "title": "Auto Speed Limit Offset",
-                  "description": "Offset added to the detected speed limit when Auto Speed is active.",
+                  "title": "Amount on Every Road",
+                  "description": "Added to the speed limit on every road.",
                   "min": -5,
                   "max": 15,
                   "step": 1,
                   "unit": "mph",
+                  "visibility": [
+                    {
+                      "type": "param",
+                      "key": "AicbmAutospeedOffsetMode",
+                      "equals": 0
+                    }
+                  ],
+                  "enablement": [
+                    {
+                      "type": "param",
+                      "key": "AicbmEnabled",
+                      "equals": true
+                    },
+                    {
+                      "type": "param",
+                      "key": "AicbmAutospeed",
+                      "equals": true
+                    }
+                  ]
+                },
+                {
+                  "key": "AicbmAutospeedOffsetStreet",
+                  "widget": "option",
+                  "title": "Amount on Streets",
+                  "description": "Added to speed limits below 55 mph.",
+                  "min": -5,
+                  "max": 15,
+                  "step": 1,
+                  "unit": "mph",
+                  "visibility": [
+                    {
+                      "type": "param",
+                      "key": "AicbmAutospeedOffsetMode",
+                      "equals": 1
+                    }
+                  ],
+                  "enablement": [
+                    {
+                      "type": "param",
+                      "key": "AicbmEnabled",
+                      "equals": true
+                    },
+                    {
+                      "type": "param",
+                      "key": "AicbmAutospeed",
+                      "equals": true
+                    }
+                  ]
+                },
+                {
+                  "key": "AicbmAutospeedOffsetHighway",
+                  "widget": "option",
+                  "title": "Amount on Highways",
+                  "description": "Added to speed limits of 55 mph and up. That includes 55 mph country roads.",
+                  "min": -5,
+                  "max": 15,
+                  "step": 1,
+                  "unit": "mph",
+                  "visibility": [
+                    {
+                      "type": "param",
+                      "key": "AicbmAutospeedOffsetMode",
+                      "equals": 1
+                    }
+                  ],
                   "enablement": [
                     {
                       "type": "param",
@@ -1193,8 +1254,8 @@
                 {
                   "key": "AicbmAutospeedModel",
                   "widget": "toggle",
-                  "title": "Auto Speed Model Slowdown",
-                  "description": "Also slow down for the model's predicted stops and slower road ahead (\"Slowing for the road\"). Off = Auto Speed only sets your speed from the posted limit plus your offset.",
+                  "title": "Slow for Stops and Slower Roads",
+                  "description": "Also slow down when the driving model expects a stop or a slower road ahead. Off = your speed only follows the posted limit.",
                   "enablement": [
                     {
                       "type": "param",

@@ -6,6 +6,7 @@ Run:
 
 from __future__ import annotations
 
+import dataclasses
 import io
 import json
 import os
@@ -1881,7 +1882,8 @@ class TestAuditHardening(unittest.TestCase):
         lp_sp = SimpleNamespace(
             smartCruiseControl=SimpleNamespace(
                 map=SimpleNamespace(enabled=True, active=True, vTarget=45.0 * d.MPH_TO_MS),
-                vision=SimpleNamespace(enabled=True, active=True, vTarget=40.0 * d.MPH_TO_MS, currentLateralAccel=1.1),
+                vision=SimpleNamespace(enabled=True, active=True, vTarget=40.0 * d.MPH_TO_MS, currentLateralAccel=1.1,
+                                       state="entering", aTarget=-0.5, maxPredictedLateralAccel=2.0),
             )
         )
         rs = SimpleNamespace(leadOne=SimpleNamespace(present=True, dRel=25.0, vLead=20.0 * d.MPH_TO_MS))
@@ -3145,7 +3147,8 @@ class TestAicbmParamsAndTuning(unittest.TestCase):
             d.AICBM_DEBUG_PARAM,
             d.AICBM_GAP_PROFILE_PARAM,
             d.AICBM_PREBRAKE_FEEL_PARAM,
-            d.AICBM_ANTISURGE_PACE_PARAM,
+            d.AICBM_OFFSET_MODE_PARAM,
+            *d.AICBM_OFFSET_ROAD_PARAMS,
             d.AICBM_CURVE_FEEL_PARAM,
             d.AICBM_GAP_RAIN_PARAM,
             *d.AICBM_GAP_BAND_PARAMS,
@@ -3157,7 +3160,8 @@ class TestAicbmParamsAndTuning(unittest.TestCase):
             d.AICBM_OFFSET_PARAM,
             d.AICBM_GAP_PROFILE_PARAM,
             d.AICBM_PREBRAKE_FEEL_PARAM,
-            d.AICBM_ANTISURGE_PACE_PARAM,
+            d.AICBM_OFFSET_MODE_PARAM,
+            *d.AICBM_OFFSET_ROAD_PARAMS,
             d.AICBM_CURVE_FEEL_PARAM,
             d.AICBM_GAP_RAIN_PARAM,
             *d.AICBM_GAP_BAND_PARAMS,
@@ -3186,8 +3190,13 @@ class TestAicbmParamsAndTuning(unittest.TestCase):
         self.assertEqual([o["value"] for o in by_key[d.AICBM_GAP_RAIN_PARAM]["options"]], [0, 1, 2, 3])
         self.assertIn(f'{{"{d.AICBM_GAP_RAIN_PARAM}", {{PERSISTENT | BACKUP, INT, "1"}}}}', hdr)
         self.assertEqual([o["value"] for o in by_key[d.AICBM_PREBRAKE_FEEL_PARAM]["options"]], sorted(d.AICBM_PREBRAKE_FEELS))
-        self.assertEqual([o["value"] for o in by_key[d.AICBM_ANTISURGE_PACE_PARAM]["options"]], sorted(d.AICBM_ANTISURGE_PACES))
-        self.assertEqual([o["value"] for o in by_key[d.AICBM_CURVE_FEEL_PARAM]["options"]], sorted(d.AICBM_CURVE_FEELS))
+        self.assertEqual([o["value"] for o in by_key[d.AICBM_OFFSET_MODE_PARAM]["options"]], [0, 1])
+        for k in d.AICBM_OFFSET_ROAD_PARAMS:
+            self.assertEqual((by_key[k]["min"], by_key[k]["max"]), (d.AUTOSPEED_OFFSET_MIN, d.AUTOSPEED_OFFSET_MAX))
+        self.assertIn('{"AicbmAutospeedOffsetMode", {PERSISTENT | BACKUP, INT, "0"}}', hdr)
+        self.assertIn('{"AicbmAutospeedOffsetStreet", {PERSISTENT | BACKUP, INT, "3"}}', hdr)
+        self.assertIn('{"AicbmAutospeedOffsetHighway", {PERSISTENT | BACKUP, INT, "5"}}', hdr)
+        self.assertEqual([o["value"] for o in by_key[d.AICBM_CURVE_FEEL_PARAM]["options"]], list(d.AICBM_CURVE_AMOUNTS))
         self.assertIn(f'{{"{d.AICBM_CURVE_FEEL_PARAM}", {{PERSISTENT | BACKUP, INT, "1"}}}}', hdr)
 
     def test_audit_hardening_strict_bool_oserror_cancel_pending_symlink_and_debug_floor(self) -> None:
@@ -3279,8 +3288,7 @@ class TestAicbmParamsAndTuning(unittest.TestCase):
     def test_tier1_presets_boot_live_poll_and_tuning_precedence(self) -> None:
         self._put("AicbmGapProfile", "2")      # Relaxed (2/3/4)
         self._put("AicbmPrebrakeFeel", "2")    # Early (26/34 s)
-        self._put("AicbmAntiSurgePace", "0")   # Gentle (2.0..3.0 mph/s)
-        self._put("AicbmCurveFeel", "0")       # Gentle (8 mph floor, 0.40 s/press)
+        self._put("AicbmCurveFeel", "0")       # A little
         cfg = d.DaemonConfig(enable_dynamic_gap=True, enable_lead_prebrake=True, enable_antisurge=True)
         ps = d.AicbmParamsSync(cfg, params_dir=str(self.params_dir))
         applied = ps.load_initial()
@@ -3288,13 +3296,9 @@ class TestAicbmParamsAndTuning(unittest.TestCase):
         self.assertEqual(cfg.lead_prebrake_max_ttc_s, 26.0)
         self.assertEqual(cfg.recovery_hold_lead_ttc_s, 34.0)
         self.assertEqual(cfg.lead_prebrake_comfort_decel, 0.80)
-        self.assertEqual(cfg.antisurge_ramp_base_mph_s, 2.0)
-        self.assertEqual(cfg.antisurge_ramp_max_mph_s, 3.0)
-        self.assertEqual((cfg.curve_below_limit_mph, cfg.curve_below_current_mph, cfg.curve_set_minus_interval_s),
-                         (99, 8, 0.40))
+        self.assertEqual(cfg.curve_amount, d.CURVE_A_LITTLE)
         self.assertIn("gapProfile=2(2/3/4)", applied)
         self.assertIn("prebrakeFeel=2", applied)
-        self.assertIn("antiSurgePace=0", applied)
         self.assertIn("curveFeel=0", applied)
 
         # Explicit tuning JSON overrides a preset field while leaving other preset fields intact
@@ -3309,23 +3313,19 @@ class TestAicbmParamsAndTuning(unittest.TestCase):
         rc = d.RuntimeControl(cfg, tp, gap_ctrl=gc, path=str(self.ctrl_path), params_sync=ps, can_subscribed=True)
         self._put("AicbmGapProfile", "1")      # Balanced (1/2/3)
         self._put("AicbmPrebrakeFeel", "0")    # Gentle (18/26 s)
-        self._put("AicbmAntiSurgePace", "2")   # Brisk (3.5..4.5 mph/s)
-        self._put("AicbmCurveFeel", "2")       # Fast (no floor, 0.20 s/press)
+        self._put("AicbmCurveFeel", "2")       # A lot
         evs = rc.poll(make_snap(now=1.0, v_mph=65, cluster_mph=65, cruise_enabled=True))
         self.assertEqual(cfg.gap_band_bars, (1, 2, 3))
         self.assertEqual(cfg.lead_prebrake_max_ttc_s, 18.0)
         self.assertEqual(cfg.recovery_hold_lead_ttc_s, 26.0)
-        self.assertEqual(cfg.antisurge_ramp_base_mph_s, 3.5)
-        self.assertEqual(cfg.antisurge_ramp_max_mph_s, 4.5)
-        self.assertEqual((cfg.curve_below_limit_mph, cfg.curve_below_current_mph, cfg.curve_set_minus_interval_s),
-                         (99, 99, 0.20))
+        self.assertEqual(cfg.curve_amount, d.CURVE_A_LOT)
         self.assertTrue(any(e.get("event") == "aicbm_params" for e in evs))
 
         self._put("AicbmGapProfile", "99")
         self._put("AicbmCurveFeel", "9")
         rc.poll(make_snap(now=3.0, v_mph=65, cluster_mph=65, cruise_enabled=True))
         self.assertEqual(cfg.gap_band_bars, (1, 2, 3))  # unchanged on invalid index
-        self.assertEqual(cfg.curve_below_limit_mph, 99)  # unchanged on invalid index
+        self.assertEqual(cfg.curve_amount, d.CURVE_A_LOT)  # unchanged on invalid index
 
     def _gap_rig(self) -> tuple:
         cfg = d.DaemonConfig(enable_dynamic_gap=True)
@@ -4084,7 +4084,7 @@ class TestCardAicbmWiring(unittest.TestCase):
 
 
 class TestCurveFeel(unittest.TestCase):
-    """Watchlist #7: curve target floor (posted limit / current speed) and slower curve Set- pace."""
+    """Watchlist #7: curve target floor (posted limit / current speed) and slower curve Set- pace, whatever AicbmCurveFeel is."""
 
     @staticmethod
     def _preset_cfg(feel: int | None, **kw) -> d.DaemonConfig:
@@ -4108,7 +4108,7 @@ class TestCurveFeel(unittest.TestCase):
     def test_owner_77_to_68_episode_clamps_by_preset(self) -> None:
         # 2026-12-27 t=8158.9: saved 77, v 76, limit 70, VTSC target 62. First step only: the target follows
         # the car down from there (test_every_preset_reaches_the_curve_speed)
-        for feel, want in ((None, 66), (0, 68), (1, 66), (2, 62)):
+        for feel, want in ((None, 66), (0, 66), (1, 66), (2, 66)):
             dec = self._curve_decision(self._preset_cfg(feel), saved=77, v_mph=76.0, limit_mph=70,
                                        v_target_mph=62.0)
             self.assertEqual(dec.source, "sccVision", f"feel={feel}")
@@ -4138,7 +4138,7 @@ class TestCurveFeel(unittest.TestCase):
         dec_b = self._curve_decision(self._preset_cfg(1), saved=77, v_mph=76.0, limit_mph=None, v_target_mph=50.0)
         self.assertEqual(dec_b.target_mph, 66)   # 76 - 10
         dec_g = self._curve_decision(self._preset_cfg(0), saved=77, v_mph=76.0, limit_mph=None, v_target_mph=50.0)
-        self.assertEqual(dec_g.target_mph, 68)   # 76 - 8
+        self.assertEqual(dec_g.target_mph, 66)   # the same step for every amount
 
     def test_mtsc_curve_gets_the_same_floor(self) -> None:
         cfg = self._preset_cfg(1, enable_mtsc=True)
@@ -4152,10 +4152,9 @@ class TestCurveFeel(unittest.TestCase):
     def test_preset_labels_and_invalid_index(self) -> None:
         cfg = d.DaemonConfig()
         self.assertEqual(d.apply_aicbm_preset(cfg, d.AICBM_CURVE_FEEL_PARAM, b"0"), "curveFeel=0")
-        self.assertEqual((cfg.curve_below_limit_mph, cfg.curve_below_current_mph, cfg.curve_set_minus_interval_s),
-                         (99, 8, 0.40))
+        self.assertEqual((cfg.curve_amount, cfg.curve_below_current_mph, cfg.curve_set_minus_interval_s), (0, 10, 0.30))
         self.assertIsNone(d.apply_aicbm_preset(cfg, d.AICBM_CURVE_FEEL_PARAM, b"9"))
-        self.assertEqual(cfg.curve_below_current_mph, 8)  # invalid index leaves cfg untouched
+        self.assertEqual(cfg.curve_amount, 0)  # invalid index leaves cfg untouched
 
     @staticmethod
     def _run_curve(cfg, saved: int, v_mph: float, limit: int, v_target: float) -> tuple[list, int]:
@@ -4177,8 +4176,8 @@ class TestCurveFeel(unittest.TestCase):
                 acks.append((t + 0.25, -1))
         return presses, cluster
 
-    def test_curve_set_minus_pace_balanced_vs_stock(self) -> None:
-        for feel, min_gap, want_presses, want_end in ((1, 0.30, 11, 66), (2, 0.20, 15, 62)):
+    def test_curve_set_minus_pace_is_the_same_for_every_amount(self) -> None:
+        for feel, min_gap, want_presses, want_end in ((0, 0.30, 11, 66), (1, 0.30, 11, 66), (2, 0.30, 11, 66)):
             presses, cluster = self._run_curve(self._preset_cfg(feel), 77, 76.0, 70, 62.0)
             self.assertEqual(len(presses), want_presses, f"feel={feel}")
             self.assertEqual(cluster, want_end, f"feel={feel}")
@@ -4199,6 +4198,147 @@ class TestCurveFeel(unittest.TestCase):
             _, warnings = d.load_aicbm_tuning(cfg, str(path))
             self.assertEqual(len(warnings), 1)
             self.assertEqual(cfg.curve_below_limit_mph, 4)
+
+
+class TestCurveAmount(unittest.TestCase):
+    """AicbmCurveFeel ("Slow for Curves"): how much to slow for a Vision curve."""
+
+    @staticmethod
+    def _entering(v_mph: float, pred: float, limit: float = 1.83, measured: float = 0.0, now: float = 1.0) -> d.VehicleSnapshot:
+        """What sunnypilot publishes while entering a bend (its real controller: test_against_sunnypilots_controller)."""
+        a = -0.2 - 0.8 * min(1.0, max(0.0, (pred - 1.3) / 1.7))
+        return make_snap(now=now, v_mph=v_mph, cluster_mph=round(v_mph), scc_vision_enabled=True, scc_vision_active=True,
+                         scc_vision_entering=True, scc_vision_a_target_ms2=a, scc_vision_pred_lat_accel_ms2=pred,
+                         scc_vision_v_target_ms=max(v_mph * d.MPH_TO_MS * (limit / pred) ** 0.5, d.SCC_V_MIN_MS) + 4.0 * a,
+                         lat_accel_ms2=measured)
+
+    def _mph(self, snap: d.VehicleSnapshot, amount: int) -> float:
+        return d.vision_curve_speed(snap, amount) * d.MS_TO_MPH
+
+    def test_vision_constants_match_sunnypilot(self) -> None:
+        from openpilot.sunnypilot.selfdrive.controls.lib.smart_cruise_control import vision_controller as vc
+        self.assertAlmostEqual(d.SCC_V_MIN_MS, vc.MIN_V)
+        self.assertEqual(d.SCC_V_HORIZON_S, vc._NO_OVERSHOOT_TIME_HORIZON)
+        self.assertEqual(d.SCC_V_LAT_ACCEL_MAX, vc._A_LAT_REG_MAX)
+
+    def test_against_sunnypilots_controller(self) -> None:
+        from openpilot.sunnypilot.selfdrive.controls.lib.smart_cruise_control import vision_controller as vc
+        for v_mph in (30.0, 55.0, 75.0):
+            for pred in (1.5, 2.45, 3.5):
+                with self.subTest(v=v_mph, pred=pred):
+                    ctl = vc.SmartCruiseControlVision()
+                    ctl.enabled = True
+                    ctl._update_params = lambda: None
+                    v = v_mph * d.MPH_TO_MS
+                    sm = {"modelV2": SimpleNamespace(orientationRate=SimpleNamespace(z=[pred / v] * 33),
+                                                     velocity=SimpleNamespace(x=[v] * 33)),
+                          "controlsState": SimpleNamespace(curvature=0.0)}
+                    for _ in range(4):
+                        ctl.update(sm, True, False, v, 0.0, v)
+                    self.assertEqual(str(ctl.state), str(vc.VisionState.entering))
+                    snap = make_snap(v_mph=v_mph, scc_vision_v_target_ms=ctl.output_v_target, scc_vision_entering=True,
+                                     scc_vision_a_target_ms2=ctl.output_a_target,
+                                     scc_vision_pred_lat_accel_ms2=ctl.max_pred_lat_acc)
+                    curve = v * (vc._A_LAT_REG_MAX / pred) ** 0.5
+                    self.assertAlmostEqual(d.vision_curve_speed(snap, d.CURVE_A_LOT), ctl.output_v_target)
+                    self.assertAlmostEqual(d.vision_curve_speed(snap, d.CURVE_MEDIUM), curve, places=5)
+                    self.assertAlmostEqual(d.vision_curve_speed(snap, d.CURVE_A_LITTLE), curve / 0.8 ** 0.5, places=5)
+
+    def test_the_75_mph_bend(self) -> None:
+        snap = self._entering(75.0, 2.45)
+        for amount, want in ((d.CURVE_A_LITTLE, 72.5), (d.CURVE_MEDIUM, 64.8), (d.CURVE_A_LOT, 58.2)):
+            self.assertAlmostEqual(self._mph(snap, amount), want, delta=0.5)
+
+    def test_a_little_gives_way_to_medium_in_a_bend_that_really_is_sharp(self) -> None:
+        got = [self._mph(self._entering(75.0, 2.0, measured=m), d.CURVE_A_LITTLE) for m in (0.0, 1.6, 1.9, 2.0, 2.5)]
+        medium = self._mph(self._entering(75.0, 2.0), d.CURVE_MEDIUM)
+        self.assertEqual(got[0], got[1])  # an ordinary bend
+        self.assertEqual(got, sorted(got, reverse=True))
+        self.assertAlmostEqual(got[3], medium)
+        self.assertAlmostEqual(got[4], medium)
+
+    def test_mid_bend_correction_stays(self) -> None:
+        # Turning: a_target is sunnypilot slowing for the force the car measures, not for the prediction
+        snap = make_snap(v_mph=60, scc_vision_v_target_ms=22.0, scc_vision_a_target_ms2=-0.4,
+                         scc_vision_pred_lat_accel_ms2=3.0, lat_accel_ms2=3.0)
+        for amount in d.AICBM_CURVE_AMOUNTS:
+            self.assertAlmostEqual(d.vision_curve_speed(snap, amount), 22.0)
+
+    def test_bad_inputs_and_no_curve(self) -> None:
+        snap = self._entering(75.0, 2.45)
+        for amount in d.AICBM_CURVE_AMOUNTS:
+            self.assertEqual(d.vision_curve_speed(make_snap(), amount), 255.0)
+            nan_a = dataclasses.replace(snap, scc_vision_a_target_ms2=float("nan"))
+            self.assertEqual(d.vision_curve_speed(nan_a, amount), snap.scc_vision_v_target_ms)
+        for pred in (0.0, float("nan")):
+            bad = dataclasses.replace(snap, scc_vision_pred_lat_accel_ms2=pred)
+            self.assertEqual(self._mph(bad, d.CURVE_A_LITTLE), self._mph(snap, d.CURVE_MEDIUM))
+
+    def test_arbitrator_uses_it(self) -> None:
+        for amount, want in ((d.CURVE_A_LITTLE, 72), (d.CURVE_MEDIUM, 65), (d.CURVE_A_LOT, 65)):  # a lot: 10 mph a step
+            arb = d.TargetArbitrator(d.DaemonConfig(curve_amount=amount))
+            for now in (1.0, 1.4):
+                dec = arb.compute(self._entering(75.0, 2.45, now=now), saved_mph=75)
+            self.assertEqual((dec.source, dec.target_mph), ("sccVision", want))
+
+
+class TestRoadOffsets(unittest.TestCase):
+    """AicbmAutospeedOffsetMode 1: one offset for streets, one for limits of 55 mph and up."""
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.dir = pathlib.Path(self.tmp.name) / "params" / "d"
+        self.dir.mkdir(parents=True)
+
+    def _put(self, **kw: str) -> None:
+        for key, value in kw.items():
+            (self.dir / key).write_text(value, encoding="utf-8")
+
+    def _rig(self) -> tuple[d.DaemonConfig, d.AicbmParamsSync, d.RuntimeControl]:
+        cfg = d.DaemonConfig(enable_autospeed=True)
+        ps = d.AicbmParamsSync(cfg, params_dir=str(self.dir))
+        ps.load_initial()
+        return cfg, ps, d.RuntimeControl(cfg, d.BoundedButtonTransport(cfg), params_sync=ps)
+
+    def test_offset_by_limit(self) -> None:
+        self._put(AicbmAutospeedOffset="2")
+        cfg, _, _ = self._rig()
+        self.assertEqual([cfg.limit_offset_for(x) for x in (25, 54, 55, 70)], [2, 2, 2, 2])
+        self._put(AicbmAutospeedOffsetMode="1")
+        cfg, _, _ = self._rig()
+        self.assertEqual([cfg.limit_offset_for(x) for x in (25, 54, 55, 70)], [3, 3, 5, 5])
+        self._put(AicbmAutospeedOffsetStreet="0", AicbmAutospeedOffsetHighway="99")  # out of range: its default
+        cfg, _, _ = self._rig()
+        self.assertEqual((cfg.limit_offset_for(35), cfg.limit_offset_for(70)), (0, 5))
+
+    def test_street_to_highway_moves_the_set_speed_once(self) -> None:
+        self._put(AicbmEnabled="1", AicbmAutospeedOffsetMode="1")
+        _, _, rc = self._rig()
+        saved = []
+        for i in range(80):
+            limit = 45 if i < 40 else 65
+            rc.step(make_snap(now=i * 0.1, v_mph=48, cluster_mph=48, speed_limit_valid=True, speed_limit_mph=limit))
+            saved.append(rc.transport.v_cruise_saved_mph)
+        self.assertEqual([k for k, _ in itertools.groupby(saved)], [48, 70])
+
+    def test_live_changes_and_the_companion(self) -> None:
+        self._put(AicbmEnabled="1", AicbmAutospeedOffset="2")
+        cfg, _, rc = self._rig()
+        snap = {"v_mph": 47, "cluster_mph": 47, "speed_limit_valid": True, "speed_limit_mph": 45}
+        rc.step(make_snap(now=1.0, **snap))
+        self.assertEqual(rc.transport.v_cruise_saved_mph, 47)
+        self._put(AicbmAutospeedOffsetMode="1", AicbmAutospeedOffsetStreet="6")
+        evs = rc.poll(make_snap(now=2.0, **snap))
+        self.assertIn("offset=+6/+5(street/highway)", evs[0]["applied"])
+        rc.step(make_snap(now=2.1, **snap))
+        self.assertEqual(rc.transport.v_cruise_saved_mph, 51)
+        rc.apply({"seq": 1, "autospeed_offset_mph": 9}, make_snap(now=2.2, **snap))
+        self.assertEqual(rc.last["rejected"][0]["name"], "autospeed_offset")
+        self.assertEqual((cfg.autospeed_limit_offset_mph, cfg.limit_offset_for(45)), (2, 6))
+        self._put(AicbmAutospeedOffsetMode="0")
+        rc.poll(make_snap(now=4.0, **snap))
+        self.assertEqual(cfg.limit_offset_for(45), 2)
 
 
 if __name__ == "__main__":

@@ -476,7 +476,6 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"AicbmLeadPrebrake", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"AicbmPrebrakeFeel", {PERSISTENT | BACKUP, INT, "1"}},
     {"AicbmAntiSurge", {PERSISTENT | BACKUP, BOOL, "1"}},
-    {"AicbmAntiSurgePace", {PERSISTENT | BACKUP, INT, "1"}},
     {"AicbmCurveFeel", {PERSISTENT | BACKUP, INT, "1"}},
     {"AicbmDynamicGap", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"AicbmGapProfile", {PERSISTENT | BACKUP, INT, "0"}},
@@ -488,6 +487,9 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"AicbmSavedRestore", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"AicbmAutospeed", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"AicbmAutospeedOffset", {PERSISTENT | BACKUP, INT, "5"}},
+    {"AicbmAutospeedOffsetMode", {PERSISTENT | BACKUP, INT, "0"}},
+    {"AicbmAutospeedOffsetStreet", {PERSISTENT | BACKUP, INT, "3"}},
+    {"AicbmAutospeedOffsetHighway", {PERSISTENT | BACKUP, INT, "5"}},
     {"AicbmAutospeedModel", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"AicbmDebug", {PERSISTENT | BACKUP, BOOL, "0"}},
     // End BluePilot

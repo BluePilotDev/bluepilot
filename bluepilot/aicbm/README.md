@@ -87,19 +87,20 @@ reveals the **`[BluePilot] A-ICBM Settings`** sub-panel, backed by `PERSISTENT |
 | `AicbmEnabled` | `0` | opt-in master A-ICBM enable (live quiet lock when `0`; reboot after first enable) |
 | `AicbmTransport` | `0` | button transport: `0` Hardware (USB CAN), `1` Software (Panda — untested on-road, requires `ShowAdvancedControls`) |
 | `AicbmLeadPrebrake` | `1` | lead pre-braking (`--lead-prebrake`) |
-| `AicbmPrebrakeFeel` | `1` | pre-brake preset: `0` Gentle, `1` Balanced, `2` Early |
-| `AicbmCurveFeel` | `1` | curve slowdown feel: `0` Gentle (at most 8 mph under current speed, 0.40 s steps), `1` Balanced (at most 10 mph under, 0.30 s steps), `2` Fast (no floor, 0.20 s steps). All three reach the curve's speed as the car slows |
+| `AicbmPrebrakeFeel` | `1` | "How Early to Slow" for a car ahead: `0` Late, `1` Medium, `2` Early |
+| `AicbmCurveFeel` | `1` | "Slow for Curves", how much to slow for a Vision curve: `0` A little (a bend 80% as sharp as predicted), `1` Medium (the curve speed), `2` A lot (sunnypilot's published target, up to 9 mph lower) |
 | `AicbmAntiSurge` | `1` | anti-surge (`--antisurge`) |
-| `AicbmAntiSurgePace` | `1` | anti-surge recovery pace: `0` Gentle, `1` Normal, `2` Brisk |
 | `AicbmDynamicGap` | `1` | dynamic follow gap (`--dynamic-gap`) |
-| `AicbmGapProfile` | `0` | follow-gap bars preset: `0` Close (1/2/2), `1` Balanced (1/2/3), `2` Relaxed (2/3/4), `3` Custom |
+| `AicbmGapProfile` | `0` | follow-gap bars preset: `0` Close (1/2/2), `1` Medium (1/2/3), `2` Far (2/3/4), `3` Custom |
 | `AicbmGapCity` / `AicbmGapSuburban` / `AicbmGapHighway` | `1` / `2` / `2` | bars (`1`..`4`) per speed band, used only by the Custom gap profile |
 | `AicbmGapRain` | `1` | bars added while the wipers run, capped at 4: `0` Off, `1` +1, `2` +2, `3` always 4 (the wet cut-in guard stays on at `0`) |
 | `AicbmAutoResume` | `1` | standstill auto-resume (`--auto-resume`) |
 | `AicbmSavedRestore` | `1` | saved-speed restore after brake (`--saved-restore`) |
 | `AicbmAutospeed` | `0` | Auto Speed (`--autospeed`) |
 | `AicbmAutospeedModel` | `1` | with Auto Speed: also slow for the model's predicted stops and slower road (`--autospeed-model`); off = posted limit + offset only |
-| `AicbmAutospeedOffset` | `5` | Auto Speed speed-limit offset (`-5`..`+15 mph`) |
+| `AicbmAutospeedOffsetMode` | `0` | "Speed Over the Limit": `0` Same Everywhere, `1` Streets and Highways |
+| `AicbmAutospeedOffset` | `5` | offset on every road, mode `0` (`-5`..`+15 mph`) |
+| `AicbmAutospeedOffsetStreet` / `AicbmAutospeedOffsetHighway` | `3` / `5` | mode `1`: offset for posted limits below 55 mph / 55 mph and up (`-5`..`+15 mph`) |
 | `AicbmDebug` | `0` | enhanced debug logging (`--debug`) |
 
 Vision and Map curve slow-downs are controlled directly by sunnypilot's **Cruise → Smart Cruise Control → Vision** (`SmartCruiseControlVision`) and **Map** (`SmartCruiseControlMap`) toggles—no duplicate A-ICBM curve switches are needed.
@@ -130,11 +131,13 @@ Idle frame is `00e0000002980000`, 10.0 Hz, 100 ms median period.
 ## Decision pipeline
 
 1. `Set+`/`Set−` are the only speed actuators; target = `min(saved speed, active vTarget)`, floored at 15 mph.
-2. Curve slowdowns are capped to a 30% drop of the saved speed, so noise cannot command 15 mph, and stepped
-   by `AicbmCurveFeel`: Balanced keeps the target no more than 10 mph under the current speed and paces curve `Set−`
-   at 0.30 s (3.3 mph/s) instead of the global 0.20 s. The target follows the car down, so it still reaches the
-   curve's speed, below the posted limit when the curve needs it. Fast drops straight there at 0.20 s.
-   `curve_below_limit_mph` in the tuning file can add a posted-limit floor; it is off (99) in every preset.
+2. While entering a bend, sunnypilot's Vision target is the curve speed plus `aTarget` × 4 s, which is there for
+   openpilot's own longitudinal control. As a cruise set speed it is only extra slowing (up to 9 mph), so Medium and
+   A little (`AicbmCurveFeel`) leave it out. A little's discount fades out as the measured cornering force nears 2.0 m/s².
+   Curve slowdowns are capped to a 30% drop of the saved speed, so noise cannot command 15 mph. The target stays within
+   10 mph of the current speed and curve `Set−` is paced at 0.30 s (3.3 mph/s); it follows the car down to the curve's
+   speed, below the posted limit when the curve needs it. `curve_below_limit_mph` in the tuning file can add a
+   posted-limit floor; it is off (99).
 3. A curve entry must exceed a minimum drop (2 mph), persist (0.15 s), and tolerate a short flicker gap (0.25 s);
    a debounced downward ratchet (0.5 s) keeps one speed through the bend.
 4. Recovery is blocked while lateral acceleration is above `0.75 m/s²`, at standstill, and for 3 s after

@@ -105,12 +105,14 @@ AICBM_ENABLED_PARAM = "AicbmEnabled"
 AICBM_TRANSPORT_PARAM = "AicbmTransport"
 AICBM_ADVANCED_PARAM = "ShowAdvancedControls"
 AICBM_OFFSET_PARAM = "AicbmAutospeedOffset"
+AICBM_OFFSET_MODE_PARAM = "AicbmAutospeedOffsetMode"  # 0 = AicbmAutospeedOffset everywhere, 1 = the two below
+AICBM_OFFSET_ROAD_PARAMS = ("AicbmAutospeedOffsetStreet", "AicbmAutospeedOffsetHighway")
+AUTOSPEED_HIGHWAY_LIMIT_MPH = 55  # a posted limit from here up uses the highway offset
 AICBM_DEBUG_PARAM = "AicbmDebug"
 AICBM_GAP_PROFILE_PARAM = "AicbmGapProfile"
 AICBM_GAP_BAND_PARAMS = ("AicbmGapCity", "AicbmGapSuburban", "AicbmGapHighway")  # bars 1..4, used by the Custom profile
 AICBM_GAP_RAIN_PARAM = "AicbmGapRain"
 AICBM_PREBRAKE_FEEL_PARAM = "AicbmPrebrakeFeel"
-AICBM_ANTISURGE_PACE_PARAM = "AicbmAntiSurgePace"
 AICBM_CURVE_FEEL_PARAM = "AicbmCurveFeel"
 AICBM_HYSTERESIS_MIN_GAP_S = 4.0
 LIVE_STATE_RECENT = 8
@@ -453,6 +455,10 @@ class VehicleSnapshot:
     scc_vision_enabled: bool = False
     scc_vision_active: bool = False
     scc_vision_v_target_ms: float = 255.0
+    # What that target was made from, so AicbmCurveFeel can set how much to slow (vision_curve_speed)
+    scc_vision_entering: bool = False
+    scc_vision_a_target_ms2: float = 0.0
+    scc_vision_pred_lat_accel_ms2: float = 0.0
     # Lead inputs (radarState.leadOne)
     lead_status: bool = False
     lead_d_rel_m: float = 255.0
@@ -483,7 +489,9 @@ class DaemonConfig:
     curve_min_drop_mph: int = 2
     curve_entry_persist_s: float = 0.15
     curve_entry_gap_tol_s: float = 0.25
-    # Curve target floor + descent pace (preset AicbmCurveFeel; 99 = floor off, i.e. Fast).
+    # How much to slow for a Vision curve (AicbmCurveFeel): 0 a little, 1 medium, 2 a lot. See vision_curve_speed.
+    curve_amount: int = 1
+    # Curve target floor + descent pace, the same for every amount (99 = floor off).
     # The VTSC/MTSC target may not fall more than curve_below_current_mph below current speed (so it steps
     # down as the car slows and still reaches a sharp curve's speed), and curve Set- presses are paced at
     # curve_set_minus_interval_s rather than the global set_minus_interval_s. curve_below_limit_mph (tuning
@@ -525,6 +533,8 @@ class DaemonConfig:
     # Smoothed Autospeed v2 (Option A: speed-limit + offset road speed, open-road modelV2 slowdowns,
     # hands-off behind lead cars < 120 m, fast recovery on pull-away / road clear)
     autospeed_limit_offset_mph: int = 5
+    # (street, highway) offsets used instead of the one above, or None
+    autospeed_road_offsets_mph: tuple[int, int] | None = None
     autospeed_limit_persist_s: float = 1.5
     autospeed_lead_inhibit_d_m: float = 120.0
     autospeed_tau_down_s: float = 1.5
@@ -614,6 +624,12 @@ class DaemonConfig:
     gap_cutin_inhibit_in_rain: bool = True
     gap_cutin_hold_s: float = 8.0
 
+    def limit_offset_for(self, limit_mph: int) -> int:
+        """Auto Speed's offset for a posted limit."""
+        if self.autospeed_road_offsets_mph is None:
+            return self.autospeed_limit_offset_mph
+        return self.autospeed_road_offsets_mph[int(limit_mph >= AUTOSPEED_HIGHWAY_LIMIT_MPH)]
+
 
 @dataclasses.dataclass
 class TargetDecision:
@@ -626,6 +642,36 @@ class TargetDecision:
     candidate: dict[str, Any] | None = None
     lead_pulling_away: bool = False
     lead_v_proj_ms: float = 0.0
+
+
+# From sunnypilot's SmartCruiseControlVision (test_vision_constants_match_sunnypilot keeps them equal)
+SCC_V_MIN_MS = 20.0 / 3.6
+SCC_V_HORIZON_S = 4.0
+SCC_V_LAT_ACCEL_MAX = 2.0
+CURVE_A_LITTLE, CURVE_MEDIUM, CURVE_A_LOT = 0, 1, 2
+CURVE_A_LITTLE_FRAC = 0.8  # share of the predicted cornering force "a little" slows for
+
+
+def vision_curve_speed(snap: VehicleSnapshot, amount: int) -> float:
+    """The speed (m/s) to slow to for a Vision curve.
+
+    While entering a bend sunnypilot publishes curve speed + a_target * 4 s. That second part, up to 9 mph lower, is
+    there to make openpilot's own longitudinal control brake smoothly. A-ICBM uses the number as a cruise set speed,
+    where it is only extra slowing.
+      a lot     sunnypilot's number as published
+      medium    the curve speed itself
+      a little  the curve speed for a bend CURVE_A_LITTLE_FRAC as sharp. That discount fades out as the measured
+                cornering force nears sunnypilot's 2.0 m/s^2 limit: a bend that really is sharp gets the medium speed."""
+    v_out, a_target, pred = snap.scc_vision_v_target_ms, snap.scc_vision_a_target_ms2, snap.scc_vision_pred_lat_accel_ms2
+    if amount == CURVE_A_LOT or v_out >= V_UNSET_MS or not math.isfinite(a_target):
+        return v_out
+    curve = v_out - a_target * SCC_V_HORIZON_S
+    if amount == CURVE_A_LITTLE and curve > SCC_V_MIN_MS + 1e-3 and math.isfinite(pred) and pred > 0.0:
+        measured = abs(snap.lat_accel_ms2) if math.isfinite(snap.lat_accel_ms2) else pred
+        sure = measured - 2.0 * max(0.0, SCC_V_LAT_ACCEL_MAX - measured)  # 1.6 -> 0.8, 1.8 -> 1.4, 2.0 -> 2.0
+        curve /= math.sqrt(max(CURVE_A_LITTLE_FRAC, min(1.0, sure / pred)))
+    # Mid-bend and leaving, a_target follows the force the car measures, so it stays
+    return curve if snap.scc_vision_entering else curve + a_target * SCC_V_HORIZON_S
 
 
 class TargetArbitrator:
@@ -783,7 +829,7 @@ class TargetArbitrator:
                 curve_raw.append((tgt, "sccMap", f"mtsc={tgt}mph"))
 
         if self.cfg.enable_vtsc and snap.scc_vision_enabled and snap.scc_vision_v_target_ms < V_UNSET_MS:
-            tgt = max(curve_floor_mph, int(round(snap.scc_vision_v_target_ms * MS_TO_MPH)))
+            tgt = max(curve_floor_mph, int(round(vision_curve_speed(snap, self.cfg.curve_amount) * MS_TO_MPH)))
             if tgt < saved_mph:
                 curve_raw.append((tgt, "sccVision", f"vtsc={tgt}mph"))
 
@@ -1542,7 +1588,7 @@ class BoundedButtonTransport:
         if self.cfg.enable_autospeed and snap.speed_limit_valid and snap.speed_limit_mph > 0:
             sl_target = max(
                 self.cfg.floor_mph,
-                min(CRUISE_MPH_MAX, snap.speed_limit_mph + self.cfg.autospeed_limit_offset_mph),
+                min(CRUISE_MPH_MAX, snap.speed_limit_mph + self.cfg.limit_offset_for(snap.speed_limit_mph)),
             )
             if self._as_applied_sl_target is None:
                 self.v_cruise_saved_mph = sl_target
@@ -2276,30 +2322,7 @@ AICBM_PREBRAKE_FEELS: dict[int, dict[str, float]] = {
         "lead_prebrake_max_drop_mph_s": 3.0,
     },
 }
-AICBM_ANTISURGE_PACES: dict[int, dict[str, float]] = {
-    0: {"antisurge_ramp_base_mph_s": 2.0, "antisurge_ramp_max_mph_s": 3.0},  # Gentle
-    1: {"antisurge_ramp_base_mph_s": 3.0, "antisurge_ramp_max_mph_s": 4.0},  # Normal (default)
-    2: {"antisurge_ramp_base_mph_s": 3.5, "antisurge_ramp_max_mph_s": 4.5},  # Brisk
-}
-# Watchlist #7 curve slowdowns: keep the curve target within reach of the current speed, and pace curve
-# Set- presses slower than the global 0.20 s (5 mph/s) cadence. No preset stops short of the curve's speed.
-AICBM_CURVE_FEELS: dict[int, dict[str, float]] = {
-    0: {  # Gentle: at most 8 mph under current speed, 0.40 s/press (2.5 mph/s)
-        "curve_below_limit_mph": 99,
-        "curve_below_current_mph": 8,
-        "curve_set_minus_interval_s": 0.40,
-    },
-    1: {  # Balanced (default): at most 10 mph under, 0.30 s/press (3.3 mph/s)
-        "curve_below_limit_mph": 99,
-        "curve_below_current_mph": 10,
-        "curve_set_minus_interval_s": 0.30,
-    },
-    2: {  # Fast: legacy behavior, no floor (99) and the 0.20 s press pace
-        "curve_below_limit_mph": 99,
-        "curve_below_current_mph": 99,
-        "curve_set_minus_interval_s": 0.20,
-    },
-}
+AICBM_CURVE_AMOUNTS = (CURVE_A_LITTLE, CURVE_MEDIUM, CURVE_A_LOT)  # AicbmCurveFeel values
 
 
 def _parse_param_int(raw: bytes | object, lo: int, hi: int) -> int | None:
@@ -2339,19 +2362,10 @@ def apply_aicbm_preset(cfg: DaemonConfig, param_key: str, raw: bytes) -> str | N
         for k, v in vals.items():
             setattr(cfg, k, v)
         return f"prebrakeFeel={idx}"
-    if param_key == AICBM_ANTISURGE_PACE_PARAM:
-        vals = AICBM_ANTISURGE_PACES.get(idx)
-        if vals is None:
-            return None
-        for k, v in vals.items():
-            setattr(cfg, k, v)
-        return f"antiSurgePace={idx}"
     if param_key == AICBM_CURVE_FEEL_PARAM:
-        vals = AICBM_CURVE_FEELS.get(idx)
-        if vals is None:
+        if idx not in AICBM_CURVE_AMOUNTS:
             return None
-        for k, v in vals.items():
-            setattr(cfg, k, v)
+        cfg.curve_amount = idx
         return f"curveFeel={idx}"
     return None
 
@@ -2662,8 +2676,9 @@ class AicbmParamsSync:
                 self._param_debug = parsed_dbg
                 applied.append(f"debug={self.debug}")
 
+        applied.extend(self._sync_road_offsets(pdir))
         applied.extend(self._sync_gap_params(pdir))
-        for pkey in (AICBM_PREBRAKE_FEEL_PARAM, AICBM_ANTISURGE_PACE_PARAM, AICBM_CURVE_FEEL_PARAM):
+        for pkey in (AICBM_PREBRAKE_FEEL_PARAM, AICBM_CURVE_FEEL_PARAM):
             raw_p = _read_param_raw(pdir, pkey)
             if raw_p is _PARAM_ERROR:
                 self.errors += 1
@@ -2684,6 +2699,25 @@ class AicbmParamsSync:
             self._startup_transport_eff = read_transport_param(pdir)
 
         return applied
+
+    def _sync_road_offsets(self, pdir: str) -> list[str]:
+        """Apply the street/highway offsets if their settings changed. A bad value keeps its default."""
+        keys = (AICBM_OFFSET_MODE_PARAM, *AICBM_OFFSET_ROAD_PARAMS)
+        raws = [_read_param_raw(pdir, k) for k in keys]
+        if any(r is _PARAM_ERROR for r in raws):
+            self.errors += 1
+            return []
+        if all(k in self._last_raw and self._last_raw[k] == r for k, r in zip(keys, raws, strict=True)):
+            return []
+        self._last_raw.update(zip(keys, raws, strict=True))
+        offsets = None
+        if _parse_param_int(raws[0], 0, 1) == 1:
+            street, highway = (_parse_param_int(r, AUTOSPEED_OFFSET_MIN, AUTOSPEED_OFFSET_MAX) for r in raws[1:])
+            offsets = (3 if street is None else street, 5 if highway is None else highway)
+        if offsets == self.cfg.autospeed_road_offsets_mph:
+            return []
+        self.cfg.autospeed_road_offsets_mph = offsets
+        return ["offset=one" if offsets is None else f"offset={offsets[0]:+d}/{offsets[1]:+d}(street/highway)"]
 
     def _sync_gap_params(self, pdir: str) -> list[str]:
         """Apply gap settings that changed since the last read. Unchanged params never undo a tuning-file override."""
@@ -2849,6 +2883,12 @@ class AicbmParamsSync:
                     except (ValueError, UnicodeDecodeError):
                         pass
 
+            road_applied = self._sync_road_offsets(pdir)
+            if road_applied:
+                rt_ctrl.transport._as_applied_sl_target = None
+                rt_ctrl.transport._as_sl_candidate = None
+                applied.extend(road_applied)
+
             # 4. Enhanced debug logging toggle (CLI --debug remains a floor)
             raw_dbg = _read_param_raw(pdir, AICBM_DEBUG_PARAM)
             if raw_dbg is _PARAM_ERROR:
@@ -2862,14 +2902,14 @@ class AicbmParamsSync:
                     if self.debug != prev_eff:
                         applied.append(f"debug:{'on' if self.debug else 'off'}")
 
-            # 5. Tier-1 presets (gap profile / custom bars / rain gap, pre-brake feel, anti-surge recovery pace)
+            # 5. Tier-1 presets (gap profile / custom bars / rain gap, pre-brake feel, curve amount)
             gap_applied = self._sync_gap_params(pdir)
             if gap_applied:
                 if rt_ctrl.gap_ctrl is not None:
                     rt_ctrl.gap_ctrl._presses_in_transition = 0
                     rt_ctrl.gap_ctrl._active_target_bar = None
                 applied.extend(gap_applied)
-            for pkey in (AICBM_PREBRAKE_FEEL_PARAM, AICBM_ANTISURGE_PACE_PARAM, AICBM_CURVE_FEEL_PARAM):
+            for pkey in (AICBM_PREBRAKE_FEEL_PARAM, AICBM_CURVE_FEEL_PARAM):
                 raw_p = _read_param_raw(pdir, pkey)
                 if raw_p is _PARAM_ERROR:
                     self.errors += 1
@@ -2944,7 +2984,7 @@ def build_live_state(
     )
     sl_valid = snap.speed_limit_valid and snap.speed_limit_mph > 0
     sl_mph = snap.speed_limit_mph if sl_valid else None
-    off = transport.cfg.autospeed_limit_offset_mph
+    off = transport.cfg.limit_offset_for(snap.speed_limit_mph if sl_valid else 0)
     off_s = f"{off:+d}" if off != 0 else "+0"
     as_on = bool(features.get("autospeed"))
     if as_on:
@@ -3008,6 +3048,9 @@ def build_live_state(
         "curve": {
             "vision_on": snap.scc_vision_enabled, "vision_active": snap.scc_vision_active,
             "vision_mph": _r(snap.scc_vision_v_target_ms * MS_TO_MPH) if snap.scc_vision_v_target_ms < V_UNSET_MS else None,
+            # the speed A-ICBM slows to; vision_mph is sunnypilot's own
+            "vision_used_mph": (_r(vision_curve_speed(snap, transport.cfg.curve_amount) * MS_TO_MPH)
+                                if snap.scc_vision_v_target_ms < V_UNSET_MS else None),
             "map_on": snap.scc_map_enabled, "map_active": snap.scc_map_active,
             "map_mph": _r(snap.scc_map_v_target_ms * MS_TO_MPH) if snap.scc_map_v_target_ms < V_UNSET_MS else None,
         },
@@ -3274,6 +3317,8 @@ class RuntimeControl:
                 rejected.append({"name": "autospeed_offset", "why": "dashcam lock is active"})
             elif self.aicbm_disabled:
                 rejected.append({"name": "autospeed_offset", "why": "A-ICBM is disabled"})
+            elif self.cfg.autospeed_road_offsets_mph is not None:
+                rejected.append({"name": "autospeed_offset", "why": "street and highway offsets are on: change them in sunnylink"})
             elif raw_off < AUTOSPEED_OFFSET_MIN or raw_off > AUTOSPEED_OFFSET_MAX:
                 rejected.append({
                     "name": "autospeed_offset",
@@ -3497,6 +3542,9 @@ def build_snapshot_from_cereal(
         scc_vision_enabled=bool(scc_vis.enabled) if lp_fresh else False,
         scc_vision_active=bool(scc_vis.active) if lp_fresh else False,
         scc_vision_v_target_ms=(float(scc_vis.vTarget) if scc_vis.vTarget > 0 else 255.0) if lp_fresh else 255.0,
+        scc_vision_entering=(str(scc_vis.state) == "entering") if lp_fresh else False,
+        scc_vision_a_target_ms2=float(scc_vis.aTarget) if lp_fresh else 0.0,
+        scc_vision_pred_lat_accel_ms2=float(scc_vis.maxPredictedLateralAccel) if lp_fresh else 0.0,
         lead_status=lead_present,
         lead_d_rel_m=float(rs.leadOne.dRel) if lead_present else 255.0,
         lead_v_ms=float(rs.leadOne.vLead) if lead_present else 0.0,
@@ -3708,7 +3756,8 @@ def run_daemon(args: argparse.Namespace) -> int:
         f"autoResume={cfg.enable_auto_resume} savedRestore={cfg.enable_saved_restore} " +
         f"dynamicGap={cfg.enable_dynamic_gap} autospeed={cfg.enable_autospeed} " +
         f"autospeedModel={cfg.enable_autospeed_model} " +
-        f"offset={cfg.autospeed_limit_offset_mph:+d} aicbmEnabled={params_sync.enabled} dashcamLock={args.dashcam_lock}",
+        f"offset={cfg.autospeed_limit_offset_mph:+d} roadOffsets={cfg.autospeed_road_offsets_mph} " +
+        f"aicbmEnabled={params_sync.enabled} dashcamLock={args.dashcam_lock}",
         flush=True,
     )
     if params_applied:
