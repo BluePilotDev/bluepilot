@@ -106,6 +106,9 @@ class DaemonConfig:
     # candidate groups in the daemon logs, nearly all of which fired again within a second anyway) and the target
     # glides down instead of stepping straight to v_safe: the drop rate is lead_prebrake_max_drop_mph_s at the
     # threshold, scaled up with a_req so a hard closure still falls at the 5 mph/s press pace.
+    # From this speed up stock ACC alone handles cars ahead: no pre-braking, and a car ahead does not
+    # hold back the way up to the saved speed.
+    lead_prebrake_max_v_mph: int = 55
     lead_prebrake_max_d_m: float = 145.0
     lead_prebrake_max_ttc_s: float = 22.0
     lead_prebrake_min_v_rel_ms: float = 3.0
@@ -173,6 +176,9 @@ class DaemonConfig:
     gap_cutin_persist_s: float = 0.20
     gap_cutin_inhibit_in_rain: bool = True
     gap_cutin_hold_s: float = 8.0
+
+    def leaves_lead_to_acc(self, v_ego_ms: float) -> bool:
+        return v_ego_ms * MS_TO_MPH >= self.lead_prebrake_max_v_mph
 
     def limit_offset_for(self, limit_mph: int) -> int:
         """Auto Speed's offset for a posted limit."""
@@ -281,6 +287,7 @@ AICBM_TUNING_SCALARS: dict[str, tuple[type, float, float]] = {
     "recovery_max_lat_accel_ms2": (float, 0.25, 2.0),
     "recovery_hold_lead_ttc_s": (float, 10.0, 60.0),
     "recovery_dwell_s": (float, 0.5, 10.0),
+    "lead_prebrake_max_v_mph": (int, 30, 99),
     "lead_prebrake_max_d_m": (float, 50.0, 200.0),
     "lead_prebrake_max_ttc_s": (float, 8.0, 35.0),
     "lead_prebrake_min_v_rel_ms": (float, 1.0, 10.0),

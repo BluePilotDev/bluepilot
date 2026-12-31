@@ -33,7 +33,8 @@ class TestPrebrakeGates(unittest.TestCase):
 
     def test_ttc_gate_rejects_far_lead(self) -> None:
         """E1: 74 mph behind 65 mph at 99 m -> TTC 24 s, must not pre-brake."""
-        dec = self._after_persist(self._arb(), v_mph=73.9, d_m=99.0, lead_mph=64.8)
+        arb = TargetArbitrator(DaemonConfig(enable_lead_prebrake=True, lead_prebrake_max_v_mph=99))
+        dec = self._after_persist(arb, v_mph=73.9, d_m=99.0, lead_mph=64.8)
         self.assertNotEqual(dec.source, "leadPrebrake")
         self.assertIsNotNone(dec.candidate)
         self.assertEqual(dec.candidate["suppressed"], "ttc_gate")
@@ -571,3 +572,76 @@ class LeadAccelPrebrakeReleaseTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestHighwayLeavesLeadsToAcc(unittest.TestCase):
+    """From a drive on 2026-12-31: a car 75 m ahead, 10-13 mph slower, took the set speed from 75 to 56, and it was
+    slow to come back. From lead_prebrake_max_v_mph up, a car ahead no longer moves the set speed."""
+
+    @staticmethod
+    def _drive(tr, secs: float, clus: int, v_mph, lead=None, t: float = 0.0, **kw) -> tuple[float, int, list]:
+        """0.05 s steps, presses confirmed after 0.1 s. v_mph and lead (d_m, lead_mph) are functions of the time."""
+        acks: list = []
+        tx: list = []
+        for _ in range(round(secs / 0.05)):
+            t = round(t + 0.05, 2)
+            while acks and acks[0][0] <= t:
+                clus += acks.pop(0)[1]
+            if lead:
+                d_m, lead_mph = lead(t)
+                kw |= {"lead_status": True, "lead_d_rel_m": d_m, "lead_v_ms": lead_mph * MPH_TO_MS}
+            cmd = tr.step(make_snap(now=t, v_mph=v_mph(t), cluster_mph=clus, **kw))
+            if cmd.button in ("set_dec", "set_inc"):
+                acks.append((t + 0.1, -1 if cmd.button == "set_dec" else 1))
+                tx.append((t, cmd.button))
+        return t, clus + sum(a[1] for a in acks), tx
+
+    @staticmethod
+    def _tr(**kw) -> SendingScheduler:
+        return SendingScheduler(DaemonConfig(enable_lead_prebrake=True, **kw))
+
+    def test_a_slower_car_leaves_the_highway_set_speed_alone(self) -> None:
+        for lead in ((75.0, 62.0), (45.0, 58.0), (100.0, 0.0)):
+            _, clus, tx = self._drive(self._tr(), 6.0, 75, lambda _t: 74.0, lambda _t, x=lead: x)
+            self.assertEqual((clus, tx), (75, []), lead)
+
+    def test_the_old_rule_cut_it(self) -> None:
+        """Proves the test above bites."""
+        _, clus, _ = self._drive(self._tr(lead_prebrake_max_v_mph=99), 6.0, 75, lambda _t: 74.0, lambda _t: (75.0, 62.0))
+        self.assertLess(clus, 68)
+
+    def test_the_cutoff_is_55(self) -> None:
+        for v_mph, slows in ((54.5, True), (55.0, False), (55.5, False)):
+            _, _, tx = self._drive(self._tr(), 3.0, 57, lambda _t, v=v_mph: v, lambda _t: (45.0, 35.0))
+            self.assertEqual("set_dec" in [b for _, b in tx], slows, v_mph)
+
+    def test_slowing_down_through_the_cutoff_starts_pre_braking_at_press_pace(self) -> None:
+        def v(t: float) -> float:
+            return max(35.0, 65.0 - 4.0 * t)  # stock ACC slowing for traffic
+        _, clus, tx = self._drive(self._tr(), 7.0, 75, v, lambda t: (60.0, v(t) - 12.0))
+        self.assertGreater(tx[0][0], 2.5)  # 55 mph
+        self.assertEqual({b for _, b in tx}, {"set_dec"})
+        self.assertLess(clus, 65)
+        self.assertGreaterEqual(min(b[0] - a[0] for a, b in itertools.pairwise(tx)), 0.19)
+
+    def test_a_car_ahead_does_not_hold_back_the_climb(self) -> None:
+        """After a curve, back to 75 behind a car doing 60: at 54 mph the lead caps it, on the highway it does not."""
+        def end_speed(v_mph: float) -> int:
+            tr = self._tr(enable_mtsc=True)
+            t, clus, _ = self._drive(tr, 6.0, 75, lambda _t: v_mph, scc_map_enabled=True, scc_map_active=True,
+                                     scc_map_v_target_ms=60.0 * MPH_TO_MS)
+            self.assertLessEqual(clus, 66)
+            return self._drive(tr, 9.0, clus, lambda _t: v_mph, lambda _t: (50.0, v_mph - 3.0), t=t)[1]
+        self.assertEqual(end_speed(62.0), 75)
+        self.assertLess(end_speed(54.0), 75)
+
+    def test_curves_still_slow_it_behind_a_car(self) -> None:
+        _, clus, _ = self._drive(self._tr(enable_mtsc=True), 6.0, 75, lambda _t: 74.0, lambda _t: (60.0, 70.0),
+                                 scc_map_enabled=True, scc_map_active=True, scc_map_v_target_ms=66.0 * MPH_TO_MS)
+        self.assertEqual(clus, 66)
+
+    def test_hovering_around_the_cutoff_does_not_chatter(self) -> None:
+        for period in (0.4, 1.0, 3.0):
+            _, _, tx = self._drive(self._tr(), 30.0, 57, lambda t, p=period: 54.5 + (t % p > p / 2), lambda _t: (60.0, 48.0))
+            quick = [(a, b) for a, b in itertools.pairwise(tx) if a[1] != b[1] and b[0] - a[0] < 1.0]
+            self.assertEqual(quick, [], period)

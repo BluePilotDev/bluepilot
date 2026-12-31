@@ -16,7 +16,8 @@ class TestRecoveryHysteresis(unittest.TestCase):
 
     @staticmethod
     def _tr(**kw) -> SendingScheduler:
-        cfg = {"enable_mtsc": True, "enable_lead_prebrake": True}
+        # The logged drives were at 55 mph, where stock ACC now has the lead: 99 keeps these rules on at that speed
+        cfg = {"enable_mtsc": True, "enable_lead_prebrake": True, "lead_prebrake_max_v_mph": 99}
         cfg.update(kw)
         return SendingScheduler(DaemonConfig(**cfg))
 

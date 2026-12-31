@@ -118,7 +118,7 @@ sections:
     - key: AicbmLeadPrebrake
       widget: toggle
       title: Slow Early for Cars Ahead
-      description: Lowers your set speed early when you close in on a slower car, so stock ACC can slow down gently instead of braking late and hard. A-ICBM never applies the brakes itself.
+      description: Lowers your set speed early when you close in on a slower car, so stock ACC can slow down gently instead of braking late and hard. Works below 55 mph. From 55 up, stock ACC handles cars ahead on its own. A-ICBM never applies the brakes itself.
       enablement:
       - $ref: '#/macros/not_engaged'
       - type: param

@@ -679,7 +679,7 @@ class TestDecisionLogging(unittest.TestCase):
 
     def test_candidate_units_mps(self) -> None:
         """The t = 3076.6 shape: 73.9 mph behind a 64.8 mph lead at 99 m -> 4.07 m/s, 24.4 s."""
-        cfg = DaemonConfig(enable_lead_prebrake=True)
+        cfg = DaemonConfig(enable_lead_prebrake=True, lead_prebrake_max_v_mph=99)
         arb = TargetArbitrator(cfg)
 
         def snap(now: float) -> VehicleSnapshot:

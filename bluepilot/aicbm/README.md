@@ -22,7 +22,7 @@ Every driving feature has its own `--<feature>` / `--no-<feature>` CLI toggle:
 |---|---|---|
 | Vision curve slow-down (VTSC) | `--vtsc` / `--no-vtsc` (default: on) | reads `longitudinalPlanSP.smartCruiseControl.vision.vTarget`, converts a target below the saved set speed into `Set−` clicks |
 | Map curve slow-down (MTSC) | `--mtsc` / `--no-mtsc` (default: off) | reads `longitudinalPlanSP.smartCruiseControl.map.vTarget` through the same curve pipeline |
-| Lead pre-braking | `--lead-prebrake` / `--no-lead-prebrake` (default: off) | `radarState.leadOne` closing-rate + 22 s TTC gate → early `Set−` steps whose target glides down (≤ 2.5 mph/s at the threshold, faster with higher `a_req`), plus 30 s TTC recovery hold, 3 s dwell, and closing-lead recovery cap |
+| Lead pre-braking | `--lead-prebrake` / `--no-lead-prebrake` (default: off) | `radarState.leadOne` closing-rate + 22 s TTC gate → early `Set−` steps whose target glides down (≤ 2.5 mph/s at the threshold, faster with higher `a_req`), plus 30 s TTC recovery hold, 3 s dwell, and closing-lead recovery cap. Off from 55 mph up (`lead_prebrake_max_v_mph`): stock ACC has the lead there |
 | Anti-surge | `--antisurge` / `--no-antisurge` (default: off) | on turn-signal while moving (v ≥ 30 mph; a blinker at a crawl/stop is a turn, not a lane-change trim) and set speed is ≥ 3.5 mph above current speed, lead or no lead; or after a slower limiting lead clears: drops set speed to current speed rounded up to the next mph (a cap below v made Ford ACC brake; 69.4 mph -> 70), holds while signaling (tracking down if traffic slows), then ramps back to saved: 3 mph/s at ≤ 45 mph, +0.04 mph/s per mph above (4 mph/s at 70, cap 4); Set+ paced at 0.20 s (5 mph/s) so the ramp can run, anti-surge takes the hold latch over and skips the 3 s recovery dwell; the tx reason carries `trg=blinker\|lead_left` |
 | Standstill auto-resume | `--auto-resume` / `--no-auto-resume` (default: off) | forwards `carControl.cruiseControl.resume` or lead departure at standstill onto the `Res+` button (`dual_hold`) |
 | Saved-speed restore after brake | `--saved-restore` / `--no-saved-restore` (default: off) | if you brake while the daemon has lowered the set speed, a `Res` within 180 s climbs back to your pre-slowdown speed (`Set+` engage still sets current speed) |
@@ -142,6 +142,9 @@ Idle frame is `00e0000002980000`, 10.0 Hz, 100 ms median period.
    delays a `Set−`. The pre-brake target itself is rate-limited: it starts one press below the current set
    speed (never above the saved speed) and falls at most `lead_prebrake_max_drop_mph_s` (2.5 mph/s) scaled
    by `max(1, a_req / a_req_thresh)`, so a gentle closure trims and a hard one (`a_req` ≥ 1.9) still falls at the 5 mph/s press pace.
+   From `lead_prebrake_max_v_mph` (55) up none of the lead rules apply: no pre-braking, no TTC hold and no cap. `a_req` is
+   the braking needed to match the lead's speed by the spot where it is now, which asks for far too much at highway speed,
+   and it did so with every driving model tried.
 5. Every physical steering-wheel button press seen on the bus wins instantly: TX is yielded for 2 s.
 
 ## Transport: why a click is not just a frame

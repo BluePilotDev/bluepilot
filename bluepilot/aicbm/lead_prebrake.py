@@ -1,4 +1,5 @@
-"""Slowing early for a slower car ahead. Only for real slowdowns and stops: steady following is stock ACC's job."""
+"""Slowing early for a slower car ahead. Only for real slowdowns and stops: steady following is stock ACC's job,
+and on the highway so is every car ahead (DaemonConfig.lead_prebrake_max_v_mph)."""
 from __future__ import annotations
 
 import dataclasses
@@ -89,6 +90,10 @@ class LeadPrebrake:
         return int(math.floor(self._target_mph))
 
     def update(self, snap: VehicleSnapshot, saved_mph: int) -> tuple[int, str, str] | None:
+        if self.cfg.leaves_lead_to_acc(snap.v_ego_ms):
+            self.lead = LeadView()
+            self.reset()
+            return None
         self.lead = lead = LeadView(v_proj_ms=max(0.0, snap.lead_v_ms) if snap.lead_status else 0.0)
         press: tuple[int, str, str] | None = None
         v_ego_mph = snap.v_ego_ms * MS_TO_MPH

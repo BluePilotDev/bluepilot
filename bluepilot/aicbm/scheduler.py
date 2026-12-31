@@ -540,6 +540,8 @@ class PressScheduler:
     def _cap_to_traffic(self, target_mph: int, snap: VehicleSnapshot, decision: TargetDecision) -> int:
         """While following a slower car, or crawling, speed up only a little ahead of the traffic."""
         cfg, v_ego_mph, lead_mph = self.cfg, snap.v_ego_ms * MS_TO_MPH, snap.lead_v_ms * MS_TO_MPH
+        if cfg.leaves_lead_to_acc(snap.v_ego_ms):
+            return target_mph
         slower_mph = (self.v_cruise_saved_mph or 0) - 3.0
         lead_near = snap.lead_status and snap.lead_d_rel_m < cfg.lead_follow_cap_max_d_m
         lead_limiting = cfg.enable_lead_prebrake and lead_near and (v_ego_mph < slower_mph or lead_mph < slower_mph)
