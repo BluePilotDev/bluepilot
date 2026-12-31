@@ -64,10 +64,11 @@ sections:
     title: '[BluePilot] Advanced ICBM (A-ICBM) (Alpha)'
     description: 'ALPHA — use at your own risk. Presses the cruise buttons for you to slow for curves and slower cars,
       adjust the follow gap, and more; stock ACC stays in control. Only road-tested on a 2025 Ford Maverick with a USB CAN
-      adapter. Can not be on together with ICBM: turn one off to use the other.'
+      adapter. Turning it on also turns on Vision, under Smart Cruise Control, so it can slow for curves. Can not be on
+      together with ICBM: turn one off to use the other.'
     details: 'Turning A-ICBM off stops its button presses immediately. It has only been road-tested on a 2025 Ford Maverick
-      with an HS2 CAN slcan adapter. The Software (Panda) transport needs no extra hardware but is untested on-road, and
-      needs Developer → Show Advanced Controls. Stock ACC and AEB stay in control of throttle and brakes, and any physical
+      with an HS2 CAN slcan adapter. The Software (Panda) transport, the default, needs no extra hardware but is
+      untested on-road. Stock ACC and AEB stay in control of throttle and brakes, and any physical
       steering-wheel button press immediately takes over.'
     visibility:
     - {type: capability, field: brand, equals: ford}
@@ -97,8 +98,8 @@ sections:
     - key: AicbmTransport
       widget: multiple_button
       title: Button Transport
-      description: 'Hardware (USB CAN) is recommended and needs the adapter. No adapter? Turn on Developer → Show Advanced
-        Controls to try Software (Panda), which is untested on-road.'
+      description: 'Software (Panda) needs no extra hardware but is untested on-road. Hardware (USB CAN) needs an adapter and is
+        road-tested on a 2025 Maverick.'
       details: 'Hardware (USB CAN) uses an HS2 CAN slcan adapter, road-tested on a 2025 Maverick. Software (Panda) sends the
         same button presses through the panda. TRON Fords are the newer ones with 16-byte messages, where stock ICBM is
         unavailable. Software may do nothing on them: on a 2025 Maverick, button presses sent through the panda had no
@@ -108,8 +109,6 @@ sections:
         label: Hardware (USB CAN)
       - value: 1
         label: Software (Panda)
-        enablement:
-        - $ref: '#/macros/advanced_only'
       enablement:
       - $ref: '#/macros/offroad'
       - type: param

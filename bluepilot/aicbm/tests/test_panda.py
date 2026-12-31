@@ -16,7 +16,7 @@ from bluepilot.aicbm.aicbm_daemon import build_arg_parser, resolve_transport, ru
 from bluepilot.aicbm.buttons import ADDR_083
 from bluepilot.aicbm.config import DaemonConfig
 from bluepilot.aicbm.links import AdapterUnavailableError, PandaFordLink, build_083_tx_payload
-from bluepilot.aicbm.runtime import AicbmParamsSync, Runtime, read_transport_param
+from bluepilot.aicbm.runtime import AicbmParamsSync, Runtime
 from bluepilot.aicbm.tests.helpers import (
     FakeCarControlSP,
     REPO_ROOT,
@@ -49,13 +49,13 @@ class TestPandaFordTransport(unittest.TestCase):
             def get_bool(self, k: str) -> bool:
                 return bool(self.vals.get(k, False))
 
-            def get(self, k: str) -> Any:
-                return self.vals.get(k)
+            def get(self, k: str, return_default: bool = False) -> Any:
+                return self.vals.get(k, 1 if return_default else None)  # Software (Panda) is the default
 
         # Non-Ford / ineligible never activates even if params are true
         pressing = FakeCarControlSP("decrease")
         b_non_ford = pb.AicbmPandaBridge(path=str(self.tx_path), ford_stock_icbm_eligible=False)
-        b_non_ford.update_params(FakeParams({"AicbmEnabled": True, "AicbmTransport": b"1", "ShowAdvancedControls": True}))
+        b_non_ford.update_params(FakeParams({"AicbmEnabled": True, "AicbmTransport": 1}))
         self.assertFalse(b_non_ford.aicbm_active)
         self.assertFalse(b_non_ford.panda_tx_active)
         self.assertIs(b_non_ford.filter_stock_icbm(pressing), pressing)
@@ -67,20 +67,21 @@ class TestPandaFordTransport(unittest.TestCase):
         self.assertIs(b.filter_stock_icbm(pressing), pressing)
 
         # A-ICBM on, USB CAN: stock ICBM blocked, panda TX off
-        b.update_params(FakeParams({"AicbmEnabled": True, "AicbmTransport": b"0"}))
+        b.update_params(FakeParams({"AicbmEnabled": True, "AicbmTransport": 0}))
         self.assertTrue(b.aicbm_active)
         self.assertFalse(b.panda_tx_active)
         self.assertEqual(b.filter_stock_icbm(pressing).intelligentCruiseButtonManagement.sendButton, "none")
         self.assertEqual(pressing.intelligentCruiseButtonManagement.sendButton, "decrease")  # the message is not edited
 
-        # AicbmTransport=1 (Software Panda) stays locked out unless ShowAdvancedControls=True
-        for advanced in (False, True):
-            b.update_params(FakeParams({"AicbmEnabled": True, "AicbmTransport": b"1", "ShowAdvancedControls": advanced}))
-            self.assertEqual(b.panda_tx_active, advanced)
+        # Software (Panda): chosen, or nothing chosen yet. Never with A-ICBM off
+        for vals, want in (({"AicbmTransport": 1}, True), ({}, True), ({"AicbmEnabled": False}, False)):
+            b.update_params(FakeParams({"AicbmEnabled": True, **vals}))
+            self.assertEqual(b.panda_tx_active, want, vals)
+        b.update_params(FakeParams({"AicbmEnabled": True}))
 
         # Turning off panda_tx_active clears any pending dual_hold second pulse
         b._second_pulse = (51.0, 51.1, "res", bytes(8), (0, 2))
-        b.update_params(FakeParams({"AicbmEnabled": True, "AicbmTransport": b"1", "ShowAdvancedControls": False}))
+        b.update_params(FakeParams({"AicbmEnabled": True, "AicbmTransport": 0}))
         self.assertEqual(b.extend_can_sends([], controls_allowed=True, cruise_engaged=True, now_mono=51.05), [])
         self.assertIsNone(b._second_pulse)
 
@@ -88,15 +89,14 @@ class TestPandaFordTransport(unittest.TestCase):
         from bluepilot.aicbm import panda_bridge as pb
 
         def params(**on: Any) -> SimpleNamespace:
-            return SimpleNamespace(get_bool=lambda k: bool(on.get(k)), get=lambda k: b"1" if on.get(k) else b"0")
+            return SimpleNamespace(get_bool=lambda k: bool(on.get(k)), get=lambda k, return_default=False: int(bool(on.get(k))))
 
         b = pb.AicbmPandaBridge(path=str(self.tx_path), ford_stock_icbm_eligible=True)
         # Both on at once, which the settings and car start prevent. No daemon is running: A-ICBM crashed, or no adapter.
         # Then every settings change that could hand over, down to A-ICBM switched off while driving.
-        for aicbm, transport, advanced in ((1, 1, 0), (1, 1, 1), (1, 1, 0), (1, 0, 0), (0, 0, 0)):
-            with self.subTest(aicbm=aicbm, transport=transport, advanced=advanced):
-                b.update_params(params(AicbmEnabled=aicbm, AicbmTransport=transport, ShowAdvancedControls=advanced,
-                                       IntelligentCruiseButtonManagement=1))
+        for aicbm, transport in ((1, 1), (1, 0), (1, 1), (0, 1), (0, 0)):
+            with self.subTest(aicbm=aicbm, transport=transport):
+                b.update_params(params(AicbmEnabled=aicbm, AicbmTransport=transport, IntelligentCruiseButtonManagement=1))
                 self.assertEqual(b.filter_stock_icbm(FakeCarControlSP("increase")).intelligentCruiseButtonManagement.sendButton, "none")
 
     def test_bridge_validates_ttl_seq_bits_controls_allowed_collision_and_dual_hold(self) -> None:
@@ -219,35 +219,31 @@ class TestPandaFordTransport(unittest.TestCase):
         self.assertFalse(self.tx_path.exists())
 
     def test_panda_ford_link_and_run_daemon_panda_mode_end_to_end(self) -> None:
-        # Transport resolution & ShowAdvancedControls gate: default/unset -> slcan (Hardware), 1 -> panda ONLY with ShowAdvancedControls=1
+        # Nothing chosen -> Software (Panda), with or without an adapter plugged in. Chosen, neither one replaces the other
         params, pdir = make_params(self.root / "p")
         parse = build_arg_parser().parse_args
-        with mock.patch.object(d, "find_acm_ports", return_value=[]):
-            # Unset AicbmTransport defaults to Hardware (USB CAN) -> never silently falls back to untested panda
-            for args, p in ((parse([]), params), (parse(["--no-params"]), None)):
-                with self.assertRaises(AdapterUnavailableError):
-                    resolve_transport(args, p)
-            # AicbmTransport=1 without ShowAdvancedControls stays locked to Hardware (USB CAN)
-            (pdir / "AicbmTransport").write_text("1", encoding="utf-8")
-            self.assertEqual(read_transport_param(params), "slcan")
-            # Enabling ShowAdvancedControls=1 unlocks Software (Panda)
-            (pdir / "ShowAdvancedControls").write_text("1", encoding="utf-8")
-            self.assertEqual(resolve_transport(parse([]), params), ("panda", None))
-        with mock.patch.object(d, "find_acm_ports", return_value=["/dev/ttyACM0"]):
-            # With AicbmTransport=1 + ShowAdvancedControls=1, forces panda even if ACM is attached
-            self.assertEqual(resolve_transport(parse([]), params), ("panda", None))
-            (pdir / "AicbmTransport").write_text("0", encoding="utf-8")  # Hardware (USB CAN)
-            self.assertEqual(resolve_transport(parse([]), params), ("slcan", "/dev/ttyACM0"))
-            self.assertEqual(resolve_transport(parse(["--transport", "panda"]), params), ("panda", None))
+        for ports in ([], ["/dev/ttyACM0"]):
+            with self.subTest(ports=ports), mock.patch.object(d, "find_acm_ports", return_value=ports):
+                (pdir / "AicbmTransport").unlink(missing_ok=True)
+                self.assertEqual(resolve_transport(parse([]), params), ("panda", None))
+                (pdir / "AicbmTransport").write_text("1", encoding="utf-8")
+                self.assertEqual(resolve_transport(parse([]), params), ("panda", None))
+                (pdir / "AicbmTransport").write_text("0", encoding="utf-8")  # Hardware (USB CAN)
+                self.assertEqual(resolve_transport(parse(["--transport", "panda"]), params), ("panda", None))
+                for args, p in ((parse([]), params), (parse(["--no-params"]), None)):
+                    if ports:
+                        self.assertEqual(resolve_transport(args, p), ("slcan", "/dev/ttyACM0"))
+                    else:
+                        with self.assertRaises(AdapterUnavailableError):
+                            resolve_transport(args, p)
 
-        # Changing AicbmTransport (or disabling ShowAdvancedControls while in panda mode) defers restart while driving,
-        # then triggers once cruise turns off
+        # Changing AicbmTransport defers the restart while driving, then triggers it once cruise turns off
         (pdir / "AicbmTransport").write_text("1", encoding="utf-8")
         cfg_tr = DaemonConfig()
         ps_tr = AicbmParamsSync(cfg_tr, params)
         ps_tr.load_initial()
         rc_tr = Runtime(cfg_tr, SendingScheduler(cfg_tr), params_sync=ps_tr)
-        (pdir / "ShowAdvancedControls").write_text("0", encoding="utf-8")
+        (pdir / "AicbmTransport").write_text("0", encoding="utf-8")
         rc_tr.poll(make_snap(now=1.0, v_mph=65.0, cluster_mph=65, cruise_enabled=True))
         self.assertFalse(ps_tr.transport_restart_requested)
         rc_tr.poll(make_snap(now=2.5, v_mph=0.0, cluster_mph=0, cruise_enabled=False))
@@ -355,8 +351,8 @@ class TestCardAicbmWiring(unittest.TestCase):
                 def get_bool(self, k: str) -> bool:
                     return bool(self.vals.get(k, False))
 
-                def get(self, k: str) -> Any:
-                    return self.vals.get(k)
+                def get(self, k: str, return_default: bool = False) -> Any:
+                    return self.vals.get(k, 1 if return_default else None)
 
             class FakeCI:
                 def __init__(self) -> None:
@@ -432,7 +428,7 @@ class TestCardAicbmWiring(unittest.TestCase):
             #    suppresses stock ICBM AND injects validated 0x083 frames on buses (0, 2) into sendcan!
             b.update_params(FakeParams({
                 "AicbmEnabled": True,
-                "AicbmTransport": b"1", "ShowAdvancedControls": True,
+                "AicbmTransport": 1,
             }))
             self.assertTrue(b.panda_tx_active)
             c_sw, ci_sw, pm_sw = make_car([

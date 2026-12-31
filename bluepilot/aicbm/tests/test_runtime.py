@@ -390,12 +390,9 @@ class TestAicbmParamsAndTuning(unittest.TestCase):
         self.assertEqual(by_key[AICBM_OFFSET_PARAM]["min"], AUTOSPEED_OFFSET_MIN)
         self.assertEqual(by_key[AICBM_OFFSET_PARAM]["max"], AUTOSPEED_OFFSET_MAX)
         self.assertEqual([o["value"] for o in by_key[AICBM_TRANSPORT_PARAM]["options"]], sorted(AICBM_TRANSPORTS))
-        # Software (Panda) option must be locked behind ShowAdvancedControls in sunnylink UI
-        panda_opt = next(o for o in by_key[AICBM_TRANSPORT_PARAM]["options"] if o["value"] == 1)
-        self.assertEqual(
-            panda_opt.get("enablement"),
-            [{"type": "param", "key": "ShowAdvancedControls", "equals": True}],
-        )
+        # Software (Panda) is the default and needs nothing else turned on
+        self.assertIn('{"AicbmTransport", {PERSISTENT | BACKUP, INT, "1"}}', hdr)
+        self.assertFalse([o for o in by_key[AICBM_TRANSPORT_PARAM]["options"] if "enablement" in o])
         self.assertEqual([o["value"] for o in by_key[AICBM_GAP_PROFILE_PARAM]["options"]],
                          [*sorted(AICBM_GAP_PROFILES), AICBM_GAP_CUSTOM])
         # Custom rows show only while Custom is picked, and start at the daemon's own per-band defaults.
@@ -411,10 +408,13 @@ class TestAicbmParamsAndTuning(unittest.TestCase):
         for k in AICBM_OFFSET_ROAD_PARAMS:
             self.assertEqual((by_key[k]["min"], by_key[k]["max"]), (AUTOSPEED_OFFSET_MIN, AUTOSPEED_OFFSET_MAX))
         self.assertIn('{"AicbmAutospeedOffsetMode", {PERSISTENT | BACKUP, INT, "0"}}', hdr)
-        self.assertIn('{"AicbmAutospeedOffsetStreet", {PERSISTENT | BACKUP, INT, "3"}}', hdr)
-        self.assertIn('{"AicbmAutospeedOffsetHighway", {PERSISTENT | BACKUP, INT, "5"}}', hdr)
+        # For someone who only turns A-ICBM on: nothing goes over the limit or relies on the driving model unless asked
+        for k in (AICBM_OFFSET_PARAM, *AICBM_OFFSET_ROAD_PARAMS):
+            self.assertIn(f'{{"{k}", {{PERSISTENT | BACKUP, INT, "0"}}}}', hdr)
+        for k in ("AicbmAutospeed", "AicbmAutospeedModel"):
+            self.assertIn(f'{{"{k}", {{PERSISTENT | BACKUP, BOOL, "0"}}}}', hdr)
         self.assertEqual([o["value"] for o in by_key[AICBM_CURVE_FEEL_PARAM]["options"]], list(AICBM_CURVE_AMOUNTS))
-        self.assertIn(f'{{"{AICBM_CURVE_FEEL_PARAM}", {{PERSISTENT | BACKUP, INT, "1"}}}}', hdr)
+        self.assertIn(f'{{"{AICBM_CURVE_FEEL_PARAM}", {{PERSISTENT | BACKUP, INT, "0"}}}}', hdr)  # A little
 
     def test_audit_hardening_bad_values_failed_reads_cancel_pending_and_debug_floor(self) -> None:
         # Empty/corrupt BOOL files never fail-open into True (especially AicbmAutospeed mid-drive)
@@ -675,7 +675,7 @@ class TestAvailability(unittest.TestCase):
 
     @staticmethod
     def _params(**on: bool) -> SimpleNamespace:
-        return SimpleNamespace(get_bool=lambda k: on.get(k, False), get=lambda k: b"1" if on.get(k) else None)
+        return SimpleNamespace(get_bool=lambda k: on.get(k, False), get=lambda k, return_default=False: int(on.get(k, return_default)))
 
     def test_enabled_only_with_the_switch_on_a_stock_acc_ford(self) -> None:
         for brand, has_long, on, want in (("ford", False, True, True), ("ford", False, False, False),
@@ -684,18 +684,17 @@ class TestAvailability(unittest.TestCase):
                 self.assertEqual(availability.aicbm_enabled(SimpleNamespace(brand=brand), has_long, self._params(AicbmEnabled=on)), want)
         self.assertFalse(availability.aicbm_enabled(None, False, self._params(AicbmEnabled=True)))
 
-    def test_tron_panda_transport_needs_the_drivers_choice_and_stock_icbm_stays_blocked(self) -> None:
+    def test_tron_panda_transport_follows_the_setting_and_stock_icbm_stays_blocked(self) -> None:
         from bluepilot.aicbm import panda_bridge as pb
         tron = SimpleNamespace(intelligentCruiseButtonManagementAvailable=False)
-        for software in (True, False):
-            for advanced in (True, False):
-                with self.subTest(software=software, advanced=advanced):
-                    b = pb.AicbmPandaBridge.from_car(self.CP, tron, self._params(
-                        AicbmEnabled=True, IntelligentCruiseButtonManagement=True, AicbmTransport=software, ShowAdvancedControls=advanced))
-                    self.assertTrue(b.aicbm_active)
-                    self.assertEqual(b.panda_tx_active, software and advanced)
-                    # Stock ICBM never presses there
-                    self.assertEqual(b.filter_stock_icbm(FakeCarControlSP("increase")).intelligentCruiseButtonManagement.sendButton, "none")
+        for chosen, software in (({"AicbmTransport": True}, True), ({"AicbmTransport": False}, False), ({}, True)):
+            with self.subTest(chosen=chosen):
+                b = pb.AicbmPandaBridge.from_car(self.CP, tron, self._params(
+                    AicbmEnabled=True, IntelligentCruiseButtonManagement=True, **chosen))
+                self.assertTrue(b.aicbm_active)
+                self.assertEqual(b.panda_tx_active, software)
+                # Stock ICBM never presses there
+                self.assertEqual(b.filter_stock_icbm(FakeCarControlSP("increase")).intelligentCruiseButtonManagement.sendButton, "none")
 
     def test_stock_icbm_follows_its_own_switch_with_aicbm_off(self) -> None:
         from bluepilot.aicbm import panda_bridge as pb
@@ -709,9 +708,37 @@ class TestAvailability(unittest.TestCase):
                                                ("ford", True, False, False), ("honda", True, True, True)):
             with self.subTest(brand=brand, aicbm=aicbm, icbm=icbm):
                 on = {"AicbmEnabled": aicbm, availability.ICBM_PARAM: icbm}
-                params = SimpleNamespace(get_bool=lambda k, on=on: on.get(k, False), remove=lambda k, on=on: on.pop(k))
-                self.assertEqual(availability.turn_off_icbm_if_aicbm(SimpleNamespace(brand=brand), False, params), brand == "ford" and aicbm)
+                params = self._live_params(on)
+                self.assertEqual(availability.settle_aicbm(SimpleNamespace(brand=brand), False, params), brand == "ford" and aicbm)
                 self.assertEqual(on.get(availability.ICBM_PARAM, False), icbm_after)
+
+    @staticmethod
+    def _live_params(on: dict[str, bool]) -> SimpleNamespace:
+        return SimpleNamespace(get_bool=lambda k: on.get(k, False), remove=lambda k: on.pop(k, None),
+                               put_bool=lambda k, v, block=False: on.__setitem__(k, v))
+
+    def test_switching_it_on_switches_on_vision_once(self) -> None:
+        on: dict[str, bool] = {}
+        params = self._live_params(on)
+
+        def vision(**change: bool) -> bool:
+            on.update(change)
+            for _ in range(3):  # the UI looks again and again
+                availability.settle_aicbm(self.CP, False, params)
+            return on.get(availability.VISION_PARAM, False)
+
+        self.assertFalse(vision())
+        self.assertTrue(vision(AicbmEnabled=True))
+        self.assertFalse(vision(SmartCruiseControlVision=False))  # the driver's choice stands
+        self.assertFalse(vision(AicbmEnabled=False))
+        self.assertTrue(vision(AicbmEnabled=True))  # switched on again
+        self.assertTrue(vision(AicbmEnabled=False))  # not switched off with it
+
+    def test_vision_is_left_alone_on_other_cars(self) -> None:
+        for brand, has_long in (("honda", False), ("ford", True)):
+            on = {"AicbmEnabled": True}
+            self.assertFalse(availability.settle_aicbm(SimpleNamespace(brand=brand), has_long, self._live_params(on)))
+            self.assertEqual(on, {"AicbmEnabled": True})
 
     def test_manager_runs_it_only_with_the_car_on(self) -> None:
         other = SimpleNamespace(brand="honda", openpilotLongitudinalControl=False)

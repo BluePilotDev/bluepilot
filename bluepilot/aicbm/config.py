@@ -12,7 +12,6 @@ V_UNSET_MS = 90.0  # > ~201 mph; sunnypilot V_CRUISE_UNSET is 255.0
 
 AICBM_TUNING_FILE = "/data/aicbm_tuning.json"
 AICBM_TRANSPORT_PARAM = "AicbmTransport"
-AICBM_ADVANCED_PARAM = "ShowAdvancedControls"
 AICBM_OFFSET_PARAM = "AicbmAutospeedOffset"
 AICBM_OFFSET_MODE_PARAM = "AicbmAutospeedOffsetMode"  # 0 = AicbmAutospeedOffset everywhere, 1 = the two below
 AICBM_OFFSET_ROAD_PARAMS = ("AicbmAutospeedOffsetStreet", "AicbmAutospeedOffsetHighway")
@@ -188,8 +187,8 @@ class DaemonConfig:
 
 
 AICBM_TRANSPORTS: dict[int, str] = {
-    0: "slcan",  # Hardware (USB CAN) — default, road-tested on 2025 Maverick
-    1: "panda",  # Software (Panda) — untested on-road, requires ShowAdvancedControls=1
+    0: "slcan",  # Hardware (USB CAN) — road-tested on 2025 Maverick
+    1: "panda",  # Software (Panda) — default: needs no adapter. Untested on-road
 }
 
 # sunnylink presets (int enum -> dict of DaemonConfig overrides). Every preset preserves safety invariants.

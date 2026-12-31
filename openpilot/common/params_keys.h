@@ -472,11 +472,12 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
 
     // BluePilot: Adaptive Cruise Button Management (A-ICBM)
     {"AicbmEnabled", {PERSISTENT | BACKUP, BOOL, "0"}},
-    {"AicbmTransport", {PERSISTENT | BACKUP, INT, "0"}},
+    {"AicbmWasOn", {PERSISTENT | BACKUP, BOOL, "0"}},  // not a setting: tells when A-ICBM is switched on
+    {"AicbmTransport", {PERSISTENT | BACKUP, INT, "1"}},
     {"AicbmLeadPrebrake", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"AicbmPrebrakeFeel", {PERSISTENT | BACKUP, INT, "1"}},
     {"AicbmAntiSurge", {PERSISTENT | BACKUP, BOOL, "1"}},
-    {"AicbmCurveFeel", {PERSISTENT | BACKUP, INT, "1"}},
+    {"AicbmCurveFeel", {PERSISTENT | BACKUP, INT, "0"}},
     {"AicbmDynamicGap", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"AicbmGapProfile", {PERSISTENT | BACKUP, INT, "0"}},
     {"AicbmGapCity", {PERSISTENT | BACKUP, INT, "1"}},
@@ -486,11 +487,11 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"AicbmAutoResume", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"AicbmSavedRestore", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"AicbmAutospeed", {PERSISTENT | BACKUP, BOOL, "0"}},
-    {"AicbmAutospeedOffset", {PERSISTENT | BACKUP, INT, "5"}},
+    {"AicbmAutospeedOffset", {PERSISTENT | BACKUP, INT, "0"}},
     {"AicbmAutospeedOffsetMode", {PERSISTENT | BACKUP, INT, "0"}},
-    {"AicbmAutospeedOffsetStreet", {PERSISTENT | BACKUP, INT, "3"}},
-    {"AicbmAutospeedOffsetHighway", {PERSISTENT | BACKUP, INT, "5"}},
-    {"AicbmAutospeedModel", {PERSISTENT | BACKUP, BOOL, "1"}},
+    {"AicbmAutospeedOffsetStreet", {PERSISTENT | BACKUP, INT, "0"}},
+    {"AicbmAutospeedOffsetHighway", {PERSISTENT | BACKUP, INT, "0"}},
+    {"AicbmAutospeedModel", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"AicbmDebug", {PERSISTENT | BACKUP, BOOL, "0"}},
     // End BluePilot
 

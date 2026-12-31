@@ -34,15 +34,14 @@ Every driving feature has its own `--<feature>` / `--no-<feature>` CLI toggle:
 
 A-ICBM supports two interchangeable button transports, selectable in sunnylink under **Button Transport** (`AicbmTransport`):
 
-1. **Hardware (USB CAN / `slcan`, default — road-tested on 2025 Maverick TRON):**
-   - Default transport (`AicbmTransport = 0`); recommended, above all on the 16-byte (TRON) Fords, where BP 8 keeps stock ICBM off. On the **2025 Ford Maverick** the `0x083` steering-column button bus is not available for panda TX.
+1. **Hardware (USB CAN / `slcan` — road-tested on 2025 Maverick TRON):**
+   - `AicbmTransport = 0`; recommended on the 16-byte (TRON) Fords, where BP 8 keeps stock ICBM off. On the **2025 Ford Maverick** the `0x083` steering-column button bus is not available for panda TX.
    - Tap **SCCM `C226A` pins 5/6** (`VDB25 GN-OG` / `VDB26 GY-BU`) — HS2 CAN, 500 kbps. Back-probe or Posi-Tap; the connector sits behind the lower steering-column shroud and contains no airbag wiring.
    - Any **isolated `slcan` USB-CAN adapter** (CANable 2.0 class) with the 120 Ω terminator switch OFF.
    - On AGNOS 19.9 the adapter enumerates as `/dev/ttyACM0` via `cdc_acm`; the `comma` user is in `dialout`, so no `sudo` is needed. AGNOS 20 creates it as `root` only, so the daemon sets `root:dialout` 0660 on it before each start.
    - `0x083` `Steering_Data_FD1` is received at a stable 10.0 Hz — the daemon phase-locks its transmissions to that cadence.
 
-2. **Software (Panda) Transport (`AicbmTransport = 1`, zero hardware mod — UNTESTED ON-ROAD, requires `ShowAdvancedControls`):**
-   - **Locked/grayed out in sunnylink** until **Developer → Show Advanced Controls** (`ShowAdvancedControls = 1`) is enabled, and enforced at runtime in `runtime.py` and `panda_bridge.py`.
+2. **Software (Panda) Transport (`AicbmTransport = 1`, default, zero hardware mod — UNTESTED ON-ROAD):**
    - For single-internal-panda Fords on stock ACC, with no hardware mod. Most likely to work where stock ICBM is available.
    - It can be tried on the TRON Fords too, where BP 8 keeps stock ICBM off because panda presses are untried. Expect it may do nothing: on a 2025 Maverick, cancel presses sent through the panda had no effect. If the set speed doesn't change, use the adapter. Stock ICBM itself stays off there.
    - Drains non-conflated `can` `0x083` (`Steering_Data_FD1`) RX frames (`src == 0`, never panda TX echo `>= 128`) and sends short-TTL (`<= 140 ms`) button pulses through `bluepilot/aicbm/panda_bridge.py` hooked into `openpilot/selfdrive/car/card.py` on buses `0` + `2` using existing `ford.h` panda safety rules.
@@ -50,8 +49,8 @@ A-ICBM supports two interchangeable button transports, selectable in sunnylink u
 
 ## Params required
 
-The planners only publish a target speed when these are enabled. Turn on A-ICBM in sunnylink's **Cruise** page,
-then turn on **Smart Cruise Control → Vision** (and **Map** if you want map curves):
+The planners only publish a target speed when these are enabled. Turning on A-ICBM in sunnylink's **Cruise** page
+turns on **Smart Cruise Control → Vision** too; turn on **Map** yourself if you want map curves:
 
 | param | value | why |
 |---|---|---|
@@ -85,10 +84,10 @@ reveals the **`[BluePilot] A-ICBM Settings`** sub-panel, backed by `PERSISTENT |
 | param | default | controls |
 |---|---|---|
 | `AicbmEnabled` | `0` | opt-in master A-ICBM enable (nothing is sent when `0`) |
-| `AicbmTransport` | `0` | button transport: `0` Hardware (USB CAN), `1` Software (Panda — untested on-road, requires `ShowAdvancedControls`) |
+| `AicbmTransport` | `1` | button transport: `0` Hardware (USB CAN), `1` Software (Panda — untested on-road) |
 | `AicbmLeadPrebrake` | `1` | lead pre-braking (`--lead-prebrake`) |
 | `AicbmPrebrakeFeel` | `1` | "How Early to Slow" for a car ahead: `0` Late, `1` Medium, `2` Early |
-| `AicbmCurveFeel` | `1` | "Slow for Curves", how much to slow for a Vision curve: `0` A little (a bend 80% as sharp as predicted), `1` Medium (the curve speed), `2` A lot (sunnypilot's published target, up to 9 mph lower) |
+| `AicbmCurveFeel` | `0` | "Slow for Curves", how much to slow for a Vision curve: `0` A little (a bend 80% as sharp as predicted), `1` Medium (the curve speed), `2` A lot (sunnypilot's published target, up to 9 mph lower) |
 | `AicbmAntiSurge` | `1` | anti-surge (`--antisurge`) |
 | `AicbmDynamicGap` | `1` | dynamic follow gap (`--dynamic-gap`) |
 | `AicbmGapProfile` | `0` | follow-gap bars preset: `0` Close (1/2/2), `1` Medium (1/2/3), `2` Far (2/3/4), `3` Custom |
@@ -97,13 +96,14 @@ reveals the **`[BluePilot] A-ICBM Settings`** sub-panel, backed by `PERSISTENT |
 | `AicbmAutoResume` | `1` | standstill auto-resume (`--auto-resume`) |
 | `AicbmSavedRestore` | `1` | saved-speed restore after brake (`--saved-restore`) |
 | `AicbmAutospeed` | `0` | Auto Speed (`--autospeed`) |
-| `AicbmAutospeedModel` | `1` | with Auto Speed: also slow for the model's predicted stops and slower road (`--autospeed-model`); off = posted limit + offset only |
+| `AicbmAutospeedModel` | `0` | with Auto Speed: also slow for the model's predicted stops and slower road (`--autospeed-model`); off = posted limit + offset only |
 | `AicbmAutospeedOffsetMode` | `0` | "Speed Over the Limit": `0` Same Everywhere, `1` Streets and Highways |
-| `AicbmAutospeedOffset` | `5` | offset on every road, mode `0` (`-5`..`+15 mph`) |
-| `AicbmAutospeedOffsetStreet` / `AicbmAutospeedOffsetHighway` | `3` / `5` | mode `1`: offset for posted limits below 55 mph / 55 mph and up (`-5`..`+15 mph`) |
+| `AicbmAutospeedOffset` | `0` | offset on every road, mode `0` (`-5`..`+15 mph`) |
+| `AicbmAutospeedOffsetStreet` / `AicbmAutospeedOffsetHighway` | `0` / `0` | mode `1`: offset for posted limits below 55 mph / 55 mph and up (`-5`..`+15 mph`) |
 | `AicbmDebug` | `0` | enhanced debug logging (`--debug`) |
 
 Vision and Map curve slow-downs are controlled directly by sunnypilot's **Cruise → Smart Cruise Control → Vision** (`SmartCruiseControlVision`) and **Map** (`SmartCruiseControlMap`) toggles—no duplicate A-ICBM curve switches are needed.
+Turning A-ICBM on turns Vision on too (`AicbmWasOn` remembers that it did). Turn Vision off after that and it stays off.
 
 The daemon reads these through `Params` when it starts and once a second after that (turning OFF applies immediately;
 turning ON applies with cruise off or at standstill, except Auto Speed ON). Optional deep-tuning numeric
@@ -207,13 +207,11 @@ timed-out press instead of being read as a driver set-speed change (which would 
 
 A-ICBM is an **opt-in alpha feature** — **use at your own risk** (not running at all unless `AicbmEnabled=1`).
 
-1. For the recommended Hardware transport (needed on the 2025 Maverick), wire the isolated `slcan` adapter (see
-   **Transports & Hardware**) and plug it in. Software (Panda) needs no hardware mod
-   but is untested on-road.
+1. Software (Panda), the default, needs no hardware mod but is untested on-road. For the Hardware transport (needed on the
+   2025 Maverick), wire the isolated `slcan` adapter (see **Transports & Hardware**) and plug it in.
 2. Pick the vehicle, then turn on **sunnylink → Cruise → `[BluePilot] Advanced ICBM (A-ICBM) (Alpha)`**.
-3. Turn on **Smart Cruise Control → Vision** for curve slowdowns (see **Params required** above). In
-   **`[BluePilot] A-ICBM Settings`**, choose **Button Transport** (**Hardware (USB CAN)** by default; to unlock
-   and test **Software (Panda)** without a hardware mod, first enable **Developer → Show Advanced Controls**).
+3. **Smart Cruise Control → Vision**, for curve slowdowns, comes on with it. In **`[BluePilot] A-ICBM Settings`**, choose **Button Transport** (**Software (Panda)** by default; **Hardware (USB CAN)**
+   if you wired the adapter).
 4. BluePilot's manager starts it as `bp_aicbm` with the car and stops it with the car, and starts it again if it dies
    (`openpilot/system/manager/process_config.py`). No reboot is needed. In **Hardware (USB CAN)** mode it waits for
    `/dev/ttyACM*`, also after the adapter was unplugged. Without it openpilot drives as usual: a missing or stopped A-ICBM never

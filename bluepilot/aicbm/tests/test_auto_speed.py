@@ -262,13 +262,17 @@ class TestRoadOffsets(unittest.TestCase):
         self.assertEqual([cfg.limit_offset_for(x) for x in (25, 54, 55, 70)], [2, 2, 2, 2])
         self._put(AicbmAutospeedOffsetMode="1")
         cfg, _, _ = self._rig()
-        self.assertEqual([cfg.limit_offset_for(x) for x in (25, 54, 55, 70)], [3, 3, 5, 5])
-        self._put(AicbmAutospeedOffsetStreet="0", AicbmAutospeedOffsetHighway="99")  # out of range: its default
+        self.assertEqual([cfg.limit_offset_for(x) for x in (25, 54, 55, 70)], [0, 0, 0, 0])
+        self._put(AicbmAutospeedOffsetStreet="3", AicbmAutospeedOffsetHighway="5")
         cfg, _, _ = self._rig()
-        self.assertEqual((cfg.limit_offset_for(35), cfg.limit_offset_for(70)), (0, 5))
+        self.assertEqual([cfg.limit_offset_for(x) for x in (25, 54, 55, 70)], [3, 3, 5, 5])
+        self._put(AicbmAutospeedOffsetHighway="99")  # out of range: its default
+        cfg, _, _ = self._rig()
+        self.assertEqual((cfg.limit_offset_for(35), cfg.limit_offset_for(70)), (3, 0))
 
     def test_street_to_highway_moves_the_set_speed_once(self) -> None:
-        self._put(AicbmEnabled="1", AicbmAutospeed="1", AicbmAutospeedOffsetMode="1")
+        self._put(AicbmEnabled="1", AicbmAutospeed="1", AicbmAutospeedOffsetMode="1", AicbmAutospeedOffsetStreet="3",
+                  AicbmAutospeedOffsetHighway="5")
         _, _, rc = self._rig()
         saved = []
         for i in range(80):
@@ -283,7 +287,7 @@ class TestRoadOffsets(unittest.TestCase):
         snap = {"v_mph": 47, "cluster_mph": 47, "speed_limit_valid": True, "speed_limit_mph": 45}
         rc.step(make_snap(now=1.0, **snap))
         self.assertEqual(rc.scheduler.v_cruise_saved_mph, 47)
-        self._put(AicbmAutospeedOffsetMode="1", AicbmAutospeedOffsetStreet="6")
+        self._put(AicbmAutospeedOffsetMode="1", AicbmAutospeedOffsetStreet="6", AicbmAutospeedOffsetHighway="5")
         evs = rc.poll(make_snap(now=2.0, **snap))
         self.assertIn("offset=+6/+5(street/highway)", evs[0]["applied"])
         rc.step(make_snap(now=2.1, **snap))

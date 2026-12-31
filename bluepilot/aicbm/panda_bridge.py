@@ -9,9 +9,9 @@ opendbc or panda firmware changes.
 Safety properties:
   - Never presses unless ALL of: not REPLAY, CP.brand == "ford", not openpilotLongitudinalControl,
     and AicbmEnabled == 1. The TRON cars are allowed (BP 8 keeps stock ICBM off there because panda presses
-    are untried on them), but only by the driver's explicit choice below; the USB adapter is recommended.
-  - Panda TX is additionally gated behind BOTH AicbmTransport == 1 (Software Panda) AND
-    ShowAdvancedControls == 1 (zero 100 Hz overhead in `card.py` in default Hardware USB CAN mode).
+    are untried on them), but may ignore them; the USB adapter is recommended there.
+  - Panda TX needs AicbmTransport == 1 (Software Panda, the default); with the USB adapter chosen, `card.py` does no
+    100 Hz work for it.
   - Stock ICBM and A-ICBM are never on together (availability.py). Should both be on anyway, any stock ICBM press is
     dropped from the moment A-ICBM is on until the next car start, so it can't take over in the middle of a drive.
   - Monotonic (session, seq) tracking + strict 250 ms TTL ceiling: a crashed daemon can never
@@ -127,28 +127,13 @@ class AicbmPandaBridge:
         bridge.update_params(params)
         return bridge
 
-    @staticmethod
-    def _read_transport_int(params: Any) -> int:
-        try:
-            raw = params.get("AicbmTransport")
-            if raw is None:
-                return 0
-            if isinstance(raw, bytes):
-                raw = raw.decode("ascii", errors="ignore")
-            return int(str(raw).strip())
-        except Exception:
-            return 0
-
     def update_params(self, params: Any) -> None:
         """Called from `card.py`'s background `params_thread` (~10 Hz). Never raises."""
         try:
             active = self.eligible and bool(params.get_bool(AICBM_ENABLED_PARAM))
             if active:
                 self.block_stock_icbm = True
-            # AicbmTransport == 1 (Software Panda) requires ShowAdvancedControls == 1; default 0 (Hardware USB CAN) skips panda TX polling.
-            self.panda_tx_active = (
-                active and self._read_transport_int(params) == 1 and bool(params.get_bool("ShowAdvancedControls"))
-            )
+            self.panda_tx_active = active and params.get("AicbmTransport", return_default=True) == 1  # Software (Panda)
             self.aicbm_active = active
         except Exception:
             self.panda_tx_active = False

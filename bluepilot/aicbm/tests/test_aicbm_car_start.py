@@ -32,12 +32,11 @@ class TestAicbmCarStart(OpenpilotTestCase):
   def setUp(self):
     self.params = Params()
 
-  def start(self, platform, aicbm: bool, icbm: bool = True, advanced: bool = True):
+  def start(self, platform, aicbm: bool, icbm: bool = True, software: bool = True):
     for key in (*SCC, "CustomAccIncrementsEnabled"):
       self.params.put_bool(key, True, block=True)
     self.params.put("SpeedLimitMode", int(SpeedLimitMode.assist), block=True)
-    self.params.put_bool("ShowAdvancedControls", advanced, block=True)
-    self.params.put("AicbmTransport", 1, block=True)  # Software (Panda)
+    self.params.put("AicbmTransport", int(software), block=True)  # 1: Software (Panda), 0: Hardware (USB CAN)
     self.params.put_bool("AicbmEnabled", aicbm, block=True)
     self.params.put_bool("IntelligentCruiseButtonManagement", icbm, block=True)
     car_interface = interfaces[platform]
@@ -74,16 +73,16 @@ class TestAicbmCarStart(OpenpilotTestCase):
     self.assertEqual(self.params.get("SpeedLimitMode"), int(SpeedLimitMode.warning))
     self.assertEqual(self.presses(CI, bridge), 0)
 
-  def test_tron_software_transport_presses_only_with_advanced_controls_and_the_panda_allows_it(self):
-    for advanced in (True, False):
-      with self.subTest(advanced=advanced), tempfile.TemporaryDirectory() as tmp:
-        CI, bridge = self.start(TRON, aicbm=True, advanced=advanced)
-        self.assertEqual(bridge.panda_tx_active, advanced)
+  def test_tron_software_transport_presses_only_when_chosen_and_the_panda_allows_it(self):
+    for software in (True, False):
+      with self.subTest(software=software), tempfile.TemporaryDirectory() as tmp:
+        CI, bridge = self.start(TRON, aicbm=True, software=software)
+        self.assertEqual(bridge.panda_tx_active, software)
         bridge.path = os.path.join(tmp, "tx.json")
         payload = build_083_tx_payload(bytes.fromhex("00e0000002980000"), "set_dec")
         self.assertTrue(write_panda_tx_request(bridge.path, 1, "set_dec", payload, time.monotonic()))
         frames = bridge.extend_can_sends([], controls_allowed=True, cruise_engaged=True)
-        self.assertEqual([(m.address, m.src) for m in frames], [(STEERING_DATA, 0), (STEERING_DATA, 2)] if advanced else [])
+        self.assertEqual([(m.address, m.src) for m in frames], [(STEERING_DATA, 0), (STEERING_DATA, 2)] if software else [])
         # the panda's own rules for this car: allowed while controls are, refused otherwise
         cfg = CI.CP.safetyConfigs[-1]
         self.assertTrue(cfg.safetyParam & FordSafetyFlags.TRON.value)
@@ -100,6 +99,20 @@ class TestAicbmCarStart(OpenpilotTestCase):
     CI, _ = self.start(TRON, aicbm=False)
     self.assertTrue(CI.CP_SP.pcmCruiseSpeed)
     self.assertFalse(any(self.params.get_bool(k) for k in SCC))
+
+  def test_a_new_users_first_start_slows_for_curves(self):
+    """Only the switch is on; Vision was cleared at an earlier start without A-ICBM. Then the driver turns Vision off."""
+    for platform in (TRON, STOCK_ICBM):
+      with self.subTest(platform=platform):
+        CI, _ = self.start(platform, aicbm=False, icbm=False)
+        self.assertFalse(self.params.get_bool("SmartCruiseControlVision"))
+        self.params.put_bool("AicbmEnabled", True, block=True)
+        setup_interfaces(CI, self.params)
+        self.assertTrue(self.params.get_bool("SmartCruiseControlVision"))
+        self.assertFalse(self.params.get_bool("SmartCruiseControlMap"))
+        self.params.put_bool("SmartCruiseControlVision", False, block=True)
+        setup_interfaces(CI, self.params)
+        self.assertFalse(self.params.get_bool("SmartCruiseControlVision"))
 
   def test_only_one_of_icbm_and_aicbm_runs(self):
     for icbm in (True, False):

@@ -8,7 +8,6 @@ from opendbc.car.structs import car
 from bluepilot.aicbm.availability import AICBM_ENABLED_PARAM, aicbm_available
 from bluepilot.aicbm.car_data import VehicleSnapshot
 from bluepilot.aicbm.config import (
-    AICBM_ADVANCED_PARAM,
     AICBM_CURVE_FEEL_PARAM,
     AICBM_DEBUG_PARAM,
     AICBM_GAP_BAND_PARAMS,
@@ -152,9 +151,8 @@ class CarGate:
 
 
 def read_transport_param(params: Any) -> str:
-    """'slcan' (USB CAN adapter) or 'panda'. Panda also needs Show Advanced Controls: it is untested on the road."""
-    choice = AICBM_TRANSPORTS.get(params.get(AICBM_TRANSPORT_PARAM, return_default=True), "slcan")
-    return choice if choice != "panda" or params.get_bool(AICBM_ADVANCED_PARAM) else "slcan"
+    """'panda' (the default) or 'slcan' (USB CAN adapter)."""
+    return AICBM_TRANSPORTS.get(params.get(AICBM_TRANSPORT_PARAM, return_default=True), "slcan")
 
 
 class AicbmParamsSync:
@@ -224,7 +222,7 @@ class AicbmParamsSync:
             offsets = None
             if road[0] == 1:
                 street, highway = (in_range(v, AUTOSPEED_OFFSET_MIN, AUTOSPEED_OFFSET_MAX) for v in road[1:])
-                offsets = (3 if street is None else street, 5 if highway is None else highway)
+                offsets = (street or 0, highway or 0)
             if offsets != self.cfg.autospeed_road_offsets_mph:
                 self.cfg.autospeed_road_offsets_mph = offsets
                 applied.append("offset=one" if offsets is None else f"offset={offsets[0]:+d}/{offsets[1]:+d}(street/highway)")
