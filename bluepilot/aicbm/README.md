@@ -76,7 +76,7 @@ set speed stays where it is. Speed Limit Assist's Assist mode and custom speed i
 
 On a Ford with stock ACC, sunnylink's **Cruise** page shows **`[BluePilot] Advanced ICBM (A-ICBM) (Alpha)`**. Turning it on
 reveals the **`[BluePilot] A-ICBM Settings`** sub-panel, backed by `PERSISTENT | BACKUP` params in
-`openpilot/common/params_keys.h` (screenshots are from BP 7.1, before the rename):
+`openpilot/common/params_keys.h`:
 
 | sunnylink Cruise | A-ICBM Sub-Panel |
 |---|---|
