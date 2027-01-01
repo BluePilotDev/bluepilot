@@ -2,6 +2,7 @@
 # branch. Every file that exists there and differs from it in a PR's merge result must be listed here,
 # with the reason; anything else fails the bluepilot-hooks check. Prefer moving code into a BluePilot file
 # (bluepilot/, openpilot/selfdrive/ui/bp/) to adding a line.
+# The two modeld.py hooks also release compile workers when loading completes (#585).
 
 .codespellignore                                                                        # GitHub GraphQL field names used by BluePilot CI
 .gitattributes                                                                         # BluePilot's own binaries are plain git files, not LFS
