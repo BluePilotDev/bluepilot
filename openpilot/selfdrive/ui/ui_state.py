@@ -93,8 +93,8 @@ class UIState(UIStateSP):
         "testJoystick",
         "rawAudioData",
       ] + self.sm_services_ext
-      # BluePilot: hybrid battery, drive data and optional radar track markers
-      + (["carStateBP", "radarTracks"] if is_bluepilot() else [])
+      # BluePilot: hybrid battery, drive data, optional radar track markers and Move Over for Trucks
+      + (["carStateBP", "radarTracks", "laneNudgeBP"] if is_bluepilot() else [])
       # End BluePilot
     )
 

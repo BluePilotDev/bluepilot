@@ -146,6 +146,8 @@ EXTRA_RULES: dict[str, list[dict]] = {
   "BPLaneChangeCluster": [_capability("bp_cluster")],
   "BPLaneChangeBlinkerHold": [_capability("bp_blinker_hold")],
   "BPLaneChangeOnTap": [_capability("bp_blinker_hold")],
+  "BPLaneNudge": [_capability("bp_canfd_radar")],
+  "BPShowLaneShift": [_capability("bp_canfd_radar")],
   "BPLongRegenBlend": [_capability("bp_regen")],
   "FordPrefCanFdRadarLeads": [_capability("bp_canfd_radar")],
   "FordPrefHybridDriveGaugeSize": POWER_FLOW,

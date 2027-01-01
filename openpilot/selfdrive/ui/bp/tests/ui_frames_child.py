@@ -39,7 +39,7 @@ import numpy as np
 
 from openpilot.selfdrive.ui.bp.tests.test_ui_frames import COMPANION_BLUETOOTH_STATES, NO_WINDOW
 from openpilot.selfdrive.ui.bp.tests import ui_frames_egpu as egpu
-from openpilot.selfdrive.ui.bp.tests.ui_frames_cases import onroad_cases
+from openpilot.selfdrive.ui.bp.tests.ui_frames_cases import MO, onroad_cases
 from openpilot.selfdrive.ui.bp.tests.ui_frames_charge import draw_dc_charge_screen
 from openpilot.selfdrive.ui.bp.tests.ui_frames_fan import draw_fan_control
 from openpilot.selfdrive.ui.bp.tests.ui_frames_update_sheet import draw_update_sheet
@@ -64,6 +64,7 @@ CAMERA_W, CAMERA_H = 1928, 1208
 COUNTED = {
   "tici": [
     ("openpilot.selfdrive.ui.bp.onroad.park_sensors_bp", None, "draw_park_sensors"),
+    *MO.counted,
     ("openpilot.selfdrive.ui.bp.onroad.model_renderer_bp", "ModelRendererBP", "_draw_lane_lines"),
     ("openpilot.selfdrive.ui.bp.onroad.model_renderer_bp", "ModelRendererBP", "_draw_path"),
     ("openpilot.selfdrive.ui.bp.onroad.model_renderer_bp", "ModelRendererBP", "_draw_lane_change"),
@@ -155,7 +156,7 @@ DISPLAY_PARAMS = ("BPShowRadarTracks", "FordPrefShowRadarLeadOverlay", "FordPref
                   "FordPrefHybridPowerFlowAlternate", "DevUIInfo", "BPEgpuBadge", "BPEgpuBadgeBar", "BPEgpuBadgeStyle", "BPDrivingScene", "BPSceneRoadMotion",
                   "BPSceneDashedLines", "BPSceneLeadVehicle", "BPSceneScenery", "BPSceneGround", "BPSceneSky",
                   "BPSceneMapRoads", "BPLaneChangeAnimation", "BPParkSensors",
-                  "BPShowConfidenceBall")
+                  "BPShowConfidenceBall", *MO.params)
 
 
 def build_messages(opts: dict) -> dict:
@@ -286,6 +287,7 @@ def build_messages(opts: dict) -> dict:
     near = opts["park_aid"] == "near"
     aid.frontZones = [15, 15, 3, 7] if near else [15] * 4
     aid.rearZones = [12, 15, 15, 15] if near else [15] * 4
+  MO.message(msg, opts)
   gps = msg("gpsLocation")
   if sun := opts.get("sun"):
     gps.hasFix = True

@@ -68,6 +68,7 @@ struct LateralInputs {
   pandaLateralAllowed @17 :Bool = true;  # pandaStates: every panda allows lateral control
   safetyTxBlocked @18 :UInt32;       # pandaStates.safetyTxBlocked, summed over the pandas
   pandaCarSafety @19 :Bool = true;   # pandaStates: current, and every panda runs a car's safety mode
+  inLaneNudge @20 :Float32;          # laneNudgeBP.offset while it steers (m, left-positive), else 0
 }
 
 # Same struct as Log.RadarState.LeadData
@@ -817,7 +818,19 @@ struct CarStateBP @0xb057204d7deadf3f {
   }
 }
 
-struct CustomReserved15 @0xbd443b539493bc68 {
+# BluePilot: in-lane nudge from radard_bp. Claims the CustomReserved15 struct id. Offsets are left-positive meters.
+struct LaneNudgeBP @0xbd443b539493bc68 {
+  enabled @0 :Bool;        # false: the rest is a shadow computation, nothing steers
+  offset @1 :Float32;      # rate-limited; what Blendful uses
+  target @2 :Float32;      # before the rate limit
+  threatSide @3 :UInt8;    # 0 none, 1 vehicle on the left (we move right), 2 on the right (we move left)
+  state @4 :UInt8;         # 0 idle, 1 nudging (radar), 2 holding (blind-spot flag), 3 blocked (other side occupied)
+  gate @5 :UInt8;          # 0 ok, 1 speed, 2 lat inactive, 3 lane change, 4 blinker, 5 driver, 6 lines, 7 curve, 8 no model, 9 radar (side not known, Reverse, frozen)
+  gapLeft @6 :Float32;     # m, the vehicle's clearance to the car, as the gap to our line it is in a 3.6 m lane (99 = none)
+  gapRight @7 :Float32;
+  largeLeft @8 :Bool;
+  largeRight @9 :Bool;
+  room @10 :Float32;       # m free on the far side
 }
 
 struct CustomReserved16 @0xfc6241ed8877b611 {

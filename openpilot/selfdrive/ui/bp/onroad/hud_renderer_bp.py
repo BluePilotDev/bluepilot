@@ -6,6 +6,8 @@ from openpilot.cereal import custom
 from openpilot.selfdrive.ui.onroad.hud_renderer import UI_CONFIG, FONT_SIZES, COLORS
 from openpilot.selfdrive.ui.sunnypilot.onroad.hud_renderer import HudRendererSP
 from openpilot.selfdrive.ui.bp.onroad.steering_wheel_bp import SteeringWheelBP
+from openpilot.selfdrive.ui.bp.onroad.lane_shift_bp import LaneShiftIndicator
+from openpilot.selfdrive.ui.sunnypilot.onroad.developer_ui import DeveloperUiState
 from openpilot.selfdrive.ui.bp.onroad.map_roads_bp import draw_map_status
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.lib.text_measure import measure_text_cached
@@ -41,6 +43,8 @@ class HudRendererBP(HudRendererSP):
     # BluePilot: the 3X wheel icon where upstream's removed experimental-mode button was
     self._steering_wheel = SteeringWheelBP(WHEEL_ICON_SIZE)
     self._bp_params = Params()
+    # BluePilot: Move Over for Trucks' shift in the lane, under the wheel (BPShowLaneShift)
+    self._lane_shift = LaneShiftIndicator(self._bp_params)
     self._live_delay = LiveDelayIndicator(width=120)
     self._brakes_on = False
     self.speed_right = 0
@@ -76,6 +80,7 @@ class HudRendererBP(HudRendererSP):
     if self._show_lateral_control:
       sm = ui_state.sm
       self._lateral_mode.update(sm, time.monotonic())
+    self._lane_shift.update(ui_state.sm, ui_state._started_frame)
 
     self._brakes_on = self._show_brake_status and brake_lights_on(ui_state.sm, ui_state._started_frame)
 
@@ -104,6 +109,8 @@ class HudRendererBP(HudRendererSP):
       button_y + BUTTON_SIZE / 2,
       BUTTON_SIZE,
     )
+    self._lane_shift.render(rl.Rectangle(button_x, button_y, BUTTON_SIZE, BUTTON_SIZE), ui_state.is_metric,
+                            dev_ui_right=ui_state.developer_ui in (DeveloperUiState.RIGHT, DeveloperUiState.BOTH))
 
     # SP additions (dev UI, road name, speed limit, SCC, turn signals, circular alerts, rocket fuel)
     self.developer_ui.render(rect)
