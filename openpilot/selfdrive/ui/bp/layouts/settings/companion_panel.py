@@ -3,20 +3,20 @@
 Top: a status card with three chips, for Bluetooth, the phones connected now and remote access. Left: three sections,
 Phones (Bluetooth, pairing and each paired phone), While driving (live view and its cameras) and Remote access (the
 comma's own Tailscale node, its sign-in, remote settings permission and sign out). Right: one card, the code being shown (a
-pairing code, the Tailscale sign-in, or the App Store until a phone is paired), else who is connected now and how.
+pairing code, the Tailscale sign-in, an app download, or the App Store until a phone is paired), else who is connected now and how.
 The same panel fills the first-boot intro page (companion_setup_tici), with Phones open."""
 import time
 
 import raylib_nb as rl
 
 from bluepilot.ui.lib.colors import BPColors
-from openpilot.bluepilot.system.bluetooth import bond, pair_code, pairing, setup
+from openpilot.bluepilot.system.bluetooth import bond, first_boot, pair_code, pairing, setup
 from openpilot.selfdrive.ui.bp.lib import companion_status as status
 from openpilot.bluepilot.system.bluetooth.bpview_metered import PARAM as METERED_WIFI
 from openpilot.selfdrive.ui.bp.lib.bpview_screen import HIDE_STATUS, SCREEN_OFF, WARNINGS_ONLY
 from openpilot.selfdrive.ui.bp.lib.bp_icon import bp_icon
 from openpilot.selfdrive.ui.bp.widgets.companion_setup import (
-  QRCode, can_forget_phone, can_pair_phone, can_toggle_bluetooth, confirm_action, forget_phone, phone_label, request_bluetooth,
+  QRCode, app_downloads, can_forget_phone, can_pair_phone, can_toggle_bluetooth, confirm_action, forget_phone, phone_label, request_bluetooth,
   live_permissions, place_details, request_drive_places, request_live, start_pairing,
 )
 from openpilot.selfdrive.ui.bp.widgets.section_header import CollapsibleSectionHeader, SectionScroller
@@ -96,12 +96,20 @@ class CompanionPanel(Widget):
     self._pair_qr: QRCode | None = None
     self._sign_in_qr: QRCode | None = None
     self._sign_in_url = ""
+    self._app_qr: QRCode | None = None
+    self._app_platform = ""
 
     # Phones
     self._bluetooth = toggle_item(tr("Bluetooth"), tr("Pair with the car off. Paired phones can reconnect while driving."),
                                   initial_state=setup.enabled(), callback=self._toggle)
     self._pair_phone = button_item(tr("Pair phone"), lambda: tr("New code") if self._grant else tr("Show code"),
                                    self._pair_description, callback=self._show_pairing)
+    self._app_rows = []
+    for platform, title, instruction in app_downloads():
+      row = button_item(title, lambda platform=platform: tr("Hide code") if self._app_platform == platform else tr("Show code"),
+                        instruction, callback=lambda platform=platform: self._show_app(platform))
+      row.action_item.set_enabled(bool(first_boot.download_url(platform)))
+      self._app_rows.append(row)
     # One row for each phone the comma can keep; a row shows while a phone holds its place
     self._phone_rows = [button_item(lambda place=place: self._phone_title(place), tr("Forget"),
                                     lambda place=place: self._phone_description(place),
@@ -109,7 +117,7 @@ class CompanionPanel(Widget):
     self._phones_header = CollapsibleSectionHeader(tr("Phones"), initially_expanded=True, icon=bp_icon("qr"))
     self._places = toggle_item(tr("Drive place names"), place_details(), initial_state=setup.drive_places_enabled(),
                                callback=lambda on: request_drive_places(on, self._refresh))
-    self._phones_header.set_items([self._bluetooth, self._pair_phone, *self._phone_rows, self._places])
+    self._phones_header.set_items([self._bluetooth, self._pair_phone, *self._app_rows, *self._phone_rows, self._places])
     for row in self._phone_rows:
       self._phones_header.set_item_visible(row, False)
 
@@ -160,7 +168,7 @@ class CompanionPanel(Widget):
     self._remote_header.set_item_visible(self._remote_sign_in, False)
 
     self._scroller = self._child(SectionScroller([
-      self._phones_header, self._bluetooth, self._pair_phone, *self._phone_rows, self._places,
+      self._phones_header, self._bluetooth, self._pair_phone, *self._app_rows, *self._phone_rows, self._places,
       self._driving_header, self._live, self._camera,
       self._bpview_header, self._bpview_off, self._bpview_status, self._bpview_warnings, self._bpview_metered,
       self._remote_header, self._remote, self._remote_sign_in, self._remote_settings, self._remote_sign_out,
@@ -296,6 +304,9 @@ class CompanionPanel(Widget):
       return f"BP-{self._grant.tag()}", tr("Select in app or scan QR"), self._pair_qr
     if self._sign_in_qr is not None:
       return tr("Sign in to Tailscale"), tr("Scan with your phone"), self._sign_in_qr
+    if self._app_qr is not None:
+      _, title, instruction = next(app for app in app_downloads() if app[0] == self._app_platform)
+      return title, instruction, self._app_qr
     if self._store_qr is not None and not self._phones:
       return tr("Get the app"), tr("Scan with your camera"), self._store_qr
     return None
@@ -382,6 +393,7 @@ class CompanionPanel(Widget):
     url = self._remote_state.sign_in_url
     if url and ui_state.is_offroad():
       self._close_pairing()
+      self._close_app()
       self._sign_in_url = url
       self._sign_in_qr = QRCode(url, size=QR_MAX)
 
@@ -391,10 +403,26 @@ class CompanionPanel(Widget):
       self._sign_in_qr = None
     self._sign_in_url = ""
 
+  def _show_app(self, platform: str) -> None:
+    shown = self._app_platform
+    self._close_app()
+    if shown != platform and (url := first_boot.download_url(platform)):
+      self._close_pairing()
+      self._close_sign_in()
+      self._app_platform = platform
+      self._app_qr = QRCode(url, size=QR_MAX)
+
+  def _close_app(self) -> None:
+    if self._app_qr is not None:
+      self._app_qr.hide_event()
+      self._app_qr = None
+    self._app_platform = ""
+
   def _show_pairing(self) -> None:
     if grant := start_pairing():
       self._close_pairing()
       self._close_sign_in()
+      self._close_app()
       self._grant = grant
       self._pair_qr = QRCode(grant.qr(), size=QR_MAX)
 
@@ -410,6 +438,7 @@ class CompanionPanel(Widget):
   def hide_event(self) -> None:
     self._close_pairing()
     self._close_sign_in()
+    self._close_app()
     if self._store_qr is not None:
       self._store_qr.hide_event()  # the texture is made again on the next show
     if self._intro:
