@@ -50,6 +50,17 @@ def regen_supported(CP) -> bool:
   return _hybrid_supported(CP, 0)
 
 
+def one_pedal_supported(CP) -> bool:
+  """openpilot longitudinal on a Mach-E or F-150 Lightning: 1-Pedal Drive can be switched on while engaged."""
+  if CP is None or not CP.carFingerprint:
+    return True
+  try:
+    from opendbc.sunnypilot.car.ford.bluepilot.values_bp import ONE_PEDAL_AUTO_CARS
+  except ImportError:
+    return True
+  return str(CP.carFingerprint) in ONE_PEDAL_AUTO_CARS and bool(CP.openpilotLongitudinalControl)
+
+
 def battery_supported(CP) -> bool:
   """The car sends Battery_Traction_1/3/4_FD1: the battery gauge has data."""
   return _hybrid_supported(CP, 1)

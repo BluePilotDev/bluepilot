@@ -158,7 +158,7 @@ class TestUiFrames(unittest.TestCase):
     # Lower Right Only When Engaged on Visuals adds a press.
     # sunnypilot's Bluetooth button adds 2: its press and its page
     # the Companion page's two app download rows add their presses and the download code's page: 3
-    self._check("mici", "settings/", 2 + 2 + 104 + 1 + 1 + 3 + 4 + JETSON_STATS_STATES + 1 + 7 + 2 + 5 + 4 + UPDATER_STATES +
+    self._check("mici", "settings/", 2 + 2 + 105 + 1 + 1 + 3 + 4 + JETSON_STATS_STATES + 1 + 7 + 2 + 5 + 4 + UPDATER_STATES +
                 COMMA_UTILITY_STATES + UTILITIES_KEY_STATES + 1 + MICI_REPAIR_STATES + MICI_RESET_PHASES +
                 MICI_SUBMODULE_STATES + 7 + MICI_REMOTE_SUPPORT_STATES + 2 + 5 + 1 + 4 + 5 + 1 + 3)
 
