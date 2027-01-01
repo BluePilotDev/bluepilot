@@ -758,6 +758,11 @@ sections:
     - type: capability
       field: regen_supported
       equals: true
+  - key: BPAutoOnePedal
+    widget: toggle
+    needs_onroad_cycle: true
+    title: '[Longitudinal Tuning] 1-Pedal Drive When Engaged'
+    description: Turn 1-Pedal Drive on while engaged, then back off on disengage. Mach-E and F-150 Lightning with openpilot longitudinal. Applies after a restart.
   - key: disable_downhill_comp_UI
     widget: toggle
     title: '[Longitudinal Tuning] Disable Downhill Compensation'

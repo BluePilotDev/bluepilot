@@ -37,7 +37,8 @@ from openpilot.selfdrive.ui.bp.lib.model_path_color_bp import PARAM_KEY as MODEL
 from openpilot.selfdrive.ui.bp.widgets.model_path_color_dialog_bp import ModelPathColorDialogBP
 from openpilot.selfdrive.ui.bp.lib.blendful import blendful_running
 from openpilot.selfdrive.ui.bp.lib.vehicle_support import (battery_supported, blinker_hold_supported, cabin_brightness_supported, canfd_radar_supported,
-                                                            cluster_display_supported, dc_charge_supported, power_flow_supported, regen_supported)
+                                                            cluster_display_supported, dc_charge_supported, one_pedal_supported,
+                                                            power_flow_supported, regen_supported)
 from openpilot.selfdrive.ui.bp.onroad.augmented_road_view_bp import GaugeStyle
 from openpilot.selfdrive.ui.bp.onroad.rendered_world import DRIVING_SCENE_RENDERED, DRIVING_SCENES_DRAWN, migrate_scenic_scene
 from openpilot.bluepilot.system.car_gps_bp import car_gps_supported
@@ -159,6 +160,7 @@ class BluePilotLayout(Widget):
       ("disable_BP_long_UI", self._disable_BP_long),
       ("disable_downhill_comp_UI", self._disable_dowhill_comp),
       ("BPLongRegenBlend", self._regen_blend),
+      ("BPAutoOnePedal", self._auto_one_pedal),
       ("BpShowLateralControl", self._show_lateral_control),
       ("BPShowSteerAtLimit", self._show_steer_at_limit),
       ("BPUIDebugLog", self._ui_debug_log),
@@ -982,6 +984,16 @@ class BluePilotLayout(Widget):
       enabled=lambda: "regen" not in self._unsupported,
     )
 
+    # 1-Pedal Drive while engaged; read at car init
+    self._auto_one_pedal = toggle_item(
+      lambda: tr("1-Pedal Drive When Engaged"),
+      self._vehicle_note("one_pedal", lambda: tr("Turn 1-Pedal Drive on while engaged, then back off on disengage. Applies after a restart.")),
+      initial_state=self._safe_get_bool(self._params, "BPAutoOnePedal"),
+      callback=lambda state: self._toggle_callback(state, "BPAutoOnePedal"),
+      icon=bp_list_icon("power_flow"),
+      enabled=lambda: "one_pedal" not in self._unsupported and ui_state.is_offroad(),
+    )
+
     # Show lateral control mode overlay toggle
     self._show_lateral_control = toggle_item(
       lambda: tr("Show Lateral Control Mode"),
@@ -1178,6 +1190,7 @@ class BluePilotLayout(Widget):
         self._disable_BP_long,
         self._disable_dowhill_comp,
         self._regen_blend,
+        self._auto_one_pedal,
       ]) +
       lateral_section
     )
@@ -1320,6 +1333,7 @@ class BluePilotLayout(Widget):
 
     self._unsupported = {kind for kind, supported in (("battery", battery_supported(ui_state.CP)),
                                                       ("regen", regen_supported(ui_state.CP)),
+                                                      ("one_pedal", one_pedal_supported(ui_state.CP)),
                                                       ("power_flow", power_flow_supported(ui_state.CP)),
                                                       ("cluster", cluster_display_supported(ui_state.CP)),
                                                       ("blinker_hold", blinker_hold_supported(ui_state.CP)),
