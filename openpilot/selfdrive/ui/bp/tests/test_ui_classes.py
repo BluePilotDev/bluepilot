@@ -183,12 +183,15 @@ class TestUIClasses(unittest.TestCase):
     # comma 3X: one code at a time on the side card, and a second press hides it
     for platform in ("ios", "android"):
       panel._show_app(platform)
-      self.assertEqual(panel._qr_card()[2]._url, first_boot.download_url(platform))
+      card = panel._qr_card()
+      assert card is not None
+      self.assertEqual(card[2]._url, first_boot.download_url(platform))
     panel._show_app("android")
     self.assertIsNone(panel._app_qr)
     # comma four: each row opens its own code
     for row, platform in zip(page._app_rows, ("ios", "android"), strict=True):
       with mock.patch.object(gui_app, "push_widget") as push:
+        assert row._click_callback
         row._click_callback()
       self.assertEqual(push.call_args.args[0]._qr._url, first_boot.download_url(platform))
 
