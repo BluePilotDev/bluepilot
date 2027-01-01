@@ -4,7 +4,7 @@ from collections.abc import Callable
 import raylib_nb as rl
 
 from openpilot.common import qrcode
-from openpilot.bluepilot.system.bluetooth import bond, pair_code, pairing, setup
+from openpilot.bluepilot.system.bluetooth import bond, first_boot, pair_code, pairing, setup
 from openpilot.bluepilot.system.bluetooth.bpview_metered import PARAM as METERED_WIFI
 from openpilot.selfdrive.ui.bp.lib import companion_status as status
 from openpilot.selfdrive.ui.bp.lib.bpview_screen import HIDE_STATUS, SCREEN_OFF, WARNINGS_ONLY
@@ -88,6 +88,12 @@ SHORT_STATUS = {
 
 def short_status(status: str) -> str:
   return SHORT_STATUS.get(status, status)
+
+
+def app_downloads() -> list[tuple[str, str, str]]:
+  """The app's download codes, the two the first-boot page shows: platform, row title and what scanning does."""
+  return [("ios", tr("iPhone / iPad app"), tr("Scan to join TestFlight")),
+          ("android", tr("Android app"), tr("Scan to download APK"))]
 
 
 def can_toggle_bluetooth() -> bool:
@@ -223,6 +229,13 @@ class CompanionSetup(NavScroller):
     self._bluetooth = BigToggleBP(tr("Bluetooth"), toggle_callback=self._toggle)
     self._pair_phone = BigButtonBP(tr("Pair phone"))
     self._pair_phone.set_click_callback(self._show_pairing)
+    self._app_rows = []
+    for platform, title, instruction in app_downloads():
+      row = BigButtonBP(title, tr("show the code"))
+      url = first_boot.download_url(platform)
+      row.set_click_callback(lambda url=url, instruction=instruction: gui_app.push_widget(AppDownload(url, instruction)))
+      row.set_enabled(bool(url))
+      self._app_rows.append(row)
     # One row for each phone the comma can keep; a row shows while a phone holds its place
     self._phones: list[bond.Phone] = []
     self._phone_rows = []
@@ -255,7 +268,8 @@ class CompanionSetup(NavScroller):
     self._remote_settings = BigToggleBP(tr("Remote\nSettings Changes"), toggle_callback=self._toggle_remote_settings)
     self._sign_out = BigButtonBP(tr("Sign out of Tailscale"))
     self._sign_out.set_click_callback(self._confirm_sign_out)
-    self._scroller.add_widgets([self._bluetooth, self._pair_phone, self._connected, *self._phone_rows, self._places, self._live, self._camera,
+    self._scroller.add_widgets([self._bluetooth, self._pair_phone, *self._app_rows, self._connected, *self._phone_rows,
+                                self._places, self._live, self._camera,
                                 self._bpview_off, self._bpview_status, self._bpview_warnings, self._bpview_metered,
                                 self._remote, self._sign_in, self._remote_settings, self._sign_out])
     if (url := setup.app_url()):
@@ -462,6 +476,22 @@ class TailscaleSignIn(NavWidget):
     split = rect.width * 0.52
     self._instruction.render(rl.Rectangle(rect.x + margin, rect.y + margin, split - 2 * margin, rect.height - 2 * margin))
     self._qr.render(rl.Rectangle(rect.x + split, rect.y + margin, rect.width - split - margin, rect.height - 2 * margin))
+
+
+class AppDownload(NavWidget):
+  """A download code for the Companion app, to scan with the phone's camera."""
+
+  def __init__(self, url: str, instruction: str):
+    super().__init__()
+    self._instruction = self._child(Label(instruction, 42, FontWeight.MEDIUM))
+    self._qr = self._child(QRCode(url))
+
+  def _render(self, rect):
+    margin = 24
+    split = rect.width * 0.52
+    self._instruction.render(rl.Rectangle(rect.x + margin, rect.y + margin, split - 2 * margin, rect.height - 2 * margin))
+    # a narrower margin than the text's: the Android link makes a dense code
+    self._qr.render(rl.Rectangle(rect.x + split, rect.y + 18, rect.width - split - margin, rect.height - 36))
 
 
 def open_companion_setup():
