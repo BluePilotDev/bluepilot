@@ -3,6 +3,21 @@ and the draw methods that must run (or, as "!name", must not). Kept apart from t
 lint's size limit."""
 
 
+class MO:
+  """Move Over for Trucks' part of ui_frames_child.py: the draws it counts on the 3X, the params it sets back between
+  cases and the laneNudgeBP message."""
+  counted = [("openpilot.selfdrive.ui.bp.onroad.lane_shift_bp", None, "draw_lane_shift"),
+             ("openpilot.selfdrive.ui.bp.onroad.lane_shift_bp", None, "draw_shift_ribbons")]
+  params = ("BPShowLaneShift", "IsMetric")
+
+  @staticmethod
+  def message(msg, opts: dict) -> None:
+    nudge = msg("laneNudgeBP")  # every case, or a shift stays on
+    nudge.enabled = "lane_nudge" in opts
+    for k, v in opts.get("lane_nudge", {}).items():
+      setattr(nudge, k, v)
+
+
 def onroad_cases(family: str, theme_packs: list[str]) -> list[tuple[str, dict, dict, list[str]]]:
   """(name, params, message options, draw methods that must run; "!name": must not run)."""
   model = ["ModelRendererBP._draw_lane_lines", "ModelRendererBP._draw_path", "BlendfulRenderer.draw", "draw_polygon"]
@@ -156,9 +171,17 @@ def onroad_cases(family: str, theme_packs: list[str]) -> list[tuple[str, dict, d
     # Show Confidence Ball off: no ball and no MADS beam in the side panel (the road view takes the strip)
     cases.append(("no confidence ball, MADS", {"BPShowConfidenceBall": False}, {"engaged": False, "mads": True},
                   hud + ["!ConfidenceBallBP.draw_mads_beam"]))
-    renders = {1: "_render_lead_speed", 2: "_render_current_speed", 3: "_render_lead_dist", 4: "_render_lead_time"}
+    renders = {1: "_render_lead_speed", 2: "_render_current_speed", 3: "_render_lead_dist", 4: "_render_lead_time",
+               5: "_render_set_speed"}
     for value, method in renders.items():
       cases.append((f"complication {value}", {"mici_complication": value}, {}, model + hud + [f"MiciComplication.{method}"]))
+    # Lower Right Only When Engaged: drawn while engaged, hidden while disengaged
+    only = {"mici_complication": 2, "BPComplicationEngagedOnly": True}
+    cases.append(("complication only when engaged, engaged", only, {}, model + hud + ["MiciComplication._render_current_speed"]))
+    cases.append(("complication only when engaged, disengaged", only, {"engaged": False},
+                  hud + ["!MiciComplication._render_current_speed"]))
+    cases.append(("complication without the option, disengaged", {"mici_complication": 2}, {"engaged": False},
+                  hud + ["MiciComplication._render_current_speed"]))
     # the Dashboard theme: an instrument panel in place of the road view, the model and the HUD
     dash = ["DashboardMici._draw_long", "DashboardMici._draw_wheel", "DashboardMici._draw_info", "TargetWheelAngle.update",
             "!ModelRendererBP._draw_lane_lines", "!MiciHudRendererBP._draw_steering_wheel", "!long indicator drawn"]

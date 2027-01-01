@@ -1,6 +1,6 @@
 # BluePilot Companion privacy policy
 
-Updated 24 December 2026.
+Updated 28 December 2026.
 
 BluePilot Companion is the phone app for a comma device running BluePilot. This policy covers the app on iOS and
 Android.
@@ -82,11 +82,21 @@ pinned files once they are in iCloud.
 
 ## Your location
 
-Only the iPhone app uses your location, and only for BP view: to draw Apple Maps under the rendered road and to follow
-a route you choose. It watches your location only while the map is on, the destination search is open or a route is
-active, and only with your permission while you use the app. The app does not save your location and never sends it
-to your comma or to the BluePilot project. To draw the map and find routes it uses Apple Maps, which receives what is
-listed under Apple below. Your last few destinations are kept on the phone.
+Only the iPhone app uses your location, only for BP view, and only with your permission while you use the app. It
+watches your location only while one of these is in use:
+
+- **Apple Maps under the rendered road**, to draw the area around you.
+- **The destination search or a route**, to find places near you and follow the route you choose.
+- **Offline map roads**, to line up the roads saved on your phone with the live camera picture or the rendered road.
+- **The compass**, to show your direction of travel.
+
+Offline map roads and the compass are off until you turn them on. Both work on the phone and send your location to no
+one, Apple included. While the app has your position for the map, a route or offline map roads, the rendered road can
+also match its sky to the sun where you are. That is worked out on the phone too.
+
+The app does not save your location and never sends it to your comma or to the BluePilot project. To draw the map and
+find routes it uses Apple Maps, which receives what is listed under Apple below. Your last few destinations are kept
+on the phone.
 
 The Android app never reads your location. Android 12 and earlier require the location permission for the app to look
 for your comma over Bluetooth (Android 11 and earlier) and to join the comma's Wi-Fi hotspot (Android 10 to 12), and
@@ -145,7 +155,8 @@ Like any internet request, these requests show the service your phone's IP addre
 ## Permissions
 
 - **Bluetooth, local network and nearby Wi-Fi devices:** to find your comma, connect to it and join its Wi-Fi hotspot.
-- **Location (iPhone, while using the app):** for BP view's map and navigation, as described above.
+- **Location (iPhone, while using the app):** for BP view's map, navigation, offline map roads and compass, as described
+  above.
 - **Location (Android 12 and earlier):** Android requires it for the Bluetooth search and the hotspot join. The app
   does not read your location.
 - **Camera:** to scan the pairing code on your comma's screen. Camera images are not stored or sent anywhere.

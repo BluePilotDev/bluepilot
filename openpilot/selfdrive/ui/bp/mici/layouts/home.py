@@ -6,6 +6,7 @@ from openpilot.bluepilot.system.bluetooth import links
 from openpilot.selfdrive.ui.bp.lib import home_cards as hc
 from openpilot.selfdrive.ui.bp.lib import jetlink_status
 from openpilot.selfdrive.ui.bp.lib.bp_icon import BP_ICON
+from openpilot.selfdrive.ui.bp.lib import live_delay_indicator as live_delay
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.widgets import Widget
 from openpilot.system.ui.widgets.icon_widget import IconWidget
@@ -127,6 +128,9 @@ class BpMiciHomeLayout(MiciHomeLayoutSP):
       icon.set_visible(False)
       self._status_bar_layout.add_widget(icon)
       row.insert(2 + len(self._shortcut_icons) + place, row.pop())  # after the shortcuts and the network icon
+    # steering delay not calculated yet: after the status row's icons, placed by _place_live_delay
+    self._live_delay_icon = IconWidget(live_delay.ICON, live_delay.icon_size(48), opacity=0.9)
+    self._delay_status = live_delay.SavedDelayStatus()
     self._links_checked = -LINK_CHECK_S
     self._fan_icon = FanIcon()
     self._alerts_pill = AlertsPillBP()  # before main sets the callbacks, which go to the pill
@@ -215,9 +219,28 @@ class BpMiciHomeLayout(MiciHomeLayoutSP):
       self._fade_in(self._update_chip.rect, self._wake_progress(*WAKE_VERSION[:2]))
     self._fan_icon.set_position(rect.x + rect.width - HOME_PADDING - FAN_SIZE, rect.y + rect.height - (ROW_H + FAN_SIZE) / 2)
     self._fan_icon.render()
+    if self._delay_status.pending():
+      self._place_live_delay(rect)
+      self._live_delay_icon.render()
     if self._wake_start is not None:  # fades in with the alerts pill, the last of upstream's wake animation
       place = sum(1 for w in self._status_bar_layout.widgets if w.is_visible)
-      self._fade_in(self._fan_icon.rect, self._wake_progress(WAKE_ICONS_START + place * WAKE_ICON_STAGGER, WAKE_ICON_DURATION))
+      progress = self._wake_progress(WAKE_ICONS_START + place * WAKE_ICON_STAGGER, WAKE_ICON_DURATION)
+      self._fade_in(self._fan_icon.rect, progress)
+      if self._delay_status.pending():
+        self._fade_in(self._live_delay_icon.rect, progress)
+
+  def _place_live_delay(self, rect: rl.Rectangle) -> None:
+    """At the end of the status row, or just above the fan when the row has no room before the alerts pill or fan."""
+    shown = [w.rect for w in self._status_bar_layout.widgets if w.is_visible]
+    w, h = self._live_delay_icon.rect.width, self._live_delay_icon.rect.height
+    x = shown[-1].x + shown[-1].width + self._status_bar_layout._spacing
+    y = rect.y + rect.height - (ROW_H + h) / 2
+    alerts = self._alert_count_callback is not None and self._alert_count_callback() > 0
+    limit = (self._alerts_pill if alerts else self._fan_icon).rect.x
+    if x + w > limit - FAN_GAP:
+      fan = self._fan_icon.rect
+      x, y = fan.x + (fan.width - w) / 2, fan.y - h - 2
+    self._live_delay_icon.set_position(x, y)
 
   def _place_chip(self, rect: rl.Rectangle) -> None:
     """Right-aligned on the version's second line, leaving room for the commit upstream draws there."""

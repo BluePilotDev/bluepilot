@@ -206,7 +206,7 @@ class TestNotBluePilotCarCode(OpenpilotTestCase):
 INACTIVE_GAS = -5.0
 
 
-class TestLongitudinalIndicator(OpenpilotTestCase):
+class TestBrakeRequests(OpenpilotTestCase):
   def test_friction_and_regen_from_what_was_sent_to_the_car(self):
     cases = [
       (True, INACTIVE_GAS, True, 0.0),
@@ -218,7 +218,7 @@ class TestLongitudinalIndicator(OpenpilotTestCase):
     ]
     for brake, gas, friction, regen in cases:
       with self.subTest(brake=brake, gas=gas):
-        got_friction, got_regen = bp_card_publisher.longitudinal_indicator(brake, gas)
+        got_friction, got_regen = bp_card_publisher.brake_requests(brake, gas)
         self.assertEqual(got_friction, friction)
         self.assertAlmostEqual(got_regen, regen)
 

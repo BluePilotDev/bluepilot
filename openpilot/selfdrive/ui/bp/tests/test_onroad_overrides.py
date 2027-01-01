@@ -29,9 +29,9 @@ class _SM(dict):
 
 class _HudSM(dict):
   data: dict = {}  # no laneNudgeBP: the HUD's Move Over for Trucks panel reads it (lane_shift_bp.py)
-  recv_frame = {"carState": 1}
+  recv_frame = {"carState": 1, "carStateBP": 1}
   valid = {"carStateBP": True}
-  alive = {"controllerStateBP": False}
+  alive = {"controllerStateBP": False, "carStateBP": True}
 
 
 def _lead_frame(present=True, available=True, d_rel=40.0):
@@ -253,10 +253,10 @@ class TestOnroadOverrides(OpenpilotTestCase):
                  "turn_signal_controller", "circular_alerts_renderer"):
       setattr(hud, name, mock.Mock())
     car_state = SimpleNamespace(vEgo=26.8224, vEgoCluster=27.7166, vCruiseCluster=0.0,  # 60 mph true, 62 mph on the cluster
-                                cruiseState=SimpleNamespace(speedCluster=0.0), aEgo=0.0, brakePressed=False)
+                                cruiseState=SimpleNamespace(speedCluster=0.0))
     light = SimpleNamespace(dataAvailable=True, brakeLightsOn=brakes_on)
     sm = _HudSM(carState=car_state, controlsState=SimpleNamespace(deprecated=SimpleNamespace(vCruise=0.0)),
-                carStateBP=SimpleNamespace(brakeLightStatus=light, longitudinal=SimpleNamespace(frictionBrake=False, regenDecel=0.0)))
+                carStateBP=SimpleNamespace(brakeLightStatus=light))
     with (mock.patch.object(self.ui_state, "sm", sm), mock.patch.object(self.ui_state, "_started_frame", 0),
           mock.patch.object(self.ui_state, "is_metric", False), mock.patch.object(self.ui_state, "CP_SP", None),
           mock.patch.object(self.ui_state, "true_v_ego_ui", true_v_ego_ui, create=True), mock.patch.object(rl, "draw_text_ex") as draw):
@@ -276,6 +276,7 @@ class TestOnroadOverrides(OpenpilotTestCase):
   def test_tici_hud_speed_red_while_braking(self):
     self.assertEqual(self._tici_hud_speed_drawn(true_v_ego_ui=True, brakes_on=True, params={"ShowBrakeStatus": True}),
                      ("60", (255, 60, 60)))
+    self.assertEqual(self._tici_hud_speed_drawn(true_v_ego_ui=True, params={"ShowBrakeStatus": True}), ("60", (255, 255, 255)))
 
   def test_tici_hud_speed_hidden(self):
     self.assertIsNone(self._tici_hud_speed_drawn(true_v_ego_ui=True, params={"HideVEgoUI": True}))

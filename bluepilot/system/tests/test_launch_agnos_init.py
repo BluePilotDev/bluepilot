@@ -18,6 +18,7 @@ from pathlib import Path
 from openpilot.common.basedir import BASEDIR
 
 SCRIPT = Path(BASEDIR) / "launch_chffrplus.sh"
+MODEL = "/sys/firmware/devicetree/base/model"
 
 UPDATER = """#!/bin/sh
 echo updater >> "$LOG"
@@ -25,6 +26,7 @@ exit "$UPDATER_EXIT"
 """
 AGNOS_PY = """#!/bin/sh
 echo "agnos $1" >> "$LOG"
+echo "${2##*/}" >> "$LOG.manifests"
 if [ "$1" = "--verify" ]; then exit "$VERIFY_EXIT"; fi
 n=$(grep -c "agnos --swap" "$LOG")
 [ "$n" -gt "$SWAP_FAILS" ]
@@ -44,7 +46,7 @@ agnos_init
 
 class TestAgnosInit(unittest.TestCase):
   def _run(self, updater_exit: int, swap_fails: int = 0, timeout: float = 1., verify_exit: int = 1,
-           reboot_fails: int = 0) -> tuple[list[str], bool]:
+           reboot_fails: int = 0, model: str = "comma tizi") -> tuple[list[str], bool]:
     with tempfile.TemporaryDirectory() as d:
       comma = Path(d, "openpilot/common/hardware/comma")
       comma.mkdir(parents=True)
@@ -54,7 +56,8 @@ class TestAgnosInit(unittest.TestCase):
       agnos_init = Path(d, "agnos_init.sh")
       match = re.search(r"^function agnos_init \{\n[\s\S]*?^\}", SCRIPT.read_text(), re.M)
       assert match is not None
-      agnos_init.write_text(match.group().replace("/VERSION", '$DIR/VERSION') + "\n")
+      agnos_init.write_text(match.group().replace("/VERSION", '$DIR/VERSION').replace(MODEL, '"$DIR/model"') + "\n")
+      Path(d, "model").write_text(model + "\0")
       Path(d, "VERSION").write_text("installed-version\n")
       sleep = Path(d, "sleep")
       sleep.write_text('#!/bin/sh\nif [ "$1" = infinity ]; then exec /bin/sleep 60; fi\nexec /bin/sleep 0.01\n')
@@ -78,6 +81,8 @@ class TestAgnosInit(unittest.TestCase):
             pass
           proc.communicate()  # Wait for the shell and its children to close the output pipe.
           ended = False
+      manifests = Path(f"{log}.manifests")
+      self.manifests = set(manifests.read_text().split()) if manifests.exists() else set()
       return [line for line in log.read_text().splitlines() if not line.startswith(("sudo rm", "sudo abctl", "sudo chgrp", "sudo chmod"))], ended
 
   def test_an_updater_that_cant_start_flashes_without_its_screen(self):
@@ -110,6 +115,23 @@ class TestAgnosInit(unittest.TestCase):
     self.assertFalse(ended)
     self.assertNotIn("agnos --swap", log)
     self.assertEqual(log[:2], ["agnos --verify", "updater"])
+
+  def test_the_comma_three_flashes_its_own_manifest_once_and_never_runs_the_updater(self):
+    # an updater that had swapped would be followed by a second --swap, and the comma 3X's bootloaders brick a comma three
+    for updater_exit in (0, 1):
+      log, ended = self._run(updater_exit=updater_exit, model="comma tici")
+      self.assertFalse(ended)
+      self.assertEqual(log, ["agnos --verify", "agnos --swap", "sudo reboot"])
+      self.assertEqual(self.manifests, {"agnos_tici.json"})
+
+  def test_a_comma_three_with_the_update_written_only_verifies(self):
+    log, _ = self._run(updater_exit=1, verify_exit=0, model="comma tici")
+    self.assertEqual(log, ["agnos --verify", "sudo reboot"])
+
+  def test_the_others_never_get_the_comma_three_manifest(self):
+    for model in ("comma tizi", "comma mici"):
+      self._run(updater_exit=1, model=model)
+      self.assertEqual(self.manifests, {"agnos.json"})
 
 
 if __name__ == "__main__":
