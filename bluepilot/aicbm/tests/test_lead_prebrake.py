@@ -12,7 +12,7 @@ from bluepilot.aicbm.config import (
     apply_aicbm_preset,
 )
 from bluepilot.aicbm.scheduler import TargetArbitrator, TargetDecision
-from bluepilot.aicbm.tests.helpers import SendingGapController, SendingScheduler, make_snap, slow_down, slowdown_cfg
+from bluepilot.aicbm.tests.helpers import NO_FADE, SendingGapController, SendingScheduler, make_snap, slow_down, slowdown_cfg
 
 
 class TestPrebrakeGates(unittest.TestCase):
@@ -20,7 +20,7 @@ class TestPrebrakeGates(unittest.TestCase):
 
     @staticmethod
     def _arb() -> TargetArbitrator:
-        return TargetArbitrator(DaemonConfig(enable_lead_prebrake=True))
+        return TargetArbitrator(DaemonConfig(enable_lead_prebrake=True, **NO_FADE))
 
     @staticmethod
     def _lead_snap(now: float, v_mph: float, d_m: float, lead_mph: float) -> VehicleSnapshot:
@@ -273,11 +273,11 @@ class TestPrebrakeFeel(unittest.TestCase):
 
     def test_gate_admits_a_real_closure_between_18_and_22_s_ttc(self) -> None:
         """13.jsonl 1084.83: 43.9 mph, d 66 m, lead 36.9 mph -> TTC 21.0 s; the old 18 s gate refused it."""
-        arb = TargetArbitrator(DaemonConfig(enable_lead_prebrake=True))
+        arb = TargetArbitrator(DaemonConfig(enable_lead_prebrake=True, **NO_FADE))
         arb.compute(self._snap(1.0, 43.9, 66.0, 36.9), saved_mph=48)
         dec = arb.compute(self._snap(1.3, 43.9, 66.0, 36.9), saved_mph=48)
         self.assertEqual(dec.source, "leadPrebrake")
-        old = TargetArbitrator(DaemonConfig(enable_lead_prebrake=True, lead_prebrake_max_ttc_s=18.0))
+        old = TargetArbitrator(DaemonConfig(enable_lead_prebrake=True, lead_prebrake_max_ttc_s=18.0, **NO_FADE))
         old.compute(self._snap(1.0, 43.9, 66.0, 36.9), saved_mph=48)
         dec_old = old.compute(self._snap(1.3, 43.9, 66.0, 36.9), saved_mph=48)
         self.assertEqual(dec_old.source, "cruise")
@@ -285,7 +285,7 @@ class TestPrebrakeFeel(unittest.TestCase):
 
     def test_target_glides_instead_of_stepping_to_v_safe(self) -> None:
         """13.jsonl 1086.3 shape: saved 48, 43.7 mph, d 66 m, lead 33 mph -> the old first target was 37."""
-        arb = TargetArbitrator(DaemonConfig(enable_lead_prebrake=True))
+        arb = TargetArbitrator(DaemonConfig(enable_lead_prebrake=True, **NO_FADE))
         arb.compute(self._snap(1.0, 43.7, 66.0, 33.0), saved_mph=48)
         dec = arb.compute(self._snap(1.3, 43.7, 66.0, 33.0), saved_mph=48)
         self.assertEqual(dec.source, "leadPrebrake")
@@ -300,7 +300,7 @@ class TestPrebrakeFeel(unittest.TestCase):
 
     def test_glide_falls_faster_when_more_decel_is_needed(self) -> None:
         """Hard closure (a_req ~4.7) scales the rate up, so the target still gets down quickly."""
-        arb = TargetArbitrator(DaemonConfig(enable_lead_prebrake=True))
+        arb = TargetArbitrator(DaemonConfig(enable_lead_prebrake=True, **NO_FADE))
         dec = arb.compute(self._snap(1.0, 38.0, 22.0, 28.0), saved_mph=48)
         t = 1.0
         for _ in range(20):  # 1 s at 50 ms
@@ -311,7 +311,7 @@ class TestPrebrakeFeel(unittest.TestCase):
 
     def test_glide_restarts_from_the_saved_speed_after_a_gap(self) -> None:
         """Demand ending resets the glide, so a second closure at the saved speed starts one press below it."""
-        arb = TargetArbitrator(DaemonConfig(enable_lead_prebrake=True))
+        arb = TargetArbitrator(DaemonConfig(enable_lead_prebrake=True, **NO_FADE))
         arb.compute(self._snap(1.0, 43.7, 66.0, 33.0), saved_mph=48)
         arb.compute(self._snap(1.3, 43.7, 66.0, 33.0), saved_mph=48)
         arb.compute(make_snap(now=1.5, v_mph=43.7, cluster_mph=48), saved_mph=48)  # lead gone
@@ -328,14 +328,14 @@ class TestPrebrakeFeel(unittest.TestCase):
 
     def test_glide_starts_from_a_set_speed_already_below_saved(self) -> None:
         """Starting at saved - 1 = 74 left Set- waiting 2.6 s for the ramp to fall past the 64 mph set speed."""
-        arb = TargetArbitrator(DaemonConfig(enable_lead_prebrake=True))
+        arb = TargetArbitrator(DaemonConfig(enable_lead_prebrake=True, **NO_FADE))
         arb.compute(self._lowered_snap(1.0, 64), saved_mph=75)
         dec = arb.compute(self._lowered_snap(1.3, 64), saved_mph=75)
         self.assertEqual(dec.source, "leadPrebrake")
         self.assertEqual(dec.target_mph, 63)  # one press below the set speed, still not a step to 49
 
     def test_glide_from_a_lowered_set_speed_keeps_its_rate_and_floor(self) -> None:
-        arb = TargetArbitrator(DaemonConfig(enable_lead_prebrake=True))
+        arb = TargetArbitrator(DaemonConfig(enable_lead_prebrake=True, **NO_FADE))
         arb.compute(self._lowered_snap(1.0, 64), saved_mph=75)
         t, targets = 1.2, []
         for _ in range(120):  # 6 s at 50 ms
@@ -349,14 +349,14 @@ class TestPrebrakeFeel(unittest.TestCase):
     def test_glide_start_ignores_a_set_speed_above_saved_or_unknown(self) -> None:
         for cluster in (78, 0):
             with self.subTest(cluster=cluster):
-                arb = TargetArbitrator(DaemonConfig(enable_lead_prebrake=True))
+                arb = TargetArbitrator(DaemonConfig(enable_lead_prebrake=True, **NO_FADE))
                 arb.compute(self._lowered_snap(1.0, cluster), saved_mph=75)
                 self.assertEqual(arb.compute(self._lowered_snap(1.3, cluster), saved_mph=75).target_mph, 74)
 
     def test_lowered_set_speed_starts_at_once_in_every_feel_preset(self) -> None:
         for idx in AICBM_PREBRAKE_FEELS:
             with self.subTest(feel=idx):
-                cfg = DaemonConfig(enable_lead_prebrake=True)
+                cfg = DaemonConfig(enable_lead_prebrake=True, **NO_FADE)
                 apply_aicbm_preset(cfg, AICBM_PREBRAKE_FEEL_PARAM, idx)
                 arb = TargetArbitrator(cfg)
                 arb.compute(self._lowered_snap(1.0, 64), saved_mph=75)
@@ -399,7 +399,7 @@ class LeadAccelPrebrakeReleaseTests(unittest.TestCase):
         )
 
     def test_green_light_pull_away_releases_prebrake_and_recovers_fast(self) -> None:
-        cfg = DaemonConfig(enable_vtsc=False, enable_lead_prebrake=True)
+        cfg = DaemonConfig(enable_vtsc=False, enable_lead_prebrake=True, **NO_FADE)
         tp = SendingScheduler(cfg)
         t = 0.0
         clus = 48
@@ -518,7 +518,7 @@ class LeadAccelPrebrakeReleaseTests(unittest.TestCase):
         self.assertLess(arb.prebrake._accel_ms2, 0.0)
 
     def test_close_range_and_low_raw_ttc_never_fast_release(self) -> None:
-        cfg = DaemonConfig(enable_vtsc=False, enable_lead_prebrake=True)
+        cfg = DaemonConfig(enable_vtsc=False, enable_lead_prebrake=True, **NO_FADE)
         arb = TargetArbitrator(cfg)
         t = 0.0
         # Inside 25 m (d=20 m): must never project or set lead_pulling_away even with strong +aLeadK
@@ -538,7 +538,7 @@ class LeadAccelPrebrakeReleaseTests(unittest.TestCase):
         self.assertEqual(dec.source, "leadPrebrake")
 
     def test_min_dec_gap_blocks_instant_reversal(self) -> None:
-        cfg = DaemonConfig(enable_vtsc=False, enable_lead_prebrake=True)
+        cfg = DaemonConfig(enable_vtsc=False, enable_lead_prebrake=True, **NO_FADE)
         tp = SendingScheduler(cfg)
         t = 0.0
         clus = 48
@@ -607,18 +607,18 @@ class TestHighwayLeavesLeadsToAcc(unittest.TestCase):
 
     def test_the_old_rule_cut_it(self) -> None:
         """Proves the test above bites."""
-        _, clus, _ = self._drive(self._tr(lead_prebrake_max_v_mph=99), 6.0, 75, lambda _t: 74.0, lambda _t: (75.0, 62.0))
+        _, clus, _ = self._drive(self._tr(lead_prebrake_max_v_mph=99, **NO_FADE), 6.0, 75, lambda _t: 74.0, lambda _t: (75.0, 62.0))
         self.assertLess(clus, 68)
 
     def test_the_cutoff_is_55(self) -> None:
         for v_mph, slows in ((54.5, True), (55.0, False), (55.5, False)):
-            _, _, tx = self._drive(self._tr(), 3.0, 57, lambda _t, v=v_mph: v, lambda _t: (45.0, 35.0))
+            _, _, tx = self._drive(self._tr(**NO_FADE), 3.0, 57, lambda _t, v=v_mph: v, lambda _t: (45.0, 35.0))
             self.assertEqual("set_dec" in [b for _, b in tx], slows, v_mph)
 
     def test_slowing_down_through_the_cutoff_starts_pre_braking_at_press_pace(self) -> None:
         def v(t: float) -> float:
             return max(35.0, 65.0 - 4.0 * t)  # stock ACC slowing for traffic
-        _, clus, tx = self._drive(self._tr(), 7.0, 75, v, lambda t: (60.0, v(t) - 12.0))
+        _, clus, tx = self._drive(self._tr(**NO_FADE), 7.0, 75, v, lambda t: (60.0, v(t) - 12.0))
         self.assertGreater(tx[0][0], 2.5)  # 55 mph
         self.assertEqual({b for _, b in tx}, {"set_dec"})
         self.assertLess(clus, 65)
@@ -645,3 +645,81 @@ class TestHighwayLeavesLeadsToAcc(unittest.TestCase):
             _, _, tx = self._drive(self._tr(), 30.0, 57, lambda t, p=period: 54.5 + (t % p > p / 2), lambda _t: (60.0, 48.0))
             quick = [(a, b) for a, b in itertools.pairwise(tx) if a[1] != b[1] and b[0] - a[0] < 1.0]
             self.assertEqual(quick, [], period)
+
+
+class TestPrebrakeFadesOutWithSpeed(unittest.TestCase):
+    """From a drive on 2026-12-31: a car doing 40 took the set speed from 60 to 39 in 5 s while the truck slowed from 55.
+    Above 35 mph only a car that is stopped, or nearly so, is pre-braked for, and more gently the faster the truck goes."""
+
+    _drive = staticmethod(TestHighwayLeavesLeadsToAcc._drive)
+    _tr = staticmethod(TestHighwayLeavesLeadsToAcc._tr)
+
+    @staticmethod
+    def _closing(v, lead_mph: float, d_m: float, step_s: float = 0.05):
+        """A car at a steady speed that the truck, at v(t), closes in on."""
+        gap, last = [d_m], [0.0]
+
+        def lead(t: float) -> tuple[float, float]:
+            while last[0] + step_s / 2 < t:
+                last[0] += step_s
+                gap[0] = max(5.0, gap[0] - (v(last[0]) - lead_mph) * MPH_TO_MS * step_s)
+            return gap[0], lead_mph
+        return lead
+
+    def test_a_moving_car_is_left_to_acc_above_35(self) -> None:
+        for v_mph, lead_mph in ((54.0, 40.0), (50.0, 35.0), (45.0, 30.0), (40.0, 25.0), (36.0, 20.0)):
+            _, clus, tx = self._drive(self._tr(), 6.0, 60, lambda _t, v=v_mph: v, lambda _t, x=lead_mph: (45.0, x))
+            self.assertEqual((clus, tx), (60, []), (v_mph, lead_mph))
+            _, clus, _ = self._drive(self._tr(**NO_FADE), 6.0, 60, lambda _t, v=v_mph: v, lambda _t, x=lead_mph: (45.0, x))
+            self.assertLess(clus, v_mph, "the old rule did slow for it")
+
+    def test_a_moving_car_still_counts_below_35(self) -> None:
+        _, clus, _ = self._drive(self._tr(), 4.0, 36, lambda _t: 34.0, lambda _t: (30.0, 20.0))
+        self.assertLess(clus, 34)
+
+    def test_the_drive_it_came_from(self) -> None:
+        def v(t: float) -> float:
+            return max(41.0, 59.0 - 1.6 * t)
+        _, clus, tx = self._drive(self._tr(), 14.0, 60, v, self._closing(v, 40.0, 110.0))
+        self.assertEqual((clus, tx), (60, []))
+
+    def test_how_far_and_how_fast_it_goes_below_our_speed(self) -> None:
+        for v_mph, below, first_s in ((50.0, 0.0, None), (45.0, 1.0, 1.3), (40.0, 2.0, 0.7), (35.0, 4.0, 0.5), (30.0, 7.0, 0.3)):
+            tr = self._tr()
+            arb = tr.arbitrator
+            low = []
+            for i in range(200):
+                dec = arb.compute(make_snap(now=10.0 + i * 0.05, v_mph=v_mph, cluster_mph=int(v_mph), lead_status=True,
+                                            lead_d_rel_m=35.0, lead_v_ms=0.0), saved_mph=int(v_mph))
+                low.append(dec.target_mph)
+            self.assertEqual(min(low), v_mph - below, v_mph)
+            if first_s:
+                self.assertGreaterEqual(next(i for i, x in enumerate(low) if x < v_mph) * 0.05, 0.2)
+                one_below = next(i for i, x in enumerate(low) if x <= v_mph - 1) * 0.05
+                self.assertLessEqual(one_below, first_s + 0.35, v_mph)
+                self.assertGreaterEqual(one_below, first_s, v_mph)
+
+    def test_a_stopped_car_gets_more_as_the_truck_slows(self) -> None:
+        def v(t: float) -> float:
+            return max(16.0, 47.0 - 2.5 * t)
+        tr = self._tr()
+        _, clus, tx = self._drive(tr, 13.0, 48, v, self._closing(v, 0.0, 130.0))
+        self.assertEqual({b for _, b in tx}, {"set_dec"}, "never back up on the way down")
+        self.assertEqual(clus, 15)
+        # how far the set speed was below the truck's, per press
+        below = [(v(t), v(t) - (48 - n)) for n, (t, _) in enumerate(tx, 1)]
+        self.assertLessEqual(max(b for at, b in below if at >= 40.0), 2.0)
+        self.assertGreater(max(b for at, b in below if at < 32.0), 4.0)
+
+    def test_below_25_it_is_the_old_rule(self) -> None:
+        runs = [self._drive(self._tr(**kw), 5.0, 25, lambda _t: 24.0, lambda _t: (20.0, 0.0))[1:] for kw in ({}, NO_FADE)]
+        self.assertEqual(*runs)
+
+    def test_hovering_around_the_limits_does_not_chatter(self) -> None:
+        def wave(t: float) -> float:
+            return 0.8 if int(t * 2) % 2 else -0.8
+        cases = ((lambda t: 35.0 + wave(t), lambda _t: (40.0, 22.0)),  # the 35 mph line, behind a moving car
+                 (lambda _t: 42.0, lambda t: (40.0, 21.0 + wave(t))))  # a car going about half our speed
+        for v, lead in cases:
+            _, _, tx = self._drive(self._tr(), 20.0, 48, v, lead)
+            self.assertEqual({b for _, b in tx} - {"set_dec"}, set())

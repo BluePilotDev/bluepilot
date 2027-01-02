@@ -9,7 +9,7 @@ from bluepilot.aicbm.config import DaemonConfig, MPH_TO_MS
 from bluepilot.aicbm.follow_gap import DynamicGapController
 from bluepilot.aicbm.run_log import _fmt_v_target
 from bluepilot.aicbm.scheduler import ActionCommand, PressScheduler, TargetArbitrator
-from bluepilot.aicbm.tests.helpers import SendingGapController, SendingScheduler, make_snap, slow_down, slowdown_cfg
+from bluepilot.aicbm.tests.helpers import NO_FADE, SendingGapController, SendingScheduler, make_snap, slow_down, slowdown_cfg
 
 
 class TestPressScheduler(unittest.TestCase):
@@ -81,7 +81,7 @@ class TestPressScheduler(unittest.TestCase):
 
     def test_15_mph_floor_and_30pct_curve_drop_cap(self) -> None:
         cfg = DaemonConfig(floor_mph=15, curve_max_drop_frac=0.30, enable_mtsc=True, enable_lead_prebrake=True,
-                             curve_below_limit_mph=99, curve_below_current_mph=99)
+                             curve_below_limit_mph=99, curve_below_current_mph=99, **NO_FADE)
         arb = TargetArbitrator(cfg)
         # Neighborhood 20 mph curve -> allowed all the way down to 15 mph floor after 0.35 s persistence
         arb.compute(make_snap(
@@ -250,7 +250,7 @@ class TestPressScheduler(unittest.TestCase):
     def test_phase3_lead_prebrake_and_antisurge(self) -> None:
         cfg = DaemonConfig(
             enable_mtsc=False, enable_vtsc=False,
-            enable_lead_prebrake=True, enable_antisurge=True,
+            enable_lead_prebrake=True, enable_antisurge=True, **NO_FADE,
         )
         arb = TargetArbitrator(cfg)
         # Single-frame radar blip at t=1.0 -> filtered by 0.20s persistence

@@ -1,8 +1,10 @@
 """Slowing early for a slower car ahead. Only for real slowdowns and stops: steady following is stock ACC's job,
-and on the highway so is every car ahead (DaemonConfig.lead_prebrake_max_v_mph)."""
+and so is a car that is still moving along above 35 mph, and every car ahead on the highway. In between it fades out:
+the faster we go, the less it may slow us (DaemonConfig.lead_prebrake_*)."""
 from __future__ import annotations
 
 import dataclasses
+import itertools
 import math
 from typing import Any
 
@@ -30,6 +32,7 @@ class LeadPrebrake:
         self._start_t: float | None = None
         self._target_mph: float | None = None
         self._target_t = -1e9
+        self._below_mph = 0.0
         self._accel_ms2 = 0.0
         self._accel_t = -1e9
         self._prev_d_m = 255.0
@@ -89,6 +92,22 @@ class LeadPrebrake:
             self._target_mph = max(float(tgt), self._target_mph - rate * dt)
         return int(math.floor(self._target_mph))
 
+    def _fade(self, tgt: int, v_ego_mph: float, dt: float) -> int:
+        """Limit how far below our own speed the target goes, and how fast it gets there. It is measured from our speed,
+        so it opens up by itself as the car slows."""
+        fade = self.cfg.lead_prebrake_fade
+        if not fade or v_ego_mph < fade[0][0]:
+            self._below_mph = max(0.0, v_ego_mph - tgt)  # no limit here; if we speed up, the limit goes on from this
+            return tgt
+        below, rate = fade[-1][1:]
+        for (v0, below0, rate0), (v1, below1, rate1) in itertools.pairwise(fade):
+            if v_ego_mph < v1:
+                x = (v_ego_mph - v0) / (v1 - v0)
+                below, rate = below0 + x * (below1 - below0), rate0 + x * (rate1 - rate0)
+                break
+        self._below_mph = min(self._below_mph + rate * dt, below)
+        return max(tgt, math.ceil(v_ego_mph - self._below_mph - 1e-6))
+
     def update(self, snap: VehicleSnapshot, saved_mph: int) -> tuple[int, str, str] | None:
         if self.cfg.leaves_lead_to_acc(snap.v_ego_ms):
             self.lead = LeadView()
@@ -137,8 +156,12 @@ class LeadPrebrake:
             lead.v_rel_ms = max(0.0, v_rel_closing)
             lead.ttc_s = ttc_s if ttc_s < 1e8 else 0.0
             ttc_ok = bool(lead.ttc_s) and lead.ttc_s <= self.cfg.lead_prebrake_max_ttc_s
-            closing_fast = closing_fast_raw and ttc_ok
-            close_slowing_lead = close_slowing_raw and ttc_ok
+            ours = (
+                v_ego_mph < self.cfg.lead_prebrake_moving_max_v_mph
+                or v_lead_clamped < self.cfg.lead_prebrake_slow_lead_frac * snap.v_ego_ms
+            )
+            closing_fast = closing_fast_raw and ttc_ok and ours
+            close_slowing_lead = close_slowing_raw and ttc_ok and ours
 
             v_safe_sq = v_lead_eff * v_lead_eff + 2.0 * self.cfg.lead_prebrake_comfort_decel * max(0.0, stop_dist - 10.0)
             v_safe_mph = math.sqrt(max(0.0, v_safe_sq)) * MS_TO_MPH
@@ -156,7 +179,7 @@ class LeadPrebrake:
                     "v_lead_mph": round(v_lead_mph, 1),
                     "v_rel_ms": round(lead.v_rel_ms, 2),
                     "ttc_s": round(lead.ttc_s, 1) if lead.ttc_s else None,
-                    "suppressed": None if ttc_ok else "ttc_gate",
+                    "suppressed": "ttc_gate" if not ttc_ok else None if ours else "moving_car",
                 }
             if snap.v_ego_ms > self.cfg.floor_mph * MPH_TO_MS and (closing_fast or close_slowing_lead):
                 if self._start_t is None:
@@ -169,13 +192,16 @@ class LeadPrebrake:
                             # An earlier slowdown can leave the set speed well below saved: ramping from saved
                             # would hold every Set- back until the ramp fell past the set speed.
                             start_mph = min(saved_mph, snap.cluster_mph) if snap.cluster_mph > 0 else saved_mph
-                            tgt = self._glide(tgt, start_mph, a_req, snap.now)
+                            dt = 0.0 if self._target_mph is None else min(max(snap.now - self._target_t, 0.0), 0.5)
+                            tgt = self._fade(self._glide(tgt, start_mph, a_req, snap.now), v_ego_mph, dt)
                             if tgt < saved_mph:
                                 press = (tgt, "leadPrebrake", f"d={snap.lead_d_rel_m:.0f}m a_req={a_req:.2f}")
             else:
                 self._start_t = None
                 self._target_mph = None
+                self._below_mph = 0.0
         else:
             self._start_t = None
             self._target_mph = None
+            self._below_mph = 0.0
         return press

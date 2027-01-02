@@ -5,7 +5,7 @@ import itertools
 import unittest
 from bluepilot.aicbm.config import DaemonConfig, MPH_TO_MS
 from bluepilot.aicbm.scheduler import TargetArbitrator
-from bluepilot.aicbm.tests.helpers import SendingScheduler, make_snap, slow_down
+from bluepilot.aicbm.tests.helpers import NO_FADE, SendingScheduler, make_snap, slow_down
 
 
 class TestRecoveryHysteresis(unittest.TestCase):
@@ -17,7 +17,7 @@ class TestRecoveryHysteresis(unittest.TestCase):
     @staticmethod
     def _tr(**kw) -> SendingScheduler:
         # The logged drives were at 55 mph, where stock ACC now has the lead: 99 keeps these rules on at that speed
-        cfg = {"enable_mtsc": True, "enable_lead_prebrake": True, "lead_prebrake_max_v_mph": 99}
+        cfg = {"enable_mtsc": True, "enable_lead_prebrake": True, "lead_prebrake_max_v_mph": 99, **NO_FADE}
         cfg.update(kw)
         return SendingScheduler(DaemonConfig(**cfg))
 

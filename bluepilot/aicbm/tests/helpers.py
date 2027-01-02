@@ -15,6 +15,9 @@ from bluepilot.aicbm.config import MPH_TO_MS, DaemonConfig
 from bluepilot.aicbm.follow_gap import DynamicGapController
 from bluepilot.aicbm.scheduler import ActionCommand, PressScheduler
 
+# Pre-braking as it was before it faded out with speed: for tests of its other rules, which use moving cars at 35-55 mph
+NO_FADE: dict[str, Any] = {"lead_prebrake_moving_max_v_mph": 99, "lead_prebrake_fade": ()}
+
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[3]
 
 

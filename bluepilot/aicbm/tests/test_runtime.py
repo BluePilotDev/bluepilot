@@ -41,6 +41,7 @@ from bluepilot.aicbm.config import (
 )
 from bluepilot.aicbm.runtime import AICBM_FEATURE_PARAMS, AicbmParamsSync, DashcamLock, Runtime
 from bluepilot.aicbm.tests.helpers import (
+    NO_FADE,
     FakeCarControlSP,
     REPO_ROOT,
     SendingGapController,
@@ -103,7 +104,7 @@ class TestDashcamLock(unittest.TestCase):
     def drive(self, on: bool = True) -> ToyDrive:
         self.switch(on)
         return ToyDrive(
-            DaemonConfig(enable_lead_prebrake=True, enable_auto_resume=True, enable_saved_restore=True),
+            DaemonConfig(enable_lead_prebrake=True, enable_auto_resume=True, enable_saved_restore=True, **NO_FADE),
             params=self.params,
         )
 

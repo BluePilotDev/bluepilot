@@ -108,6 +108,15 @@ class DaemonConfig:
     # From this speed up stock ACC alone handles cars ahead: no pre-braking, and a car ahead does not
     # hold back the way up to the saved speed.
     lead_prebrake_max_v_mph: int = 55
+    # Above this speed only for a car going less than half ours, stopped or nearly so. ACC handles the rest: pre-braking
+    # for a 40 mph car took the set speed from 60 to 39 where ACC alone would have eased off.
+    lead_prebrake_moving_max_v_mph: int = 35
+    lead_prebrake_slow_lead_frac: float = 0.5
+    # The faster we go, the less far below our own speed it may set the speed, and the slower it gets there:
+    # (mph, how far below in mph, mph/s), straight lines between. Below the first row there is no limit.
+    lead_prebrake_fade: tuple[tuple[float, float, float], ...] = (
+        (25.0, 10.0, 4.0), (30.0, 7.0, 3.0), (35.0, 4.0, 2.0), (40.0, 2.0, 1.4), (45.0, 1.0, 0.75), (50.0, 0.0, 0.5),
+    )
     lead_prebrake_max_d_m: float = 145.0
     lead_prebrake_max_ttc_s: float = 22.0
     lead_prebrake_min_v_rel_ms: float = 3.0
@@ -287,6 +296,7 @@ AICBM_TUNING_SCALARS: dict[str, tuple[type, float, float]] = {
     "recovery_hold_lead_ttc_s": (float, 10.0, 60.0),
     "recovery_dwell_s": (float, 0.5, 10.0),
     "lead_prebrake_max_v_mph": (int, 30, 99),
+    "lead_prebrake_moving_max_v_mph": (int, 15, 99),
     "lead_prebrake_max_d_m": (float, 50.0, 200.0),
     "lead_prebrake_max_ttc_s": (float, 8.0, 35.0),
     "lead_prebrake_min_v_rel_ms": (float, 1.0, 10.0),
