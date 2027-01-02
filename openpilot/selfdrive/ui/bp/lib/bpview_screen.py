@@ -1,7 +1,10 @@
 """BluePilot: what the comma's own screen shows while BP view shows the drive on the paired phone.
 
-Three display settings, each off by default, that hold only while the phone acknowledges showing BP view.
+Four display settings, each off by default, that hold only while the phone acknowledges showing BP view.
 The normal view returns in PiP, on display receipt timeout or when the presentation marker expires:
+
+- BPViewKeepScreen: the comma keeps its normal onroad view, so the phone is a second screen rather than this one's
+  replacement. The three below then have no effect (replaces_screen).
 
 - BPViewScreenOff: the backlight off. An alert this screen still shows lights it (DeviceSP.set_onroad_brightness).
 - BPViewHideStatus: the "BP view is on your phone" screen leaves out the driver monitor icon and the engagement status:
@@ -25,6 +28,7 @@ from openpilot.bluepilot.system.bluetooth.bpview_streaming import bp_view_presen
 from openpilot.cereal import log
 from openpilot.common.params import Params
 
+KEEP_SCREEN = "BPViewKeepScreen"
 SCREEN_OFF = "BPViewScreenOff"
 HIDE_STATUS = "BPViewHideStatus"
 WARNINGS_ONLY = "BPViewWarningsOnly"
@@ -65,6 +69,11 @@ def message_drift(seconds: float, step: int = DRIFT_STEP) -> tuple[int, int]:
   return x * step, y * step
 
 
+def replaces_screen(presenting: bool, keep_screen: bool) -> bool:
+  """Whether BP view's screen takes the place of the comma's own: the phone shows the drive and BPViewKeepScreen is off."""
+  return presenting and not keep_screen
+
+
 def shows_alert(alert, warnings_only: bool) -> bool:
   """Whether this screen draws an alert (onroad/alert_renderer.py's Alert). With warnings_only, an info alert is left
   out unless it is driver monitoring's or the UI's own (no alert type: it never came from selfdriveState)."""
@@ -84,7 +93,7 @@ class BpViewScreen:
     self._streaming_check = streaming
     self._clock = clock
     self._next_stream = self._next_params = 0.
-    self._streaming = self._screen_off = self._warnings_only = False
+    self._streaming = self._keep_screen = self._screen_off = self._warnings_only = False
 
   def _update(self) -> None:
     now = self._clock()
@@ -95,14 +104,16 @@ class BpViewScreen:
       self._next_params = now + PARAMS_CHECK_SECONDS
       if self._params is None:
         self._params = Params()
+      self._keep_screen = self._params.get_bool(KEEP_SCREEN)
       self._screen_off = self._params.get_bool(SCREEN_OFF)
       self._warnings_only = self._params.get_bool(WARNINGS_ONLY)
 
   def dark(self, alert_now: Callable[[], object]) -> bool | None:
-    """None when the screen-off setting doesn't hold (no foreground BP view, or the setting off). Otherwise True for a dark
-    screen, False under an alert this screen shows. alert_now gives the alert the screen would draw now."""
+    """None when the screen-off setting doesn't hold (no foreground BP view, the comma keeps its screen, or the setting
+    off). Otherwise True for a dark screen, False under an alert this screen shows. alert_now gives the alert the screen
+    would draw now."""
     self._update()
-    if not (self._streaming and self._screen_off):
+    if not (replaces_screen(self._streaming, self._keep_screen) and self._screen_off):
       return None
     return not shows_alert(alert_now(), self._warnings_only)
 

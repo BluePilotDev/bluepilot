@@ -11,7 +11,7 @@ from unittest.mock import Mock, patch
 from openpilot.cereal import log
 from openpilot.common.params import Params
 from openpilot.selfdrive.ui.bp.lib import bpview_screen as module
-from openpilot.selfdrive.ui.bp.lib.bpview_screen import BpViewScreen, shows_alert
+from openpilot.selfdrive.ui.bp.lib.bpview_screen import BpViewScreen, replaces_screen, shows_alert
 from openpilot.selfdrive.ui.onroad.alert_renderer import ALERT_CRITICAL_REBOOT, ALERT_STARTUP_PENDING, Alert
 from openpilot.selfdrive.ui.sunnypilot.layouts.settings.display import OnroadBrightness
 from openpilot.selfdrive.ui.sunnypilot.ui_state import DeviceSP
@@ -53,6 +53,14 @@ class TestShowsAlert(unittest.TestCase):
     self.assertTrue(shows_alert(ALERT_STARTUP_PENDING, True))
 
 
+class TestReplacesScreen(unittest.TestCase):
+  def test_bp_view_takes_the_screen_only_while_presenting_and_not_kept(self):
+    self.assertTrue(replaces_screen(True, False))
+    self.assertFalse(replaces_screen(True, True))  # BPViewKeepScreen: the phone is a second screen
+    self.assertFalse(replaces_screen(False, False))
+    self.assertFalse(replaces_screen(False, True))
+
+
 class TestDark(unittest.TestCase):
   def screen(self, streaming=True, **values):
     clock = Mock(return_value=100.)
@@ -66,6 +74,10 @@ class TestDark(unittest.TestCase):
     self.assertIsNone(screen.dark(lambda: None))
     screen, _, _ = self.screen(streaming=True, BPViewScreenOff=True)
     self.assertTrue(screen.dark(lambda: None))
+
+  def test_keep_screen_overrides_screen_off(self):
+    screen, _, _ = self.screen(streaming=True, BPViewScreenOff=True, BPViewKeepScreen=True)
+    self.assertIsNone(screen.dark(lambda: None))
 
   def test_an_alert_the_screen_shows_lights_it(self):
     screen, _, _ = self.screen(BPViewScreenOff=True)
@@ -82,7 +94,7 @@ class TestDark(unittest.TestCase):
     for _ in range(30):
       screen.dark(lambda: None)
     self.assertEqual(stream.call_count, 1)
-    self.assertEqual(cast(FakeParams, screen._params).reads, 2)
+    self.assertEqual(cast(FakeParams, screen._params).reads, 3)
     clock.return_value = 100. + module.STREAM_CHECK_SECONDS
     stream.return_value = False
     self.assertIsNone(screen.dark(lambda: None))  # the stream stopped: the screen comes back

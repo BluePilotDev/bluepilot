@@ -407,6 +407,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"mici_hide_onroad_fade", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"mici_hide_onroad_border", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"BPHideOnroadBorder", {PERSISTENT | BACKUP, BOOL, "0"}},
+    {"BPViewKeepScreen", {PERSISTENT | BACKUP, BOOL, "0"}},  // comma keeps its normal onroad view while BP view shows the drive on the phone
     {"BPViewScreenOff", {PERSISTENT | BACKUP, BOOL, "0"}},  // comma screen dark while BP view shows the drive on the phone; alerts it shows light it
     {"BPViewHideStatus", {PERSISTENT | BACKUP, BOOL, "0"}},  // comma 3X BP view screen: no driver monitor icon or status border
     {"BPViewWarningsOnly", {PERSISTENT | BACKUP, BOOL, "0"}},  // comma 3X BP view screen: warnings and critical alerts, and driver monitoring's

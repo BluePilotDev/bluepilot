@@ -27,10 +27,10 @@ from openpilot.selfdrive.ui.bp.mici.onroad.long_indicator_bp import LongIndicato
 from openpilot.selfdrive.ui.bp.mici.onroad.battery_temp_icon import BatteryTempIcon
 from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus
 from openpilot.selfdrive.ui.bp.lib.ui_debug_logger import bp_ui_log
-from openpilot.selfdrive.ui.bp.lib.bpview_screen import (DRIFT_STEP_FOUR, HIDE_STATUS, ON_PHONE_BACKGROUND,
+from openpilot.selfdrive.ui.bp.lib.bpview_screen import (DRIFT_STEP_FOUR, HIDE_STATUS, KEEP_SCREEN, ON_PHONE_BACKGROUND,
                                                           ON_PHONE_CHECK_FRAMES, ON_PHONE_DETAIL, ON_PHONE_DETAIL_COLOR,
                                                           ON_PHONE_DETAIL_WARNINGS, ON_PHONE_TITLE, ON_PHONE_TITLE_COLOR,
-                                                          WARNINGS_ONLY, message_drift, shows_alert)
+                                                          WARNINGS_ONLY, message_drift, replaces_screen, shows_alert)
 # BluePilot: swipe-down shortcut to lateral debug screen
 from openpilot.selfdrive.ui.bp.mici.onroad.lateral_debug_mici import LateralDebugMici
 from openpilot.selfdrive.ui.bp.mici.onroad.rad_racer_mici import RadRacerThemeMici
@@ -164,6 +164,7 @@ class MiciAugmentedRoadViewBP(MiciCameraViewBP, AugmentedRoadView, BlindspotRend
     self._on_phone_counter = 0
     self._on_phone_param_counter = 0
     self._on_phone_font = gui_app.font(FontWeight.MEDIUM)
+    self._bpview_keep_screen = self._bp_params.get_bool(KEEP_SCREEN)
     self._bpview_hide_status = self._bp_params.get_bool(HIDE_STATUS)
     self._bpview_warnings_only = self._bp_params.get_bool(WARNINGS_ONLY)
     self._alert_renderer.shows = self._shows_alert
@@ -195,18 +196,19 @@ class MiciAugmentedRoadViewBP(MiciCameraViewBP, AugmentedRoadView, BlindspotRend
     self._hide_onroad_fade = self._bp_params.get_bool("mici_hide_onroad_fade")
     self._hide_onroad_border = self._bp_params.get_bool("BPHideOnroadBorder")
     self._show_confidence_ball = self._read_show_confidence_ball()
+    self._bpview_keep_screen = self._bp_params.get_bool(KEEP_SCREEN)
     self._bpview_hide_status = self._bp_params.get_bool(HIDE_STATUS)
     self._bpview_warnings_only = self._bp_params.get_bool(WARNINGS_ONLY)
 
   def _update_on_phone(self) -> None:
-    """Whether BP view shows the drive on the phone, from the stream's marker every ON_PHONE_CHECK_FRAMES. The settings
-    are read again on each change, and about once a second while the phone has the drive (the camera view's own timer
-    reads them otherwise)."""
+    """Whether BP view's screen takes this screen's place: the phone shows the drive, from the stream's marker every
+    ON_PHONE_CHECK_FRAMES, and BPViewKeepScreen is off. The settings are read again on each change, and about once a
+    second while the phone has the drive (the camera view's own timer reads them otherwise)."""
     self._on_phone_counter -= 1
     if self._on_phone_counter <= 0:
       self._on_phone_counter = ON_PHONE_CHECK_FRAMES
       was_on_phone = self._on_phone
-      self._on_phone = bp_view_presenting()
+      self._on_phone = replaces_screen(bp_view_presenting(), self._bpview_keep_screen)
       if self._on_phone != was_on_phone:
         self._on_phone_param_counter = 0
         self._refresh_bp_params()

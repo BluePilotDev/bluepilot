@@ -273,22 +273,27 @@ class TestCompanionSettingsCatalog(unittest.TestCase):
     document, items = items_of(three_x, "display")
     section = next(section for section in document["sections"] if section["id"] == "bp_view")
     self.assertEqual([item["key"] for item in section["items"]],
-                     ["BPViewScreenOff", "BPViewHideStatus", "BPViewWarningsOnly", "BPViewMeteredWifi"])
+                     ["BPViewKeepScreen", "BPViewScreenOff", "BPViewHideStatus", "BPViewWarningsOnly", "BPViewMeteredWifi"])
     self.assertTrue(all(items[key]["kind"] == "toggle" and items[key]["value"] is False for key in
-                        ("BPViewScreenOff", "BPViewHideStatus", "BPViewWarningsOnly")))
+                        ("BPViewKeepScreen", "BPViewScreenOff", "BPViewHideStatus", "BPViewWarningsOnly")))
+    # Keeping the comma screen only adds to what the driver sees, so it needs no confirmation while driving; the three
+    # settings for BP view's screen apply only with it off
+    self.assertNotIn("confirm", items["BPViewKeepScreen"])
+    for key in ("BPViewScreenOff", "BPViewHideStatus", "BPViewWarningsOnly"):
+      self.assertEqual(items[key]["enablement"], [{"type": "param", "key": "BPViewKeepScreen", "equals": False}], key)
     # Metered Wi-Fi is on by default and, not changing how the car drives or what its screen shows, needs no confirmation
     self.assertEqual((items["BPViewMeteredWifi"]["kind"], items["BPViewMeteredWifi"]["value"]), ("toggle", True))
     self.assertNotIn("confirm", items["BPViewMeteredWifi"])
-    # The comma four has the same BP view screen as the 3X, so the same four settings, and the settings for what BP view
+    # The comma four has the same BP view screen as the 3X, so the same five settings, and the settings for what BP view
     # shows that its own screen never draws, here: on the 3X they stay with its screen's settings
     _, four = self.build(model=cs.FOUR)
-    for key in ("BPViewScreenOff", "BPViewHideStatus", "BPViewWarningsOnly", "BPViewMeteredWifi"):
+    for key in ("BPViewKeepScreen", "BPViewScreenOff", "BPViewHideStatus", "BPViewWarningsOnly", "BPViewMeteredWifi"):
       self.assertIn(cs.handle_for(key), four.items, key)
     four_document, four_items = items_of(four, "display")
     four_section = next(section for section in four_document["sections"] if section["id"] == "bp_view")
     self.assertEqual([item["key"] for item in four_section["items"]],
-                     ["BPViewScreenOff", "BPViewHideStatus", "BPViewWarningsOnly", "StandstillTimer", "BPParkSensors",
-                      "DevUIInfo", "BPViewMeteredWifi"])
+                     ["BPViewKeepScreen", "BPViewScreenOff", "BPViewHideStatus", "BPViewWarningsOnly", "StandstillTimer",
+                      "BPParkSensors", "DevUIInfo", "BPViewMeteredWifi"])
     self.assertEqual([option["value"] for option in four_items["DevUIInfo"]["options"]], [0, 1])
     for key in ("StandstillTimer", "BPParkSensors", "DevUIInfo"):
       self.assertNotIn(key, items)  # the 3X lists them with its screen's settings
