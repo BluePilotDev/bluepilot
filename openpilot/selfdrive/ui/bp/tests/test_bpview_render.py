@@ -10,7 +10,8 @@ class TestBpViewRender(OpenpilotTestCase):
   def test_stream_skips_camera_and_gauges_and_local_rendering_resumes(self):
     from openpilot.selfdrive.ui.bp.onroad import augmented_road_view_bp as road
 
-    view = mock.Mock(_on_phone_counter=0, _on_phone=False, _param_counter=59, _show_confidence_ball=False)
+    view = mock.Mock(_on_phone_counter=0, _on_phone=False, _param_counter=59, _show_confidence_ball=False,
+                     _bpview_keep_screen=False)
     view._bp_params.get_bool.return_value = False
     rect = rl.Rectangle(0, 0, 2160, 1080)
     with (mock.patch.object(road, "ui_state", started=True), mock.patch.object(road, "bp_ui_log"),
@@ -31,6 +32,25 @@ class TestBpViewRender(OpenpilotTestCase):
         road.AugmentedRoadViewBP._render(view, rect)
       for callback in (camera, view._switch_stream_if_needed, view._update_calibration, view._refresh_gauges):
         callback.assert_called_once()
+
+  def test_keep_screen_draws_the_normal_view_while_the_phone_shows_the_drive(self):
+    from openpilot.selfdrive.ui.bp.onroad import augmented_road_view_bp as road
+
+    view = mock.Mock(_on_phone_counter=0, _on_phone=False, _param_counter=0, _show_confidence_ball=False,
+                     _bpview_keep_screen=True)
+    rect = rl.Rectangle(0, 0, 2160, 1080)
+    with (mock.patch.object(road, "ui_state", started=True), mock.patch.object(road, "bp_ui_log"),
+          mock.patch.object(road, "bp_view_presenting", return_value=True),
+          mock.patch.object(road.rl, "begin_scissor_mode"), mock.patch.object(road.rl, "end_scissor_mode"),
+          mock.patch.object(road.CameraViewBP, "_render", side_effect=StopIteration) as camera,
+          mock.patch.object(road.theme_scene, "active_scene", return_value=None)):
+      # Stop the local frame after the camera draw. The remainder needs a real HUD.
+      with self.assertRaises(StopIteration):
+        road.AugmentedRoadViewBP._render(view, rect)
+    self.assertFalse(view._on_phone)
+    view._render_on_phone.assert_not_called()
+    for callback in (camera, view._switch_stream_if_needed, view._update_calibration):
+      callback.assert_called_once()
 
   def test_warnings_draw_in_order_over_the_placeholder(self):
     from openpilot.selfdrive.ui.bp.onroad import augmented_road_view_bp as road
@@ -77,7 +97,8 @@ class TestBpViewRenderFour(OpenpilotTestCase):
   def test_stream_skips_the_road_view_and_local_rendering_resumes(self):
     from openpilot.selfdrive.ui.bp.mici.onroad import augmented_road_view_bp as road
 
-    view = mock.Mock(_on_phone_counter=0, _on_phone=False, _on_phone_param_counter=0, rect=self.rect, _bp_dashboard_theme=False)
+    view = mock.Mock(_on_phone_counter=0, _on_phone=False, _on_phone_param_counter=0, rect=self.rect, _bp_dashboard_theme=False,
+                     _bpview_keep_screen=False)
     view._update_on_phone = lambda: road.MiciAugmentedRoadViewBP._update_on_phone(view)
     view._alert_renderer.will_render.return_value = (None, True)
     view._side_panel_width.return_value = 0
@@ -100,6 +121,24 @@ class TestBpViewRenderFour(OpenpilotTestCase):
       for callback in (camera, view._switch_stream_if_needed, view._update_calibration):
         callback.assert_called_once()
       self.assertEqual(view._refresh_bp_params.call_count, 2)
+
+  def test_keep_screen_draws_the_road_view_while_the_phone_shows_the_drive(self):
+    from openpilot.selfdrive.ui.bp.mici.onroad import augmented_road_view_bp as road
+
+    view = mock.Mock(_on_phone_counter=0, _on_phone=False, _on_phone_param_counter=0, rect=self.rect, _bp_dashboard_theme=False,
+                     _bpview_keep_screen=True)
+    view._update_on_phone = lambda: road.MiciAugmentedRoadViewBP._update_on_phone(view)
+    view._alert_renderer.will_render.return_value = (None, True)
+    view._side_panel_width.return_value = 0
+    with (mock.patch.object(road, "ui_state", started=True), mock.patch.object(road, "bp_ui_log"),
+          mock.patch.object(road, "bp_view_presenting", return_value=True),
+          mock.patch.object(road.rl, "begin_scissor_mode"), mock.patch.object(road.rl, "end_scissor_mode"),
+          mock.patch.object(road.MiciCameraViewBP, "_render", side_effect=StopIteration) as camera):
+      with self.assertRaises(StopIteration):
+        road.MiciAugmentedRoadViewBP._render(view, self.rect)
+    self.assertFalse(view._on_phone)
+    view._render_on_phone.assert_not_called()
+    camera.assert_called_once()
 
   def on_phone(self, hide_status: bool, warnings_only: bool, ball: bool = True):
     from openpilot.selfdrive.ui.bp.mici.onroad import augmented_road_view_bp as road

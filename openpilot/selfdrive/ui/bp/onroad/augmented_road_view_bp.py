@@ -29,10 +29,10 @@ from openpilot.selfdrive.ui.sunnypilot.onroad.developer_ui import DeveloperUiSta
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.selfdrive.ui.bp.lib.ui_debug_logger import bp_ui_log
 from openpilot.bluepilot.system.bluetooth.bpview_streaming import bp_view_presenting
-from openpilot.selfdrive.ui.bp.lib.bpview_screen import (HIDE_STATUS, ON_PHONE_BACKGROUND, ON_PHONE_CHECK_FRAMES,
-                                                          ON_PHONE_DETAIL, ON_PHONE_DETAIL_COLOR, ON_PHONE_DETAIL_WARNINGS,
-                                                          ON_PHONE_TITLE, ON_PHONE_TITLE_COLOR, WARNINGS_ONLY,
-                                                          message_drift, shows_alert)
+from openpilot.selfdrive.ui.bp.lib.bpview_screen import (HIDE_STATUS, KEEP_SCREEN, ON_PHONE_BACKGROUND,
+                                                          ON_PHONE_CHECK_FRAMES, ON_PHONE_DETAIL, ON_PHONE_DETAIL_COLOR,
+                                                          ON_PHONE_DETAIL_WARNINGS, ON_PHONE_TITLE, ON_PHONE_TITLE_COLOR,
+                                                          WARNINGS_ONLY, message_drift, replaces_screen, shows_alert)
 from openpilot.system.ui.lib.application import gui_app, FontWeight
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 # BluePilot: unified theme selector (BPThemePack param)
@@ -109,6 +109,7 @@ class AugmentedRoadViewBP(CameraViewBP, AugmentedRoadView, BlindspotRendererMixi
     # BluePilot: Cache param to avoid per-frame disk I/O (refreshed in existing 60-frame block)
     self._hide_onroad_border = self._bp_params.get_bool("BPHideOnroadBorder")
     # BluePilot: BP view's screen settings, refreshed with the border's
+    self._bpview_keep_screen = self._bp_params.get_bool(KEEP_SCREEN)
     self._bpview_hide_status = self._bp_params.get_bool(HIDE_STATUS)
     self._bpview_warnings_only = self._bp_params.get_bool(WARNINGS_ONLY)
     self.alert_renderer.shows = self._shows_alert
@@ -146,7 +147,7 @@ class AugmentedRoadViewBP(CameraViewBP, AugmentedRoadView, BlindspotRendererMixi
     if self._on_phone_counter <= 0:
       self._on_phone_counter = ON_PHONE_CHECK_FRAMES
       was_on_phone = self._on_phone
-      self._on_phone = bp_view_presenting()
+      self._on_phone = replaces_screen(bp_view_presenting(), self._bpview_keep_screen)
       if was_on_phone and not self._on_phone:
         self._param_counter = 60
 
@@ -160,6 +161,7 @@ class AugmentedRoadViewBP(CameraViewBP, AugmentedRoadView, BlindspotRendererMixi
     if self._param_counter >= 60:
       self._param_counter = 0
       self._hide_onroad_border = self._bp_params.get_bool("BPHideOnroadBorder")
+      self._bpview_keep_screen = self._bp_params.get_bool(KEEP_SCREEN)
       self._bpview_hide_status = self._bp_params.get_bool(HIDE_STATUS)
       self._bpview_warnings_only = self._bp_params.get_bool(WARNINGS_ONLY)
       if not self._on_phone:

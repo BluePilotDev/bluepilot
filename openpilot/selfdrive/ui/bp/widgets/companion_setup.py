@@ -7,7 +7,7 @@ from openpilot.common import qrcode
 from openpilot.bluepilot.system.bluetooth import bond, first_boot, pair_code, pairing, setup
 from openpilot.bluepilot.system.bluetooth.bpview_metered import PARAM as METERED_WIFI
 from openpilot.selfdrive.ui.bp.lib import companion_status as status
-from openpilot.selfdrive.ui.bp.lib.bpview_screen import HIDE_STATUS, SCREEN_OFF, WARNINGS_ONLY
+from openpilot.selfdrive.ui.bp.lib.bpview_screen import HIDE_STATUS, KEEP_SCREEN, SCREEN_OFF, WARNINGS_ONLY
 from openpilot.selfdrive.ui.bp.mici.widgets.button_bp import BigButtonBP, BigParamControlBP, BigToggleBP
 from openpilot.selfdrive.ui.mici.widgets.dialog import BigConfirmationDialog, BigDialog, SettingDescriptionDialog
 from openpilot.selfdrive.ui.ui_state import ui_state
@@ -249,7 +249,9 @@ class CompanionSetup(NavScroller):
     self._live = BigToggleBP(tr("Live view while driving"), tr("Hold for details"), toggle_callback=self._toggle_live)
     self._live.set_long_press_callback(lambda: gui_app.push_widget(SettingDescriptionDialog(self._live.text, live_permissions())))
     self._camera = BigToggleBP(tr("Cameras in live view"), toggle_callback=self._toggle_camera)
-    # This screen goes dark while BP view shows the drive on the phone (bpview_screen.py)
+    # This screen keeps its normal view while BP view shows the drive on the phone (bpview_screen.py); with that off...
+    self._bpview_keep = BigParamControlBP(tr("Keep screen in BP view"), KEEP_SCREEN)
+    # ...it goes dark while BP view shows the drive on the phone
     self._bpview_off = BigParamControlBP(tr("Screen off in BP view"), SCREEN_OFF)
     # ...and what its "BP view is on your phone" screen leaves out (the road view's _render_on_phone)
     self._bpview_status = BigParamControlBP(tr("Hide status in BP view"), HIDE_STATUS)
@@ -270,7 +272,8 @@ class CompanionSetup(NavScroller):
     self._sign_out.set_click_callback(self._confirm_sign_out)
     self._scroller.add_widgets([self._bluetooth, self._pair_phone, *self._app_rows, self._connected, *self._phone_rows,
                                 self._places, self._live, self._camera,
-                                self._bpview_off, self._bpview_status, self._bpview_warnings, self._bpview_metered,
+                                self._bpview_keep, self._bpview_off, self._bpview_status, self._bpview_warnings,
+                                self._bpview_metered,
                                 self._remote, self._sign_in, self._remote_settings, self._sign_out])
     if (url := setup.app_url()):
       store = BigButtonBP(tr("Get the BluePilot app"), tr("Scan the App Store code"))
@@ -313,6 +316,12 @@ class CompanionSetup(NavScroller):
     self._live.set_value(tr("{} / {}").format(tr(live_state), hint))
     self._camera.set_value(tr(camera_state))
     self._camera.set_enabled(parked and setup.live_preview_enabled())
+    keep_screen = ui_state.params.get_bool(KEEP_SCREEN)
+    self._bpview_keep.set_checked(keep_screen)
+    if (keep_value := tr("App is a second screen")) != self._bpview_keep.value:
+      self._bpview_keep.set_value(keep_value)
+    for control in (self._bpview_off, self._bpview_status, self._bpview_warnings):
+      control.set_enabled(not keep_screen)
     self._bpview_off.set_checked(ui_state.params.get_bool(SCREEN_OFF))
     if (bpview_value := tr("Alerts light it")) != self._bpview_off.value:
       self._bpview_off.set_value(bpview_value)

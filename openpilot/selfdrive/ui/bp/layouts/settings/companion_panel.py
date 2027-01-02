@@ -13,7 +13,7 @@ from bluepilot.ui.lib.colors import BPColors
 from openpilot.bluepilot.system.bluetooth import bond, first_boot, pair_code, pairing, setup
 from openpilot.selfdrive.ui.bp.lib import companion_status as status
 from openpilot.bluepilot.system.bluetooth.bpview_metered import PARAM as METERED_WIFI
-from openpilot.selfdrive.ui.bp.lib.bpview_screen import HIDE_STATUS, SCREEN_OFF, WARNINGS_ONLY
+from openpilot.selfdrive.ui.bp.lib.bpview_screen import HIDE_STATUS, KEEP_SCREEN, SCREEN_OFF, WARNINGS_ONLY
 from openpilot.selfdrive.ui.bp.lib.bp_icon import bp_icon
 from openpilot.selfdrive.ui.bp.widgets.companion_setup import (
   QRCode, app_downloads, can_forget_phone, can_pair_phone, can_toggle_bluetooth, confirm_action, forget_phone, phone_label, request_bluetooth,
@@ -131,6 +131,10 @@ class CompanionPanel(Widget):
     self._driving_header.set_items([self._live, self._camera])
 
     # BP view: this screen while the phone shows the drive (bpview_screen.py)
+    self._bpview_keep = toggle_item(tr("Keep this screen"),
+                                    tr("This screen keeps its normal view while the app shows the drive, so the app is a " +
+                                       "second screen. The settings below apply only with this off."),
+                                    callback=lambda on: self._set_bpview(KEEP_SCREEN, on))
     self._bpview_off = toggle_item(tr("Screen off"),
                                    tr("This screen goes dark while the app shows the drive. Alerts light it. The normal view returns " +
                                       "when the app is hidden, including during picture in picture."),
@@ -147,7 +151,7 @@ class CompanionPanel(Widget):
                                        tr("While a drive has BP view streaming, the Wi-Fi this comma is on is metered: " +
                                           "video uploads and updates wait. It is put back after the drive."),
                                        callback=lambda on: self._set_bpview(METERED_WIFI, on))
-    self._bpview_rows = ((self._bpview_off, SCREEN_OFF), (self._bpview_status, HIDE_STATUS),
+    self._bpview_rows = ((self._bpview_keep, KEEP_SCREEN), (self._bpview_off, SCREEN_OFF), (self._bpview_status, HIDE_STATUS),
                          (self._bpview_warnings, WARNINGS_ONLY), (self._bpview_metered, METERED_WIFI))
     self._bpview_header = CollapsibleSectionHeader(tr("BP view"), icon=bp_icon("brightness"))
     self._bpview_header.set_items([row for row, _key in self._bpview_rows])
@@ -170,7 +174,8 @@ class CompanionPanel(Widget):
     self._scroller = self._child(SectionScroller([
       self._phones_header, self._bluetooth, self._pair_phone, *self._app_rows, *self._phone_rows, self._places,
       self._driving_header, self._live, self._camera,
-      self._bpview_header, self._bpview_off, self._bpview_status, self._bpview_warnings, self._bpview_metered,
+      self._bpview_header, self._bpview_keep, self._bpview_off, self._bpview_status, self._bpview_warnings,
+      self._bpview_metered,
       self._remote_header, self._remote, self._remote_sign_in, self._remote_settings, self._remote_sign_out,
     ]))
     self._store_qr = QRCode(url, size=QR_MAX) if (url := setup.app_url()) else None
@@ -214,7 +219,11 @@ class CompanionPanel(Widget):
     # BP view
     for row, key in self._bpview_rows:
       row.action_item.set_state(params.get_bool(key))
-    self._bpview_header.set_subtitle(tr("Screen off") if params.get_bool(SCREEN_OFF) else tr("Screen on"))
+    keep_screen = params.get_bool(KEEP_SCREEN)
+    for row in (self._bpview_off, self._bpview_status, self._bpview_warnings):
+      row.action_item.set_enabled(not keep_screen)
+    self._bpview_header.set_subtitle(tr("Screen kept") if keep_screen else
+                                     tr("Screen off") if params.get_bool(SCREEN_OFF) else tr("Screen on"))
 
     # Remote access
     remote = self._remote_state = status.remote(params)

@@ -283,16 +283,19 @@ BP_ITEMS: tuple[tuple[str, str, str, tuple[dict, ...]], ...] = (
   )),
   # The comma's own screen while BP view shows the drive on the phone (openpilot/selfdrive/ui/bp/lib/bpview_screen.py)
   ("display", "bp_view", "BP view", (
+    _bp("BPViewKeepScreen", "toggle", "Keep the comma screen",
+        "The comma keeps its normal onroad view while the app shows the drive, so the app is a second screen. The " +
+        "comma screen settings below apply only with this off."),
     _bp("BPViewScreenOff", "toggle", "Comma screen off",
         "The screen goes dark while the app shows the drive. Alerts light it. The normal view returns when the app " +
-        "is hidden, including during picture in picture."),
+        "is hidden, including during picture in picture.", enablement=[_param("BPViewKeepScreen", False)]),
     _bp("BPViewHideStatus", "toggle", "Hide driver monitor and status",
         "Hides the driver icon and assist status during BP View. Driver monitoring stays on.",
         details="The comma 3X hides the colored border. The comma four hides the round confidence indicator. " +
-                "Driver monitoring alerts still appear on the comma."),
+                "Driver monitoring alerts still appear on the comma.", enablement=[_param("BPViewKeepScreen", False)]),
     _bp("BPViewWarningsOnly", "toggle", "Warnings and critical alerts only",
         "The comma's screen leaves out info alerts while BP view shows the drive; BP view still shows them. Driver " +
-        "monitoring alerts always show on the comma."),
+        "monitoring alerts always show on the comma.", enablement=[_param("BPViewKeepScreen", False)]),
     # What BP view shows that the comma four's own screen never draws: on the 3X these are its screen's settings, listed
     # with them (sunnylink's StandstillTimer and DevUIInfo, BPParkSensors above), and BP view follows them there
     _bp("StandstillTimer", "toggle", "Standstill timer in BP view",
