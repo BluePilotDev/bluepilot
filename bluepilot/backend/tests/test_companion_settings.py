@@ -280,7 +280,12 @@ class TestCompanionSettingsCatalog(unittest.TestCase):
     # settings for BP view's screen apply only with it off
     self.assertNotIn("confirm", items["BPViewKeepScreen"])
     for key in ("BPViewScreenOff", "BPViewHideStatus", "BPViewWarningsOnly"):
-      self.assertEqual(items[key]["enablement"], [{"type": "param", "key": "BPViewKeepScreen", "equals": False}], key)
+      self.assertFalse(items[key].get("disabledReason"), key)
+    _, kept = items_of(self.build({"BPViewKeepScreen": True})[1], "display")
+    for key in ("BPViewScreenOff", "BPViewHideStatus", "BPViewWarningsOnly"):
+      self.assertEqual(kept[key]["disabledReason"], "Turn off Keep the comma screen first.", key)
+    self.assertFalse(kept["BPViewKeepScreen"].get("disabledReason"))
+    self.assertFalse(kept["BPViewMeteredWifi"].get("disabledReason"))
     # Metered Wi-Fi is on by default and, not changing how the car drives or what its screen shows, needs no confirmation
     self.assertEqual((items["BPViewMeteredWifi"]["kind"], items["BPViewMeteredWifi"]["value"]), ("toggle", True))
     self.assertNotIn("confirm", items["BPViewMeteredWifi"])

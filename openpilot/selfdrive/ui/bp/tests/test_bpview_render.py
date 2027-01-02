@@ -128,6 +128,8 @@ class TestBpViewRenderFour(OpenpilotTestCase):
     view = mock.Mock(_on_phone_counter=0, _on_phone=False, _on_phone_param_counter=0, rect=self.rect, _bp_dashboard_theme=False,
                      _bpview_keep_screen=True)
     view._update_on_phone = lambda: road.MiciAugmentedRoadViewBP._update_on_phone(view)
+    view._alert_renderer.will_render.return_value = (None, True)
+    view._side_panel_width.return_value = 0
     with (mock.patch.object(road, "ui_state", started=True), mock.patch.object(road, "bp_ui_log"),
           mock.patch.object(road, "bp_view_presenting", return_value=True),
           mock.patch.object(road.rl, "begin_scissor_mode"), mock.patch.object(road.rl, "end_scissor_mode"),
