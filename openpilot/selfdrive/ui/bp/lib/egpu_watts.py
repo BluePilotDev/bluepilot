@@ -30,6 +30,12 @@ def jetlink_mode(badge) -> str:
   return "link"
 
 
+def loading_text(link) -> str:
+  """What the icon says in its screen while JetLink connects: the badge's text, what it is set to connect to (USB or iOS).
+  Empty for the art's own lettering: a chestnut (link None) or JetLink preparing."""
+  return link.text if link is not None and link.label == "CONNECTING" else ""
+
+
 # JetLink's USB line by badge level, in the temperature's slot: green, orange, blue, gray
 LINK_COLORS = {Level.GOOD: (60, 220, 100), Level.WARN: (255, 140, 0), Level.READY: (120, 180, 255), Level.IDLE: (255, 255, 255)}
 
@@ -47,7 +53,8 @@ def icon_view(mode: str | None, link, watts: float | None, temp_c: float | None,
   is_link = link is not None
   if mode in ("failed", "loading"):
     caption = link.label if is_link else (reason if mode == "failed" else "LOADING")
-    return {"mode": mode, "link": is_link, "text": "", "temp": "", "tempColor": "#ffffff", "usage": None, "caption": caption}
+    text = loading_text(link) if mode == "loading" else ""
+    return {"mode": mode, "link": is_link, "text": text, "temp": "", "tempColor": "#ffffff", "usage": None, "caption": caption}
   color = LINK_COLORS.get(link.level, (255, 255, 255)) if is_link else temp_color(temp_c)
   return {"mode": "running", "link": is_link, "text": "LINK" if is_link else watts_text(watts),
           "temp": link.label if is_link else temp_text(temp_c), "tempColor": "#{:02x}{:02x}{:02x}".format(*color),

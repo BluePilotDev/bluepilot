@@ -86,7 +86,7 @@ class EgpuBadgeBP:
     if badge.outline:
       rl.draw_rectangle_rounded(rect, ROUNDNESS, 10, OUTLINE_BACKING)
       rl.draw_rectangle_rounded_lines_ex(rect, ROUNDNESS, 10, OUTLINE * s, fill_color)
-      text_color = fill_color
+      text_color = label_color  # bright on the dark backing: it names what JetLink is connecting to
     else:
       rl.draw_rectangle_rounded(rect, ROUNDNESS, 10, fill_color)
 

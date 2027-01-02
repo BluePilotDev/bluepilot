@@ -4,7 +4,8 @@ The eGPU logo with the GPU's current power draw printed where the "GPU" letterin
 Drawn in the icon style only (BPEgpuBadgeStyle; egpu_badge_bp.py draws the badge style).
 Shown while the big model is running on the eGPU (ChestnutState.ACTIVE), while External GPU Badge (BPEgpuBadge) is not off.
 While it loads (ChestnutState.LOADING) the plain white GPU logo pulses instead, the same way the
-home screen's GPU icon does. When the big model tried to load and failed (ChestnutState.FAILED, so the small model
+home screen's GPU icon does; while JetLink connects, the logo says what it is set to connect to (USB or iOS).
+When the big model tried to load and failed (ChestnutState.FAILED, so the small model
 is driving) the orange GPU logo from the home screen shows, whatever the wattage toggle says.
 
 Power comes from chestnutState.powerDrawW (hardwared, 10 Hz), which carries the SMU's
@@ -24,8 +25,8 @@ from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.bluepilot.system.bluetooth import egpu_share
 from openpilot.common.params import Params
 from openpilot.selfdrive.ui.bp.lib.egpu_badge import Badge, BadgeMode, BadgeReader, BadgeStyle, read_mode
-from openpilot.selfdrive.ui.bp.lib.egpu_watts import (LINK_COLORS, badge_mode, failure_reason, icon_view, jetlink_mode, temp_color,
-                                                      temp_text, usage_fraction, watts_text)
+from openpilot.selfdrive.ui.bp.lib.egpu_watts import (LINK_COLORS, badge_mode, failure_reason, icon_view, jetlink_mode, loading_text,
+                                                      temp_color, temp_text, usage_fraction, watts_text)
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.lib.application import gui_app, FontWeight
 from openpilot.system.ui.lib.text_measure import measure_text_cached
@@ -42,6 +43,7 @@ LOADING_COLOR = rl.Color(235, 235, 235, 255)
 REASON_GAP = 2
 # Screen-body area of the logo (where "GPU" sits), as fractions of the icon.
 BODY_CENTER_Y = 0.33
+TARGET_CENTER_Y = 0.39   # with no bar under it, where the loading art's own lettering sits
 TEXT_MAX_W = 0.80
 TEXT_MAX_H = 0.44
 
@@ -97,6 +99,8 @@ class EgpuWattsIcon(Widget):
     self._failed_texture: rl.Texture = gui_app.texture("icons_mici/chestnut_orange.png", self._icon_w, self._failed_h)
     # the same art with LINK where GPU is, for a JetLink host
     self._link_loading_texture: rl.Texture = gui_app.texture("../../../bluepilot/assets/icons_mici/bp_egpu_link_loading.png", self._icon_w, self._icon_h)
+    # the loading art with no lettering, for what JetLink is set to connect to
+    self._link_connecting_texture: rl.Texture = gui_app.texture("../../../bluepilot/assets/icons_mici/bp_egpu_blank_loading.png", self._icon_w, self._icon_h)
     self._link_failed_texture: rl.Texture = gui_app.texture("../../../bluepilot/assets/icons_mici/bp_egpu_link_failed.png", self._icon_w, self._failed_h)
     self._font: rl.Font = gui_app.font(FontWeight.BOLD)
     self._alpha_filter = FirstOrderFilter(0.0, 0.15, 1 / gui_app.target_fps)
@@ -170,6 +174,18 @@ class EgpuWattsIcon(Widget):
     rl.draw_text_ex(self._font, text, rl.Vector2(pos.x + s, pos.y + s), size, 0, rl.Color(0, 0, 0, int(160 * alpha)))
     rl.draw_text_ex(self._font, text, pos, size, 0, rl.Color(color.r, color.g, color.b, int(255 * alpha)))
 
+  def _draw_screen_text(self, text: str, center_x: float, y: float, alpha: float, center_y: float = BODY_CENTER_Y) -> None:
+    """Text in the logo's screen, where the "GPU" lettering goes, shrunk to fit."""
+    font_size = round(MAX_FONT_SIZE * self._s)
+    size = measure_text_cached(self._font, text, font_size)
+    scale = min(1.0, self._icon_w * TEXT_MAX_W / max(size.x, 1), self._icon_h * TEXT_MAX_H / max(size.y, 1))
+    if scale < 1.0:
+      font_size = int(font_size * scale)
+      size = measure_text_cached(self._font, text, font_size)
+    pos = rl.Vector2(center_x - size.x / 2, y + self._icon_h * center_y - size.y / 2)
+    rl.draw_text_ex(self._font, text, pos, font_size, 0,
+                    rl.Color(TEXT_COLOR.r, TEXT_COLOR.g, TEXT_COLOR.b, int(TEXT_COLOR.a * TEXT_OPACITY * alpha)))
+
   def _mode(self) -> tuple[str | None, Badge | None]:
     """What to draw (None for nothing), and JetLink's badge when it is JetLink's; nothing in the badge style."""
     if self._reader.style != BadgeStyle.icon:
@@ -198,8 +214,12 @@ class EgpuWattsIcon(Widget):
 
     if loading:
       pulse = PULSE_MIN + (1.0 - PULSE_MIN) * (0.5 - 0.5 * math.cos(rl.get_time() * PULSE_RATE))
-      rl.draw_texture_ex(self._link_loading_texture if link is not None else self._loading_texture, rl.Vector2(x, y), 0.0, 1.0,
+      target = loading_text(link)
+      link_texture = self._link_connecting_texture if target else self._link_loading_texture
+      rl.draw_texture_ex(link_texture if link is not None else self._loading_texture, rl.Vector2(x, y), 0.0, 1.0,
                          rl.Color(255, 255, 255, int(255 * self._icon_opacity * pulse * alpha)))
+      if target:
+        self._draw_screen_text(target, column_center_x, y, pulse * alpha, TARGET_CENTER_Y)
       self._draw_caption(link.label if link is not None else "LOADING", LOADING_COLOR, column_center_x, y + self._icon_h, alpha, rect.x + rect.width)
       return
 
@@ -224,17 +244,7 @@ class EgpuWattsIcon(Widget):
 
     rl.draw_texture_ex(self._texture, rl.Vector2(x, y), 0.0, 1.0, rl.Color(255, 255, 255, int(255 * self._icon_opacity * alpha)))
 
-    text = "LINK" if link is not None else self.watts_text()
-    font_size = round(MAX_FONT_SIZE * s)
-    size = measure_text_cached(self._font, text, font_size)
-    scale = min(1.0, self._icon_w * TEXT_MAX_W / max(size.x, 1), self._icon_h * TEXT_MAX_H / max(size.y, 1))
-    if scale < 1.0:
-      font_size = int(font_size * scale)
-      size = measure_text_cached(self._font, text, font_size)
-
-    pos = rl.Vector2(column_center_x - size.x / 2, y + self._icon_h * BODY_CENTER_Y - size.y / 2)
-    color = rl.Color(TEXT_COLOR.r, TEXT_COLOR.g, TEXT_COLOR.b, int(TEXT_COLOR.a * TEXT_OPACITY * alpha))
-    rl.draw_text_ex(self._font, text, pos, font_size, 0, color)
+    self._draw_screen_text("LINK" if link is not None else self.watts_text(), column_center_x, y, alpha)
 
     # utilization bar: a rounded track with the fill drawn over it
     fill = self._usage_filter.update(usage_fraction(None if link is not None else self._usage))

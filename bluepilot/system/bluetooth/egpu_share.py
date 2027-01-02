@@ -108,8 +108,8 @@ def read_style(path: str = NOTE, now: float | None = None) -> str:
 
 
 def read_icon(path: str = ICON_NOTE, now: float | None = None) -> dict | None:
-  """The eGPU icon the UI last shared, if fresh: mode (running, loading, failed), link (JetLink's), text (the wattage or
-  LINK), temp and tempColor (the temperature, or JetLink's USB line), usage (the load bar, 0-1, None without one) and
+  """The eGPU icon the UI last shared, if fresh: mode (running, loading, failed), link (JetLink's), text (the wattage,
+  LINK, or what JetLink connects to), temp and tempColor (the temperature, or JetLink's USB line), usage (the load bar, 0-1, None without one) and
   caption (under the icon: why it failed, LOADING, or JetLink's state)."""
   note = _fresh(path, now)
   view = note.get("icon") if note is not None else None

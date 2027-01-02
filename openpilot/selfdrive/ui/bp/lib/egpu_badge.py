@@ -5,7 +5,8 @@ BluePilot: the onroad external GPU badge, for a chestnut or a JetLink host, on b
 The badge's color says which model drives: GOOD the big model, WARN the big model but degraded (hot, a USB 2 link),
 FAULT the big model lost or never started so the small model drives, READY the big model waits for a re-engage, IDLE
 not driving yet (loading, preparing, connecting). The text in the badge is the chestnut's power draw or JetLink's
-progress; the label under it is the one word that matters: the temperature, or why it failed.
+progress, or what JetLink is set to connect to (USB or iOS); the label under it is the one word that matters: the
+temperature, or why it failed.
 
 The chestnut's faults are the ones hardwared already decides and raises as offroad alerts
 (system/hardware/chestnut/status.py), read here as params: no second opinion that could disagree with the alert.
@@ -130,6 +131,10 @@ def chestnut_badge(state: str, telemetry: ChestnutTelemetry, faults: ChestnutFau
   return None
 
 
+# what JetLink waits for while it connects, by its setting (Status.mode): set to iOS it never finds a Jetson on the port
+TARGETS = {'usb': "USB", 'ios': "iOS", 'wifi': "Wi-Fi"}
+
+
 def jetlink_badge(status, speed: str | None) -> Badge | None:
   """The badge for JetLink's host, by its status() snapshot and the link's USB speed; None with the link off or no
   usable JetLink."""
@@ -157,7 +162,7 @@ def jetlink_badge(status, speed: str | None) -> Badge | None:
     text = f"{progress[1]:.0%}" if progress is not None and 0.0 < progress[1] < 1.0 else "LINK"
     return Badge(Level.IDLE, text, "PREPARING")
   if phase == 'connecting':
-    return Badge(Level.IDLE, "LINK", "CONNECTING", outline=True)
+    return Badge(Level.IDLE, TARGETS.get(getattr(status, 'mode', ''), "LINK"), "CONNECTING", outline=True)
   return Badge(Level.IDLE, "LINK", "")
 
 
