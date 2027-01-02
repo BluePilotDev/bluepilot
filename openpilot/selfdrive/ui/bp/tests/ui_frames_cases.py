@@ -3,6 +3,21 @@ and the draw methods that must run (or, as "!name", must not). Kept apart from t
 lint's size limit."""
 
 
+class MO:
+  """Move Over for Trucks' part of ui_frames_child.py: the draws it counts on the 3X, the params it sets back between
+  cases and the laneNudgeBP message."""
+  counted = [("openpilot.selfdrive.ui.bp.onroad.lane_shift_bp", None, "draw_lane_shift"),
+             ("openpilot.selfdrive.ui.bp.onroad.lane_shift_bp", None, "draw_shift_ribbons")]
+  params = ("BPShowLaneShift", "IsMetric")
+
+  @staticmethod
+  def message(msg, opts: dict) -> None:
+    nudge = msg("laneNudgeBP")  # every case, or a shift stays on
+    nudge.enabled = "lane_nudge" in opts
+    for k, v in opts.get("lane_nudge", {}).items():
+      setattr(nudge, k, v)
+
+
 def onroad_cases(family: str, theme_packs: list[str]) -> list[tuple[str, dict, dict, list[str]]]:
   """(name, params, message options, draw methods that must run; "!name": must not run)."""
   model = ["ModelRendererBP._draw_lane_lines", "ModelRendererBP._draw_path", "BlendfulRenderer.draw", "draw_polygon"]
@@ -93,6 +108,29 @@ def onroad_cases(family: str, theme_packs: list[str]) -> list[tuple[str, dict, d
       ("rendered world under rad racer", {**world, "BPThemePack": "rad_racer"}, {},
        ["RadRacerTheme.render_background", "!RenderedWorld.draw"]),
     ]
+    # Move Over for Trucks' shift (BPShowLaneShift, on by default): the panel under the wheel and the ribbon over the path.
+    # laneNudgeBP's offset and target are left-positive m; threatSide 1 left, 2 right; state 1 nudging, 2 holding for
+    # the blind spot, 3 boxed in
+    shift = ["draw_lane_shift", "draw_shift_ribbons"]
+    left_from_truck = {"offset": 0.25, "target": 0.4, "threatSide": 2, "state": 1, "largeRight": True}
+    hidden = ["!draw_lane_shift", "!draw_shift_ribbons"]
+    cases += [
+      ("move over, left from a truck", {}, {"lane_nudge": left_from_truck}, model + hud + shift),
+      ("move over, right from a car", {}, {"lane_nudge": {"offset": -0.2, "target": -0.2, "threatSide": 1, "state": 1}},
+       model + hud + shift),
+      ("move over, holding for the blind spot", {"BlindSpot": True, "ShowBlindspotOverlay": True},
+       {"lane_nudge": {**left_from_truck, "offset": 0.4, "state": 2}, "right_blind_spot": True}, model + hud + shift),
+      ("move over, boxed in", {}, {"lane_nudge": {"state": 3, "largeLeft": True}},
+       model + hud + ["draw_lane_shift", "!draw_shift_ribbons"]),
+      ("move over, back to the middle", {}, {"lane_nudge": {"offset": 0.15}}, model + hud + shift),
+      ("move over, metric", {"IsMetric": True}, {"lane_nudge": {"offset": -0.3, "target": -0.4, "threatSide": 1, "state": 1,
+                                                                "largeLeft": True}}, model + hud + shift),
+      ("move over, developer UI", {"DevUIInfo": 3}, {"lane_nudge": left_from_truck}, model + hud + shift),
+      ("move over, rendered world", world, {"lane_nudge": left_from_truck}, scene + hud + shift),
+      ("move over, shown off", {"BPShowLaneShift": False}, {"lane_nudge": left_from_truck}, model + hud + hidden),
+      # Move Over for Trucks or Blendful off: radard_bp's shadow computation, nothing moves
+      ("move over, not running", {}, {"lane_nudge": {**left_from_truck, "enabled": False}}, model + hud + hidden),
+    ]
   else:
     # the longitudinal indicator as 7.1 drew it: only engaged with openpilot longitudinal, in the camera view's left
     # column, the car lit by the planner's lead, green on an end-to-end plan, the bars blinking on a gas override and
@@ -133,9 +171,17 @@ def onroad_cases(family: str, theme_packs: list[str]) -> list[tuple[str, dict, d
     # Show Confidence Ball off: no ball and no MADS beam in the side panel (the road view takes the strip)
     cases.append(("no confidence ball, MADS", {"BPShowConfidenceBall": False}, {"engaged": False, "mads": True},
                   hud + ["!ConfidenceBallBP.draw_mads_beam"]))
-    renders = {1: "_render_lead_speed", 2: "_render_current_speed", 3: "_render_lead_dist", 4: "_render_lead_time"}
+    renders = {1: "_render_lead_speed", 2: "_render_current_speed", 3: "_render_lead_dist", 4: "_render_lead_time",
+               5: "_render_set_speed"}
     for value, method in renders.items():
       cases.append((f"complication {value}", {"mici_complication": value}, {}, model + hud + [f"MiciComplication.{method}"]))
+    # Lower Right Only When Engaged: drawn while engaged, hidden while disengaged
+    only = {"mici_complication": 2, "BPComplicationEngagedOnly": True}
+    cases.append(("complication only when engaged, engaged", only, {}, model + hud + ["MiciComplication._render_current_speed"]))
+    cases.append(("complication only when engaged, disengaged", only, {"engaged": False},
+                  hud + ["!MiciComplication._render_current_speed"]))
+    cases.append(("complication without the option, disengaged", {"mici_complication": 2}, {"engaged": False},
+                  hud + ["MiciComplication._render_current_speed"]))
     # the Dashboard theme: an instrument panel in place of the road view, the model and the HUD
     dash = ["DashboardMici._draw_long", "DashboardMici._draw_wheel", "DashboardMici._draw_info", "TargetWheelAngle.update",
             "!ModelRendererBP._draw_lane_lines", "!MiciHudRendererBP._draw_steering_wheel", "!long indicator drawn"]

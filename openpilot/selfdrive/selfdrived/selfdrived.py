@@ -177,6 +177,11 @@ class SelfdriveD:
     self.rk = Ratekeeper(100, print_delay_threshold=None)
 
     self.ignored_processes = {'mapd', }
+    # some comma three with NVMe experience NVMe dropouts mid-drive that
+    # cause loggerd to crash on write, so ignore it only on that platform
+    nvme_expected = os.path.exists('/dev/nvme0n1') or (not os.path.isfile("/persist/comma/living-in-the-moment"))
+    if HARDWARE.get_device_type() == 'tici' and nvme_expected:
+      self.ignored_processes.add('loggerd')
     # BluePilot: a dead JetLink owner sends the drive back to the small model; it never blocks engaging
     self.ignored_processes |= JetlinkEvents.OPTIONAL_PROCESSES
     # BluePilot: the downloaded-map publisher serves the rendered view and is optional for driving

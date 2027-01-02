@@ -186,7 +186,7 @@ def publish_controller_state_bp(CI, pm):
 _PROPULSION_INACTIVE_GAS = -4.9  # at or below: propulsion off, not regen
 
 
-def longitudinal_indicator(brake_actuate: bool, gas: float) -> tuple[bool, float]:
+def brake_requests(brake_actuate: bool, gas: float) -> tuple[bool, float]:
   """(friction requested, regen decel in m/s^2) from what the controller sent."""
   if brake_actuate:
     return True, 0.0
@@ -209,7 +209,7 @@ def publish_car_state_bp(CI, pm, can_valid):
   cs_bp_send.valid = can_valid
   cs_bp_send.carStateBP = car_state_bp
   cc = getattr(CI, 'CC', None)
-  friction, regen = longitudinal_indicator(bool(getattr(cc, 'bp_brake_actuate', False)), float(getattr(cc, 'gas', 0.0)))
+  friction, regen = brake_requests(bool(getattr(cc, 'bp_brake_actuate', False)), float(getattr(cc, 'gas', 0.0)))
   cs_bp_send.carStateBP.longitudinal.frictionBrake = friction
   cs_bp_send.carStateBP.longitudinal.regenDecel = regen
   pm.send('carStateBP', cs_bp_send)

@@ -39,7 +39,7 @@ import numpy as np
 
 from openpilot.selfdrive.ui.bp.tests.test_ui_frames import COMPANION_BLUETOOTH_STATES, NO_WINDOW
 from openpilot.selfdrive.ui.bp.tests import ui_frames_egpu as egpu
-from openpilot.selfdrive.ui.bp.tests.ui_frames_cases import onroad_cases
+from openpilot.selfdrive.ui.bp.tests.ui_frames_cases import MO, onroad_cases
 from openpilot.selfdrive.ui.bp.tests.ui_frames_charge import draw_dc_charge_screen
 from openpilot.selfdrive.ui.bp.tests.ui_frames_fan import draw_fan_control
 from openpilot.selfdrive.ui.bp.tests.ui_frames_update_sheet import draw_update_sheet
@@ -64,6 +64,7 @@ CAMERA_W, CAMERA_H = 1928, 1208
 COUNTED = {
   "tici": [
     ("openpilot.selfdrive.ui.bp.onroad.park_sensors_bp", None, "draw_park_sensors"),
+    *MO.counted,
     ("openpilot.selfdrive.ui.bp.onroad.model_renderer_bp", "ModelRendererBP", "_draw_lane_lines"),
     ("openpilot.selfdrive.ui.bp.onroad.model_renderer_bp", "ModelRendererBP", "_draw_path"),
     ("openpilot.selfdrive.ui.bp.onroad.model_renderer_bp", "ModelRendererBP", "_draw_lane_change"),
@@ -110,6 +111,7 @@ COUNTED = {
     ("openpilot.selfdrive.ui.bp.mici.onroad.complication", "MiciComplication", "_render_current_speed"),
     ("openpilot.selfdrive.ui.bp.mici.onroad.complication", "MiciComplication", "_render_lead_dist"),
     ("openpilot.selfdrive.ui.bp.mici.onroad.complication", "MiciComplication", "_render_lead_time"),
+    ("openpilot.selfdrive.ui.bp.mici.onroad.complication", "MiciComplication", "_render_set_speed"),
     ("openpilot.selfdrive.ui.bp.onroad.rad_racer_theme", "RadRacerTheme", "render_background"),
     ("openpilot.selfdrive.ui.bp.onroad.rad_racer_theme", "RadRacerTheme", "render_foreground"),
     ("openpilot.selfdrive.ui.bp.onroad.blindspot_renderer", "BlindspotRendererMixin", "_draw_blindspot_screen_edges"),
@@ -147,14 +149,14 @@ TORQUE_BAR_DRAWS = {
 
 # The display params the cases touch; reset to their defaults before every case.
 DISPLAY_PARAMS = ("BPShowRadarTracks", "FordPrefShowRadarLeadOverlay", "FordPrefRadarOverlayStyle", "BPThemePack", "BPThemeAutoSeasonal", "mici_complication",
-                  "BPSteeringWheelIconStyle", "BPAnimateSteeringWheel", "BpShowLateralControl", "BlindSpot",
+                  "BPComplicationEngagedOnly", "BPSteeringWheelIconStyle", "BPAnimateSteeringWheel", "BpShowLateralControl", "BlindSpot",
                   "ShowBlindspotOverlay", "ShowBrakeStatus", "BPRainbowLines", "BPHideCameraView", "BPHideOnroadBorder",
                   "mici_hide_onroad_fade", "FordPrefHybridBatteryStatus", "FordPrefHybridPowerFlow", "FordPrefGaugeStyle", "RainbowMode",
                   "NavigationEnabled", "NavDestination", "CustomModelPathColor", "BPShowMadsBeam", "TorqueBar",
                   "FordPrefHybridPowerFlowAlternate", "DevUIInfo", "BPEgpuBadge", "BPEgpuBadgeBar", "BPEgpuBadgeStyle", "BPDrivingScene", "BPSceneRoadMotion",
                   "BPSceneDashedLines", "BPSceneLeadVehicle", "BPSceneScenery", "BPSceneGround", "BPSceneSky",
                   "BPSceneMapRoads", "BPLaneChangeAnimation", "BPParkSensors",
-                  "BPShowConfidenceBall")
+                  "BPShowConfidenceBall", *MO.params)
 
 
 def build_messages(opts: dict) -> dict:
@@ -180,8 +182,11 @@ def build_messages(opts: dict) -> dict:
   ss.engageable = engaged
   ss.state = log.SelfdriveState.OpenpilotState.enabled if engaged else log.SelfdriveState.OpenpilotState.disabled
 
+  # sent in every case, so a MADS case can't leave MADS on for the cases after it (feed keeps the last message of a
+  # service no case sends, and ui_state.engaged counts MADS)
+  sp = msg("selfdriveStateSP")
   if opts.get("mads"):  # steering only: MADS on, openpilot off reads as lat_only
-    mads = msg("selfdriveStateSP").mads
+    mads = sp.mads
     mads.available = mads.enabled = mads.active = True
     mads.state = custom.ModularAssistiveDrivingSystem.ModularAssistiveDrivingSystemState.enabled
 
@@ -282,6 +287,7 @@ def build_messages(opts: dict) -> dict:
     near = opts["park_aid"] == "near"
     aid.frontZones = [15, 15, 3, 7] if near else [15] * 4
     aid.rearZones = [12, 15, 15, 15] if near else [15] * 4
+  MO.message(msg, opts)
   gps = msg("gpsLocation")
   if sun := opts.get("sun"):
     gps.hasFix = True

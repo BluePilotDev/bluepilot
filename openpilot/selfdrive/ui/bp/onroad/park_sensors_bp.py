@@ -153,9 +153,15 @@ def _draw_zone_bands(center: rl.Vector2, sector: tuple[float, float], zone: int,
 
 
 def _draw_truck(lo: Layout, a: float) -> None:
-  t, s = lo.truck, lo.s
+  draw_truck(lo.truck, lo.s, a)
+
+
+def draw_truck(t: rl.Rectangle, s: float, a: float, outline: tuple[int, int, int] = TRUCK_LINE,
+               outline_w: float | None = None) -> None:
+  """The top-down truck, front up, in t (TRUCK_W x TRUCK_H at scale s). The lane shift indicator draws the car with it
+  too, smaller and with its own outline (lane_shift_bp.py)."""
   rl.draw_rectangle_rounded(t, TRUCK_R, 12, rl.Color(*TRUCK_FILL, int(255 * a)))
-  rl.draw_rectangle_rounded_lines_ex(t, TRUCK_R, 12, 3 * s, rl.Color(*TRUCK_LINE, int(230 * a)))
+  rl.draw_rectangle_rounded_lines_ex(t, TRUCK_R, 12, 3 * s if outline_w is None else outline_w, rl.Color(*outline, int(230 * a)))
   # windshield, cab roof and bed: the front is up
   inset = 12 * s
   glass = rl.Rectangle(t.x + inset, t.y + 0.22 * t.height, t.width - 2 * inset, 0.12 * t.height)

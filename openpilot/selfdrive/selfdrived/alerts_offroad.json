@@ -52,6 +52,10 @@
     "text": "Uploads ignored. Uploads are being ignored due to a potential safety policy violation. Contact comma.ai/support if you believe this was made in error.",
     "severity": 1
   },
+  "Offroad_StorageMissing": {
+    "text": "NVMe drive not mounted.",
+    "severity": 1
+  },
   "Offroad_CarUnrecognized": {
     "text": "Car not recognized. BluePilot was unable to identify your car. It's either unsupported or its ECUs are not recognized. Please select your vehicle manually in Settings > Vehicle (comma 3X) or Settings > BluePilot > Vehicle (comma four). Need help? Ask on the BluePilot Discord (discord.gg/z8KAQ4qrkW).",
     "severity": 0
@@ -77,11 +81,6 @@
     "text": "Excessive %1 actuation. This was detected on your last drive. Please report it on the BluePilot Discord (discord.gg/z8KAQ4qrkW) with the route name and the time it happened.",
     "severity": 1,
     "_comment": "Set extra field to lateral or longitudinal."
-  },
-  "Offroad_TiciSupport": {
-    "text": "<b>Unsupported branch detected</b> - The current version of <b><u>%1</u></b> branch is no longer supported on the comma three. Please go to <b>[Device > Software]</b> and install a supported branch with <b><u>-tici</u></b> in the branch name for the comma three.",
-    "severity": 1,
-    "_comment": "Set extra field to the current branch name."
   },
   "Offroad_JetlinkUnavailable": {
     "text": "JetLink unavailable: %1",

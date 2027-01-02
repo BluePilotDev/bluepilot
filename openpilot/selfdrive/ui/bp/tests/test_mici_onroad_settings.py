@@ -5,6 +5,7 @@ No window here: fonts and textures are stubbed, and drawing calls are patched ou
 """
 import unittest
 from types import SimpleNamespace
+from typing import cast
 from unittest import mock
 
 import raylib_nb as rl
@@ -17,9 +18,13 @@ MICI_RECT = rl.Rectangle(0, 0, 536, 240)
 
 
 class _SM(dict):
-  """The few messages these widgets read, all alive and received after start."""
+  """The few messages these widgets read, all alive, valid and received after start."""
   @property
   def alive(self):
+    return dict.fromkeys(self, True)
+
+  @property
+  def valid(self):
     return dict.fromkeys(self, True)
 
   @property
@@ -88,9 +93,7 @@ class TestMiciOnroadSettings(OpenpilotTestCase):
     """comma four HUD with upstream's per-frame update stubbed; the frame has brake lights on and a lateral mode."""
     from openpilot.selfdrive.ui.bp.mici.onroad.hud_renderer_bp import LateralMode, MiciHudRendererBP
     from openpilot.selfdrive.ui.sunnypilot.mici.onroad.hud_renderer import HudRendererSP
-    sm = _SM(carStateBP=SimpleNamespace(brakeLightStatus=SimpleNamespace(dataAvailable=True, brakeLightsOn=True),
-                                        longitudinal=SimpleNamespace(frictionBrake=False, regenDecel=0.0)),
-             carState=SimpleNamespace(brakePressed=False, aEgo=0.0, vEgo=0.0),
+    sm = _SM(carStateBP=SimpleNamespace(brakeLightStatus=SimpleNamespace(dataAvailable=True, brakeLightsOn=True)),
              controllerStateBP=SimpleNamespace(activeLateralMode=LateralMode.angle))
     for patch in (mock.patch.object(HudRendererSP, "_update_state"), mock.patch.object(self.ui_state, "sm", sm)):
       patch.start()
@@ -113,6 +116,20 @@ class TestMiciOnroadSettings(OpenpilotTestCase):
     self.assertEqual((hud._brakes_on, hud.show_lateral_control), (False, False))  # not yet refreshed
     hud._update_state()
     self.assertEqual((hud._brakes_on, hud.show_lateral_control), (True, True))
+
+  def test_hud_wheel_is_red_only_while_the_brake_lights_are_on(self):
+    Params().put_bool("ShowBrakeStatus", True)
+    hud = self._hud()
+    car_state = SimpleNamespace(steeringAngleDeg=0.0, steeringPressed=False, brakePressed=True)
+    sm = cast(_SM, self.ui_state.sm)
+    sm.update(carState=car_state, onroadEvents=[])
+    for lamps, rgb in ((True, (255, 60, 60)), (False, (255, 255, 255))):
+      sm["carStateBP"].brakeLightStatus.brakeLightsOn = lamps
+      hud._update_state()
+      with mock.patch.object(rl, "draw_texture_pro") as draw:
+        hud._draw_steering_wheel(MICI_RECT)
+      color = draw.call_args_list[0].args[-1]
+      self.assertEqual((color.r, color.g, color.b), rgb, f"lamps={lamps}")
 
   def _gauge(self):
     """comma four power-flow gauge on a frame with hybrid data."""

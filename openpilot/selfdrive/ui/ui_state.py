@@ -93,8 +93,8 @@ class UIState(UIStateSP):
         "testJoystick",
         "rawAudioData",
       ] + self.sm_services_ext
-      # BluePilot: hybrid battery, drive data and optional radar track markers
-      + (["carStateBP", "radarTracks"] if is_bluepilot() else [])
+      # BluePilot: hybrid battery, drive data, optional radar track markers and Move Over for Trucks
+      + (["carStateBP", "radarTracks", "laneNudgeBP"] if is_bluepilot() else [])
       # End BluePilot
     )
 
@@ -202,7 +202,8 @@ class UIState(UIStateSP):
     # Handle wide road camera state updates
     if self.sm.updated["wideRoadCameraState"]:
       cam_state = self.sm["wideRoadCameraState"]
-      self.light_sensor = max(100.0 - cam_state.exposureValPercent, 0.0)
+      scale = 6.0 if str(cam_state.sensor) == 'ar0231' else 1.0
+      self.light_sensor = max(100.0 - scale * cam_state.exposureValPercent, 0.0)
     elif not self.sm.alive["wideRoadCameraState"] or not self.sm.valid["wideRoadCameraState"]:
       self.light_sensor = -1
 

@@ -103,16 +103,16 @@ class TestUiFrames(unittest.TestCase):
 
   # theme pack cases: one per folder in openpilot/selfdrive/assets/bp_themes (11), plus any user packs in /data/bp_themes
   def test_tici_onroad(self):
-    # onroad_cases: 42 3X-only + 30 shared (including radar tracks on and off) + 11 theme packs; vision overlay
+    # onroad_cases: 42 3X-only + 10 Move Over for Trucks + 30 shared (including radar tracks on and off) + 11 theme packs; vision overlay
     # motion, main layout, controls debug panel; the eGPU icon style's 10 cases beside the badge's (#697); and BP view's
     # screen, with and without its settings
-    self._check("tici", "onroad/", 42 + 30 + 11 + 3 + 10 + 2)
+    self._check("tici", "onroad/", 42 + 10 + 30 + 11 + 3 + 10 + 2)
 
   def test_tici_settings(self):
     # One per settings panel, radar overlay size, Lanefull locked, Big Model states, the Jetson stats states, the Software
     # panel states and history, the Steering Database card's states and with the setting off, the Big Model log view
     # with and without lines, and the sidebar's Companion and BluePilot shortcuts.
-    self._check("tici", "settings/", 19 + 1 + 1 + 18 + JETSON_STATS_STATES + UPDATER_STATES + SOFTWARE_HISTORY +
+    self._check("tici", "settings/", 20 + 1 + 1 + 18 + JETSON_STATS_STATES + UPDATER_STATES + SOFTWARE_HISTORY +
                 COMMA_UTILITY_STATES + UTILITIES_KEY_STATES + REPAIR_STATES + RESET_PHASES + SUBMODULE_STATES +
                 STEERING_DATABASE_STATES + 1 + 2 + 2)
 
@@ -125,8 +125,10 @@ class TestUiFrames(unittest.TestCase):
   def test_mici_onroad(self):
     # onroad_cases: 29 comma four-only (8 of them the Dashboard theme) + 30 shared (including radar tracks on and off)
     # + 11 theme packs; main layout; and the eGPU icon style's 10 cases beside the
-    # badge's, and 6 more on the Dashboard theme (#697); and BP view's screen, with and without its settings
-    self._check("mici", "onroad/", 29 + 30 + 11 + 1 + 10 + 6 + 2)
+    # badge's, and 6 more on the Dashboard theme (#697); and BP view's screen, with and without its settings;
+    # Lower Right Only When Engaged: engaged, disengaged, and the option off;
+    # the Set Speed choice of the Lower Right Display
+    self._check("mici", "onroad/", 29 + 30 + 11 + 1 + 10 + 6 + 2 + 3 + 1)
 
   def test_mici_settings(self):
     # the Lateral page's three sunnypilot lane change rows add a press each; the Ford lateral adds four: presses on
@@ -136,7 +138,7 @@ class TestUiFrames(unittest.TestCase):
     # Show Blendful Readout is gone from Visuals (sunnypilot removed the box it hid): one press fewer
     # the Regen Coasting toggle on the Longitudinal page adds a press
     # Report Firmware Status on the Vehicle page adds 2: its press and its confirmation slider
-    # the BlueCruise Emulation page adds 4: its press, the page and presses on its four rows, less the two cluster rows
+    # the BlueCruise Emulation page adds 5: its press, the page and presses on its five rows, less the two cluster rows
     # that moved there from the Vehicle page
     # the Companion entry adds 7 (its press, the page and presses on its five rows) and replaces the BP Portal's 3 (the
     # web routes server toggle, the QR code button and its dialog): 4 more
@@ -153,9 +155,12 @@ class TestUiFrames(unittest.TestCase):
     # in BP view
     # Drive place names adds its switch, the disclosure page and presses on the title, text and Allow lookups.
     # Ford Radar Leads and Show Radar Tracks each add a press.
-    self._check("mici", "settings/", 2 + 104 + 1 + 1 + 3 + 4 + JETSON_STATS_STATES + 1 + 7 + 2 + 4 + 4 + UPDATER_STATES +
+    # Lower Right Only When Engaged on Visuals adds a press.
+    # sunnypilot's Bluetooth button adds 2: its press and its page
+    # the Companion page's two app download rows add their presses and the download code's page: 3
+    self._check("mici", "settings/", 2 + 2 + 104 + 1 + 1 + 3 + 4 + JETSON_STATS_STATES + 1 + 7 + 2 + 5 + 4 + UPDATER_STATES +
                 COMMA_UTILITY_STATES + UTILITIES_KEY_STATES + 1 + MICI_REPAIR_STATES + MICI_RESET_PHASES +
-                MICI_SUBMODULE_STATES + 7 + MICI_REMOTE_SUPPORT_STATES + 2 + 5 + 1 + 4 + 5)
+                MICI_SUBMODULE_STATES + 7 + MICI_REMOTE_SUPPORT_STATES + 2 + 5 + 1 + 4 + 5 + 1 + 3)
 
   def test_dc_charge_screen_drawn_in_each_state(self):
     for family in ("tici", "mici"):

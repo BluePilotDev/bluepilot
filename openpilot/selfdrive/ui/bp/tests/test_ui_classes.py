@@ -174,6 +174,27 @@ class TestUIClasses(unittest.TestCase):
     for capability in ("driving data", "logs", "mirror", "settings", "bookmarks", "hotspot", "Cameras need separate"):
       self.assertTrue(capability in description, f"Missing live permission detail: {capability}")
 
+  def test_app_download_codes_on_both_devices(self):
+    from openpilot.selfdrive.ui.bp.layouts.settings.companion_panel import CompanionPanel
+    from openpilot.selfdrive.ui.bp.widgets import companion_setup
+    first_boot = companion_setup.first_boot
+    with mock.patch("raylib_nb.get_time", return_value=0.0):
+      panel, page = CompanionPanel(), companion_setup.CompanionSetup()
+    # comma 3X: one code at a time on the side card, and a second press hides it
+    for platform in ("ios", "android"):
+      panel._show_app(platform)
+      card = panel._qr_card()
+      assert card is not None
+      self.assertEqual(card[2]._url, first_boot.download_url(platform))
+    panel._show_app("android")
+    self.assertIsNone(panel._app_qr)
+    # comma four: each row opens its own code
+    for row, platform in zip(page._app_rows, ("ios", "android"), strict=True):
+      with mock.patch.object(gui_app, "push_widget") as push:
+        assert row._click_callback
+        row._click_callback()
+      self.assertEqual(push.call_args.args[0]._qr._url, first_boot.download_url(platform))
+
   def test_remote_settings_permission_on_both_devices(self):
     from openpilot.selfdrive.ui.bp.layouts.settings.companion_panel import CompanionPanel
     from openpilot.selfdrive.ui.bp.widgets import companion_setup

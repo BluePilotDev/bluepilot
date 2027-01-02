@@ -19,6 +19,10 @@ function agnos_init {
   if [ "$(< /VERSION)" != "$AGNOS_VERSION" ]; then
     AGNOS_PY="$DIR/openpilot/common/hardware/comma/agnos.py"
     MANIFEST="$DIR/openpilot/system/hardware/comma/agnos.json"
+    if grep -q "comma tici" /sys/firmware/devicetree/base/model; then
+      TICI=1
+      MANIFEST="$DIR/openpilot/common/hardware/comma/agnos_tici.json"
+    fi
     # BluePilot: `sudo reboot` only queues the reboot and returns. Ask until it is queued, then replace the shell, so no
     # line of this script runs after it (the loop below would start the flasher again during the shutdown, and a
     # second agnos.py --swap marks the slot just switched to unbootable)
@@ -32,7 +36,9 @@ function agnos_init {
       # UI code needs pyray's raygui, which a newer AGNOS's pyray lacks), flash without the screen: agnos.py writes the
       # inactive slot, checks it by hash and swaps. On a failure the loop goes round again, as before; after the reboot
       # request nothing of this script runs (as above).
-      if ! "$DIR/openpilot/common/hardware/comma/updater" "$AGNOS_PY" "$MANIFEST"; then
+      # Upstream's comma three step (the updater doesn't run on its AGNOS 12) is this same flash, with no updater before it:
+      # an updater that did swap would be followed by a second --swap
+      if [ -n "$TICI" ] || ! "$DIR/openpilot/common/hardware/comma/updater" "$AGNOS_PY" "$MANIFEST"; then
         if "$AGNOS_PY" --swap "$MANIFEST"; then
           until sudo reboot; do sleep 5; done
           exec sleep infinity
