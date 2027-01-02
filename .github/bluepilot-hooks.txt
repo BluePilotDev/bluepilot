@@ -22,6 +22,7 @@ openpilot/cereal/custom.capnp                                                   
 openpilot/cereal/log.capnp                                                             # controllerStateBP, carStateBP, laneNudgeBP in customReserved13/14/15; YOLO and Texas personalities (#572); dcChargeBP in customReserved18
 openpilot/cereal/messaging/tests/test_messaging.py                                     # test forks its subprocess, so it runs on macOS
 openpilot/cereal/services.py                                                           # controllerStateBP, carStateBP, laneNudgeBP services; dcChargeBP
+openpilot/common/hardware/comma/hardware.py                                            # TEMPORARY (#881): no 1.69 GHz CPU cap while driving
 openpilot/common/params.cc                                                             # a non-blocking write can't be lost or abort the process when the object is freed (#743)
 openpilot/common/params.h                                                              # a non-blocking write can't be lost or abort the process when the object is freed (#743)
 openpilot/common/params_keys.h                                                         # BluePilot params
