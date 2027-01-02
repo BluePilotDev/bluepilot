@@ -84,6 +84,7 @@ _BP = {
   "pc_blend_ratio_low_C_UI_curv": "blend_low",
   "LC_PID_gain_UI_curv": "pid",
   # Companion's BP view (the 3X puts these under a "BP view" header with the brightness icon)
+  "BPViewKeepScreen": "companion",
   "BPViewScreenOff": "brightness",
   "BPViewHideStatus": "minimal_view",
   "BPViewMeteredWifi": "link_wifi",
