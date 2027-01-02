@@ -188,6 +188,7 @@ class SelfdriveD:
     from openpilot.common.bluepilot import is_bluepilot
     if is_bluepilot():
       self.ignored_processes.add('bp_map_ahead')
+      self.ignored_processes.add('bp_aicbm')  # A-ICBM only presses the cruise buttons
     # End BluePilot
 
     # Determine startup event

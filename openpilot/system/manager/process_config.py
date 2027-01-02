@@ -266,6 +266,13 @@ if is_bluepilot():
     RestartingPythonProcess(dc_charge_gate.PROCESS, "openpilot.bluepilot.selfdrive.dc_charge.dc_charged", dc_charge_gate.should_run),
   ]
 
+  # BluePilot: A-ICBM presses the stock ACC's buttons while it is on (bluepilot/aicbm). Off by default; restarted if it dies,
+  # and selfdrived leaves it out of processNotRunning
+  from openpilot.bluepilot.aicbm import availability as aicbm
+  procs += [
+    RestartingPythonProcess(aicbm.PROCESS, "bluepilot.aicbm.aicbm_daemon", aicbm.should_run),
+  ]
+
   # BluePilot: keep updated's manager entry and conditions while publishing BluePilot progress and history.
   from openpilot.bluepilot.system.updated import process as bp_updated
   procs = bp_updated.replace(procs)

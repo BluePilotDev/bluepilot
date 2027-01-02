@@ -479,6 +479,30 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     // A reboot or a drive clears the request, which ends the session.
     {"BPRemoteSupport", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, BOOL}},
     {"Offroad_BPRemoteSupport", {CLEAR_ON_MANAGER_START, JSON}},
+
+    // BluePilot: Adaptive Cruise Button Management (A-ICBM)
+    {"AicbmEnabled", {PERSISTENT | BACKUP, BOOL, "0"}},
+    {"AicbmWasOn", {PERSISTENT | BACKUP, BOOL, "0"}},  // not a setting: tells when A-ICBM is switched on
+    {"AicbmTransport", {PERSISTENT | BACKUP, INT, "1"}},
+    {"AicbmLeadPrebrake", {PERSISTENT | BACKUP, BOOL, "1"}},
+    {"AicbmPrebrakeFeel", {PERSISTENT | BACKUP, INT, "1"}},
+    {"AicbmAntiSurge", {PERSISTENT | BACKUP, BOOL, "1"}},
+    {"AicbmCurveFeel", {PERSISTENT | BACKUP, INT, "0"}},
+    {"AicbmDynamicGap", {PERSISTENT | BACKUP, BOOL, "1"}},
+    {"AicbmGapProfile", {PERSISTENT | BACKUP, INT, "0"}},
+    {"AicbmGapCity", {PERSISTENT | BACKUP, INT, "1"}},
+    {"AicbmGapSuburban", {PERSISTENT | BACKUP, INT, "2"}},
+    {"AicbmGapHighway", {PERSISTENT | BACKUP, INT, "2"}},
+    {"AicbmGapRain", {PERSISTENT | BACKUP, INT, "1"}},
+    {"AicbmAutoResume", {PERSISTENT | BACKUP, BOOL, "1"}},
+    {"AicbmSavedRestore", {PERSISTENT | BACKUP, BOOL, "1"}},
+    {"AicbmAutospeed", {PERSISTENT | BACKUP, BOOL, "0"}},
+    {"AicbmAutospeedOffset", {PERSISTENT | BACKUP, INT, "0"}},
+    {"AicbmAutospeedOffsetMode", {PERSISTENT | BACKUP, INT, "0"}},
+    {"AicbmAutospeedOffsetStreet", {PERSISTENT | BACKUP, INT, "0"}},
+    {"AicbmAutospeedOffsetHighway", {PERSISTENT | BACKUP, INT, "0"}},
+    {"AicbmAutospeedModel", {PERSISTENT | BACKUP, BOOL, "0"}},
+    {"AicbmDebug", {PERSISTENT | BACKUP, BOOL, "0"}},
     // End BluePilot
 
     // BluePilot: Companion remote access, the comma's own node on the owner's tailnet while parked
