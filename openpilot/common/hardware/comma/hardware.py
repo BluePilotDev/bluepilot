@@ -339,8 +339,13 @@ class HardwareComma(HardwareBase):
       gov = 'ondemand' if powersave_enabled else 'performance'
       sudo_write(gov, f'/sys/devices/system/cpu/cpufreq/policy{n}/scaling_governor')
       if not powersave_enabled:
-        # cap max core freq to 1689 Mhz
-        sudo_write('1689600', f'/sys/devices/system/cpu/cpufreq/policy{n}/scaling_max_freq')
+        # BluePilot: TEMPORARY (#881). Lifts comma's 1.69 GHz cap while the camera timing problem is investigated;
+        # revert this commit to restore it. The comma four boots already capped, so write each cluster's hardware
+        # maximum. AGNOS still throttles by temperature.
+        hw_max = sudo_read(f'/sys/devices/system/cpu/cpufreq/policy{n}/cpuinfo_max_freq')
+        if hw_max:
+          sudo_write(hw_max, f'/sys/devices/system/cpu/cpufreq/policy{n}/scaling_max_freq')
+        # End BluePilot
 
     # *** IRQ config ***
 
