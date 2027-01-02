@@ -105,8 +105,8 @@ class TestUiFrames(unittest.TestCase):
   def test_tici_onroad(self):
     # onroad_cases: 42 3X-only + 10 Move Over for Trucks + 30 shared (including radar tracks on and off) + 11 theme packs; vision overlay
     # motion, main layout, controls debug panel; the eGPU icon style's 10 cases beside the badge's (#697); and BP view's
-    # screen, with and without its settings
-    self._check("tici", "onroad/", 42 + 10 + 30 + 11 + 3 + 10 + 2)
+    # screen, with and without its settings; JetLink connecting, as the icon and as the badge
+    self._check("tici", "onroad/", 42 + 10 + 30 + 11 + 3 + 10 + 2 + 2)
 
   def test_tici_settings(self):
     # One per settings panel, radar overlay size, Lanefull locked, Big Model states, the Jetson stats states, the Software
@@ -127,8 +127,8 @@ class TestUiFrames(unittest.TestCase):
     # + 11 theme packs; main layout; and the eGPU icon style's 10 cases beside the
     # badge's, and 6 more on the Dashboard theme (#697); and BP view's screen, with and without its settings;
     # Lower Right Only When Engaged: engaged, disengaged, and the option off;
-    # the Set Speed choice of the Lower Right Display
-    self._check("mici", "onroad/", 29 + 30 + 11 + 1 + 10 + 6 + 2 + 3 + 1)
+    # the Set Speed choice of the Lower Right Display; JetLink connecting, as the icon and as the badge
+    self._check("mici", "onroad/", 29 + 30 + 11 + 1 + 10 + 6 + 2 + 3 + 1 + 2)
 
   def test_mici_settings(self):
     # the Lateral page's three sunnypilot lane change rows add a press each; the Ford lateral adds four: presses on

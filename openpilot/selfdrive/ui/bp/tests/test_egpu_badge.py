@@ -86,12 +86,16 @@ class TestJetlinkBadge(unittest.TestCase):
       'reconnecting': Badge(Level.FAULT, "LINK", "RECONNECT"),
       'failed': Badge(Level.FAULT, "LINK", "FAILED"),
       'prepared': Badge(Level.IDLE, "LINK", "READY"),
-      'connecting': Badge(Level.IDLE, "LINK", "CONNECTING", outline=True),
       'some new phase': Badge(Level.IDLE, "LINK", ""),
     }
     for phase, badge in cases.items():
       with self.subTest(phase=phase):
         self.assertEqual(jetlink_badge(Status(phase), 'super-speed'), badge)
+
+  def test_connecting_names_what_it_is_set_to_connect_to(self):
+    for mode, text in (('usb', "USB"), ('ios', "iOS"), ('wifi', "Wi-Fi"), ('some new mode', "LINK")):
+      with self.subTest(mode=mode):
+        self.assertEqual(jetlink_badge(Status('connecting', mode=mode), None), Badge(Level.IDLE, text, "CONNECTING", outline=True))
 
   def test_usb2_link_is_a_warning(self):
     self.assertEqual(jetlink_badge(Status('active'), 'high-speed'), Badge(Level.WARN, "LINK", "USB2"))
@@ -226,8 +230,9 @@ class TestEgpuIconView(unittest.TestCase):
     self.assertEqual(icon_view("link", usb3, 140., 70., 50., "MODEL"),
                      {"mode": "running", "link": True, "text": "LINK", "temp": "USB3", "tempColor": "#3cdc64", "usage": None,
                       "caption": ""})
-    connecting = SimpleNamespace(level=Level.READY, label="CONNECTING")
-    self.assertEqual((icon_view("loading", connecting, None, None, None, "MODEL") or {}).get("caption"), "CONNECTING")
+    for text, label, shown_text in (("iOS", "CONNECTING", "iOS"), ("USB", "CONNECTING", "USB"), ("64%", "PREPARING", "")):
+      view = icon_view("loading", Badge(Level.IDLE, text, label), None, None, None, "MODEL") or {}
+      self.assertEqual((view.get("text"), view.get("caption")), (shown_text, label))
 
 
 if __name__ == '__main__':

@@ -65,7 +65,7 @@ as no chestnut is fitted. The model that runs when you have not picked one is Je
 |---|---|
 | Off | The link is off. |
 | Not available | This build has no usable JetLink, so the link stays off. |
-| Connecting | Waiting for the device on the USB-C port. A count of drops means the link keeps dropping: check the cable, and on a phone that the JetLink app is open. |
+| Connecting | Waiting for the device on the USB-C port. The onroad badge shows which kind the link is set to, USB or iOS: if it is not what is plugged in, change the link setting offroad. A count of drops means the link keeps dropping: check the cable, and on a phone that the JetLink app is open. |
 | Preparing *n*% | The computer is downloading or building the big model. The first build of a model takes minutes. |
 | Ready | The big model is ready. It takes over when you next engage. |
 | Ready: re-engage to switch | The big model became ready while engaged. Disengage and re-engage to switch to it. |

@@ -269,7 +269,7 @@ def onroad_cases(family: str, theme_packs: list[str]) -> list[tuple[str, dict, d
     cases.append(("egpu badge, lower right display on", {"mici_complication": 2}, {"chestnut": True},
                   model + hud_badge + ["EgpuBadgeBP.draw", "MiciComplication._render_current_speed"]))
   # The eGPU icon (BPEgpuBadgeStyle 1): drawn while the big model runs or loads, and when it failed, with the badge
-  # setting on (a failure shows with it off), never with the badge. JetLink's badge is test_egpu_badge.py's.
+  # setting on (a failure shows with it off), never with the badge. JetLink's badge in every state is test_egpu_badge.py's.
   icon_style = {"BPEgpuBadgeStyle": 1}
   driving = {"chestnut": True, "chestnut_state": "ACTIVE"}
   cases += [
@@ -286,6 +286,8 @@ def onroad_cases(family: str, theme_packs: list[str]) -> list[tuple[str, dict, d
   cases += [
     ("egpu icon, JetLink driving", icon_style, {"jetlink": "active"}, model + hud_badge + ["egpu icon drawn"]),
     ("egpu icon, JetLink preparing", icon_style, {"jetlink": "preparing"}, model + hud_badge + ["egpu icon drawn"]),
+    ("egpu icon, JetLink connecting", icon_style, {"jetlink": "connecting"}, model + hud_badge + ["egpu icon drawn"]),
+    ("egpu badge, JetLink connecting", {}, {"jetlink": "connecting"}, model + hud_badge + ["EgpuBadgeBP.draw", "!egpu icon drawn"]),
     ("egpu icon, JetLink failed", icon_style, {"jetlink": "failed"}, model + hud_badge + ["egpu icon drawn"]),
   ]
   if family == "tici":
