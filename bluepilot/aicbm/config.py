@@ -197,7 +197,7 @@ class DaemonConfig:
 
 AICBM_TRANSPORTS: dict[int, str] = {
     0: "slcan",  # Hardware (USB CAN) — road-tested on 2025 Maverick
-    1: "panda",  # Software (Panda) — default: needs no adapter. Untested on-road
+    1: "panda",  # Software (Panda) — default: needs no adapter. One low-speed drive
 }
 
 # sunnylink presets (int enum -> dict of DaemonConfig overrides). Every preset preserves safety invariants.

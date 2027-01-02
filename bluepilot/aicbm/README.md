@@ -2,15 +2,16 @@
 
 A-ICBM is `aicbm` in the code, params and logs.
 
-Advanced ICBM for BluePilot 8 (**Alpha — use at your own risk; only road-tested on a 2025 Ford Maverick with USB CAN**).
+Advanced ICBM for BluePilot 8 (**Alpha — use at your own risk; road-tested on a 2025 Ford Maverick with USB CAN; one
+low-speed drive on a Super Duty without it**).
 Stock Ford ACC ships with no curve slow-down and no automated follow-distance change. This daemon adds both plus lead
 pre-braking, anti-surge, standstill auto-resume, saved-speed restore, and Auto Speed without touching Ford longitudinal
 CAN or panda firmware: it presses the steering column's own cruise buttons, so stock Ford ACC and AEB stay 100% in
 control of the throttle and brakes.
 
-**Alpha safety notice — use at your own risk:** A-ICBM is strictly **opt-in** (`AicbmEnabled` defaults to `0`). Only the
-**Hardware (USB CAN / `slcan`)** path has been road-tested (on a 2025 Ford Maverick XLT Hybrid); the **Software (Panda)**
-path is currently **untested on-road** (unit-tested only). It transmits frames on a safety-relevant bus—read this whole
+**Alpha safety notice — use at your own risk:** A-ICBM is strictly **opt-in** (`AicbmEnabled` defaults to `0`). The
+**Hardware (USB CAN / `slcan`)** path has been road-tested on a 2025 Ford Maverick XLT Hybrid. The **Software (Panda)**
+path has **one drive below 35 mph, on a TRON F-Series Super Duty**. It transmits frames on a safety-relevant bus—read this whole
 page before enabling it live. Stock Ford ACC and AEB stay 100% in control of throttle and brakes, and any physical
 steering-wheel button press wins immediately.
 
@@ -41,11 +42,11 @@ A-ICBM supports two interchangeable button transports, selectable in sunnylink u
    - On AGNOS 19.9 the adapter enumerates as `/dev/ttyACM0` via `cdc_acm`; the `comma` user is in `dialout`, so no `sudo` is needed. AGNOS 20 creates it as `root` only, so the daemon sets `root:dialout` 0660 on it before each start.
    - `0x083` `Steering_Data_FD1` is received at a stable 10.0 Hz — the daemon phase-locks its transmissions to that cadence.
 
-2. **Software (Panda) Transport (`AicbmTransport = 1`, default, zero hardware mod — UNTESTED ON-ROAD):**
+2. **Software (Panda) Transport (`AicbmTransport = 1`, default, zero hardware mod — one low-speed drive on one truck):**
    - For single-internal-panda Fords on stock ACC, with no hardware mod. Most likely to work where stock ICBM is available.
-   - It can be tried on the TRON Fords too, where BP 8 keeps stock ICBM off because panda presses are untried. Expect it may do nothing: on a 2025 Maverick, cancel presses sent through the panda had no effect. If the set speed doesn't change, use the adapter. Stock ICBM itself stays off there.
+   - It can be tried on the TRON Fords too, where BP 8 keeps stock ICBM off because its presses are untried. It worked on a Super Duty. On a 2025 Maverick, cancel presses sent through the panda had no effect, so it may do nothing on other trucks. If the set speed doesn't change, use the adapter. Stock ICBM itself stays off there.
    - Drains non-conflated `can` `0x083` (`Steering_Data_FD1`) RX frames (`src == 0`, never panda TX echo `>= 128`) and sends short-TTL (`<= 140 ms`) button pulses through `bluepilot/aicbm/panda_bridge.py` hooked into `openpilot/selfdrive/car/card.py` on buses `0` + `2` using existing `ford.h` panda safety rules.
-   - *Validation status:* **Untested on-road — use at your own risk.** Unit-tested only; awaiting road verification on any Ford.
+   - *Validation status:* **one drive on a TRON F-Series Super Duty, 9 minutes with cruise on, below 35 mph — use at your own risk.** 75 of 85 set-speed presses changed the set speed, and it resumed from a stop once. Not driven above 35 mph, on other TRON models or on Fords that are not TRON.
 
 ## Params required
 
@@ -84,7 +85,7 @@ reveals the **`[BluePilot] A-ICBM Settings`** sub-panel, backed by `PERSISTENT |
 | param | default | controls |
 |---|---|---|
 | `AicbmEnabled` | `0` | opt-in master A-ICBM enable (nothing is sent when `0`) |
-| `AicbmTransport` | `1` | button transport: `0` Hardware (USB CAN), `1` Software (Panda — untested on-road) |
+| `AicbmTransport` | `1` | button transport: `0` Hardware (USB CAN), `1` Software (Panda — one low-speed drive) |
 | `AicbmLeadPrebrake` | `1` | lead pre-braking (`--lead-prebrake`) |
 | `AicbmPrebrakeFeel` | `1` | "How Early to Slow" for a car ahead: `0` Late, `1` Medium, `2` Early |
 | `AicbmCurveFeel` | `0` | "Slow for Curves", how much to slow for a Vision curve: `0` A little (a bend 80% as sharp as predicted), `1` Medium (the curve speed), `2` A lot (sunnypilot's published target, up to 9 mph lower) |
@@ -203,14 +204,16 @@ timed-out press instead of being read as a driver set-speed change (which would 
 * 15 mph floor. Below that the set-speed buttons do nothing useful.
 * Requires ACC engaged and a saved set speed; `cruiseState` must be valid.
 * Follow-gap changes are visible on the cluster; each press pops the gap menu.
-* Only road-validated on a 2025 Maverick XLT Hybrid via the **Hardware (USB CAN / `slcan`)** transport. The
-  zero-hardware-mod **Software (Panda)** transport is **untested on-road** (unit-tested only)—use at your own risk.
+* Road-validated on a 2025 Maverick XLT Hybrid via the **Hardware (USB CAN / `slcan`)** transport. The
+  zero-hardware-mod **Software (Panda)** transport has one drive below 35 mph on one Super Duty—use at your own risk.
+* Not tried together with Ford's own speed assist features that change the set speed or slow for curves. A set speed change
+  A-ICBM didn't make is treated as the driver's.
 
 ## Enable and run
 
 A-ICBM is an **opt-in alpha feature** — **use at your own risk** (not running at all unless `AicbmEnabled=1`).
 
-1. Software (Panda), the default, needs no hardware mod but is untested on-road. For the Hardware transport (needed on the
+1. Software (Panda), the default, needs no hardware mod but has only been driven on one Super Duty, below 35 mph. For the Hardware transport (needed on the
    2025 Maverick), wire the isolated `slcan` adapter (see **Transports & Hardware**) and plug it in.
 2. Pick the vehicle, then turn on **sunnylink → Cruise → `[BluePilot] Advanced ICBM (A-ICBM) (Alpha)`**.
 3. **Smart Cruise Control → Vision**, for curve slowdowns, comes on with it. In **`[BluePilot] A-ICBM Settings`**, choose **Button Transport** (**Software (Panda)** by default; **Hardware (USB CAN)**

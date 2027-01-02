@@ -1,9 +1,9 @@
-"""BluePilot A-ICBM panda button-TX bridge (zero-hardware-mod Ford transport — Alpha, untested on-road).
+"""BluePilot A-ICBM panda button-TX bridge (zero-hardware-mod Ford transport — Alpha, one low-speed drive).
 
 Allows `bluepilot/aicbm/aicbm_daemon.py` to send short-TTL Ford `Steering_Data_FD1` (0x083)
 cruise and follow-gap button presses through openpilot's existing 100 Hz `card.py` -> `sendcan` ->
 `pandad` path on single-internal-panda vehicles where stock ICBM works over panda (non-TRON Fords,
-and untested TRON validation targets such as F-150 / Expedition / Super Duty / Explorer), with zero
+TRON Super Duty, and untested TRON targets such as F-150 / Expedition / Explorer), with zero
 opendbc or panda firmware changes.
 
 Safety properties:

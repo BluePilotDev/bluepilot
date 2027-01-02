@@ -3,7 +3,7 @@
 Stock ICBM presses the cruise buttons through the panda. BP 8 keeps it off on the 16-byte (TRON) Fords, where those
 presses have not been tried, and clears the Smart Cruise Control params at every start there. A-ICBM's hardware
 transport presses them on the steering-column bus through its own USB CAN adapter, so it doesn't need stock ICBM. Its
-panda transport can be tried on those cars too, but may do nothing there.
+panda transport worked on a Super Duty but may do nothing on the others.
 
 The two are never on together, so they can't fight over the set speed. The settings gray each one out while the other is
 on. If both are on anyway (a restored backup), A-ICBM wins and ICBM is turned off.
